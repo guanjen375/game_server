@@ -30,6 +30,9 @@ For Taiwanese Gong Zhu, a close-up, gently overlapped QUEEN OF SPADES and JACK O
 bigtwo.webp
 For Taiwanese Big Two, three oversized real paper playing cards fanned diagonally on a smoky SLATE BLUE studio surface. Closest cards are a prominent black two of SPADES and a three of CLUBS, another partly visible. Classic crisp ranks in the corners, ivory stock, black pips, light from upper left, gentle long shadows.
 
+paipaizhan.webp
+排排站的原創數字牌封面。以遊戲本身的 HTML 與 CSS 牌面組成四排，配上綠絨底色、透視與紙牌陰影，在瀏覽器截取為 680×383。牌上的數字與分標都由文字排版繪製。
+
 第三方前端資源授權
 
 Bootstrap Icons (subset in icons.woff2)

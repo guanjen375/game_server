@@ -1,0 +1,1815 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-game="paipaizhan">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#143c30">
+    <title>排排站｜四人數字牌桌</title>
+    <link rel="stylesheet" href="assets/layout.css">
+    <link rel="stylesheet" href="assets/palette.css">
+    <link rel="stylesheet" href="assets/tables.css">
+    <link rel="stylesheet" href="assets/poker-table.css">
+    <style>
+        :root[data-game="paipaizhan"]:is([data-theme="felt"], :not([data-theme])) {
+            --piece-back: linear-gradient(145deg, #925244, #713d33);
+        }
+        body.felt-table { margin: 0; display: flex; flex-direction: column; }
+        button { touch-action: manipulation; }
+        button:disabled { cursor: default; }
+        .table-emblem { font-size: 21px; }
+
+        /* ───────── 座位牌：本局罰分，和收走的牌 ───────── */
+        .gz-seat-head { flex: 1; }
+        .pp-took {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 3px 5px;
+            min-height: 20px;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.3;
+        }
+        .pp-took .gz-chip { min-height: 20px; padding: 0 4px; font-size: 12px; }
+        .gz-seat.is-hit { animation: ppHit .9s ease-out; }
+        @keyframes ppHit { 0%, 55% { background: var(--negative-bg); border-color: var(--negative); } }
+        .gz-seat-score b.bump { animation: ppBump .5s cubic-bezier(.18, .89, .32, 1.28); }
+        @keyframes ppBump { 0% { scale: 1.7; } }
+
+        /* ───────── 牌桌：左邊四排（每排最多五張），右邊一欄是這一手四家出的牌 ─────────
+           牌的大小跟著這一格的寬高走（容器單位）：一排是「分數牌＋五張」，再加右邊一張的寬度。 */
+        /* 直式：牌桌這一格至少高到「四排照畫面寬度放到最大」，手機上牌才夠大 */
+        .gz-table { grid-template-rows: auto minmax(min(300px, 81vw - 16px), 1fr) auto; }
+        .gz-mat.pp-board {
+            --bw: 5px;
+            --pad: 8px;
+            --gap: 4px;
+            --cw: 42px;
+            width: auto;
+            height: auto;
+            display: grid;
+            grid-template-columns: auto auto;
+            gap: 0 calc(var(--gap) * 2.5);
+            padding: var(--pad);
+            border-width: var(--bw);
+            border-radius: 16px;
+        }
+        .gz-mat.pp-board::before { display: none; }
+        @supports (width: 1cqw) {
+            .gz-mat.pp-board {
+                --bw: clamp(3px, .9cqw, 7px);
+                --pad: clamp(6px, 1.7cqw, 14px);
+                --gap: clamp(3px, .85cqw, 7px);
+                --cw: min((100cqw - 2 * var(--pad) - 2 * var(--bw) - 10 * var(--gap) - 1px) / 6.82,
+                          (100cqh - 2 * var(--pad) - 2 * var(--bw) - 3 * var(--gap)) / 4 * 9 / 13, 92px);
+                border-radius: clamp(10px, 3cqw, 20px);
+            }
+        }
+        .pp-rows, .pp-stage { display: grid; grid-template-rows: repeat(4, auto); gap: var(--gap); }
+        .pp-row {
+            position: relative;
+            display: grid;
+            grid-template-columns: calc(var(--cw) * .82) repeat(5, var(--cw));
+            gap: var(--gap);
+            border-radius: calc(var(--cw) * .12);
+        }
+        .pp-slot, .pp-stage-slot {
+            position: relative;
+            width: var(--cw);
+            aspect-ratio: 9 / 13;
+            border-radius: calc(var(--cw) * .09);
+        }
+        .pp-slot:empty, .pp-stage-slot.is-empty {
+            border: 1.5px dashed rgb(255 255 255 / .2);
+            border-color: color-mix(in srgb, var(--grid) 62%, transparent);
+        }
+        .pp-slot > .gz-card, .pp-stage-slot > .gz-card { position: absolute; inset: 0; }
+        /* 排頭的分數牌：這一排現在值幾分。要選一排收走時，它就是按鈕 */
+        .pp-row-tag {
+            appearance: none;
+            min-width: 0;
+            margin: 0;
+            padding: 0;
+            display: grid;
+            place-content: center;
+            justify-items: center;
+            gap: calc(var(--cw) * .05);
+            border: 1px solid var(--line);
+            border-radius: calc(var(--cw) * .12);
+            background: var(--surface);
+            color: var(--ink);
+            font-family: var(--sans);
+            font-variant-numeric: tabular-nums;
+            line-height: 1;
+        }
+        .pp-row-tag small { color: var(--muted); font-size: max(9px, calc(var(--cw) * .2)); font-weight: 650; }
+        .pp-row-tag b { font-size: max(13px, calc(var(--cw) * .36)); font-weight: 800; letter-spacing: -.03em; }
+        .pp-row-tag i { font-style: normal; font-size: max(9px, calc(var(--cw) * .19)); font-weight: 700; color: var(--muted); }
+        .pp-row-tag.is-bad b { color: var(--negative); }
+        /* 放滿五張的一排：下一張接上來的牌會收走整排 */
+        .pp-row.is-full .pp-row-tag { border-color: var(--warning); background: var(--warning-bg); }
+        .pp-row.is-full .pp-row-tag i { color: var(--warning); }
+        /* 選了手牌之後，預告它會接在哪一排的哪一格 */
+        .pp-row.is-target .pp-slot.is-next {
+            border: 2px solid var(--gz-gold);
+            background: rgb(251 191 36 / .16);
+        }
+        .pp-row.is-danger { outline: 2px solid var(--negative); outline-offset: 2px; }
+        /* 正在放的那一張牌的目的地 */
+        .pp-row.is-landing .pp-row-tag { border-color: var(--accent); }
+        /* 要選一排收走：四排的分數牌亮起來 */
+        .pp-row.is-choice { cursor: pointer; }
+        .pp-row.is-choice .pp-row-tag {
+            border: 2px solid var(--gz-gold);
+            background: var(--mark);
+            color: var(--mark-ink);
+            cursor: pointer;
+            animation: ppPulse 1.3s ease-in-out infinite;
+        }
+        .pp-row.is-choice .pp-row-tag :is(small, i, b) { color: inherit; }
+        .pp-row.is-choice:hover { outline: 2px solid var(--gz-gold); outline-offset: 2px; }
+        .pp-row.is-choice.is-hint { outline: 3px solid #38bdf8; outline-offset: 2px; }
+        @keyframes ppPulse { 50% { box-shadow: 0 0 0 4px rgb(251 191 36 / .35); } }
+        .pp-row-tag:focus-visible, :where([data-keyboard-mode]) .pp-row-tag:focus {
+            outline: 3px solid var(--ink);
+            outline-offset: 2px;
+        }
+
+        /* 右邊一欄：這一手四家出的牌。翻開之前蓋著，翻開後由小到大排，一張一張放到排上 */
+        .pp-stage { padding-left: calc(var(--gap) * 2.5); border-left: 1px dashed var(--grid); }
+        .pp-stage-slot.is-empty { display: grid; place-items: center; }
+        .pp-owner {
+            position: absolute;
+            left: 50%;
+            bottom: calc(var(--cw) * .07);
+            z-index: 2;
+            transform: translateX(-50%);
+            padding: 0 .45em;
+            border-radius: 999px;
+            background: var(--mark);
+            color: var(--mark-ink);
+            font: 800 max(10px, calc(var(--cw) * .2))/1.45 var(--sans);
+            white-space: nowrap;
+            box-shadow: 0 1px 3px rgb(0 0 0 / .3);
+        }
+        .pp-stage-slot.is-empty .pp-owner {
+            position: static;
+            transform: none;
+            background: none;
+            color: var(--muted);
+            box-shadow: none;
+            font-weight: 650;
+        }
+        .pp-stage-slot.is-mine .pp-owner { background: var(--gz-gold); color: #332505; }
+        .pp-stage-slot.is-now > .gz-card { box-shadow: 0 0 0 3px var(--gz-gold), 0 4px 12px rgb(0 0 0 / .4); }
+        .pp-stage-slot.is-flip > .gz-card { animation: ppFlip .3s ease-out backwards; }
+        @keyframes ppFlip { 0% { transform: rotateY(88deg); } }
+        .pp-stage-slot.is-cover > .gz-card { animation: ppCover .22s ease-out backwards; }
+        @keyframes ppCover { 0% { translate: 0 8px; opacity: .2; } }
+        /* 牌背 */
+        .gz-card.pp-back {
+            background: repeating-linear-gradient(45deg, rgb(255 255 255 / .13) 0 2px, transparent 2px 6px), var(--piece-back);
+            box-shadow: 0 0 0 1px rgb(0 0 0 / .25), 0 2px 5px rgb(0 0 0 / .3), inset 0 0 0 calc(var(--cw) * .06) rgb(255 255 255 / .1);
+        }
+        .gz-card.pp-back::after {
+            content: "";
+            position: absolute;
+            inset: 22% 24%;
+            border: 1.5px solid var(--back-detail);
+            border-radius: 50% / 38%;
+            opacity: .75;
+        }
+
+        /* 數字牌。牌角在手牌重疊時仍能讀到牌號與罰分。 */
+        .pp-score-1 { --pp-ink: #2e6057; }
+        .pp-score-2 { --pp-ink: #805718; }
+        .pp-score-3 { --pp-ink: #9a482b; }
+        .pp-score-5 { --pp-ink: #943752; }
+        .pp-score-7 { --pp-ink: #603578; }
+        .pp-number, .gz-chip {
+            --hand-focus-face: var(--pp-ink);
+            --card-ink: var(--pp-ink);
+            background: linear-gradient(155deg, #fffdf5 34%, color-mix(in srgb, var(--pp-ink) 17%, #fffbef));
+        }
+        .pp-number::before {
+            content: "";
+            position: absolute;
+            inset: 5%;
+            border: 1px solid currentColor;
+            border-radius: calc(var(--cw) * .065);
+            opacity: .28;
+        }
+        .pp-number .gz-card-idx { top: 8%; left: 9%; justify-items: start; gap: 2px; }
+        .pp-number .gz-card-idx b { font-size: calc(var(--cw) * .24); }
+        .pp-number .gz-card-pip { bottom: 21%; font: 750 calc(var(--cw) * .43)/1 var(--sans); letter-spacing: -.055em; }
+        .pp-pts {
+            padding: 1px 2px;
+            border-radius: 2px;
+            background: var(--pp-ink);
+            color: #fff;
+            font: 700 max(8px, calc(var(--cw) * .15))/1.1 var(--sans);
+        }
+        .gz-tracker .gz-deck, .record-deck .gz-deck {
+            grid-auto-flow: row;
+            grid-template-columns: repeat(8, minmax(0, 1fr));
+            grid-template-rows: none;
+            gap: 2px;
+        }
+        .gz-tracker .gz-deck i { font-size: 13px; letter-spacing: -.045em; }
+        /* 桌上與手牌剛到位的牌先藏著，等飛過去的那一張落地 */
+        [data-arriving] { visibility: hidden; }
+        #flyLayer { position: fixed; inset: 0; z-index: 30; pointer-events: none; overflow: hidden; }
+        .pp-fly { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
+        .pp-fly > .gz-card { position: absolute; inset: 0; width: 100%; }
+
+        /* 收排時跳出來的字 */
+        .pp-banner {
+            position: absolute;
+            left: 50%;
+            top: 42%;
+            z-index: 6;
+            width: max-content;
+            max-width: 94%;
+            padding: 6px 16px;
+            border: 1px solid var(--hover-line);
+            border-radius: 999px;
+            background: var(--surface);
+            color: var(--ink);
+            box-shadow: 0 6px 22px rgb(0 0 0 / .35);
+            font: 800 clamp(14px, 4.4cqw, 19px)/1.35 var(--sans);
+            text-align: center;
+            pointer-events: none;
+            animation: ppBanner 1.5s cubic-bezier(.16, 1, .3, 1) forwards;
+        }
+        .pp-banner b { color: var(--negative); }
+        @keyframes ppBanner {
+            0% { transform: translate(-50%, 10px) scale(.7); opacity: 0; }
+            16% { transform: translate(-50%, -6px) scale(1.06); opacity: 1; }
+            80% { transform: translate(-50%, -14px) scale(1); opacity: 1; }
+            100% { transform: translate(-50%, -30px) scale(.96); opacity: 0; }
+        }
+
+        /* ───────── 手牌與操作 ───────── */
+        .gz-hand-row { align-items: flex-end; }
+        .gz-hand-slot button { appearance: none; padding: 0; border: 0; cursor: pointer; }
+        .gz-hand-slot .card.can-pick { transform: translateY(calc(-.42 * var(--lift))); }
+        .gz-hand-slot .card.can-pick:is(:hover, :focus-visible, :where([data-keyboard-mode]) :focus) { transform: translateY(calc(-1.1 * var(--lift))); }
+        .gz-hand-slot .card.dimmed { cursor: default; filter: brightness(var(--gz-dim)) saturate(.7); }
+        .gz-hand-slot .card.selected {
+            transform: translateY(calc(-1.55 * var(--lift)));
+            box-shadow: 0 0 0 2px var(--gz-gold), 0 5px 12px #0005;
+        }
+        .gz-hand-slot .card.is-hint { box-shadow: 0 0 0 3px #38bdf8, 0 6px 14px rgb(0 0 0 / .4); }
+        .gz-hand-slot .card.selected::after {
+            content: "✓";
+            position: absolute;
+            top: calc(var(--cw) * .62);
+            left: calc(var(--cw) * .05);
+            border-radius: 3px;
+            padding: 1px 2px;
+            background: var(--gz-gold);
+            color: #332505;
+            font: 800 max(10px, calc(var(--cw) * .14))/1.2 var(--sans);
+        }
+        .hand-controls { margin-top: 6px; display: grid; justify-items: center; gap: 6px; }
+        .selection-row { color: var(--muted); min-height: 1.5em; font-size: 14px; line-height: 1.5; text-align: center; }
+        .selection-row.valid { color: var(--accent); }
+        .selection-row.invalid { color: var(--negative); }
+        .actions, .modal-footer { display: flex; align-items: center; justify-content: center; gap: 8px; }
+        .action-btn {
+            min-height: 42px;
+            padding: 6px 16px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--inset);
+            color: var(--ink);
+            font: 700 14px/1.3 var(--sans);
+            cursor: pointer;
+        }
+        .action-btn:disabled { opacity: .46; }
+        .action-btn:not(:disabled):hover { background: var(--hover-surface); color: var(--accent); }
+        .action-btn.primary, .action-btn.primary:not(:disabled):hover { min-width: 7.5em; background: var(--mark); color: var(--mark-ink); }
+        @media (max-width: 639px) {
+            .gz-hand { --cw: clamp(48px, 15vw, 64px); }
+            .gz-seat-head { justify-content: space-between; }
+            /* 手機：三家的座位牌只留名字和本局罰分（收了哪些牌看計分板），把高度讓給牌桌 */
+            .gz-seat:not(#panel-south) .gz-seat-score span, .gz-seat:not(#panel-south) .pp-took { display: none; }
+            .selection-row { font-size: 13px; }
+        }
+        /* 比較矮的手機：手牌和「出牌」往上收一點，盡量留在第一個畫面 */
+        @media (max-width: 639px) and (max-height: 700px) {
+            main.gz-layout { padding-top: 8px; }
+            .gz-hand-row { padding-top: 16px; }
+            .hand-controls { margin-top: 2px; gap: 4px; }
+            .action-btn { min-height: 38px; }
+        }
+        @media (max-width: 1023px) {
+            .gz-table { max-height: calc(min(680px, 100vw - 2 * var(--gz-edge)) * .82 + 130px + 2 * var(--gz-gap)); }
+        }
+        /* 橫式（電腦、橫放的平板）：整個畫面剛好一頁，不用捲。牌桌拿走手牌以外的高度，記牌表跟著縮。
+           畫面比 560px 還矮時維持 560px 的排法，用捲的。 */
+        @media (min-width: 1024px), (min-width: 820px) and (max-height: 640px) {
+            body.felt-table { height: max(var(--app-h), 560px); min-height: 0; }
+            main.gz-layout {
+                flex: 1 1 0;
+                min-height: 0;
+                grid-template-rows: minmax(0, 1fr) auto;
+                /* 左右兩家的座位牌窄一點、牌桌比橢圓桌寬一點，四排才放得大 */
+                --plate-w: clamp(100px, 10.5vw, 156px);
+                --mat-w: min(700px, min(100vw, 1380px + 2 * var(--gz-edge)) - 2 * var(--gz-edge)
+                    - 2 * var(--rail-w) - 2 * var(--col-gap) - 2 * var(--plate-w) - 2 * var(--gz-gap));
+            }
+            .gz-table {
+                min-height: 0;
+                max-height: calc(var(--mat-w) * .82 + 2 * 44px + 2 * var(--gz-gap));
+                grid-template-columns: var(--plate-w) minmax(0, 700px) var(--plate-w);
+                grid-template-rows: auto minmax(0, 1fr) auto;
+            }
+            .gz-tracker { min-height: 0; max-height: 100%; grid-template-rows: auto minmax(0, 1fr) auto; }
+            .gz-tracker .gz-deck {
+                min-height: 0;
+                align-self: stretch;
+                grid-template-columns: repeat(6, minmax(0, 1fr));
+                grid-template-rows: repeat(18, minmax(0, 1fr));
+            }
+            .gz-tracker .gz-deck i { max-height: 100%; font-size: clamp(10px, .85vw, 13px); }
+            .gz-scores { max-height: 100%; overflow: hidden; }
+            .hand-controls { display: flex; justify-content: center; align-items: center; gap: 14px; }
+            #panel-north .pp-took, #panel-south .pp-took { padding-left: 12px; border-left: 1px solid var(--line); }
+            #panel-north .pp-took:empty, #panel-south .pp-took:empty { display: none; }
+        }
+        @media (min-width: 820px) and (max-height: 720px) {
+            .gz-tracker { padding: 8px; gap: 6px; }
+            .gz-tracker .gz-key { gap: 3px 4px; }
+            .gz-tracker .gz-key i { width: 15px; }
+        }
+        /* 比較矮的橫式畫面：四家的座位牌都排到牌桌兩側（左邊西、北，右邊東、南），整個高度留給四排牌。
+           這個遊戲四家同時出牌，座位牌在哪一邊不影響看牌。 */
+        @media (min-width: 1024px) and (max-height: 700px), (max-width: 1023px) and (min-aspect-ratio: 5/4), (orientation: landscape) and (max-height: 550px) {
+            .gz-table {
+                max-height: calc(var(--mat-w) * .82);
+                grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+                grid-template-areas: "west mat east" "north mat south";
+            }
+            #panel-west, #panel-east { align-self: end; }
+            #panel-north, #panel-south {
+                align-self: start;
+                justify-self: stretch;
+                width: auto;
+                min-width: 0;
+                max-width: none;
+                flex-direction: column;
+                flex-wrap: nowrap;
+                align-items: stretch;
+                gap: 6px;
+            }
+            #panel-north .gz-seat-head, #panel-south .gz-seat-head { flex: 1; min-width: 0; }
+            #panel-north .pp-took, #panel-south .pp-took { display: flex; padding-left: 0; border-left: 0; }
+            #panel-south .gz-seat-head small { display: none; }
+        }
+        /* 不到 1024px 寬的橫式畫面（橫放的手機與小平板、拉成扁的視窗）：頂欄縮成一行、記牌和計分收進選單，
+           牌桌用整個寬度，剛好一頁不用捲。 */
+        @media (max-width: 1023px) and (min-aspect-ratio: 5/4), (orientation: landscape) and (max-height: 550px) {
+            :root[data-game] .table-header { display: flex; flex-wrap: nowrap; min-height: 40px; padding-block: 2px; }
+            .table-identity { flex: none; white-space: nowrap; }
+            .table-state { order: 0; flex: none; }
+            .round-limit { display: none; }
+            .gz-layout > .gz-panel { display: none; }
+            body.felt-table { height: 100vh; height: 100dvh; min-height: 0; }
+            main.gz-layout {
+                flex: 1 1 0;
+                min-height: 0;
+                grid-template: "table" minmax(0, 1fr) "hand" auto / minmax(0, 1fr);
+                gap: 4px;
+                padding-block: 6px max(4px, env(safe-area-inset-bottom));
+            }
+            .gz-table {
+                min-height: 0;
+                max-height: none;
+                grid-template-columns: minmax(86px, 1fr) minmax(0, 3.6fr) minmax(86px, 1fr);
+                gap: 6px 8px;
+            }
+            .gz-seat { padding: 5px 8px; gap: 3px; }
+            .gz-hand { --cw: clamp(44px, 9vh, 64px); --lift: 5px; --hand-gap: 4px; }
+            .gz-hand-row { padding-top: 12px; }
+            .hand-controls { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 2px; }
+            .selection-row { font-size: 12px; }
+            .action-btn { min-height: 34px; padding: 3px 12px; }
+        }
+        /* 橫放的手機放不下一頁：牌桌的高度定成「畫面高度扣掉手牌」，往下捲過頂欄之後，四排牌和手牌剛好同一個畫面 */
+        @media (orientation: landscape) and (max-height: 550px) {
+            body.felt-table { height: auto; min-height: 100vh; min-height: 100dvh; }
+            main.gz-layout { flex: 0 0 auto; grid-template-rows: auto auto; }
+            .gz-table { height: calc(100vh - 124px); height: calc(100dvh - 124px); min-height: 226px; }
+        }
+        @media (max-width: 899px) and (min-aspect-ratio: 5/4), (orientation: landscape) and (max-height: 550px) and (max-width: 899px) {
+            .table-state > .order-hint { display: none; }
+        }
+        @media (orientation: landscape) and (max-height: 550px) and (max-width: 780px) {
+            .table-state { font-size: 10px; }
+            .table-state > span { padding-inline: 5px; gap: 3px; }
+            .table-tools > .table-tool, .table-menu summary {
+                flex-direction: column; gap: 1px; min-width: 40px; min-height: 38px; padding: 2px 4px; font-size: 10px;
+            }
+        }
+
+        dialog { margin: auto; padding: 0; width: min(720px, calc(100% - 24px)); max-height: 88vh; max-height: 88dvh; }
+        dialog[open] { display: flex; flex-direction: column; }
+        dialog::backdrop { background: #071811b8; }
+        .modal-header, .modal-footer { flex: none; padding: 12px 18px; gap: 12px; }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); }
+        .modal-header h2 { font-size: 20px; font-weight: 750; }
+        .modal-header p, .rule-small { margin-top: 4px; font-size: 13px; }
+        .close { flex: none; min-width: 38px; border: 1px solid var(--line); border-radius: 8px; font-size: 22px; }
+        .modal-body { min-height: 0; overflow-y: auto; padding: 16px 18px; line-height: 1.6; }
+        .modal-footer { border-top: 1px solid var(--line); justify-content: flex-end; flex-wrap: wrap; }
+        .rule-box, .log-trick { padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; }
+        .rule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+        .rule-box.wide { grid-column: 1 / -1; }
+        .rule-box h3, .history h3 { font-size: 15px; font-weight: 750; }
+        .rule-box p, .log-trick-title small { font-size: 13px; }
+        .rule-small + .rule-small { margin-top: 8px; }
+        .rule-points { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .rule-points > span { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+        .setting-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 10px 12px;
+            border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: var(--inset); font-size: 14px; font-weight: 700;
+        }
+        .setting-row select { min-height: 38px; padding: 4px 9px; font: inherit; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); }
+        .setting-row small { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
+        .record-deck { --cell-h: 26px; }
+        .record-deck .gz-deck { max-width: 360px; margin-top: 8px; }
+        .record-deck .gz-key { margin-top: 6px; }
+        .full-record, .history, .taken-list { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+        .round-record-heading, .log-trick-title, .history-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; }
+        .round-record-heading strong { font-size: 15px; }
+        .round-record-heading span { font-size: 12px; }
+        .log-row { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; margin-top: 6px; font-size: 13px; }
+        .log-trick { margin-top: 7px; }
+        .log-who { min-width: 3.2em; font-weight: 700; }
+        .log-take { color: var(--negative); font-weight: 700; }
+        .log-cards { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+        .round-waiting { font-size: 13px; }
+        .score-banner { text-align: center; margin-bottom: 12px; }
+        .score-banner .trophy { font-size: 28px; }
+        .score-banner h3 { font-size: 19px; font-weight: 750; }
+        .score-table { width: 100%; font-variant-numeric: tabular-nums; }
+        .score-table :is(th, td) { text-align: right; padding: 7px 5px; border-bottom: 1px solid var(--line); }
+        .score-table :is(th, td):first-child { text-align: left; }
+        .score-table th, .taken-row, .history-row { font-size: 13px; }
+        .taken-list summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+        .history-row, .taken-row { margin-top: 6px; }
+        .taken-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; }
+        .taken-row .gz-chip { min-height: 20px; padding: 0 4px; font-size: 12px; }
+        .match-meter { margin-top: 10px; font-size: 13px; color: var(--muted); text-align: center; }
+        .confirm-copy { font-size: 14px; }
+        .toast {
+            position: fixed;
+            top: 22%;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 40;
+            width: max-content;
+            max-width: calc(100% - 32px);
+            padding: 7px 14px;
+            border: 1px solid var(--hover-line);
+            border-radius: 9px;
+            box-shadow: var(--shadow);
+            text-align: center;
+            pointer-events: none;
+        }
+        @media (max-width: 520px) {
+            .rule-grid { grid-template-columns: minmax(0, 1fr); }
+            .modal-header, .modal-body, .modal-footer { padding: 10px 12px; }
+        }
+    </style>
+    <script src="assets/interface.js"></script>
+</head>
+<body class="felt-table">
+    <header class="table-header">
+        <div class="table-identity">
+            <span class="table-emblem" data-game-mark aria-hidden="true">排</span>
+            <div><h1>排排站</h1><p class="table-round"><span id="roundBadge">第 1 局</span><span class="round-limit" id="limitBadge"></span></p></div>
+        </div>
+        <div class="table-state" aria-label="手數與牌序">
+            <span>第 <b id="trickNumber">1</b> / 10 手</span><span class="order-hint">牌號 <b>1–104</b></span>
+        </div>
+        <p id="turnStatus" class="sr-only" role="status"></p>
+        <nav class="table-tools" aria-label="遊戲操作">
+            <button type="button" class="table-tool hint-tool" aria-controls="coachAdvice" id="hintBtn" aria-label="專業教練" title="專業教練 (H)"><i class="ui-icon i-lightbulb" aria-hidden="true"></i><span>教練</span></button>
+            <button type="button" class="table-tool" id="undoBtn"><i class="ui-icon i-arrow-counterclockwise" aria-hidden="true"></i><span>悔牌</span></button>
+            <details class="table-menu">
+                <summary class="table-tool" aria-label="牌桌選單"><i class="ui-icon i-three-dots" aria-hidden="true"></i><span>選單</span></summary>
+                <div class="menu-panel">
+                    <button type="button" class="table-tool" id="recordBtn"><i class="ui-icon i-card-list" aria-hidden="true"></i><span>出牌紀錄</span></button>
+                    <button type="button" class="table-tool" id="scoresBtn"><i class="ui-icon i-trophy" aria-hidden="true"></i><span>計分板</span></button>
+                    <button type="button" class="table-tool" id="rulesBtn"><i class="ui-icon i-journal-text" aria-hidden="true"></i><span>規則與設定</span></button>
+                    <button type="button" class="table-tool sound-toggle" id="soundBtn" aria-pressed="true"><i class="ui-icon i-volume-up" aria-hidden="true"></i><span>音效</span><span class="sound-state" aria-hidden="true"></span></button>
+                    <button type="button" class="table-tool restart-tool" id="redealBtn"><i class="ui-icon i-arrow-repeat" aria-hidden="true"></i><span>本局重新發牌</span></button>
+                    <button type="button" class="table-tool" id="restartBtn"><i class="ui-icon i-arrow-repeat" aria-hidden="true"></i><span>整場重新開始</span></button>
+                </div>
+            </details>
+        </nav>
+    </header>
+    <output id="coachAdvice" class="table-coach" aria-label="教練建議" aria-live="polite" aria-atomic="true"></output>
+    <main class="gz-layout" aria-label="排排站牌桌">
+        <div class="gz-table">
+            <section class="gz-seat" id="panel-west" aria-label="西家 BOT003"></section>
+            <section class="gz-seat" id="panel-north" aria-label="北家 BOT002"></section>
+            <section class="gz-seat" id="panel-east" aria-label="東家 BOT001"></section>
+            <div class="gz-trick">
+                <section class="gz-mat pp-board" id="board" aria-label="桌上的四排牌與本手出牌">
+                    <div class="pp-rows" id="rows" role="group" aria-label="四排牌"></div>
+                    <div class="pp-stage" id="stage" role="group" aria-label="本手四家出的牌"></div>
+                </section>
+            </div>
+            <section class="gz-seat" id="panel-south" aria-label="南家 您"></section>
+        </div>
+        <section class="gz-hand" aria-label="您的手牌與操作">
+            <div id="hand" class="gz-hand-row" role="group" aria-label="您的手牌" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Space Enter"></div>
+            <div class="hand-controls">
+                <p class="selection-row" id="selectionInfo" role="status"></p>
+                <div class="actions" data-table-commands="below">
+                    <button type="button" class="action-btn primary" id="playBtn" disabled>出牌</button>
+                </div>
+            </div>
+        </section>
+        <button type="button" class="gz-panel gz-tracker" id="recordMoreBtn" aria-haspopup="dialog" aria-controls="recordDialog" aria-label="記牌，開啟整局出牌紀錄">
+            <span class="gz-panel-head"><strong>記牌</strong><span class="gz-count">已亮 <b data-played-count>0</b> / 44</span><span class="gz-more"><span>整局紀錄</span><i class="ui-icon i-arrow-right" aria-hidden="true"></i></span></span>
+            <span class="gz-deck" data-played-table></span>
+            <span class="gz-key"><span><i class="is-live" aria-hidden="true">7</i>未見</span><span><i class="is-mine" aria-hidden="true">7</i>手牌</span><span><i class="is-out" aria-hidden="true">7</i>已亮</span></span>
+        </button>
+        <button type="button" class="gz-panel gz-scores" id="scoreRail" aria-haspopup="dialog" aria-controls="scoreDialog" aria-label="計分，開啟計分板">
+            <span class="gz-panel-head"><strong><span class="for-rail">計分</span><span class="for-strip">累計</span></strong><span class="gz-more"><span>計分板</span><i class="ui-icon i-arrow-right" aria-hidden="true"></i></span></span>
+            <span class="gz-score-list" id="scoreRailList"></span>
+        </button>
+    </main>
+<div id="flyLayer" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<dialog id="rulesDialog" aria-labelledby="rulesTitle">
+  <div class="modal-header"><div><h2 id="rulesTitle">📖 排排站・規則</h2><p>看好四排的空位，讓別人接下第六張。整場累計罰分最少的人獲勝。</p></div><button class="close" data-close aria-label="關閉規則">×</button></div>
+  <div class="modal-body">
+    <label class="setting-row" for="levelSelect"><span>電腦的強度<small>普通估計這一手的風險，進階有時會推算後續，高手每手都會推算到局末。下一次選牌就會套用。</small></span>
+      <select id="levelSelect"><option value="normal">普通</option><option value="advanced">進階</option><option value="strong">高手</option></select></label>
+    <div class="rule-grid">
+      <div class="rule-box"><h3>發牌</h3><p>把 1 到 104 號各一張洗勻。每人拿 10 張，另翻 4 張各開一排。剩下的 60 張放在一旁，這一局用不到。</p></div>
+      <div class="rule-box"><h3>同時蓋牌</h3><p>每手四家各蓋一張，一起翻開。先放最小的牌，放好一張才決定下一張要去哪一排。</p></div>
+      <div class="rule-box"><h3>看排尾接牌</h3><p>在比您的牌小的排尾中，找數字最大的那排接上去。四個排尾若是 8、24、53、90，打出的 25 就接在 24 後面。</p></div>
+      <div class="rule-box"><h3>第六張收前五張</h3><p>一排最多留五張。輪到您放第六張時，收走前五張並記下罰分。您剛出的牌留在桌上，當新排頭。</p></div>
+      <div class="rule-box wide"><h3>比四個排尾都小</h3><p>輪到您的牌時，若四個排尾都比它大，請自己選一排收走，然後把您的牌放在空出來的位置。每排左邊都標著整排目前的罰分。</p></div>
+      <div class="rule-box wide"><h3>每張牌值幾分</h3><p>牌角標著罰分。收下一排時，把這排原有的牌逐張加總。</p>
+        <div class="rule-points">
+          <span><span class="gz-chip pp-score-7">55</span>55 號計 7 分</span>
+          <span><span class="gz-chip pp-score-5">22</span>其餘 11 的倍數計 5 分</span>
+          <span><span class="gz-chip pp-score-3">30</span>10 的倍數計 3 分</span>
+          <span><span class="gz-chip pp-score-2">25</span>其餘尾數 5 計 2 分</span>
+          <span><span class="gz-chip pp-score-1">21</span>其他牌計 1 分</span>
+        </div>
+        <p>例如一排已有 21、22、23、24，同手接進 25 和 26。25 先補滿第五格，出 26 的人收走 21 到 25，共 10 分。26 留在排頭。</p></div>
+      <div class="rule-box wide"><h3>打完第十手再結算</h3><p>把各家這局收牌的罰分加入累計。若有人達到 66 分，累計罰分最少的人獲勝，同分並列。若全桌都未滿 66 分，就重新洗牌再打一局。</p></div>
+    </div>
+    <p class="rule-small">🃏 <strong>出牌</strong>：點一張手牌會先預告它接在哪一排（別家的牌搶先放的話會變），再點一次同一張牌、或按「出牌」就蓋牌。右邊一欄是這一手四家出的牌，翻開後由上到下、從小到大依序放到排上。</p>
+    <p class="rule-small">💡 <strong>教練</strong>會幫您挑一張牌，並說明這一手收排的機會和估計的罰分。再按一次可看下一個選擇。開啟視窗時，牌局會暫停等待。</p>
+    <p class="rule-small">↶ <strong>悔牌</strong>：選錯牌或選錯排時，按上方的「悔牌」就回到您那一次選擇之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把放過的牌收回，各家的手牌不會重洗，電腦這一手蓋的牌也不會換。</p>
+    <p class="rule-small">📋 <strong>記牌表</strong>依牌號排列。金底是手牌，淡色是已亮出的牌，白底的牌可能在別家手上，也可能沒有發出。點記牌表可查看每手的出牌和收牌紀錄。</p>
+    <p class="rule-small">⌨️ ← → 選牌，空白鍵預告（再按一次出牌），Enter 直接出牌。要選一排收走時，↑ ↓ 選排、Enter 確認。從手牌按 ↑ 到功能列、↓ 到「出牌」。H 教練、Esc 取消選取。</p>
+  </div><div class="modal-footer"><button class="action-btn primary" data-close>了解，繼續玩</button></div>
+</dialog>
+<dialog id="scoreDialog" aria-labelledby="scoreTitle"><div class="modal-header"><div><h2 id="scoreTitle">🏆 計分板</h2><p id="scoreSubtitle"></p></div><button class="close" data-close aria-label="關閉計分板">×</button></div><div class="modal-body" id="scoreBody"></div><div class="modal-footer"><button class="action-btn" data-close>返回牌桌</button><button class="action-btn primary" id="nextBtn" data-next-round hidden>開始下一局 →</button></div></dialog>
+<dialog id="recordDialog" aria-labelledby="recordTitle">
+    <div class="modal-header">
+        <div><h2 id="recordTitle">出牌紀錄</h2><p>第 <b id="recordRound">1</b> 局 · 本局已亮 <b data-played-count>0</b> / 44 張</p></div>
+        <button class="close" data-close aria-label="關閉出牌紀錄">×</button>
+    </div>
+    <div class="modal-body" id="recordBody">
+        <section class="record-deck" aria-label="整副牌的去向">
+            <div class="round-record-heading"><strong>記牌</strong></div>
+            <div class="gz-key"><span><i class="is-live" aria-hidden="true">7</i>未見</span><span><i class="is-mine" aria-hidden="true">7</i>手牌</span><span><i class="is-out" aria-hidden="true">7</i>已亮</span></div>
+            <div class="gz-deck" data-played-table></div>
+        </section>
+        <section class="full-record" aria-label="本局每一手的出牌">
+            <div class="round-record-heading"><strong>每一手的出牌</strong><span id="fullRecordStatus"></span></div>
+            <div id="fullRecord"></div>
+        </section>
+    </div>
+    <div class="modal-footer"><button class="action-btn primary" data-close>返回牌桌</button></div>
+</dialog>
+<dialog id="confirmDialog" aria-labelledby="confirmTitle"><div class="modal-header"><div><h2 id="confirmTitle"></h2><p id="confirmLead"></p></div><button class="close" data-close aria-label="取消">×</button></div><div class="modal-body"><p class="confirm-copy" id="confirmCopy"></p></div><div class="modal-footer"><button class="action-btn" data-close>繼續這局</button><button class="action-btn primary" id="confirmYesBtn"></button></div></dialog>
+<script>
+/* 排排站 rules and computer players. The four seats use 44 cards from a shuffled
+ * deck of 104. The remaining 60 stay hidden throughout the deal. */
+(function (root) {
+  'use strict';
+
+  const SEATS = 4, ROWS = 4, ROW_LIMIT = 5, HAND_SIZE = 10, MATCH_LIMIT = 66;
+
+  function cardPoints(value) {
+    if (value === 55) return 7;
+    if (value % 11 === 0) return 5;
+    if (value % 10 === 0) return 3;
+    if (value % 10 === 5) return 2;
+    return 1;
+  }
+  const DECK = Array.from({ length: 104 }, (_, i) => {
+    const value = i + 1;
+    return Object.freeze({ id: String(value), value, points: cardPoints(value) });
+  });
+  const BY_ID = new Map(DECK.map(card => [card.id, card]));
+  const byValue = (a, b) => a.value - b.value;
+  const createDeck = () => DECK.slice();
+  const sortCards = cards => cards.slice().sort(byValue);
+  const cardOf = id => BY_ID.get(String(id)) || null;
+  const rowPoints = cards => cards.reduce((sum, card) => sum + card.points, 0);
+
+  // The row a card joins: the one whose last card is the closest below it; -1 when every row ends higher.
+  function targetRow(rows, card) {
+    let best = -1, tail = 0;
+    rows.forEach((row, index) => {
+      const last = row[row.length - 1].value;
+      if (last < card.value && last > tail) { best = index; tail = last; }
+    });
+    return best;
+  }
+
+  function shuffled(cards, random) {
+    const deck = cards.slice();
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    return deck;
+  }
+
+  class Round {
+    // A custom deal supplies only the cards in play, just like a random deal.
+    constructor(options = {}) {
+      let hands = options.hands, rows = options.rows;
+      if (!hands || !rows) {
+        const deck = shuffled(DECK, options.random || Math.random);
+        rows = deck.slice(0, ROWS);
+        hands = Array.from({ length: SEATS }, (_, seat) => deck.slice(ROWS + seat * HAND_SIZE, ROWS + (seat + 1) * HAND_SIZE));
+      }
+      const all = hands.flat().concat(rows);
+      if (hands.length !== SEATS || rows.length !== ROWS || hands.some(hand => hand.length !== HAND_SIZE) ||
+          all.some(card => !card || BY_ID.get(card.id) !== card) || new Set(all).size !== all.length) {
+        throw new Error('A round needs four hands of ten and four starting cards, all distinct.');
+      }
+      this.hands = hands.map(sortCards);
+      this.rows = sortCards(rows).map(card => [card]);
+      this.taken = Array.from({ length: SEATS }, () => []);
+      this.penalty = new Array(SEATS).fill(0);
+      this.trick = 0;                                 // tricks finished so far
+      this.picks = new Array(SEATS).fill(null);       // face-down picks of the trick being chosen
+      this.plays = [];                                // the trick on the table, lowest card first
+      this.placed = 0;                                // how many of those have reached a row
+      this.waiting = null;                            // the seat whose low card still needs a row
+      this.actions = [];
+      this.over = false;
+    }
+
+    // 'choose' → every seat picks; 'place' → the picks are being placed; 'take' → a low card waits for its row.
+    get phase() {
+      if (this.over) return 'over';
+      if (this.waiting !== null) return 'take';
+      return this.placed < this.plays.length ? 'place' : 'choose';
+    }
+
+    choose(seat, card) {
+      if (this.phase !== 'choose') return { ok: false, error: '這一手的牌還沒放完。' };
+      if (!this.hands[seat] || !this.hands[seat].includes(card)) return { ok: false, error: '手上沒有這張牌。' };
+      if (this.picks[seat]) return { ok: false, error: '您這一手已經蓋牌。' };
+      this.picks[seat] = card;
+      return { ok: true };
+    }
+
+    get ready() { return this.phase === 'choose' && this.picks.every(Boolean); }
+
+    // Turns the four picks over. They are placed lowest first by place().
+    reveal() {
+      if (!this.ready) return { ok: false, error: '還有人沒選好牌。' };
+      this.plays = this.picks.map((card, seat) => ({ seat, card, row: -1, took: null })).sort((a, b) => a.card.value - b.card.value);
+      this.placed = 0;
+      this.plays.forEach(play => {
+        this.hands[play.seat] = this.hands[play.seat].filter(card => card !== play.card);
+      });
+      this.picks = new Array(SEATS).fill(null);
+      return { ok: true };
+    }
+
+    targetRow(card) { return targetRow(this.rows, card); }
+
+    // Places the next card. A low card needs `choice` (a row index); without it the round waits for takeRow().
+    place(choice) {
+      if (this.over || this.placed >= this.plays.length) return { ok: false, error: '沒有要放的牌。' };
+      const play = this.plays[this.placed];
+      let row = this.targetRow(play.card);
+      const low = row < 0;
+      if (low) {
+        if (!Number.isInteger(choice) || choice < 0 || choice >= ROWS) {
+          this.waiting = play.seat;
+          return { ok: true, need: play.seat, play };
+        }
+        row = choice;
+      }
+      this.waiting = null;
+      const cards = this.rows[row];
+      if (low || cards.length >= ROW_LIMIT) {
+        const points = rowPoints(cards);
+        play.took = { cards, points, low };
+        this.taken[play.seat].push(...cards);
+        this.penalty[play.seat] += points;
+        this.rows[row] = [play.card];
+      } else {
+        cards.push(play.card);
+      }
+      play.row = row;
+      // One entry per card in the order they reach the rows; `took` is set when the card took a row.
+      const action = { trick: this.trick, seat: play.seat, card: play.card, row, took: play.took };
+      if (play.hint) action.hint = true;
+      this.actions.push(action);
+      this.placed++;
+      const last = this.placed === this.plays.length;
+      if (last) {
+        this.trick++;
+        this.over = this.hands.every(hand => !hand.length);
+      }
+      return { ok: true, play, last };
+    }
+
+    takeRow(seat, row) {
+      if (this.waiting === null || this.waiting !== seat) return { ok: false, error: '現在不用選排。' };
+      return this.place(row);
+    }
+
+    // Unseen cards could be held by another seat or among the undealt cards.
+    viewOf(seat) {
+      const seen = new Set(this.hands[seat]);
+      this.rows.forEach(row => row.forEach(card => seen.add(card)));
+      this.taken.forEach(pile => pile.forEach(card => seen.add(card)));
+      // A card being placed is face up but in no row yet.
+      this.plays.slice(this.placed).forEach(play => seen.add(play.card));
+      return {
+        seat, hand: this.hands[seat].slice(), rows: this.rows.map(row => row.slice()),
+        unseen: DECK.filter(card => !seen.has(card)), penalty: this.penalty.slice()
+      };
+    }
+
+    clone() {
+      const copy = Object.create(Round.prototype);
+      copy.hands = this.hands.map(hand => hand.slice());
+      copy.rows = this.rows.map(row => row.slice());
+      copy.taken = this.taken.map(pile => pile.slice());
+      copy.penalty = this.penalty.slice();
+      copy.trick = this.trick;
+      copy.picks = this.picks.slice();
+      copy.plays = this.plays.map(play => ({ ...play }));
+      copy.placed = this.placed;
+      copy.waiting = this.waiting;
+      copy.actions = this.actions.map(action => ({ ...action }));
+      copy.over = this.over;
+      return copy;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Computer player.
+  //  1. A quick rule of thumb prices every card of a hand: what its row costs times the chance that enough
+  //     cards from the other hands slip in below it to fill the row first.
+  //  2. To look further, three hands are sampled from the unseen pool, leaving the rest undealt. Each time
+  //     every card of the hand is tried as this trick's pick and the rest of the round is played out with the
+  //     rule of thumb at all four seats. That gives every card two averages: the penalty points of this trick,
+  //     and those of the whole rest of the round.
+  //  3. The three strengths differ in how far they look (LEVELS below). All of them pick at random among the
+  //     cards that are nearly as good as the best one, so the same position is not always played alike.
+  // Cards are plain numbers (1…104) in here.
+  // ---------------------------------------------------------------------------
+  const POINTS = [0, ...DECK.map(card => card.points)];
+  const AVERAGE_POINTS = rowPoints(DECK) / DECK.length;
+
+  // Estimate how often enough opponents play into a gap to fill the row.
+  // One opponent holds only a fraction of the unknown cards, especially late in the deal.
+  function crowdRisk(slots, gap, handShare) {
+    if (gap < slots || slots > SEATS - 1) return 0;
+    const p = 0.36 * (1 - (1 - handShare) ** gap);
+    if (slots === 1) return 1 - (1 - p) ** 3;
+    if (slots === 2) return p * p * (3 - 2 * p);
+    return p ** 3;
+  }
+
+  function Sim() {
+    this.len = new Uint8Array(ROWS);
+    this.tail = new Uint8Array(ROWS);
+    this.sum = new Int16Array(ROWS);
+    this.hands = [[], [], [], []];
+    this.penalty = new Int32Array(SEATS);
+    this.took = new Uint8Array(SEATS);              // rows taken in the first trick
+    this.first = new Int32Array(SEATS);             // points of the first trick
+    this.prefix = new Uint8Array(DECK.length + 2);
+    this.pick = new Uint8Array(SEATS);
+    this.order = [0, 1, 2, 3];
+  }
+
+  Sim.prototype.cheapest = function () {
+    let best = 0, cost = this.sum[0];
+    for (let row = 1; row < ROWS; row++) {
+      const value = this.sum[row];
+      if (value < cost || (value === cost && this.len[row] > this.len[best])) { best = row; cost = value; }
+    }
+    return best;
+  };
+
+  // The rule of thumb: index of the card `seat` plays. `prices` (an array) receives what every card costs.
+  Sim.prototype.choose = function (seat, prices) {
+    const hand = this.hands[seat], prefix = this.prefix;
+    const floor = this.sum[this.cheapest()];
+    const handShare = hand.length / (prefix[DECK.length] - hand.length);
+    let best = 0, bestCost = Infinity;
+    for (let i = 0; i < hand.length; i++) {
+      const card = hand[i];
+      let row = -1, tail = 0;
+      for (let r = 0; r < ROWS; r++) if (this.tail[r] < card && this.tail[r] > tail) { row = r; tail = this.tail[r]; }
+      let cost;
+      if (row < 0) {
+        cost = floor;                               // has to take a row: the cheapest one
+      } else if (this.len[row] >= ROW_LIMIT) {
+        cost = this.sum[row];
+      } else {
+        // Unknown cards between the row's end and this card. The hand is sorted, so its own
+        // cards in that gap are the ones before index i that are above the row's end.
+        let own = 0;
+        for (let k = i - 1; k >= 0 && hand[k] > tail; k--) own++;
+        const gap = prefix[card - 1] - prefix[tail] - own;
+        const slots = ROW_LIMIT - this.len[row];
+        cost = crowdRisk(slots, gap, handShare) * (this.sum[row] + slots * AVERAGE_POINTS)
+          + gap * handShare * (SEATS - 1) * 0.012;
+      }
+      if (prices) prices[i] = cost;
+      if (cost < bestCost) { bestCost = cost; best = i; }
+    }
+    return best;
+  };
+
+  Sim.prototype.setRows = function (rows) {
+    rows.forEach((row, r) => {
+      this.len[r] = row.length;
+      this.tail[r] = row[row.length - 1].value;
+      this.sum[r] = rowPoints(row);
+    });
+  };
+
+  // Prefix counts of cards still face down, including the undealt cards.
+  Sim.prototype.count = function (lists) {
+    const prefix = this.prefix;
+    prefix.fill(0);
+    for (const list of lists) for (const card of list) prefix[card] = 1;
+    for (let v = 1; v < prefix.length; v++) prefix[v] += prefix[v - 1];
+  };
+
+  // Plays tricks until the hands are empty. `forced` (an index into hand 0) fixes seat 0's first pick.
+  Sim.prototype.run = function (forced, undealt) {
+    const hands = this.hands, pick = this.pick, order = this.order;
+    let first = true;
+    while (hands[0].length) {
+      this.count([...hands, undealt]);
+      for (let seat = 0; seat < SEATS; seat++) {
+        const index = first && seat === 0 ? forced : this.choose(seat);
+        pick[seat] = hands[seat][index];
+        hands[seat].splice(index, 1);
+      }
+      order.sort((a, b) => pick[a] - pick[b]);
+      for (let k = 0; k < SEATS; k++) {
+        const seat = order[k], card = pick[seat];
+        let row = -1, tail = 0;
+        for (let r = 0; r < ROWS; r++) if (this.tail[r] < card && this.tail[r] > tail) { row = r; tail = this.tail[r]; }
+        if (row < 0) row = this.cheapest();
+        else if (this.len[row] < ROW_LIMIT) {
+          this.len[row]++; this.tail[row] = card; this.sum[row] += POINTS[card];
+          continue;
+        }
+        const points = this.sum[row];
+        this.penalty[seat] += points;
+        if (first) { this.took[seat]++; this.first[seat] += points; }
+        this.len[row] = 1; this.tail[row] = card; this.sum[row] = POINTS[card];
+      }
+      first = false;
+    }
+  };
+
+  // The three strengths. None of them picks a card that scores more than `margin` points worse than its best
+  // one, so none blunders outright; `heat` is how readily it settles for a card inside that margin.
+  //   normal    goes by the rule of thumb alone: the risk of this trick, estimated by counting.
+  //   advanced  deals imaginary hands on every other trick or so (`lapse` is how often it does not), and then
+  //             mostly weighs this trick; what comes later counts for `foresight`.
+  //   strong    always deals imaginary hands and weighs the whole rest of the round.
+  const LEVELS = {
+    normal: { margin: 0.5, heat: 0.2 },
+    advanced: { samples: 40, foresight: 0.3, lapse: 0.5, margin: 1, heat: 0.4 },
+    strong: { samples: 80, foresight: 1, margin: 0.12, heat: 0.05 }
+  };
+  const HINT_SAMPLES = 300;
+
+  // What the rule of thumb makes of every card of a real hand, in the order of sortCards(view.hand).
+  function prices(view) {
+    const sim = new Sim(), costs = [];
+    sim.setRows(view.rows);
+    sim.hands[0] = sortCards(view.hand).map(card => card.value);
+    sim.count([sim.hands[0], view.unseen.map(card => card.value)]);
+    sim.choose(0, costs);
+    return costs;
+  }
+
+  // Every card of the hand with its average outcome, best first:
+  // mean = penalty points for the rest of the round, now = points of this trick, take = chance to take a row now.
+  function analyse(view, options = {}) {
+    const random = options.random || Math.random, samples = options.samples || LEVELS.strong.samples;
+    const hand = sortCards(view.hand), size = hand.length;
+    const mine = hand.map(card => card.value);
+    const pool = view.unseen.map(card => card.value);
+    const opponentCards = size * (SEATS - 1);
+    if (pool.length < opponentCards) throw new Error('Too few unseen cards for three hands.');
+    const mean = new Float64Array(size), now = new Float64Array(size), take = new Float64Array(size);
+    const sim = new Sim(), start = new Sim(), others = [[], [], []];
+    start.setRows(view.rows);
+    const ascending = (a, b) => a - b;
+    for (let s = 0; s < samples; s++) {
+      for (let i = 0; i < opponentCards; i++) {
+        const j = i + Math.floor(random() * (pool.length - i)), t = pool[i];
+        pool[i] = pool[j]; pool[j] = t;
+      }
+      for (let seat = 0; seat < SEATS - 1; seat++) others[seat] = pool.slice(seat * size, (seat + 1) * size).sort(ascending);
+      const undealt = pool.slice(opponentCards);
+      for (let i = 0; i < size; i++) {
+        sim.len.set(start.len); sim.tail.set(start.tail); sim.sum.set(start.sum);
+        sim.hands[0] = mine.slice();
+        for (let seat = 1; seat < SEATS; seat++) sim.hands[seat] = others[seat - 1].slice();
+        sim.penalty.fill(0); sim.took.fill(0); sim.first.fill(0);
+        sim.run(i, undealt);
+        mean[i] += sim.penalty[0]; now[i] += sim.first[0]; take[i] += sim.took[0] ? 1 : 0;
+      }
+    }
+    return hand.map((card, i) => ({ card, mean: mean[i] / samples, now: now[i] / samples, take: take[i] / samples }))
+      .sort((a, b) => a.mean - b.mean || a.card.value - b.card.value);
+  }
+
+  // The computer's pick at options.level ('normal', 'advanced' or 'strong').
+  function chooseCard(view, options = {}) {
+    if (!view.hand.length) return null;
+    if (view.hand.length === 1) return view.hand[0];
+    const random = options.random || Math.random, level = { ...(LEVELS[options.level] || LEVELS.normal) };
+    for (const key of ['samples', 'foresight', 'lapse', 'margin', 'heat']) if (options[key] !== undefined) level[key] = options[key];
+    let scored;
+    if (level.foresight === undefined || (level.lapse && random() < level.lapse)) {
+      const costs = prices(view);
+      scored = sortCards(view.hand).map((card, i) => ({ card, score: costs[i] }));
+    } else {
+      scored = analyse(view, { random, samples: level.samples })
+        .map(entry => ({ card: entry.card, score: entry.now + level.foresight * (entry.mean - entry.now) }));
+    }
+    scored.sort((a, b) => a.score - b.score || a.card.value - b.card.value);
+    const close = scored.filter(entry => entry.score <= scored[0].score + level.margin);
+    const weights = close.map(entry => Math.exp((scored[0].score - entry.score) / level.heat));
+    let roll = random() * weights.reduce((sum, weight) => sum + weight, 0);
+    for (let i = 0; i < close.length; i++) {
+      roll -= weights[i];
+      if (roll < 0) return close[i].card;
+    }
+    return close[0].card;
+  }
+
+  // The row a low card takes: the cheapest; of equally cheap rows the longest, then the first.
+  function chooseRow(rows) {
+    let best = 0, cost = rowPoints(rows[0]);
+    for (let row = 1; row < rows.length; row++) {
+      const value = rowPoints(rows[row]);
+      if (value < cost || (value === cost && rows[row].length > rows[best].length)) { best = row; cost = value; }
+    }
+    return best;
+  }
+
+  root.PaiPai = {
+    SEATS, ROWS, ROW_LIMIT, HAND_SIZE, MATCH_LIMIT, HINT_SAMPLES, LEVELS,
+    createDeck, sortCards, cardOf, rowPoints, targetRow, Round, analyse, prices, chooseCard, chooseRow
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const NAMES = ['您（南家）','BOT001','BOT002','BOT003'];
+const SEATS = ['south', 'east', 'north', 'west'];
+const DIRECTIONS = ['南家', '東家', '北家', '西家'];
+const SHORT = ['您', ...DIRECTIONS.slice(1)];
+const TAGS = ['您', '東', '北', '西'];
+const DECK = PaiPai.createDeck();
+const MATCH_LIMIT = PaiPai.MATCH_LIMIT;
+const LEVELS = {normal: '普通', advanced: '進階', strong: '高手'}, LEVEL_KEY = 'paipaizhan-level';
+// 每一步之間等多久（毫秒）：電腦蓋牌、翻牌、放一張牌、收一排、電腦選排、下一手、結算
+const PACE = {bot: 380, reveal: 520, place: 640, take: 1250, choice: 950, next: 760, end: 1000};
+
+class PaiPaiApp {
+  constructor() {
+    this.selected = null;           // 點了還沒出的那張手牌
+    this.roundNumber = 1;
+    this.matchNumber = 1;
+    this.timer = null;
+    this.toastTimer = null;
+    this.modal = null;
+    this.soundOn = true;
+    this.audio = null;
+    this.level = 'normal';          // 電腦的強度
+    try {
+      const level = localStorage.getItem(LEVEL_KEY);
+      if (Object.prototype.hasOwnProperty.call(LEVELS, level)) this.level = level;
+    } catch (e) {}
+    // totals、history、played 是這一場的；wins 是這次打開頁面以來各家贏了幾場
+    this.stats = {totals: [0, 0, 0, 0], history: [], played: 0, wins: [0, 0, 0, 0]};
+    this.matchOver = false;
+    this.arriving = new Set();
+    this.shown = [0, 0, 0, 0];
+    this.stageShown = '';
+    this.message = '';
+    this.bind();
+    this.newRound();
+  }
+
+  bind() {
+    $('playBtn').addEventListener('click', () => this.round.over ? this.nextRound() : this.playSelected());
+    $('hintBtn').addEventListener('click', () => this.hint());
+    $('undoBtn').addEventListener('click', () => this.undo());
+    $('recordMoreBtn').addEventListener('click', () => this.openDialog('recordDialog'));
+    $('recordBtn').addEventListener('click', () => this.openDialog('recordDialog'));
+    $('scoreRail').addEventListener('click', () => this.showScore());
+    $('scoresBtn').addEventListener('click', () => this.showScore());
+    $('rulesBtn').addEventListener('click', () => this.openDialog('rulesDialog'));
+    $('redealBtn').addEventListener('click', () => this.redeal());
+    $('restartBtn').addEventListener('click', () => this.confirm('restart'));
+    $('confirmYesBtn').addEventListener('click', () => this.confirmYes());
+    $('nextBtn').addEventListener('click', () => this.nextRound());
+    $('soundBtn').addEventListener('click', () => {
+      this.soundOn = !this.soundOn;
+      $('soundBtn').setAttribute('aria-pressed', String(this.soundOn));
+      if (this.soundOn) this.tone(660);
+    });
+    $('levelSelect').value = this.level;
+    $('levelSelect').addEventListener('change', event => {
+      const value = event.target.value;
+      if (!Object.prototype.hasOwnProperty.call(LEVELS, value)) return;
+      this.level = value;
+      try { localStorage.setItem(LEVEL_KEY, value); } catch (e) {}
+    });
+    $('rows').addEventListener('click', event => {
+      const row = event.target.closest?.('.pp-row');
+      if (row) this.takeRow(Number(row.dataset.row));
+    });
+    document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => this.closeDialog()));
+    document.querySelectorAll('dialog').forEach(d => {
+      d.addEventListener('cancel', e => { e.preventDefault(); this.closeDialog(); });
+      d.addEventListener('click', e => {
+        if (e.target !== d) return;
+        const r = d.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) this.closeDialog();
+      });
+    });
+    // 選排時 ↑ ↓ 在四排之間移動。比共用的方向鍵處理先登記，所以先收到按鍵
+    document.addEventListener('keydown', e => {
+      if (e.defaultPrevented || this.modal || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      const tag = e.target.closest?.('.pp-row-tag');
+      if (!tag || !this.choosingRow()) return;
+      const next = $('rows').querySelector(`.pp-row-tag[data-row="${Number(tag.dataset.row) + (e.key === 'ArrowDown' ? 1 : -1)}"]`);
+      if (!next) return;      // 最上面一排再往上：交給共用的處理，進功能列
+      e.preventDefault();
+      next.focus();
+    }, true);
+    document.addEventListener('keydown', e => {
+      if (e.defaultPrevented || this.modal || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat || e.isComposing
+          || e.target.isContentEditable || e.target.closest?.('input, select, textarea') || document.querySelector('.table-menu[open]')) return;
+      const key = e.key.toLowerCase();
+      if (key === 'escape') this.clearSelection();
+      if (key === 'enter') {
+        const focused = e.target.closest?.('#hand button');
+        if (e.target.closest?.('button, a, summary, select') && !focused) return;
+        e.preventDefault();
+        if (focused) {
+          const card = PaiPai.cardOf(focused.dataset.card);
+          if (card) this.playCard(card);
+        } else this.playSelected();
+      } else if (key === 'h') {
+        e.preventDefault();
+        this.hint();
+      }
+    });
+  }
+
+  tone(freq=520,duration=.08){if(!this.soundOn)return;try{if(!this.audio){const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;this.audio=new Audio();}if(this.audio.state==='suspended')this.audio.resume().catch(()=>{});const o=this.audio.createOscillator(),g=this.audio.createGain();o.type='sine';o.frequency.value=freq;g.gain.setValueAtTime(.045,this.audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,this.audio.currentTime+duration);o.connect(g);g.connect(this.audio.destination);o.start();o.stop(this.audio.currentTime+duration);}catch(e){}}
+
+  newRound() {
+    this.recordEnd();
+    clearTimeout(this.timer);
+    clearTimeout(this.toastTimer);
+    $('toast').hidden = true;
+    this.round = new PaiPai.Round();
+    // 自動記錄用：發牌當下的四排排頭與四家手牌
+    this.dealt = {rows: this.round.rows.map(row => row[0].id), hands: this.round.hands.map(hand => hand.map(card => card.id))};
+    this.selected = null;
+    this.undoStack = [];
+    this.hintKey = '';
+    this.hintRow = -1;
+    this.pickHint = false;
+    this.result = null;
+    this.announced = false;
+    this.message = '';
+    this.tookLast = false;
+    this.arriving.clear();
+    $('flyLayer').textContent = '';
+    this.recordBegin();
+    this.render();
+    this.flow(PACE.next);
+  }
+
+  nextRound() {
+    this.closeDialog();
+    if (this.matchOver) {
+      this.matchOver = false;
+      this.matchNumber++;
+      this.roundNumber = 1;
+      this.stats.totals = [0, 0, 0, 0];
+      this.stats.history = [];
+      this.stats.played = 0;
+    } else if (this.round.over) this.roundNumber++;
+    this.newRound();
+  }
+
+  // 「本局重新發牌」：還沒出過牌就直接換一手，出過了先問
+  redeal() {
+    if (this.round.over) return this.showScore();
+    if (!this.undoStack.length && !this.round.picks[0] && !this.round.actions.some(action => action.seat === 0)) {
+      this.newRound();
+      return this.toast('已重新發牌。');
+    }
+    this.confirm('redeal');
+  }
+
+  confirm(kind) {
+    this.confirmKind = kind;
+    const restart = kind === 'restart';
+    $('confirmTitle').textContent = restart ? '↻ 整場重新開始' : '↻ 本局重新發牌';
+    $('confirmLead').textContent = restart ? '累計分數歸零，從第 1 局開始。' : '換一手牌，重新開始這一局。';
+    $('confirmCopy').textContent = restart ? '這一場到目前為止的累計分數和各局戰績都會清掉，正在打的這一局也作廢。'
+      : '目前這局將作廢，不計分；已完成的累計分數會保留。';
+    $('confirmYesBtn').textContent = restart ? '整場重新開始' : '重新發牌';
+    this.openDialog('confirmDialog');
+  }
+
+  confirmYes() {
+    const kind = this.confirmKind;
+    this.closeDialog();
+    this.recordEnd();     // 作廢的這一局先照原樣存下來，再清分數和局數
+    if (kind === 'restart') {
+      this.matchOver = false;
+      this.matchNumber++;
+      this.roundNumber = 1;
+      this.stats.totals = [0, 0, 0, 0];
+      this.stats.history = [];
+      this.stats.played = 0;
+    }
+    this.newRound();
+  }
+
+  openDialog(id) {
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (id === 'recordDialog') {
+      $('recordRound').textContent = this.roundNumber;
+      this.renderFullRecord();
+    }
+    if (this.modal) this.modal.close();
+    this.modal = $(id);
+    this.modal.showModal();
+  }
+  closeDialog(){if(!this.modal)return;this.modal.close();this.modal=null;this.flow();}
+  toast(message){clearTimeout(this.toastTimer);$('toast').textContent=message;$('toast').hidden=false;this.toastTimer=setTimeout(()=>$('toast').hidden=true,2500);}
+
+  // ───────── 牌局的進行：照 round.phase 排下一步；開著視窗時暫停 ─────────
+  flow(delay) {
+    clearTimeout(this.timer);
+    this.timer = null;
+    const round = this.round;
+    if (this.modal) return;
+    const later = (step, wait) => {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        if (!this.modal && this.round === round) step();
+      }, wait);
+    };
+    if (round.over) {
+      if (!this.announced) later(() => this.announce(), delay ?? PACE.end);
+      return;
+    }
+    const phase = round.phase;
+    if (phase === 'choose') {
+      const seat = [1, 2, 3].find(s => !round.picks[s]);
+      if (seat !== undefined) later(() => this.botPick(seat), delay ?? PACE.bot);
+      else if (round.picks[0]) later(() => this.reveal(), delay ?? PACE.reveal);
+    } else if (phase === 'place') {
+      later(() => this.placeNext(), delay ?? PACE.place);
+    } else if (round.waiting !== 0) {
+      later(() => this.placeNext(PaiPai.chooseRow(round.rows)), delay ?? PACE.choice);
+    }
+  }
+
+  // 電腦選這一手要出的牌（蓋著）。它只看得到自己的手牌、桌上的四排和還沒出現過的牌
+  botPick(seat) {
+    const round = this.round;
+    const options = {level: this.level};
+    if (this.botSamples) options.samples = this.botSamples;
+    round.choose(seat, PaiPai.chooseCard(round.viewOf(seat), options));
+    this.renderSeats();
+    this.renderStage();
+    this.renderSelection();
+    this.flow();
+  }
+
+  reveal() {
+    const round = this.round;
+    if (!round.reveal().ok) return;
+    if (this.pickHint) round.plays.find(play => play.seat === 0).hint = true;
+    this.pickHint = false;
+    this.selected = null;
+    this.message = '翻牌！由小到大依序放到排上。';
+    this.tone(660, .07);
+    this.render();
+    this.flow(PACE.reveal + 320);
+  }
+
+  choosingRow() { const r = this.round; return !r.over && r.phase === 'take' && r.waiting === 0; }
+
+  // 放下一張牌。choice：這張牌比四排都小時要收的那一排
+  placeNext(choice) {
+    const round = this.round, play = round.plays[round.placed];
+    if (!play) return;
+    const target = round.targetRow(play.card), row = target >= 0 ? target : choice;
+    const from = this.rectOf(`#stage [data-card="${play.card.id}"]`);
+    const leaving = Number.isInteger(row) && (target < 0 || round.rows[row].length >= PaiPai.ROW_LIMIT)
+      ? round.rows[row].map(card => [card, this.rectOf(`#rows [data-card="${card.id}"]`)]) : [];
+    const out = round.place(choice);
+    if (!out.ok) return;
+    if (out.need !== undefined) {
+      this.hintKey = '';
+      this.message = out.need === 0 ? '' : `${SHORT[out.need]}的 ${play.card.id} 比四排都小，正在選要收哪一排…`;
+      if (out.need === 0) this.tone(700, .12);
+      this.render();
+      return this.flow();
+    }
+    const took = play.took, who = SHORT[play.seat], card = play.card.id;
+    this.tookLast = !!took;
+    if (took) {
+      if (took.low && play.seat === 0 && this.hintKey === 'row' && this.hintRow === play.row) round.actions[round.actions.length - 1].rowHint = true;
+      this.message = `${who}的 ${card} ${took.low ? '比四排都小' : `是第 ${play.row + 1} 排的第六張`}，收走第 ${play.row + 1} 排，罰 ${took.points} 分`;
+      this.banner(`${who}收第 ${play.row + 1} 排　<b>+${took.points} 分</b>`);
+      this.tone(220, .22);
+      this.flash(play.seat);
+    } else {
+      this.message = `${who}的 ${card} 接在第 ${play.row + 1} 排`;
+      this.tone(520, .06);
+    }
+    this.hintKey = '';
+    this.hintRow = -1;
+    if (round.over) this.settle();
+    // 先把牌藏起來再畫，等飛過去的那一張落地才露出來
+    const moving = this.motion() && from;
+    const landing = took ? 430 : 0;
+    if (moving) this.arrive(play.card.id, landing + 380);
+    this.render();
+    if (moving) {
+      const plate = this.rectOf('#panel-' + SEATS[play.seat]);
+      leaving.forEach(([old, rect], k) => {
+        if (!rect || !plate) return;
+        const size = rect.width * .4;
+        this.fly(old, rect, {left: plate.left + plate.width / 2 - size / 2, top: plate.top + plate.height / 2 - size * .72, width: size},
+          {duration: 420, delay: 90 + k * 45, fade: true});
+      });
+      this.fly(play.card, from, this.rectOf(`#rows [data-card="${play.card.id}"]`), {duration: 380, delay: landing});
+    }
+    if (round.over) this.flow(PACE.end + (took ? 500 : 0));
+    else this.flow((took ? PACE.take : PACE.place) + (out.last ? PACE.next - PACE.place : 0));
+  }
+
+  // 您的牌比四排都小：選一排收走
+  takeRow(row) {
+    if (this.modal || !this.choosingRow() || !Number.isInteger(row) || row < 0 || row >= PaiPai.ROWS) return;
+    this.undoStack.push(this.snapshot());
+    this.placeNext(row);
+  }
+
+  // ───────── 畫面 ─────────
+  cardHTML(card) {
+    return `<span class="gz-card-idx"><b>${card.id}</b><span class="pp-pts">${card.points}分</span></span>`
+      + `<span class="gz-card-pip" aria-hidden="true">${card.id}</span>`;
+  }
+  cardClass(card) { return `gz-card pp-number pp-score-${card.points}`; }
+  cardLabel(card) { return `${card.id} 號，罰 ${card.points} 分`; }
+  faceHTML(card) {
+    const hidden = this.arriving.has(card.id) ? ` data-arriving="${card.id}"` : '';
+    return `<span class="${this.cardClass(card)}" data-card="${card.id}" role="img" aria-label="${this.cardLabel(card)}"${hidden}>${this.cardHTML(card)}</span>`;
+  }
+  chipHTML(card) {
+    return `<span class="gz-chip pp-score-${card.points}" data-card="${card.id}" title="${this.cardLabel(card)}">${card.id}</span>`;
+  }
+
+  render() {
+    const r = this.round;
+    if (!this.hintKey || r.over) $('coachAdvice').textContent = '';
+    $('roundBadge').textContent = `第 ${this.roundNumber} 局`;
+    $('limitBadge').textContent = ` · 局末滿 ${MATCH_LIMIT} 分結束`;
+    $('trickNumber').textContent = Math.min(r.trick + 1, PaiPai.HAND_SIZE);
+    $('undoBtn').classList.toggle('unavailable', r.over || !this.undoStack.length);
+    this.renderSeats();
+    this.renderRows();
+    this.renderStage();
+    this.renderPlayed();
+    this.renderHand();
+    this.renderSelection();
+  }
+
+  renderSeats() {
+    const r = this.round;
+    const rows = SEATS.map((seat, i) => {
+      const panel = $('panel-' + seat);
+      let turn = '';
+      if (!r.over && r.phase === 'choose' && !r.picks[i]) turn = i === 0 ? '請選一張牌' : '選牌中';
+      if (!r.over && r.phase === 'take' && r.waiting === i) turn = i === 0 ? '請選一排收走' : '選排中';
+      const taken = r.taken[i], penalty = r.penalty[i];
+      const marks = taken.filter(card => card.points >= 5).map(card => this.chipHTML(card)).join('');
+      const bump = penalty !== this.shown[i] ? 'bump' : '';
+      this.shown[i] = penalty;
+      panel.classList.toggle('active-turn-ring', !!turn);
+      panel.innerHTML = `${turn ? `<span class="gz-turn">${turn}</span>` : ''}
+        <div class="gz-seat-head"><strong title="${NAMES[i]}">${DIRECTIONS[i]}</strong>${i === 0 ? '<small>您</small>' : ''}
+          <span class="gz-seat-score"><span>本局</span><b class="${bump}">${penalty}</b></span>
+        </div><div class="pp-took" aria-label="本局收走的牌">${taken.length ? `<span>收 ${taken.length} 張</span>` : ''}${marks}</div>`;
+      return `<span class="gz-score-row${i === 0 ? ' me' : ''}"><span class="who">${SHORT[i]}</span>
+        <b class="live">${penalty}</b><b>${this.stats.totals[i]}</b></span>`;
+    });
+    $('scoreRailList').innerHTML = '<em></em><em>本局</em><em>累計</em>' + rows.join('');
+  }
+
+  renderRows() {
+    const r = this.round, host = $('rows');
+    if (!host.children.length) {
+      host.innerHTML = r.rows.map((_, i) => `<div class="pp-row" data-row="${i}">`
+        + `<button type="button" class="pp-row-tag" data-row="${i}" disabled><small>第${i + 1}排</small><b></b><i></i></button>`
+        + '<span class="pp-slot"></span>'.repeat(PaiPai.ROW_LIMIT) + '</div>').join('');
+    }
+    const choosing = this.choosingRow();
+    [...host.children].forEach((el, i) => {
+      const cards = r.rows[i], worth = PaiPai.rowPoints(cards), full = cards.length >= PaiPai.ROW_LIMIT;
+      const tag = el.firstElementChild;
+      el.classList.toggle('is-full', full);
+      el.classList.toggle('is-choice', choosing);
+      el.classList.toggle('is-hint', choosing && this.hintRow === i);
+      tag.classList.toggle('is-bad', worth >= 8);
+      tag.children[1].textContent = worth;
+      tag.children[2].textContent = full ? '分・滿' : '分';
+      tag.disabled = !choosing;
+      tag.dataset.gameChoice = String(choosing);
+      tag.toggleAttribute('data-turn-action', choosing);
+      tag.setAttribute('aria-label', `${choosing ? '收走' : ''}第 ${i + 1} 排，${cards.length} 張，${worth} 分${full ? '，已滿' : ''}`);
+      [...el.children].slice(1).forEach((slot, k) => {
+        const card = cards[k], id = card ? card.id : '';
+        if ((slot.dataset.card || '') !== id) {
+          slot.dataset.card = id;
+          slot.innerHTML = card ? this.faceHTML(card) : '';
+        }
+      });
+    });
+  }
+
+  renderStage() {
+    const r = this.round, choosing = r.over || r.phase === 'choose';
+    const slots = choosing
+      ? [0, 1, 2, 3].map(seat => ({seat, card: r.over ? null : r.picks[seat], face: seat === 0}))
+      : r.plays.map((play, k) => ({seat: play.seat, card: k < r.placed ? null : play.card, face: true, now: k === r.placed}));
+    const signature = (choosing ? 'c' : 'p') + slots.map(s => `${s.seat}${s.card ? (s.face ? s.card.id : '#') : '-'}${s.now ? '!' : ''}`).join(',');
+    if (signature === this.stageShown) return;
+    const flipped = !choosing && this.stageShown.startsWith('c');
+    const before = choosing && this.stageShown.startsWith('c') ? this.stageShown.slice(1).split(',') : [];
+    this.stageShown = signature;
+    $('stage').innerHTML = slots.map((slot, k) => {
+      const owner = `<span class="pp-owner">${TAGS[slot.seat]}</span>`;
+      if (!slot.card) return `<div class="pp-stage-slot is-empty" data-seat="${slot.seat}">${owner}</div>`;
+      const fresh = choosing && (before[k] || '').endsWith('-');
+      const classes = ['pp-stage-slot'];
+      if (slot.seat === 0) classes.push('is-mine');
+      if (slot.now) classes.push('is-now');
+      if (flipped && slot.seat !== 0) classes.push('is-flip');
+      if (fresh && slot.seat !== 0) classes.push('is-cover');
+      const card = slot.face ? this.faceHTML(slot.card) : '<span class="gz-card pp-back" role="img" aria-label="蓋著的牌"></span>';
+      return `<div class="${classes.join(' ')}" data-seat="${slot.seat}">${card}${owner}</div>`;
+    }).join('');
+  }
+
+  // 記牌表以玩家視角顯示所有牌號。未發出的牌和別家的手牌同樣列為未見。
+  renderPlayed() {
+    const r = this.round, out = new Set(), mine = new Set(r.hands[0].map(card => card.id));
+    r.rows.forEach(row => row.forEach(card => out.add(card.id)));
+    r.taken.forEach(pile => pile.forEach(card => out.add(card.id)));
+    r.plays.slice(r.placed).forEach(play => out.add(play.card.id));
+    const cells = DECK.map(card => {
+      const state = out.has(card.id) ? 'out' : mine.has(card.id) ? 'mine' : 'live';
+      const where = {out: '已亮', mine: '在您手上', live: '未見'}[state];
+      return `<i class="is-${state}" data-card="${card.id}" title="${this.cardLabel(card)}（${where}）">${card.id}</i>`;
+    }).join('');
+    document.querySelectorAll('[data-played-table]').forEach(el => { el.innerHTML = cells; });
+    document.querySelectorAll('[data-played-count]').forEach(el => { el.textContent = out.size; });
+  }
+
+  // 蓋好的那張牌已經放到右邊一欄，不留在手牌裡
+  handCards() { const r = this.round; return r.hands[0].filter(card => card !== r.picks[0]); }
+
+  renderHand() {
+    const hand = $('hand');
+    const slots = new Map([...hand.children].map(slot => [slot.dataset.card, slot]));
+    this.handCards().forEach((card, i) => {
+      let slot = slots.get(card.id);
+      slots.delete(card.id);
+      if (!slot) {
+        slot = document.createElement('div');
+        slot.className = 'gz-hand-slot';
+        slot.dataset.card = card.id;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'card ' + this.cardClass(card);
+        button.dataset.card = card.id;
+        button.setAttribute('aria-label', this.cardLabel(card));
+        button.innerHTML = this.cardHTML(card);
+        button.addEventListener('click', () => this.pick(card.id));
+        slot.appendChild(button);
+      }
+      slot.firstElementChild.disabled = this.round.over;
+      if (hand.children[i] !== slot) hand.insertBefore(slot, hand.children[i] || null);
+    });
+    for (const slot of slots.values()) slot.remove();
+  }
+
+  canPick() { const r = this.round; return !r.over && r.phase === 'choose' && !r.picks[0]; }
+
+  // 一張牌現在出下去會怎樣（別家的牌還沒放的前提下）
+  preview(card) {
+    const r = this.round, row = r.targetRow(card);
+    if (row < 0) return {row, low: true};
+    const cards = r.rows[row], tail = cards[cards.length - 1];
+    const between = r.viewOf(0).unseen.filter(other => other.value > tail.value && other.value < card.value).length;
+    return {row, full: cards.length >= PaiPai.ROW_LIMIT, place: cards.length + 1, between, worth: PaiPai.rowPoints(cards)};
+  }
+
+  renderSelection() {
+    const r = this.round, open = this.canPick();
+    if (open && this.selected && !r.hands[0].some(card => card.id === this.selected)) this.selected = null;
+    const selected = open && this.selected ? PaiPai.cardOf(this.selected) : null;
+    const hinted = open && this.hintKey && this.hintCard ? this.hintCard : '';
+    for (const button of $('hand').querySelectorAll('button')) {
+      const chosen = !!selected && button.dataset.card === selected.id;
+      button.dataset.gameChoice = String(open);
+      button.setAttribute('aria-pressed', String(chosen));
+      button.classList.toggle('selected', chosen);
+      button.classList.toggle('can-pick', open && !chosen);
+      button.classList.toggle('is-hint', !chosen && button.dataset.card === hinted);
+    }
+    const look = selected ? this.preview(selected) : null;
+    [...$('rows').children].forEach((el, i) => {
+      const here = !!look && look.row === i;
+      el.classList.toggle('is-target', here && !look.full);
+      el.classList.toggle('is-danger', here && look.full);
+      [...el.children].slice(1).forEach((slot, k) => slot.classList.toggle('is-next', here && !look.full && k === look.place - 1));
+    });
+
+    const info = $('selectionInfo');
+    info.className = 'selection-row';
+    // text 是手牌下面那一行說明；turn 是給螢幕閱讀器的一句話（現在該做什麼）
+    let text = this.message, status = '', turn = '正在把牌放到排上';
+    if (r.over) {
+      text = `本局結束，您罰 ${r.penalty[0]} 分，累計 ${this.stats.totals[0]} 分。`;
+      turn = '本局結束';
+    } else if (this.choosingRow()) {
+      const play = r.plays[r.placed];
+      text = `您的 ${play.card.id} 比四排都小，請按想收走的那一排。`;
+      status = 'valid';
+      turn = '請選一排收走';
+    } else if (r.phase === 'take') {
+      turn = `${SHORT[r.waiting]}正在選要收哪一排`;
+    } else if (open && selected) {
+      const name = selected.id;
+      if (look.low) { text = `${name} 比四排的排尾都小。輪到它時若仍是最小，您要自選一排收走。`; status = 'invalid'; }
+      else if (look.full) { text = `第 ${look.row + 1} 排已經滿了。若放 ${name} 時排尾仍相同，您就收走這排，罰 ${look.worth} 分。`; status = 'invalid'; }
+      else {
+        text = `依目前排尾，${name} 會接在第 ${look.row + 1} 排的第 ${look.place} 格。`
+          + (look.between ? `中間有 ${look.between} 個未見的牌號。` : '中間沒有未見的牌號。');
+        status = 'valid';
+      }
+    } else if (open) {
+      // 上一手最後一張牌剛收了排的話，先把那件事留在畫面上，再請玩家選牌
+      text = !r.trick ? '四家同時出牌。點一張手牌看它接在哪一排，再點一次（或按「出牌」）就出。'
+        : this.tookLast ? `${this.message}。請選下一張牌。` : '請選下一張牌：點一下看它接在哪一排，再點一次（或按「出牌」）就出。';
+    } else if (r.phase === 'choose' && r.picks[0]) {
+      text = '已蓋牌，等其他三家選好就翻開。';
+      turn = '已蓋牌，等其他三家';
+    }
+    if (open) turn = `第 ${r.trick + 1} 手，請選一張牌`;
+    info.textContent = text;
+    if (status) info.classList.add(status);
+    if ($('turnStatus').textContent !== turn) $('turnStatus').textContent = turn;
+    $('playBtn').disabled = !r.over && !(open && selected);
+    $('playBtn').textContent = r.over ? (this.matchOver ? '開始新的一場' : '開始下一局') : selected ? `出牌　${selected.id}` : '出牌';
+    $('hintBtn').disabled = !(open || this.choosingRow());
+  }
+
+  // 點一張手牌先預告它接在哪一排；再點一次同一張就出牌
+  pick(id) {
+    if (this.modal || !this.canPick()) return;
+    if (this.selected === id) return this.playSelected();
+    this.selected = id;
+    this.tone(420, .035);
+    this.renderSelection();
+  }
+
+  clearSelection() {
+    if (!this.selected) return;
+    this.selected = null;
+    this.renderSelection();
+  }
+
+  playSelected() {
+    const card = this.selected && PaiPai.cardOf(this.selected);
+    if (!card) return this.canPick() ? this.toast('請先點一張手牌。') : undefined;
+    this.playCard(card);
+  }
+
+  // 蓋牌。三家電腦都選好之後一起翻開
+  playCard(card) {
+    const r = this.round;
+    if (this.modal || !this.canPick() || !r.hands[0].includes(card)) return false;
+    const from = this.rectOf(`#hand button[data-card="${card.id}"]`);
+    this.undoStack.push(this.snapshot());
+    r.choose(0, card);
+    this.pickHint = !!this.hintKey;
+    this.hintKey = '';
+    this.selected = null;
+    this.tone(560, .08);
+    const moving = this.motion() && from;
+    if (moving) this.arrive(card.id, 300);
+    this.render();
+    if (moving) this.fly(card, from, this.rectOf(`#stage [data-card="${card.id}"]`), {duration: 300});
+    this.flow(PACE.reveal);
+    return true;
+  }
+
+  snapshot() { return {round: this.round.clone(), selected: this.selected}; }
+
+  undo() {
+    if (this.modal) return;
+    if (this.round.over) return this.toast('這一局已經結算，不能悔牌了。');
+    if (!this.undoStack.length) return this.toast('您這局還沒出過牌。');
+    clearTimeout(this.timer);
+    const previous = this.undoStack.pop();
+    this.round = previous.round;
+    this.selected = previous.selected;
+    this.hintKey = '';
+    this.hintRow = -1;
+    this.pickHint = false;
+    this.message = '';
+    this.tookLast = false;
+    this.arriving.clear();
+    $('flyLayer').textContent = '';
+    this.render();
+    this.tone(330, .09);
+    this.toast(this.choosingRow() ? '已悔牌，回到您選排之前' : '已悔牌，回到您出牌之前');
+    this.flow();
+  }
+
+  // 教練：用電腦的算法替您比較每一張牌；再按一次看下一個選擇
+  hint() {
+    const r = this.round;
+    if (this.modal || r.over) return;
+    if (this.choosingRow()) {
+      const row = PaiPai.chooseRow(r.rows), worth = PaiPai.rowPoints(r.rows[row]);
+      const same = r.rows.filter(cards => PaiPai.rowPoints(cards) === worth).length > 1;
+      this.hintKey = 'row';
+      this.hintRow = row;
+      this.renderRows();
+      $('coachAdvice').textContent = `教練建議　收第 ${row + 1} 排（+${worth} 分）\n`
+        + (same ? '有幾排同為最低罰分，教練優先選其中張數最多的一排。' : '這一排的罰分最少。');
+      return;
+    }
+    if (!this.canPick()) return;
+    const key = r.trick + '|' + r.hands[0].map(card => card.id).join(',');
+    if (this.hintKey !== key) {
+      this.hintList = PaiPai.analyse(r.viewOf(0), {samples: this.hintSamples || PaiPai.HINT_SAMPLES});
+      this.hintSampled = this.hintSamples || PaiPai.HINT_SAMPLES;
+      this.hintIndex = 0;
+      this.hintKey = key;
+    }
+    const index = this.hintIndex++ % this.hintList.length, entry = this.hintList[index], best = this.hintList[0];
+    const look = this.preview(entry.card), name = entry.card.id;
+    this.hintCard = entry.card.id;
+    this.selected = entry.card.id;
+    this.renderSelection();
+    let detail;
+    if (look.low) {
+      const row = PaiPai.chooseRow(r.rows);
+      detail = `目前比四排的排尾都小。若輪到您時要選排，第 ${row + 1} 排目前只罰 ${PaiPai.rowPoints(r.rows[row])} 分。`;
+    } else if (look.full) detail = `第 ${look.row + 1} 排目前已滿，共 ${look.worth} 分。排尾可能隨較小的出牌改變。`;
+    else detail = `依目前排尾，會接在第 ${look.row + 1} 排的第 ${look.place} 格。`;
+    detail += `${this.hintSampled} 次模擬中，這手收排的機會約 ${Math.round(entry.take * 100)}%，到局末平均再罰 ${entry.mean.toFixed(1)} 分`
+      + (index ? `（比建議的 ${best.card.id} 多 ${(entry.mean - best.mean).toFixed(1)} 分）。` : '。');
+    if (this.hintList.length > 1) detail += '再按教練可看下一個選擇。';
+    $('coachAdvice').textContent = `${index === 0 ? '教練建議' : `其他選擇（第 ${index + 1} 順位）`}　出 ${name}\n${detail}`;
+  }
+
+  // ───────── 動畫：牌從一個位置飛到另一個位置。沒有畫面（或使用者關掉動態效果）時全部略過 ─────────
+  motion() {
+    try { return !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+  }
+  rectOf(selector) {
+    const el = document.querySelector(selector);
+    const rect = el && el.getBoundingClientRect();
+    return rect && rect.width > 0 ? rect : null;
+  }
+  arrive(id, wait) {
+    this.arriving.add(id);
+    setTimeout(() => {
+      this.arriving.delete(id);
+      document.querySelectorAll(`[data-arriving="${id}"]`).forEach(el => el.removeAttribute('data-arriving'));
+    }, wait);
+  }
+  fly(card, from, to, {duration = 380, delay = 0, fade = false} = {}) {
+    if (!from || !to) return;
+    const el = document.createElement('div');
+    el.className = 'pp-fly';
+    el.style.cssText = `width:${from.width}px;height:${from.width * 13 / 9}px;--cw:${from.width}px;transform-origin:0 0`;
+    el.innerHTML = `<span class="${this.cardClass(card)}">${this.cardHTML(card)}</span>`;
+    $('flyLayer').appendChild(el);
+    const scale = to.width / from.width;
+    el.animate([
+      {transform: `translate(${from.left}px, ${from.top}px) scale(1)`, opacity: 1},
+      {transform: `translate(${to.left}px, ${to.top}px) scale(${scale})`, opacity: fade ? 0 : 1}
+    ], {duration, delay, easing: 'cubic-bezier(.2, .8, .2, 1)', fill: 'both'});
+    setTimeout(() => el.remove(), delay + duration + 40);
+  }
+  banner(html) {
+    const el = document.createElement('div');
+    el.className = 'pp-banner';
+    el.innerHTML = html;
+    $('board').appendChild(el);
+    setTimeout(() => el.remove(), 1600);
+  }
+  flash(seat) {
+    const panel = $('panel-' + SEATS[seat]);
+    panel.classList.remove('is-hit');
+    void panel.offsetWidth;
+    panel.classList.add('is-hit');
+  }
+
+  // ───────── 結算 ─────────
+  // 最後一張牌放好就結算（分數、紀錄都在這一刻定下來），計分板等牌飛完再跳出來
+  settle() {
+    if (!this.round.over || this.result) return;
+    const r = this.round, penalty = r.penalty.slice();
+    this.stats.totals = this.stats.totals.map((n, i) => n + penalty[i]);
+    this.stats.played++;
+    const totals = this.stats.totals.slice();
+    this.stats.history.push({number: this.roundNumber, penalty, totals});
+    this.matchOver = totals.some(n => n >= MATCH_LIMIT);
+    const least = Math.min(...totals);
+    const winners = this.matchOver ? totals.flatMap((n, i) => (n === least ? [i] : [])) : [];
+    winners.forEach(seat => { this.stats.wins[seat]++; });
+    this.result = {penalty, totals, matchOver: this.matchOver, winners};
+    this.recordEnd();
+  }
+
+  announce() {
+    this.announced = true;
+    const won = this.result.winners.includes(0);
+    this.tone(this.matchOver ? (won ? 880 : 330) : 660, .3);
+    this.showScore();
+  }
+
+  listNames(seats) { return seats.map(seat => SHORT[seat]).join('、'); }
+
+  showScore() {
+    const r = this.round, ended = r.over && !!this.result, over = ended && this.matchOver;
+    const totals = this.stats.totals;
+    $('scoreTitle').textContent = over ? '🏁 本場結束' : ended ? '🏆 本局結算' : '🏆 計分板';
+    $('scoreSubtitle').textContent = `第 ${this.matchNumber} 場 · 已完成 ${this.stats.played} 局 · 局末累計達 ${MATCH_LIMIT} 分結束`;
+    let html = '';
+    if (over) {
+      const winners = this.result.winners, mine = winners.includes(0);
+      html += `<div class="score-banner"><div class="trophy">${mine ? '🏆' : '👏'}</div><h3>${mine && winners.length === 1 ? '恭喜，您贏了這一場！' : this.listNames(winners) + '贏得這一場'}</h3>`
+        + `<p>累計 ${Math.min(...totals)} 分，是四家裡最少的。</p></div>`;
+    } else if (ended) {
+      const least = Math.min(...r.penalty), best = r.penalty.flatMap((n, i) => (n === least ? [i] : []));
+      html += `<div class="score-banner"><div class="trophy">${best.includes(0) ? '🏆' : '👏'}</div><h3>${this.listNames(best)}這一局罰得最少</h3>`
+        + `<p>本局 ${least} 分。累計最高的是${this.listNames(totals.flatMap((n, i) => (n === Math.max(...totals) ? [i] : [])))}（${Math.max(...totals)} 分）。</p></div>`;
+    }
+    const leader = Math.min(...totals);
+    html += '<table class="score-table"><thead><tr><th>玩家</th><th>收走</th><th>本局</th><th>累計</th></tr></thead><tbody>';
+    for (let i = 0; i < 4; i++) {
+      html += `<tr class="${totals[i] === leader ? 'winner' : ''}"><td>${over && this.result.winners.includes(i) ? '👑 ' : ''}${DIRECTIONS[i]} · ${i === 0 ? '您' : NAMES[i]}</td>`
+        + `<td>${r.taken[i].length} 張</td><td>${r.penalty[i]}${ended ? '' : '（進行中）'}</td>`
+        + `<td class="${totals[i] >= MATCH_LIMIT ? 'negative' : ''}">${totals[i]}</td></tr>`;
+    }
+    html += '</tbody></table>';
+    html += `<p class="match-meter">打完第十手才加入累計。屆時若有人達到 ${MATCH_LIMIT} 分，累計罰分最少的人獲勝。</p>`;
+    if (r.taken.some(pile => pile.length)) {
+      html += `<details class="taken-list"${ended ? ' open' : ''}><summary>各家這一局收走的牌</summary>`;
+      for (let i = 0; i < 4; i++) {
+        html += `<div class="taken-row"><span class="log-who">${SHORT[i]}</span>${PaiPai.sortCards(r.taken[i]).map(card => this.chipHTML(card)).join('') || '<span class="round-waiting">沒有收牌</span>'}</div>`;
+      }
+      html += '</details>';
+    }
+    if (this.stats.history.length) {
+      html += '<div class="history"><h3>這一場的各局</h3>';
+      for (const h of [...this.stats.history].reverse().slice(0, 10)) {
+        html += `<div class="history-row"><span>第 ${h.number} 局</span><span>${h.penalty.map((n, i) => SHORT[i] + ' ' + n).join('　')}</span></div>`;
+      }
+      html += '</div>';
+    } else html += '<p class="rule-small">完成第一局後，這裡就會出現各局的罰分。</p>';
+    if (this.stats.wins.some(Boolean)) {
+      html += `<div class="history"><h3>場次戰績</h3><div class="history-row"><span>贏的場數</span><span>${this.stats.wins.map((n, i) => SHORT[i] + ' ' + n).join('　')}</span></div></div>`;
+    }
+    $('scoreBody').innerHTML = html;
+    $('nextBtn').hidden = !ended;
+    $('nextBtn').textContent = over ? '開始新的一場 →' : '開始下一局 →';
+    this.openDialog('scoreDialog');
+  }
+
+  // 出牌紀錄視窗：這一局每一手四家出的牌（照放牌的順序）和誰收了哪一排，最新的一手在最上面
+  renderFullRecord() {
+    const r = this.round, tricks = [];
+    for (const action of r.actions) (tricks[action.trick] = tricks[action.trick] || []).push(action);
+    const pending = r.over ? [] : r.plays.slice(r.placed);
+    if (pending.length) tricks[r.trick] = tricks[r.trick] || [];
+    $('fullRecordStatus').textContent = tricks.length ? `共 ${tricks.length} 手 · 最新在上` : '尚未出牌';
+    $('fullRecord').innerHTML = tricks.map((list, i) => {
+      const open = pending.length && i === tricks.length - 1;
+      const rows = list.map(action => {
+        const took = action.took;
+        const tail = took ? `<span class="log-take">${took.low ? '比四排都小，' : '第六張，'}收走 ${took.cards.length} 張 +${took.points} 分</span>`
+          + `<span class="log-cards">${took.cards.map(card => this.chipHTML(card)).join('')}</span>` : '';
+        return `<div class="log-row"><span class="log-who">${SHORT[action.seat]}</span>${this.chipHTML(action.card)}<span>→ 第 ${action.row + 1} 排</span>${tail}</div>`;
+      }).join('') + (open ? pending.map(play => `<div class="log-row"><span class="log-who">${SHORT[play.seat]}</span>${this.chipHTML(play.card)}<span class="round-waiting">等待放牌</span></div>`).join('') : '');
+      return `<section class="log-trick"><div class="log-trick-title"><span>第 ${i + 1} 手</span>${open ? '<small>進行中</small>' : ''}</div>${rows}</section>`;
+    }).reverse().join('') || '<span class="round-waiting">這一局還沒有人出牌</span>';
+  }
+
+  // 紀錄用十進位字串表示 1 到 104 的牌號。座位 0 是您，1、2、3 是東、北、西家。
+  // rows 是發牌時四排的排頭（由小到大），hands 是四家各拿到的 10 張。settings 記下 66 分門檻與電腦強度。
+  // tricks 每手一筆：plays 是四家蓋的牌（照座位排），翻開後由小到大放；takes 依發生的順序記誰收了第幾排（row 從 0 算）、
+  // 收到哪些牌、幾分，low 表示那張牌比四排都小、那一排是他自己選的。正在放的那一手 takes 只記到目前為止。
+  // 您按過「教練」才出的那一手標 hint，照教練選的排標在那一筆 take 上；totals 是這一局開始前的累計分數；
+  // result 的 taken 是各家收走的牌、rows 是結束時留在桌上的四排。
+  // 這一局還沒打完、也還沒翻過牌時回傳 null（只是打開頁面，不用記）
+  getRecord() {
+    const r = this.round, ids = cards => cards.map(card => card.id);
+    const tricks = [];
+    const trickOf = n => (tricks[n] = tricks[n] || {plays: [null, null, null, null], takes: []});
+    for (const action of r.actions) {
+      const trick = trickOf(action.trick);
+      trick.plays[action.seat] = action.card.id;
+      if (action.hint) trick.hint = true;
+      if (action.took) {
+        const take = {seat: action.seat, row: action.row, cards: ids(action.took.cards), points: action.took.points};
+        if (action.took.low) take.low = true;
+        if (action.rowHint) take.hint = true;
+        trick.takes.push(take);
+      }
+    }
+    if (!r.over) {
+      for (const play of r.plays.slice(r.placed)) {
+        const trick = trickOf(r.trick);
+        trick.plays[play.seat] = play.card.id;
+        if (play.hint) trick.hint = true;
+      }
+    }
+    if (!tricks.length) return null;
+    const result = r.over && this.result ? this.result : null;
+    return {
+      finished: r.over, match: this.matchNumber, round: this.roundNumber, settings: {limit: MATCH_LIMIT, level: this.level},
+      players: NAMES.map((name, seat) => ({name, ai: seat !== 0})),
+      rows: this.dealt.rows.slice(), hands: this.dealt.hands.map(hand => hand.slice()),
+      totals: this.stats.totals.map((n, seat) => n - (result ? result.penalty[seat] : 0)),
+      tricks,
+      result: result && {penalty: result.penalty, totals: result.totals, taken: r.taken.map(ids), rows: r.rows.map(ids),
+        matchOver: result.matchOver, winners: result.winners}
+    };
+  }
+  // 自動記錄：每一局開始時 recordBegin()，結束（或還沒打完就重新開始）時 recordEnd()，
+  // 紀錄交給遊戲伺服器加在頁面上的 GameRecorder 存檔。單獨開啟這個檔案時沒有 GameRecorder，就不記錄
+  recordBegin(){if(window.GameRecorder)window.GameRecorder.begin(()=>this.getRecord());}
+  recordEnd(){if(window.GameRecorder)window.GameRecorder.end();}
+}
+window.game = new PaiPaiApp();
+</script>
+</body>
+</html>

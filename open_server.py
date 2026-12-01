@@ -105,13 +105,18 @@ CATALOG = {
         "desc": "梅花 3 開局，比牌型、拚點數，搶先出完手牌。",
         "aliases": ["大老二"],
     },
+    "paipaizhan": {
+        "name": "排排站", "category": "卡牌", "icon": "排", "seats": 4,
+        "desc": "四家同時蓋下數字牌，第六張收走前五張，累計罰分越少越好。",
+        "aliases": ["排排站"],
+    },
     "balatro": {
         "name": "小丑牌：午夜劇場", "category": "撲克", "icon": "♦", "seats": 1,
         "desc": "湊出撲克牌型，組合小丑效果，挑戰八幕盲注。",
         "aliases": ["小丑牌", "午夜劇場"],
     },
 }
-CATEGORY_ORDER = ["棋類", "麻將", "撲克", "其他"]
+CATEGORY_ORDER = ["棋類", "麻將", "撲克", "卡牌", "其他"]
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 ASSETS_DIR = GAMES_DIR / "assets"
