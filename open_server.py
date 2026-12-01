@@ -29,21 +29,24 @@ import errno
 import gzip
 import hashlib
 import html
+import ipaddress
 import json
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 import traceback
 import urllib.request
+from contextlib import closing
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 try:
     import model_bot
@@ -68,7 +71,7 @@ RECORD_LOCK = threading.Lock()
 # 沒有模型可以選時 GET /api/bot/<遊戲> 的回答（格式見 model_bot.Bots.info）
 NO_MODEL = {"model": None, "why": None, "models": [], "strength": {}, "choices": []}
 
-# 已知遊戲的顯示資料；games/ 裡其他的 .html 會用網頁標題列在「其他」
+# 已知遊戲的顯示資料。新增的 .html 會用網頁標題顯示，卡片類型預設為「其他」。
 CATALOG = {
     "banqi": {
         "name": "暗棋", "category": "棋類", "icon": "暗", "seats": 2,
@@ -519,7 +522,7 @@ def page_shell(title, body):
 </body></html>"""
 
 
-def game_card(game, modelled=False):
+def game_card(game, modelled=False, favorite=False, favorites_only=False):
     slug, category = game["slug"], html.escape(game["category"], quote=True)
     name = html.escape(game["name"])
     if (ASSETS_DIR / f"{slug}.webp").is_file():
@@ -529,35 +532,53 @@ def game_card(game, modelled=False):
     players = (f'<span class="players"><i class="ui-icon i-people" aria-hidden="true"></i>{game["seats"]} 人</span>'
                if game.get("seats") else "")
     model = '<span class="model">可以和模型對打</span>' if modelled else ""
-    return f"""<a class="game-card" data-category="{category}" href="/{slug}">
+    star = ""
+    if favorite is not None:
+        pressed = "true" if favorite else "false"
+        title = "移出最愛" if favorite else "加入最愛"
+        star = f"""<form class="favorite-form" method="post" action="/api/favorites">
+    <input type="hidden" name="game" value="{slug}">
+    <input type="hidden" name="view" value="{'favorites' if favorites_only else 'all'}">
+    <button class="favorite-toggle" type="submit" name="favorite" value="{'0' if favorite else '1'}"
+      aria-label="收藏《{name}》" aria-pressed="{pressed}" title="{title}"><span aria-hidden="true"></span></button>
+  </form>"""
+    return f"""<div class="library-entry"><a class="game-card" data-category="{category}" href="/{slug}">
   <div class="cover">{cover}{model}</div>
   <div class="card-body">
     <div class="card-meta"><span>{category}</span>{players}</div>
     <h2>{name}</h2><p>{html.escape(game["desc"])}</p>
     <span class="card-arrow" aria-hidden="true"><i class="ui-icon i-arrow-up-right"></i></span>
   </div>
-</a>"""
+</a>{star}<p class="favorite-error" role="status"></p></div>"""
 
 
-def lobby_page(address, bots=None):
+def lobby_page(address, bots=None, favorites=(), favorites_only=False):
     games = find_games()
-    categories = list(dict.fromkeys(game["category"] for game in games))
-    filters = "".join(
-        f'<button type="button" data-filter="{html.escape(category)}" aria-pressed="false">{html.escape(category)}</button>'
-        for category in categories
-    )
-    cards = "".join(game_card(game, bool(bots and bots.info(game["slug"])["model"])) for game in games)
-    filter_bar = f"""<div class="filters" role="group" aria-label="依遊戲類型篩選" hidden>
-      <button type="button" data-filter="" aria-pressed="true"><i class="ui-icon i-grid" aria-hidden="true"></i>全部</button>{filters}
-    </div>""" if len(categories) > 1 else ""
-    content = f'<div class="library-grid">{cards}</div>' if cards else '<p class="empty">目前沒有遊戲。將遊戲 HTML 放入 games 資料夾後，就會出現在這裡。</p>'
+    if favorites_only:
+        games = [game for game in games if favorites and game["slug"] in favorites]
+    cards = "".join(game_card(game, bool(bots and bots.info(game["slug"])["model"]),
+                              None if favorites is None else game["slug"] in favorites, favorites_only)
+                    for game in games)
+    current = ' aria-current="page"'
+    empty = ""
+    if favorites is None:
+        empty = '<p class="empty">暫時讀不到最愛，請重新整理後再試。</p>'
+    elif favorites_only:
+        empty = (f'<p id="favorites-empty" class="empty"{" hidden" if games else ""}>還沒有最愛。'
+                 '<a href="/">回到「全部」</a>，點遊戲封面上的星號即可收藏。</p>')
+    elif not games:
+        empty = '<p class="empty">目前沒有遊戲。將遊戲 HTML 放入 games 資料夾後，就會出現在這裡。</p>'
     body = f"""<main class="shell lobby-main" id="main">
 <section class="library" id="library" aria-labelledby="library-title">
   <div class="library-head">
     <div class="library-title"><h1 id="library-title">遊戲收藏</h1><span id="game-count" aria-live="polite">{len(games)} 款遊戲</span></div>
-    {filter_bar}
+    <nav class="filters" aria-label="篩選遊戲">
+      <a href="/" data-filter="all"{'' if favorites_only else current}>全部</a>
+      <a href="/?view=favorites" data-filter="favorites"{current if favorites_only else ''}>最愛</a>
+    </nav>
   </div>
-  {content}
+  <div class="library-grid">{cards}</div>
+  {empty}
 </section>
 </main>
 <footer class="shell lobby-footer">
@@ -573,6 +594,30 @@ def not_found_page():
   <p>404</p><h1>找不到這個遊戲</h1>
   <a class="play" href="/">回遊戲大廳<i class="ui-icon i-arrow-right" aria-hidden="true"></i></a>
 </main>""")
+
+
+def save_owner(address):
+    ip = ipaddress.ip_address(address)
+    return str(getattr(ip, "ipv4_mapped", None) or ip)
+
+
+def game_favorites(data_dir, address, game=None, selected=False):
+    """用連線 IP 查詢收藏。每次只變更一款遊戲，同一 IP 的多個分頁可同時儲存。"""
+    path = data_dir / "favorites.sqlite3"
+    if game is None and not path.exists():
+        return set()
+    owner = save_owner(address)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS favorites (
+            owner TEXT NOT NULL, game TEXT NOT NULL, PRIMARY KEY (owner, game)
+        ) WITHOUT ROWID""")
+        if game is not None:
+            if selected:
+                db.execute("INSERT OR IGNORE INTO favorites (owner, game) VALUES (?, ?)", (owner, game))
+            else:
+                db.execute("DELETE FROM favorites WHERE owner = ? AND game = ?", (owner, game))
+        return {row[0] for row in db.execute("SELECT game FROM favorites WHERE owner = ?", (owner,))}
 
 
 def insert_before(page, marker, extra, last):
@@ -676,6 +721,8 @@ class GameHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = unquote(urlsplit(self.path).path)
+        if path == "/api/favorites":
+            return self.update_favorite()
         if path.startswith("/api/records/"):
             return self.receive_record(path[len("/api/records/"):])
         if path.startswith("/api/bot/"):
@@ -699,6 +746,33 @@ class GameHandler(BaseHTTPRequestHandler):
         if origin is not None and urlsplit(origin).netloc != self.headers.get("Host"):
             return self.send_text(HTTPStatus.FORBIDDEN, "cross-site request")
         return body
+
+    def update_favorite(self):
+        body = self.read_body()
+        if body is None:
+            return
+        try:
+            fields = parse_qs(body.decode(), strict_parsing=True, max_num_fields=3)
+        except ValueError:
+            return self.send_text(HTTPStatus.BAD_REQUEST, "invalid favorite")
+        if len(fields.get("game", [])) != 1 or fields.get("favorite") not in (["0"], ["1"]):
+            return self.send_text(HTTPStatus.BAD_REQUEST, "invalid favorite")
+        game = find_game(fields["game"][0])
+        if game is None:
+            return self.send_text(HTTPStatus.NOT_FOUND, "unknown game")
+        selected = fields["favorite"] == ["1"]
+        try:
+            favorites = game_favorites(self.server.data_dir, self.client_address[0], game["slug"], selected)
+        except (OSError, sqlite3.Error):
+            return self.send_text(HTTPStatus.SERVICE_UNAVAILABLE, "最愛儲存失敗，請再試一次。")
+        if "application/json" in self.headers.get("Accept", ""):
+            return self.send_json(HTTPStatus.OK, {"favorite": game["slug"] in favorites})
+        # 一般 HTML 表單也能收藏，重新整理大廳時不會再次送出。
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", "/?view=favorites" if fields.get("view") == ["favorites"] else "/")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def receive_record(self, name):
         """遊戲頁面送來的一局紀錄（POST /api/records/<遊戲>）：存進對局紀錄資料夾。"""
@@ -808,7 +882,13 @@ class GameHandler(BaseHTTPRequestHandler):
         if path.startswith("/assets/"):
             return self.send_asset(path[len("/assets/"):], send_body)
         if path in ("/", "/index.html"):
-            return self.send_page(HTTPStatus.OK, lobby_page(self.headers.get("Host", ""), self.server.bots), send_body)
+            favorites_only = parse_qs(urlsplit(self.path).query).get("view") == ["favorites"]
+            try:
+                favorites = game_favorites(self.server.data_dir, self.client_address[0])
+            except (OSError, sqlite3.Error):
+                favorites = None
+            page = lobby_page(self.headers.get("Host", ""), self.server.bots, favorites, favorites_only)
+            return self.send_page(HTTPStatus.OK, page, send_body, cache_control="private, no-store")
         if path.startswith("/api/bot/"):
             return self.bot_info(path[len("/api/bot/"):], send_body)
         if path == "/favicon.ico":
@@ -824,7 +904,7 @@ class GameHandler(BaseHTTPRequestHandler):
             return self.send_page(HTTPStatus.NOT_FOUND, not_found_page(), send_body)
         self.send_page(HTTPStatus.OK, add_lobby_links(page, game), send_body)
 
-    def send_page(self, status, page, send_body):
+    def send_page(self, status, page, send_body, cache_control="no-cache"):
         body = page.encode() if isinstance(page, str) else page
         compress = "gzip" in self.headers.get("Accept-Encoding", "")
         if compress:
@@ -832,7 +912,7 @@ class GameHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         if compress:
             self.send_header("Content-Encoding", "gzip")

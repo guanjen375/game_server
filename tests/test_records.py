@@ -12,8 +12,9 @@ import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -58,12 +59,13 @@ class RecordServerTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def request(self, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+    def request(self, method, path, body=None, headers=None, source=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10,
+                                                source_address=(source, 0) if source else None)
         self.addCleanup(connection.close)
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode()
-        connection.request(method, quote(path), body=body, headers=headers or {})
+        connection.request(method, quote(path, safe="/?=&"), body=body, headers=headers or {})
         response = connection.getresponse()
         return response.status, response.read().decode()
 
@@ -187,6 +189,66 @@ class RecordServerTest(unittest.TestCase):
         self.assertIn('<h1 id="library-title">遊戲收藏</h1>', lobby)
         self.assertEqual(lobby.count('href="/mahjong"'), 1)
         self.assertNotIn('精選牌桌', lobby)
+
+    def favorite(self, game, selected, source=None, **headers):
+        return self.request("POST", "/api/favorites", urlencode({"game": game, "favorite": selected}),
+                            {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
+                             **headers}, source=source)
+
+    def test_favorites_follow_the_connecting_ip_and_are_read_again_from_disk(self):
+        mine, theirs = "127.0.0.1", "127.0.0.2"
+        (open_server.GAMES_DIR / "mahjong.html").write_text(PAGE, encoding="utf-8")
+        def collection(ip):
+            status, page = self.request("GET", "/?view=favorites", source=ip)
+            self.assertEqual(status, 200)
+            return page
+        all_games = self.request("GET", "/")[1]
+        self.assertEqual(all_games.count('data-filter="'), 2)
+        self.assertIn('data-filter="all" aria-current="page">全部', all_games)
+        self.assertIn('data-filter="favorites">最愛', all_games)
+        self.assertIn('0 款遊戲', collection(mine))
+        self.assertEqual(self.files(), [])
+        self.assertEqual(self.favorite("banqi", 1, mine, **{"X-Forwarded-For": theirs})[0], 200)
+        self.assertEqual(self.favorite("mahjong", 1, theirs)[0], 200)
+        self.assertIn('href="/banqi"', collection(mine))
+        self.assertNotIn('href="/mahjong"', collection(mine))
+        self.assertNotIn('href="/banqi"', collection(theirs))
+        self.assertIn('href="/mahjong"', collection(theirs))
+        self.assertEqual(open_server.game_favorites(self.data, "::ffff:127.0.0.1"), {"banqi"})
+        self.assertEqual(self.favorite("banqi", 0, mine)[0], 200)
+        self.assertIn('0 款遊戲', collection(mine))
+        self.assertIn('1 款遊戲', collection(theirs))
+        self.assertEqual(self.request("GET", "/")[1].count('class="game-card"'), 2)
+
+    def test_favorite_updates_merge_and_retries_do_not_invert_a_star(self):
+        games = ["banqi", "splendor", "new-game"]
+        for slug in games[1:]:
+            (open_server.GAMES_DIR / (slug + ".html")).write_text(PAGE, encoding="utf-8")
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            results = list(workers.map(lambda slug: self.favorite(slug, 1)[0], games + ["banqi"]))
+        self.assertEqual(results, [200] * 4)
+        self.assertEqual(open_server.game_favorites(self.data, "127.0.0.1"), set(games))
+        for _ in range(2):
+            self.assertEqual(json.loads(self.favorite("banqi", 0)[1]), {"favorite": False})
+        self.assertEqual(self.favorite("missing", 1)[0], 404)
+        self.assertEqual(self.favorite("splendor", "maybe")[0], 400)
+        self.assertEqual(self.favorite("splendor", 0, Origin="http://elsewhere.test")[0], 403)
+        self.assertEqual(open_server.game_favorites(self.data, "127.0.0.1"), set(games[1:]))
+
+    def test_native_favorite_form_redirects_back_and_personal_pages_are_not_cached(self):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/api/favorites", "game=banqi&favorite=1&view=favorites",
+                     {"Content-Type": "application/x-www-form-urlencoded"})
+        response = conn.getresponse()
+        self.assertEqual(response.status, 303)
+        location = response.getheader("Location")
+        self.assertEqual(location, "/?view=favorites")
+        response.read()
+        conn.request("GET", location)
+        response = conn.getresponse()
+        self.assertEqual(response.getheader("Cache-Control"), "private, no-store")
+        self.assertIn('aria-pressed="true"', response.read().decode())
 
     def test_game_pages_carry_the_recorder_and_their_version(self):
         status, page = self.request("GET", "/banqi")

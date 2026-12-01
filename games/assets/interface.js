@@ -59,25 +59,47 @@
         });
     }
 
-    function setupFilters() {
-        const filters = document.querySelector('.filters');
-        if (!filters) return;
-        const cards = document.querySelectorAll('.game-card');
-        const buttons = filters.querySelectorAll('button');
-        const count = document.getElementById('game-count');
-        filters.addEventListener('click', event => {
-            const selected = event.target.closest('button');
-            if (!selected) return;
-            const category = selected.dataset.filter;
-            let visible = 0;
-            for (const card of cards) {
-                card.hidden = Boolean(category && category !== card.dataset.category);
-                if (!card.hidden) visible++;
+    function setupFavorites() {
+        const grid = document.querySelector('.library-grid');
+        if (!grid) return;
+        const empty = document.getElementById('favorites-empty');
+        grid.addEventListener('submit', async event => {
+            const form = event.target;
+            if (!form.matches('.favorite-form')) return;
+            event.preventDefault();
+            const button = form.elements.favorite;
+            if (button.getAttribute('aria-busy') === 'true') return;
+            const entry = form.closest('.library-entry');
+            const error = entry.querySelector('.favorite-error');
+            error.textContent = '';
+            button.setAttribute('aria-busy', 'true');
+            try {
+                const body = new URLSearchParams(new FormData(form));
+                body.set('favorite', button.value);
+                const response = await fetch(form.action, {method: 'POST', headers: {Accept: 'application/json'}, body});
+                if (!response.ok) throw new Error();
+                const {favorite} = await response.json();
+                button.setAttribute('aria-pressed', String(favorite));
+                button.title = favorite ? '移出最愛' : '加入最愛';
+                button.value = favorite ? '0' : '1';
+                if (empty && !favorite) {
+                    const neighbor = entry.nextElementSibling || entry.previousElementSibling;
+                    if (entry.contains(document.activeElement)) {
+                        (neighbor?.querySelector('.favorite-toggle') || document.querySelector('[data-filter="all"]')).focus();
+                    }
+                    entry.remove();
+                    document.getElementById('game-count').textContent = grid.childElementCount + ' 款遊戲';
+                    empty.hidden = grid.childElementCount > 0;
+                }
+            } catch {
+                error.textContent = '最愛儲存失敗，請再點星號重試。';
+            } finally {
+                button.removeAttribute('aria-busy');
             }
-            for (const button of buttons) button.setAttribute('aria-pressed', String(button === selected));
-            count.textContent = visible + ' 款遊戲';
         });
-        filters.hidden = false;
+        window.addEventListener('pageshow', event => {
+            if (event.persisted) location.reload();
+        });
     }
 
     function visibleControls(area, selector = 'button, select, input, textarea, a[href], summary') {
@@ -392,7 +414,7 @@
     document.addEventListener('DOMContentLoaded', () => {
         setupInputMode();
         setupPicker();
-        setupFilters();
+        setupFavorites();
         setupMenu();
         setupTileInfo();
         setupDialogs();
