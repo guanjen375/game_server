@@ -49,8 +49,10 @@ async function useAction(page, a) {
 }
 
 async function layouts(page) {
-    for (const [width, height] of [[1366,768], [1024,768], [844,390], [768,1024], [640,760], [390,844], [320,568]]) {
-        await page.setViewport({width, height});
+    const sizes = [[2560,1440], [1920,1080], [1720,812], [1536,864], [1366,768], [1280,720],
+        [1100,800], [1024,768], [844,390], [768,1024], [640,760], [390,844], [320,568]];
+    for (const [width, height] of sizes) {
+        await page.setViewport({width, height, deviceScaleFactor: 1});
         const issue = await page.evaluate(() => {
             if (document.documentElement.scrollWidth > innerWidth) return 'horizontal scrolling';
             const blocks = [...document.querySelectorAll('.sp-layout > section, .table-header')].map(el => el.getBoundingClientRect());
@@ -60,24 +62,43 @@ async function layouts(page) {
                     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) return 'overlapping panels';
                 }
             }
+            if (innerWidth >= 1280) {
+                const market = document.querySelector('#market').getBoundingClientRect();
+                const seats = document.querySelector('#seats').getBoundingClientRect();
+                if (seats.right - market.left < innerWidth * .90) return 'desktop table leaves wide side gutters';
+                if (market.bottom < innerHeight * .90 || document.documentElement.scrollHeight > innerHeight + 1) return 'desktop table does not fit the window height';
+            }
             for (const card of document.querySelectorAll('.dev-card')) {
-                const {width: w, height: h} = card.getBoundingClientRect();
+                const {width: w, height: h, right, bottom} = card.getBoundingClientRect();
                 if (w < 44 || h < 44) return 'card too small';
                 if (card.querySelector('.card-scene').getBoundingClientRect().height < 35) return 'card art collapsed';
-                const last = card.querySelector('.prices .counter:last-child');
-                if (last && last.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom + .5) return 'price clipped';
+                const costs = card.querySelectorAll('.prices .counter');
+                for (const cost of costs) {
+                    const r = cost.getBoundingClientRect();
+                    if (r.bottom > bottom + .5 || r.right > right + .5) return 'price clipped';
+                }
+                if (innerWidth >= 1600 && (w < innerWidth * .14 || parseFloat(getComputedStyle(costs[0]).fontSize) < 16)) return 'wide-screen cards or prices too small';
             }
             return null;
         });
         assert.equal(issue, null, width + ' × ' + height + ' ' + issue);
-        if (process.env.SPLENDOR_SCREENSHOTS && [1366, 390].includes(width)) {
+        if (process.env.SPLENDOR_SCREENSHOTS && [1920, 1720, 1366, 390].includes(width)) {
             await page.screenshot({path: path.join(process.env.SPLENDOR_SCREENSHOTS, 'splendor-' + width + '.png'), fullPage: true});
         }
     }
-    await page.setViewport({width: 1100, height: 800});
+    await page.setViewport({width: 1720, height: 812, deviceScaleFactor: 1});
 }
 
 async function cornerCases(page) {
+    await page.evaluate(() => game.start(4, 584));
+    for (let i = 0; i < 3; i++) {
+        await useAction(page, {type: 'blind', tier: 2});
+        await page.waitForFunction(() => game.isHuman);
+    }
+    await page.click('#hintBtn');
+    assert.equal(await page.$$eval('#reserved button', nodes => nodes.length), 3);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1),
+        'the 1720 × 812 table should fit with three reserved cards and the coach open');
     await page.evaluate(() => {
         game.start(3, 15);
         const s = game.state;
@@ -172,6 +193,7 @@ async function run() {
         page.on('pageerror', err => errors.push(String(err)));
         page.on('response', res => { if (res.url().includes('/assets/') && res.status() >= 400) errors.push(res.url()); });
         await page.evaluateOnNewDocument(() => {
+            localStorage.setItem('game-lobby-theme', 'paper');
             let seed = 419;
             Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
             const original = window.setTimeout;
