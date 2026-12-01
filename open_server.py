@@ -110,6 +110,11 @@ CATALOG = {
         "desc": "四家同時蓋下數字牌，第六張收走前五張，累計罰分越少越好。",
         "aliases": ["排排站"],
     },
+    "splendor": {
+        "name": "璀璨寶石", "category": "卡牌", "icon": "◆", "seats": "2–4",
+        "desc": "收集寶石、投資工坊，爭取貴族來訪與最高聲望。",
+        "aliases": ["璀璨寶石"],
+    },
     "balatro": {
         "name": "小丑牌：午夜劇場", "category": "撲克", "icon": "♦", "seats": 1,
         "desc": "湊出撲克牌型，組合小丑效果，挑戰八幕盲注。",
@@ -121,7 +126,8 @@ SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 ASSETS_DIR = GAMES_DIR / "assets"
 ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-               ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
+               ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+               ".bin": "application/octet-stream"}
 
 # 插在每個遊戲頁面最後：點左上角的遊戲圖示回到大廳（手機「加入主畫面」後沒有上一頁按鈕）
 HOME_BUTTON = """<script>

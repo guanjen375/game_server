@@ -33,7 +33,38 @@ For Taiwanese Big Two, three oversized real paper playing cards fanned diagonall
 paipaizhan.webp
 排排站的原創數字牌封面。以遊戲本身的 HTML 與 CSS 牌面組成四排，配上綠絨底色、透視與紙牌陰影，在瀏覽器截取為 680×383。牌上的數字與分標都由文字排版繪製。
 
+璀璨寶石
+splendor.webp 與 splendor-workshops.webp 以內建 ImageGen 產生。後者為三階、五色共十五幅工坊與市集插畫。
+splendor.webp
+Use case: product-mockup. A premium original 16:9 tabletop-game catalog cover for a jeweller's trading game, softly lit oblique close-up. Along the right half on deep green felt, large loose faceted emerald, sapphire and ruby with small pieces of brushed gold, pale rough diamond and one dark onyx, beside a partly visible antique brass balance pan and a folded parchment architectural sketch. Clear geometric gemstone facets, physically convincing crystal, softly raking window light, dark jewel-toned shadows, restrained Renaissance workshop mood. Keep the left third calm green felt and the main grouping inside the central height so it crops well. No typography, words, cards, logos, or watermark.
+splendor-workshops.webp
+Use case: stylized-concept. One original 5-column by 3-row contact sheet of exactly fifteen independent square editorial illustrations, edge to edge, no gutters, no borders, straight aligned cuts at 20% width and thirds of height. Wide 5:3 sheet. Art direction: antique jeweller's travel sketchbook, fine dark etched lines and crosshatching with luminous muted gouache, warm ivory, aubergine shadows and soft verdigris; architectural landscape depth, never a game board. Each tile is an atmospheric wide view with the subject centered, readable in a tiny horizontal crop. Row 1 left to right: chalk white quarry, blue coastal cavern, lush green river mine, ochre-red terraced clay canyon, charcoal mountain quarry. Row 2: sunlit lapidary workshop, blue glass grinding wheel and arched workshop, green canal trader's shop with awning, copper furnace interior, ebony timber workshop. Row 3: ivory guild palace courtyard, blue tiled trading harbor and sailing ship, green botanical pavilion, terracotta arched market, slate-roofed trade hall at dusk. No lettering, numbers, watermarks, logos, game symbols or portraits. Original illustrations only.
+
 第三方前端資源授權
+
+splendor.js 的牌面數值、貴族條件及 splendor-policy.js、splendor-policy.bin 的模型格式與雙人權重取自 domdomegg/splendor。
+https://github.com/domdomegg/splendor/tree/426fa50e06fe99b40620131ca962f418824bb73a
+MIT License
+
+Copyright (c) 2026 Adam Jones
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 Bootstrap Icons (subset in icons.woff2)
 

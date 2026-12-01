@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-Hant" data-game="splendor">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#143c30">
+    <title>璀璨寶石｜寶石商會牌桌</title>
+    <link rel="stylesheet" href="assets/palette.css">
+    <link rel="stylesheet" href="assets/tables.css">
+    <link rel="stylesheet" href="assets/splendor.css">
+    <script src="assets/interface.js" defer></script>
+    <script src="assets/splendor.js" defer></script>
+    <script src="assets/splendor-policy.js" defer></script>
+    <script src="assets/splendor-table.js" defer></script>
+</head>
+<body class="felt-table">
+<header class="table-header">
+    <div class="table-identity"><span class="table-emblem" data-game-mark aria-hidden="true">◆</span>
+        <div><h1>璀璨寶石</h1><p class="table-round" id="roundInfo"></p></div></div>
+    <div class="table-state" aria-live="polite"><span id="turnText"></span><span>目標 <b>15</b> 聲望</span></div>
+    <nav class="table-tools" aria-label="牌桌工具">
+        <button type="button" id="hintBtn" class="table-tool hint-tool"><i class="ui-icon i-lightbulb" aria-hidden="true"></i>教練</button>
+        <button type="button" id="rulesBtn" class="table-tool"><i class="ui-icon i-journal-text" aria-hidden="true"></i>規則</button>
+        <details class="table-menu"><summary class="table-tool" aria-label="牌桌選單"><i class="ui-icon i-three-dots" aria-hidden="true"></i>選單</summary>
+            <div class="menu-panel">
+                <button type="button" class="table-tool" id="recordBtn"><i class="ui-icon i-card-list" aria-hidden="true"></i>行動紀錄</button>
+                <button type="button" class="table-tool" id="scoreBtn"><i class="ui-icon i-trophy" aria-hidden="true"></i>計分板</button>
+                <button type="button" class="table-tool" id="newBtn"><i class="ui-icon i-arrow-repeat" aria-hidden="true"></i>開新局</button>
+            </div>
+        </details>
+    </nav>
+</header>
+<output class="table-coach" id="coach" aria-live="polite"></output>
+<main class="sp-layout">
+    <section class="market-panel" aria-label="貴族與發展市場">
+        <div class="sp-heading"><h2>貴族席</h2><small>每位 3 聲望</small></div>
+        <div id="nobles" class="nobles"></div>
+        <div class="sp-heading market-heading"><h2>發展市場</h2><small id="marketHelp"></small></div>
+        <div id="market" class="market" data-key-columns="5"></div>
+    </section>
+    <section class="side-panel bank-panel" aria-labelledby="bankTitle" data-table-commands="above">
+        <div class="sp-heading"><h2 id="bankTitle">寶石供應</h2><small id="bankLabel"></small></div>
+        <p id="bankHelp" class="help"></p>
+        <div id="bank" class="bank"></div>
+        <div id="takeActions" class="take-actions">
+            <button type="button" id="takeBtn" class="primary" disabled>確認拿取</button>
+            <button type="button" id="clearBtn" class="secondary" disabled>清除</button>
+        </div>
+        <button type="button" id="passBtn" class="primary" hidden>略過這回合</button>
+    </section>
+    <section class="side-panel wallet-panel" aria-labelledby="walletTitle">
+        <div class="sp-heading"><h2 id="walletTitle">您的商會</h2><strong id="myScore" class="score"></strong></div>
+        <div id="wallet"></div>
+        <div class="reserve-title"><h3>預留手牌</h3><small id="reserveCount"></small></div>
+        <div id="reserved" class="reserved"></div>
+    </section>
+    <section class="side-panel seats-panel" aria-labelledby="seatsTitle">
+        <div class="sp-heading"><h2 id="seatsTitle">牌桌座次</h2><small>點座位看資產</small></div>
+        <div id="seats" class="seats"></div>
+        <button type="button" id="lastMove" class="last-move" aria-label="查看行動紀錄"></button>
+    </section>
+</main>
+
+<dialog id="cardDialog" aria-labelledby="cardTitle">
+    <div class="modal-head"><h2 id="cardTitle">發展牌</h2><button class="close" data-close aria-label="關閉">×</button></div>
+    <div class="modal-body" id="cardDetail"></div>
+    <div class="modal-foot"><button type="button" id="reserveBtn" class="secondary">預留</button><button type="button" id="buyBtn" class="primary">購買</button></div>
+</dialog>
+<dialog id="nobleDialog" aria-labelledby="nobleTitle">
+    <div class="modal-head"><h2 id="nobleTitle">貴族來訪</h2><button class="close" data-close aria-label="關閉">×</button></div>
+    <div class="modal-body" id="nobleDetail"></div>
+</dialog>
+<dialog id="seatDialog" aria-labelledby="seatTitle">
+    <div class="modal-head"><h2 id="seatTitle">商會資產</h2><button class="close" data-close aria-label="關閉">×</button></div>
+    <div class="modal-body" id="seatDetail"></div>
+</dialog>
+<dialog id="rulesDialog" aria-labelledby="rulesTitle">
+    <div class="modal-head"><h2 id="rulesTitle">規則與設定</h2><button class="close" data-close aria-label="關閉">×</button></div>
+    <div class="modal-body rules">
+        <h3>開桌</h3><p>在選單的「開新局」選 2、3 或 4 人，您先手，其餘座位由電腦出牌。三階發展牌各翻開四張。貴族比玩家多一位。每色寶石在二、三、四人桌分別有 4、5、7 枚，黃金一律 5 枚。</p>
+        <h3>一回合選一個行動</h3>
+        <ul><li><b>拿不同色</b>　拿三色各一枚。供應只剩一或兩種顏色時，每種各拿一枚。</li>
+            <li><b>拿同色</b>　該色供應至少四枚時，可以拿兩枚。連點同一種寶石兩次，再按「確認拿取」。</li>
+            <li><b>預留</b>　挑一張市場牌，或點階級牌堆盲抽頂牌。供應有黃金時，同時拿一枚。最多預留三張，只能自行購買。盲抽的牌只有您看得到。</li>
+            <li><b>購買</b>　點市場牌或自己的預留牌。每張已購發展牌提供一個同色永久折扣，餘額用寶石支付。黃金可代任何顏色，付款時也能選擇保留手上的同色寶石。</li></ul>
+        <h3>收尾才換手</h3><p>寶石和黃金合計超過十枚時，自選退回到十枚，剛拿的也可退。市場牌被拿走後，由同階牌堆補入原位。達成貴族要求的永久折扣就會得到其來訪，每回合最多一位，同時符合多位時由您選擇。</p>
+        <h3>聲望與勝負</h3><p>發展牌的星號和每位貴族的 3 分合計為聲望。有人達到 15 分，就打完當輪，讓每人行動次數相同。聲望最高者勝，同分時已購發展牌較少者勝，再同分則並列。</p>
+    </div>
+</dialog>
+<dialog id="setupDialog" aria-labelledby="setupTitle">
+    <div class="modal-head"><h2 id="setupTitle">開新局</h2><button class="close" data-close aria-label="取消">×</button></div>
+    <div class="modal-body"><label class="setup-field">牌桌人數<select id="playerCount"><option value="2">2 人 · 您與一位電腦</option><option value="3">3 人 · 您與兩位電腦</option><option value="4" selected>4 人 · 您與三位電腦</option></select></label><p class="help">開始後會重新洗牌，並記錄目前的對局。</p></div>
+    <div class="modal-foot"><button type="button" class="secondary" data-close>返回</button><button type="button" id="startBtn" class="primary">開始新局</button></div>
+</dialog>
+<dialog id="recordDialog" aria-labelledby="recordTitle">
+    <div class="modal-head"><h2 id="recordTitle">行動紀錄</h2><button class="close" data-close aria-label="關閉">×</button></div><div class="modal-body" id="recordList"></div>
+</dialog>
+<dialog id="scoreDialog" aria-labelledby="scoreTitle">
+    <div class="modal-head"><h2 id="scoreTitle">計分板</h2><button class="close" data-close aria-label="關閉">×</button></div><div class="modal-body" id="scores"></div>
+    <div class="modal-foot"><button type="button" class="secondary" data-close>返回牌桌</button><button type="button" id="nextGame" class="primary" data-next-round hidden>開新局</button></div>
+</dialog>
+</body>
+</html>
