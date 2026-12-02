@@ -467,8 +467,8 @@
                 <div class="bg-slate-800/80 border border-white/10 rounded-xl p-3.5 text-xs text-slate-300">
                     💡 <strong>貼心防呆設計：</strong>輪到您出牌時，系統會自動將可出的合法手牌向上抬起並亮起金框；不合規則的手牌則會變暗並鎖定，避免誤出。點「教練」可查看本墩誰領先，以及教練怎麼選牌。<br>
                     ⌨️ <strong>鍵盤出牌</strong>　← → 選合法牌，Enter 出牌。↑ 到功能列，← → 選功能，↓ 回到手牌。選單用 ↑ ↓ 選項目、Enter 確認。<br>
-                    ↩️ <strong>悔牌：</strong>按錯牌或出錯牌時，按上方的「悔牌」就回到您那一張出牌之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把出過的牌收回，各家的手牌不會重洗。<br>
-                    🔄 <strong>本局重新發牌：</strong>拿到沒辦法打的牌時，在「選單」裡選「本局重新發牌」，這一局作廢、四家重新發牌，局數和累計總分都不變。<br>
+                    <span data-solo-only>↩️ <strong>悔牌：</strong>按錯牌或出錯牌時，按上方的「悔牌」就回到您那一張出牌之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把出過的牌收回，各家的手牌不會重洗。<br></span>
+                    <span data-solo-only>🔄 <strong>本局重新發牌：</strong>拿到沒辦法打的牌時，在「選單」裡選「本局重新發牌」，這一局作廢、四家重新發牌，局數和累計總分都不變。<br></span>
                     🃏 牌桌上的<strong>「記牌」</strong>列出整副牌。白底是別家的牌，金底是您的手牌。已出的牌在淺色主題用灰底虛線框標示，在深色主題以淡字顯示。點一下記牌表可查看每一墩的出牌與贏家。
                 </div>
             </div>
@@ -647,6 +647,9 @@
     <script>
         const MAX_OPENING_HEART_POINTS = 110;
         const MAX_OPENING_CARDS_PER_SUIT = 8;
+        const CARD_PLAY_DELAY_MS = 550;
+        const TRICK_HOLD_MS = 950;
+        const TRICK_COLLECT_MS = 900;
 
         function isValidOpeningHand(hand) {
             const ranksBySuit = { S: [], H: [], C: [], D: [] };
@@ -831,6 +834,7 @@
              */
             init() {
                 // 伺服器上的模型換了、連不上或恢復時，更新「電腦的打法」那一欄
+                if (window.RoomTable) return window.RoomTable.mount(this);
                 if (window.GameBot) window.GameBot.watch(() => this.renderBotSetting());
                 this.renderBotSetting();
                 this.startRound();
@@ -1064,9 +1068,7 @@
                 }
 
                 // 清空桌面出牌區
-                for (const seat of this.SEAT_ORDER) {
-                    document.getElementById(`trick-slot-${seat}`).innerHTML = '';
-                }
+                this.clearTrickSlots();
 
                 this.SEAT_ORDER.forEach((seat, idx) => {
                     const p = this.PLAYERS[seat];
@@ -1163,7 +1165,7 @@
 
                 // 檢查本墩是否已滿 4 張牌
                 if (this.currentTrick.length === 4) {
-                    this.later(() => this.resolveTrick(), 950);
+                    this.later(() => this.resolveTrick(), TRICK_HOLD_MS);
                 } else {
                     // 輪到下一位玩家
                     const currentIdx = this.SEAT_ORDER.indexOf(seat);
@@ -1171,7 +1173,7 @@
                     this.renderAllPlayers();
 
                     if (this.PLAYERS[this.currentTurn].isAI) {
-                        this.later(() => this.executeAITurn(), 550);
+                        this.later(() => this.executeAITurn(), CARD_PLAY_DELAY_MS);
                     }
                 }
             }
@@ -1298,12 +1300,6 @@
                 const winnerPlayer = this.PLAYERS[winnerSeat];
                 this.trickHistory.push(this.currentTrick.slice());
 
-                // 標示贏家出的那張牌
-                const winnerSlot = document.getElementById(`trick-slot-${winnerSeat}`);
-                if (winnerSlot && winnerSlot.firstElementChild) {
-                    winnerSlot.firstElementChild.classList.add('is-winner');
-                }
-
                 // 收集本墩中的所有計分牌
                 const scoringInTrick = this.currentTrick
                     .map(e => e.card)
@@ -1332,26 +1328,11 @@
                     this.showCenterBanner(`${winnerPlayer.label}收下加倍牌 ♣10`, 'bg-amber-400 text-slate-950');
                 }
 
-                // 收墩：四張牌一起飛向吃下這一墩的那一家的座位牌
-                this.later(() => {
-                    if (!winnerSlot?.firstElementChild) return;
-                    const plate = document.getElementById(`panel-${winnerSeat}`).getBoundingClientRect();
-                    for (const seat of this.SEAT_ORDER) {
-                        const slot = document.getElementById(`trick-slot-${seat}`);
-                        const face = slot?.firstElementChild;
-                        if (!face) continue;
-                        const from = slot.getBoundingClientRect();
-                        face.style.setProperty('--collect-x', `${plate.left + plate.width / 2 - from.left - from.width / 2}px`);
-                        face.style.setProperty('--collect-y', `${plate.top + plate.height / 2 - from.top - from.height / 2}px`);
-                        face.classList.add('trick-collect');
-                    }
-                }, 420);
+                this.animateTrickWinner(winnerSeat);
 
                 // 清空桌面並進入下一墩或本局結算
                 this.later(() => {
-                    for (const seat of this.SEAT_ORDER) {
-                        document.getElementById(`trick-slot-${seat}`).innerHTML = '';
-                    }
+                    this.clearTrickSlots();
                     this.currentTrick = [];
                     this.leadSuit = null;
                     this.isProcessingTrick = false;
@@ -1368,7 +1349,7 @@
                             this.later(() => this.executeAITurn(), 450);
                         }
                     }
-                }, 900);
+                }, TRICK_COLLECT_MS);
             }
 
             /**
@@ -1426,7 +1407,7 @@
              * 這一局還沒打完、您也還沒出過牌時回傳 null（只是打開頁面，不用記）
              */
             getRecord() {
-                if (!this.roundOver && !this.tricksSoFar().some(trick => trick.some(t => t.seat === 'south'))) return null;
+                if (!this.roundOver && !this.tricksSoFar().some(trick => trick.some(t => !this.PLAYERS[t.seat].isAI))) return null;
                 return this.roundSoFar();
             }
 
@@ -1529,9 +1510,7 @@
                 this.hintCardId = null;
 
                 // 桌面只留下這一墩在您之前出的牌
-                for (const seat of this.SEAT_ORDER) {
-                    document.getElementById(`trick-slot-${seat}`).innerHTML = '';
-                }
+                this.clearTrickSlots();
                 for (const { seat, card } of this.currentTrick) this.renderTrickCard(seat, card);
                 this.updateHeaderInfo();
                 this.renderAllPlayers();
@@ -1642,9 +1621,35 @@
                 return face;
             }
 
-            /**
-             * 渲染桌面中央打出的單張牌
-             */
+            animateTrickWinner(winnerSeat) {
+                // 標示贏家出的那張牌
+                const winnerSlot = document.getElementById(`trick-slot-${winnerSeat}`);
+                if (winnerSlot && winnerSlot.firstElementChild) {
+                    winnerSlot.firstElementChild.classList.add('is-winner');
+                }
+                // 收墩：四張牌一起飛向吃下這一墩的那一家的座位牌
+                this.later(() => {
+                    if (!winnerSlot?.firstElementChild) return;
+                    const plate = document.getElementById(`panel-${winnerSeat}`).getBoundingClientRect();
+                    for (const seat of this.SEAT_ORDER) {
+                        const slot = document.getElementById(`trick-slot-${seat}`);
+                        const face = slot?.firstElementChild;
+                        if (!face) continue;
+                        const from = slot.getBoundingClientRect();
+                        face.style.setProperty('--collect-x', `${plate.left + plate.width / 2 - from.left - from.width / 2}px`);
+                        face.style.setProperty('--collect-y', `${plate.top + plate.height / 2 - from.top - from.height / 2}px`);
+                        face.classList.add('trick-collect');
+                    }
+                }, 420);
+            }
+
+            clearTrickSlots() {
+                for (const seat of this.SEAT_ORDER) {
+                    document.getElementById(`trick-slot-${seat}`).innerHTML = '';
+                }
+            }
+
+            /** 渲染桌面中央打出的單張牌 */
             renderTrickCard(seat, card) {
                 const slot = document.getElementById(`trick-slot-${seat}`);
                 if (!slot) return;
@@ -1682,7 +1687,7 @@
                     const isTurn = seat === turnSeat;
                     document.getElementById(`panel-${seat}`).classList.toggle('active-turn-ring', isTurn);
                     document.getElementById(`trick-slot-${seat}`).classList.toggle('is-turn', isTurn);
-                    document.getElementById(p.isAI ? `turn-badge-${seat}` : 'playerTurnPrompt').classList.toggle('hidden', !isTurn);
+                    document.getElementById(seat === 'south' ? 'playerTurnPrompt' : `turn-badge-${seat}`).classList.toggle('hidden', !isTurn);
 
                     const liveEl = document.getElementById(`live-${seat}`);
                     liveEl.textContent = this.signed(roundScores[seat].score);
@@ -1719,7 +1724,7 @@
             renderScoreRail(roundScores) {
                 const rows = this.SEAT_ORDER.map(seat => {
                     const p = this.PLAYERS[seat], live = roundScores[seat].score;
-                    return `<span class="gz-score-row${p.isAI ? '' : ' me'}"><span class="who">${p.label}</span>`
+                    return `<span class="gz-score-row${seat === 'south' ? ' me' : ''}"><span class="who">${p.label}</span>`
                         + `<b class="live ${this.scoreTone(live)}">${this.signed(live)}</b>`
                         + `<b class="total ${this.scoreTone(p.totalScore)}">${this.signed(p.totalScore)}</b></span>`;
                 });
@@ -1844,8 +1849,8 @@
                         ? p.captured.map(c => this.chipHtml(c, { flipped })).join('')
                         : `<span class="text-slate-500 italic">無計分牌</span>`;
                     return `
-                        <tr class="${p.isAI ? '' : 'me'}">
-                            <td class="who">${p.label}<small>${p.isAI ? p.name : '南家'}</small></td>
+                        <tr class="${seat === 'south' ? 'me' : ''}">
+                            <td class="who">${p.label}<small>${seat === 'south' ? '南家' : p.name}</small></td>
                             <td class="cards"><div>${cardsHtml}</div></td>
                             <td class="formula">${calc.terms.map(term => `<span>${term}</span>`).join(' ')}</td>
                             <td class="round ${this.scoreTone(calc.score)}">${this.signed(calc.score)}</td>
@@ -1941,7 +1946,7 @@
                     this.showCenterBanner('本局已結算，請直接開始下一局', 'bg-slate-800 text-amber-300');
                     return;
                 }
-                if (this.tricksSoFar().some(trick => trick.some(t => t.seat === 'south'))) this.openConfirm('redeal');
+                if (this.tricksSoFar().some(trick => trick.some(t => !this.PLAYERS[t.seat].isAI))) this.openConfirm('redeal');
                 else this.dealAgain();
             }
 

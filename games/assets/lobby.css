@@ -133,3 +133,17 @@ summary::-webkit-details-marker { display: none; }
     .lobby-footer { margin-top: 24px; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+.join-by-code, .join-by-code label { display: flex; align-items: center; gap: 8px; }
+.library-head .join-by-code { margin-left: auto; }
+.join-by-code label { color: var(--pencil); font-size: 14px; font-weight: 650; }
+.join-by-code input, .join-by-code button {
+    min-height: 40px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 8px;
+    background: var(--card); color: var(--letter); font: inherit;
+}
+.join-by-code input { width: 8em; text-transform: uppercase; }
+.join-by-code button { font-weight: 650; color: var(--brand); }
+@media (max-width: 660px) {
+    .library-head .join-by-code { margin-left: 0; }
+    .library-head .filters { width: 100%; }
+}

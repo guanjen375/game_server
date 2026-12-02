@@ -240,7 +240,7 @@ class Server(unittest.TestCase):
         self.addCleanup(connection.close)
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode()
-        connection.request(method, quote(path), body=body, headers=headers or {})
+        connection.request(method, quote(path, safe="/?=&"), body=body, headers=headers or {})
         response = connection.getresponse()
         text = response.read().decode()
         return response.status, json.loads(text) if response.getheader("Content-Type", "").startswith("application/json") else text
@@ -345,7 +345,7 @@ class Server(unittest.TestCase):
         self.assertEqual(seat_free[0], 200, "the seat is only a cross-check")
 
     def test_game_pages_carry_the_script_and_the_lobby_marks_the_game(self):
-        status, page = self.request("GET", "/gongzhu")
+        status, page = self.request("GET", "/gongzhu?solo=1")
         self.assertEqual(status, 200)
         self.assertIn("window.GameBot", page)
         self.assertIn("'/api/bot/gongzhu'", page)

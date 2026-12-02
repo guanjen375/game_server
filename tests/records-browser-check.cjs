@@ -197,7 +197,7 @@ async function openGame(browser, name) {
     return page;
 }
 async function load(page, name) {
-    await page.goto(`${BASE}/${name}`, { waitUntil: 'load' });
+    await page.goto(`${BASE}/${name}?solo=1`, { waitUntil: 'load' });
     await page.evaluate(() => { window.__driver = window.__makeDriver(); window.__driver.setup(); });
 }
 // Plays until the round is over (moves === Infinity) or until the player has made `moves` decisions.
@@ -381,7 +381,7 @@ function liveServer() {
 // A copy of the server and the games in a temporary folder: its PID file, log and records stay out of the project.
 function privateCopy() {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'game-records-check-'));
-    fs.copyFileSync(path.join(ROOT, 'open_server.py'), path.join(folder, 'open_server.py'));
+    for (const file of ['open_server.py', 'rooms.py']) fs.copyFileSync(path.join(ROOT, file), path.join(folder, file));
     fs.cpSync(path.join(ROOT, 'games'), path.join(folder, 'games'), { recursive: true });
     return folder;
 }

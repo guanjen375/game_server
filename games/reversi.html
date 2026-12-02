@@ -546,7 +546,7 @@
                 </div>
 
                 <!-- 對戰設定 -->
-                <div class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
+                <div data-table-settings class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
                     <div class="text-xs font-black text-amber-300 mb-2">⚙️ 對戰設定（模式、難度、可下位置立即套用，先手順序於下一局生效）</div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <label class="block">
@@ -585,7 +585,7 @@
 
                 <div class="bg-slate-800/80 border border-white/10 rounded-xl p-3.5 text-xs text-slate-300">
                     用方向鍵選合法格，Enter 落子。在最上方可選的一排再按 ↑ 到功能列，← → 選功能，↓ 回棋盤。選單用 ↑ ↓ 選項目、Enter 確認。<br>
-                    💡 <strong>貼心防呆設計：</strong>輪到您時，能下的格子會出現金色小點；用滑鼠時，移到格子上會先預覽下下去的樣子，會被翻面的棋子會亮起金色虛線圈。棋子中央的紅點是上一手下的位置。點「教練」可查看這手會翻幾子，以及留給對方哪些落點；下錯了也能「悔棋」。
+                    💡 <strong>貼心防呆設計：</strong>輪到您時，能下的格子會出現金色小點；用滑鼠時，移到格子上會先預覽下下去的樣子，會被翻面的棋子會亮起金色虛線圈。棋子中央的紅點是上一手下的位置。點「教練」可查看這手會翻幾子，以及留給對方哪些落點<span data-solo-only>；下錯了也能「悔棋」</span>。
                 </div>
             </div>
             <div class="px-6 py-3.5 bg-slate-950 border-t border-white/10 flex justify-end">
@@ -611,7 +611,7 @@
 
             <div class="p-4 sm:p-6 overflow-y-auto space-y-4">
                 <!-- 對戰設定快速切換列 -->
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950/80 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
+                <div data-table-settings class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950/80 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
                     <span class="text-xs font-black text-amber-300 whitespace-nowrap flex items-center gap-1.5">
                         <span>⚙️</span> 對戰設定：
                     </span>
@@ -1374,10 +1374,13 @@
              */
             init() {
                 this.loadSettings();
+                if (window.RoomTable) this.settings.mode = 'pvp';
+                else if (window.RoomSoloSeats) this.settings.mode = 'ai';
                 this.buildBoard();
                 this.applyMode();
                 this.syncSettingControls();
                 document.addEventListener('keydown', e => this.onKeyDown(e));
+                if (window.RoomTable) return window.RoomTable.mount(this);
                 this.startRound();
             }
 
@@ -1412,7 +1415,10 @@
 
             saveSettings() {
                 try {
-                    localStorage.setItem('reversi_settings', JSON.stringify(this.settings));
+                    const settings = window.RoomTable
+                        ? {...JSON.parse(localStorage.getItem('reversi_settings') || '{}'), showMoves: this.settings.showMoves}
+                        : this.settings;
+                    localStorage.setItem('reversi_settings', JSON.stringify(settings));
                 } catch (e) {}
             }
 

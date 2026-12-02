@@ -347,7 +347,7 @@
       <div class="rule-box"><h3>計分方式</h3><p>輸家剩 1–9 張，每張扣 1 分；剩 10–12 張加倍；剩 13 張乘 3。贏家取得所有扣分，四家總和為 0。</p></div>
     </div>
     <p class="rule-small">💡 <strong>教練</strong>會選取建議的牌組，說明出牌依據。再按一次可查看其他合法選擇。輪到您時，能搭配已選手牌的牌會亮起；點選後會出現金框，再按「出牌」送出。開啟視窗時，電腦會暫停等待。</p>
-    <p class="rule-small">↶ <strong>悔牌</strong>：按錯、出錯牌或誤按「不出」時，按上方的「悔牌」就回到您那一手之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把出過的牌收回，各家的手牌不會重洗。</p>
+    <p class="rule-small" data-solo-only>↶ <strong>悔牌</strong>：按錯、出錯牌或誤按「不出」時，按上方的「悔牌」就回到您那一手之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把出過的牌收回，各家的手牌不會重洗。</p>
     <p class="rule-small">📋 <strong>出牌紀錄</strong>：記牌表依點數及花色由小到大排列。白底是別家的牌，金底是您的手牌，淡色是已出的牌。點記牌表或從選單開啟紀錄，可以看每一輪誰出了什麼。</p>
     <p class="rule-small">← → 選牌，Enter 打出單張。空白鍵逐張選取或取消，再按 Enter 打出牌組。從手牌按 ↑ 到功能列，按 ↓ 到「出牌、不出、取消選取」。← → 選按鈕，Enter 執行。選單用 ↑ ↓ 選項目。P 不出、H 教練、Esc 清除選取。</p>
   </div><div class="modal-footer"><button class="action-btn primary" data-close>了解，繼續玩</button></div>
@@ -1099,7 +1099,8 @@ class BigTwoApp {
     this.audio = null;
     this.stats = {totals: [0, 0, 0, 0], history: [], played: 0};
     this.bind();
-    this.newRound();
+    if (window.RoomTable) window.RoomTable.mount(this);
+    else this.newRound();
   }
 
   bind() {
@@ -1216,7 +1217,11 @@ class BigTwoApp {
   renderSeats() {
     const r = this.round;
     const latest = Array(4).fill(null);
-    if (r.lastPlay) {
+    const lastPlayed = Array(4).fill(null);
+    if (window.RoomTable) {
+      for (const action of r.actions) if (action.type === 'play') lastPlayed[action.seat] = action;
+    }
+    if (r.lastPlay || window.RoomTable) {
       for (const action of this.getCurrentRoundActions()) latest[action.seat] = action;
     }
     const rows = SEATS.map((seat, i) => {
@@ -1226,15 +1231,16 @@ class BigTwoApp {
       const action = latest[i];
       let last = '';
       if (action?.type === 'pass') last = '<span class="round-pass">不出</span>';
-      if (action?.type === 'play') {
-        last = action.cards.length === 13 ? action.combo.name : this.displayCards(action.cards, action.combo).map(c => this.chipHTML(c)).join('');
+      const played = action?.type === 'play' ? action : lastPlayed[i];
+      if (played) {
+        last += played.cards.length === 13 ? played.combo.name : this.displayCards(played.cards, played.combo).map(c => this.chipHTML(c)).join('');
       }
       panel.classList.toggle('active-turn-ring', active);
       panel.classList.toggle('passed', r.passed[i]);
       panel.innerHTML = `${active ? `<span class="gz-turn">${i === 0 ? '輪到您出牌' : '思考中'}</span>` : ''}
-        <div class="gz-seat-head"><strong title="${NAMES[i]}">${DIRECTIONS[i]}</strong>${i === 0 ? '<small>您</small>' : ''}
+        <div class="gz-seat-head"><strong title="${NAMES[i]}">${window.RoomTable ? NAMES[i] : DIRECTIONS[i]}</strong>${i === 0 ? '<small>您</small>' : ''}
           <span class="gz-seat-score${count <= 2 ? ' low' : ''}">剩 <b>${count}</b> 張</span>
-        </div><div class="last-cards" aria-label="本輪最近一手">${last}</div>`;
+        </div><div class="last-cards" aria-label="最近出牌">${last}</div>`;
       const total = this.stats.totals[i];
       return `<span class="gz-score-row${i === 0 ? ' me' : ''}"><span class="who">${SHORT[i]}</span>
         <b class="live">${count}</b><b class="${total > 0 ? 'pos' : total < 0 ? 'neg' : ''}">${signed(total)}</b></span>`;
@@ -1360,7 +1366,7 @@ class BigTwoApp {
     const r = this.round;
     const {cards, matches, combo} = this.selection();
     const count = cards.length;
-    const myTurn = !r.over && r.turn === 0 && !r.passed[0];
+    const myTurn = !this.presentingPlays && !r.over && r.turn === 0 && !r.passed[0];
     const possible = new Set(matches.flatMap(move => move.cards.map(card => card.id)));
     for (const button of $('hand').querySelectorAll('button')) {
       const id = button.dataset.card, selected = this.selected.has(id);
@@ -1391,8 +1397,9 @@ class BigTwoApp {
         : r.lastPlay && BigTwo.classify(cards) ? '這組牌壓不過桌面，請改選或不出。' : '這組牌無法出牌，點一下已選的牌可取消。';
       info.classList.add('invalid');
     }
-    $('playBtn').disabled = !r.over && (!myTurn || !combo);
-    $('playBtn').textContent = r.over ? '開始下一局' : count ? `出牌（${count} 張）` : '出牌';
+    const waitingForHost = r.over && this.mySeat > 0;
+    $('playBtn').disabled = waitingForHost || !r.over && (!myTurn || !combo);
+    $('playBtn').textContent = waitingForHost ? '等待房主開始下一局' : r.over ? '開始下一局' : count ? `出牌（${count} 張）` : '出牌';
     $('passBtn').disabled = !myTurn || !r.lastPlay;
     $('passBtn').hidden = r.over;
     $('hintBtn').disabled = !myTurn;
@@ -1476,7 +1483,7 @@ class BigTwoApp {
 
   hint() {
     const r = this.round;
-    if (this.modal || r.over || r.turn !== 0 || r.passed[0]) return;
+    if (this.modal || this.presentingPlays || r.over || r.turn !== 0 || r.passed[0]) return;
     const key = r.hands[0].map(c => c.id).join(',') + '|' + (r.lastPlay ? r.lastPlay.cards.map(c => c.id).join(',') : 'free');
     if (this.hintKey !== key) {
       const moves = this.legalPlays.slice();
@@ -1520,10 +1527,10 @@ class BigTwoApp {
   // 這一局還沒打完、您也還沒出過牌或按過不出時回傳 null（只是打開頁面，不用記）
   getRecord(){
     const r=this.round,acts=r.actions.filter(a=>a.type!=='reset'),ids=cards=>cards.map(c=>c.id);
-    if(!r.over&&!acts.some(a=>a.seat===0))return null;
+    if(!r.over&&!acts.some(a=>this.roomPlayers ? !this.roomPlayers[a.seat].ai : a.seat===0))return null;
     const result=r.over&&this.result?this.result:null;
     return {
-      finished:r.over,round:this.roundNumber,players:NAMES.map((name,seat)=>({name,ai:seat!==0})),
+      finished:r.over,round:this.roundNumber,players:this.roomPlayers ?? NAMES.map((name,seat)=>({name,ai:seat!==0})),
       hands:r.hands.map((hand,seat)=>ids(BigTwo.sortCards(hand.concat(...acts.filter(a=>a.seat===seat&&a.type==='play').map(a=>a.cards))))),
       totals:this.stats.totals.map((n,seat)=>n-(result?result.deltas[seat]:0)),
       actions:acts.map(a=>{const e=a.type==='play'?{seat:a.seat,cards:ids(a.cards),type:a.combo.type}:{seat:a.seat,pass:true};if(a.hint)e.hint=true;return e;}),
@@ -1545,7 +1552,7 @@ class BigTwoApp {
 }
 // 累計分數只留在這次打開的頁面；以前的版本把戰績存在瀏覽器裡，清掉
 try{localStorage.removeItem('classic-bigtwo-v1');}catch(e){}
-window.game=new BigTwoApp();
+if (typeof document !== 'undefined') window.game=new BigTwoApp();
 </script>
 </body>
 </html>

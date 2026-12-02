@@ -154,7 +154,7 @@ class RecordServerTest(unittest.TestCase):
         page = PAGE.replace("</head>", '<link rel="stylesheet" href="assets/layout.css"></head>')
         (open_server.GAMES_DIR / "banqi.html").write_text(page, encoding="utf-8")
         for route in ("/banqi", "/banqi/", "/暗棋/"):
-            status, body = self.request("GET", route)
+            status, body = self.request("GET", route + "?solo=1")
             self.assertEqual(status, 200)
             self.assertIn('href="/assets/layout.css"', body)
 
@@ -251,7 +251,7 @@ class RecordServerTest(unittest.TestCase):
         self.assertIn('aria-pressed="true"', response.read().decode())
 
     def test_game_pages_carry_the_recorder_and_their_version(self):
-        status, page = self.request("GET", "/banqi")
+        status, page = self.request("GET", "/banqi?solo=1")
         self.assertEqual(status, 200)
         head = page[:page.index("</head>")]
         self.assertIn("window.GameRecorder = (function () {", head)

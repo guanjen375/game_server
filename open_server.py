@@ -48,6 +48,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+import rooms
+
 try:
     import model_bot
 except Exception as error:      # 訓練程式出問題時伺服器照常開，只是遊戲裡沒有模型可以選
@@ -140,6 +142,7 @@ HOME_BUTTON = """<script>
     const link = document.createElement('a');
     link.className = 'table-home';
     link.href = '/';
+    if (window.RoomTable || window.RoomMarket) link.target = '_top';
     link.title = '回遊戲大廳';
     link.setAttribute('aria-label', link.title);
     mark.replaceWith(link);
@@ -572,6 +575,9 @@ def lobby_page(address, bots=None, favorites=(), favorites_only=False):
 <section class="library" id="library" aria-labelledby="library-title">
   <div class="library-head">
     <div class="library-title"><h1 id="library-title">遊戲收藏</h1><span id="game-count" aria-live="polite">{len(games)} 款遊戲</span></div>
+    <form class="join-by-code" action="/room"><label>加入房間
+      <input name="code" placeholder="六碼房號" maxlength="6" minlength="6" required autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+      <button>加入</button></form>
     <nav class="filters" aria-label="篩選遊戲">
       <a href="/" data-filter="all"{'' if favorites_only else current}>全部</a>
       <a href="/?view=favorites" data-filter="favorites"{current if favorites_only else ''}>最愛</a>
@@ -587,6 +593,24 @@ def lobby_page(address, bots=None, favorites=(), favorites_only=False):
     <p>在 iPhone 或 iPad 上用 Safari 打開大廳，從分享選單選擇「加入主畫面」。</p></details>
 </footer>"""
     return page_shell("遊戲大廳", body)
+
+
+def room_page(game, code=""):
+    slug = game["slug"]
+    sizes = ",".join(str(n) for n in rooms.CAPACITIES[slug])
+    body = f"""<link rel="stylesheet" href="/assets/room.css">
+<main class="shell room-main" id="main" data-game="{slug}" data-code="{code}" data-sizes="{sizes}">
+  <section class="room-card" id="roomCard">
+    <div class="room-cover"><img src="/assets/{slug}.webp" alt=""></div>
+    <div class="room-content"><h1>{html.escape(game["name"])}</h1>
+      <div id="roomPanel"></div>
+    </div>
+  </section>
+  <section id="roomTable" hidden></section>
+  <p id="roomError" role="status" aria-live="polite"></p>
+  <noscript>請開啟 JavaScript 以安排座位並加入對局。</noscript>
+</main><script src="/assets/room.js"></script>"""
+    return page_shell(game["name"], body)
 
 
 def not_found_page():
@@ -634,11 +658,14 @@ def page_version(page):
     return hashlib.sha1(b"blob %d\0" % len(page) + page).hexdigest()
 
 
-def add_lobby_links(page, game):
+def add_lobby_links(page, game, table_config="", room_table=False):
     """組裝伺服器提供的外觀與功能。對局版本始終取自原始遊戲 HTML。"""
-    recorder = RECORDER.replace("__GAME__", game["slug"]).replace("__BUILD__", page_version(page))
-    head = (f'<meta name="apple-mobile-web-app-title" content="{html.escape(game["name"])}">'
-            f'<link rel="icon" href="{icon_uri(game["icon"])}">{recorder}{BOT.replace("__GAME__", game["slug"])}')
+    services = ""
+    if not room_table:
+        services = (RECORDER.replace("__GAME__", game["slug"]).replace("__BUILD__", page_version(page))
+                    + BOT.replace("__GAME__", game["slug"]))
+    head = (table_config + f'<meta name="apple-mobile-web-app-title" content="{html.escape(game["name"])}">'
+            f'<link rel="icon" href="{icon_uri(game["icon"])}">{services}')
     if game["slug"] in CATALOG:
         # 原始檔與 assets 同層；伺服器上的別名與帶尾斜線的網址一律從 /assets 載入。
         page = page.replace(b'href="assets/', b'href="/assets/').replace(b'src="assets/', b'src="/assets/')
@@ -721,6 +748,8 @@ class GameHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = unquote(urlsplit(self.path).path)
+        if path == "/api/rooms" or path.startswith("/api/rooms/"):
+            return self.room_request(path, write=True)
         if path == "/api/favorites":
             return self.update_favorite()
         if path.startswith("/api/records/"):
@@ -728,6 +757,49 @@ class GameHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/bot/"):
             return self.bot_play(path[len("/api/bot/"):])
         self.send_text(HTTPStatus.NOT_FOUND, "not found")
+
+    def room_request(self, path, write=False, send_body=True):
+        parts = path.strip("/").split("/")[2:]
+        scheme, _, value = self.headers.get("Authorization", "").partition(" ")
+        token = value if scheme.lower() == "bearer" else ""
+        try:
+            if write:
+                body = self.read_body()
+                if body is None:
+                    return
+                rooms.require(len(body) <= 4096, 413, "操作資料過大。")
+                data = json.loads(body, parse_constant=reject_constant)
+                rooms.require(isinstance(data, dict), 400, "房間資料格式有誤。")
+                rooms.require(rooms.TOKEN_RE.fullmatch(token), 403, "缺少座位憑證，請重新加入。")
+            if write and not parts:
+                slug = data.get("game")
+                game = find_game(slug) if isinstance(slug, str) else None
+                rooms.require(game is not None, 404, "找不到這款遊戲。")
+                folder, address, agent = self.server.data_dir, self.client_address[0], self.headers.get("User-Agent", "")
+                build = page_version(game["path"].read_bytes())
+
+                def save(record):
+                    try:
+                        store_record(folder, game["slug"], dict(record, build=build), address, agent)
+                    except OSError as error:
+                        print(f"[{now()}] 房間對局紀錄寫入失敗：{error}", flush=True)
+
+                result = self.server.rooms.create(slug, data.get("count"), data.get("humans"), token, save)
+            else:
+                rooms.require(parts and rooms.CODE_RE.fullmatch(parts[0]), 404, "找不到房間。")
+                room = self.server.rooms.get(parts[0])
+                if write:
+                    rooms.require(len(parts) == 2, 404, "找不到這個房間操作。")
+                    result = room.update(token, parts[1], data)
+                else:
+                    rooms.require(len(parts) == 1, 404, "找不到房間。")
+                    since = parse_qs(urlsplit(self.path).query).get("since", ["-1"])[0]
+                    result = room.read(token, int(since) if send_body else None)
+            self.send_json(HTTPStatus.OK, result, send_body)
+        except rooms.RoomError as error:
+            self.send_json(error.status, {"error": str(error)}, send_body)
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "房間資料格式有誤。"}, send_body)
 
     def read_body(self):
         """遊戲頁面 POST 過來的內容。不收的（沒寫長度、太大、別的網站的網頁送來的）回應原因後回傳 None。"""
@@ -879,6 +951,24 @@ class GameHandler(BaseHTTPRequestHandler):
 
     def respond(self, send_body):
         path = unquote(urlsplit(self.path).path)
+        query = parse_qs(urlsplit(self.path).query)
+        if path.startswith("/api/rooms/"):
+            return self.room_request(path, send_body=send_body)
+        if path == "/room" or path.startswith("/room/"):
+            code = (query.get("code", [""])[0] if path == "/room" else path[6:]).strip().upper()
+            try:
+                room = self.server.rooms.get(code)
+            except rooms.RoomError:
+                page = page_shell("找不到房間", '<main class="shell missing" id="main"><h1>找不到房間</h1>'
+                                  '<p>請確認六碼房號，或向房主索取新的邀請連結。</p><a class="play" href="/">回遊戲大廳</a></main>')
+                return self.send_page(HTTPStatus.NOT_FOUND, page, send_body)
+            if path != "/room/" + code:
+                self.send_response(HTTPStatus.SEE_OTHER)
+                self.send_header("Location", "/room/" + code)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            return self.send_page(HTTPStatus.OK, room_page(dict(slug=room.game, **CATALOG[room.game]), code), send_body)
         if path.startswith("/assets/"):
             return self.send_asset(path[len("/assets/"):], send_body)
         if path in ("/", "/index.html"):
@@ -898,11 +988,26 @@ class GameHandler(BaseHTTPRequestHandler):
         game = find_game(path.strip("/"))
         if game is None:
             return self.send_page(HTTPStatus.NOT_FOUND, not_found_page(), send_body)
+        config = ""
+        room_table = False
+        if game["slug"] in rooms.CAPACITIES:
+            if query.get("table") == ["1"]:
+                room_table = True
+                if game["slug"] == "splendor":
+                    config = '<script>window.RoomMarket = true;</script>'
+                else:
+                    config = '<script>if (parent === window) location.replace(location.pathname);</script>'
+            elif query.get("solo") == ["1"]:
+                sizes = rooms.CAPACITIES[game["slug"]]
+                count = next((n for n in sizes if query.get("seats") == [str(n)]), sizes[-1])
+                config = f'<script>window.RoomSoloSeats = {count};</script>'
+            else:
+                return self.send_page(HTTPStatus.OK, room_page(game), send_body)
         try:
             page = game["path"].read_bytes()
         except OSError:
             return self.send_page(HTTPStatus.NOT_FOUND, not_found_page(), send_body)
-        self.send_page(HTTPStatus.OK, add_lobby_links(page, game), send_body)
+        self.send_page(HTTPStatus.OK, add_lobby_links(page, game, config, room_table), send_body)
 
     def send_page(self, status, page, send_body, cache_control="no-cache"):
         body = page.encode() if isinstance(page, str) else page
@@ -923,7 +1028,7 @@ class GameHandler(BaseHTTPRequestHandler):
 
     def log_request(self, code="-", size="-"):
         # 電腦每出一張牌就問一次模型：問成功的不記（不然紀錄檔全是這個），出錯的照記
-        if getattr(self, "path", "").startswith("/api/bot/") and getattr(code, "value", code) == HTTPStatus.OK:
+        if getattr(self, "path", "").startswith(("/api/bot/", "/api/rooms")) and getattr(code, "value", code) == HTTPStatus.OK:
             return
         super().log_request(code, size)
 
@@ -936,6 +1041,20 @@ class GameServer(ThreadingHTTPServer):
     allow_reuse_port = False  # 同一個 port 不能被第二個伺服器搶走
     data_dir = DATA_DIR       # 對局紀錄存放的資料夾
     bots = None               # 訓練好的模型（model_bot.Bots）；None＝沒有模型可以選，電腦都用遊戲頁面自己的打法
+
+    def __init__(self, *args, **kwargs):
+        self.rooms = rooms.Rooms()
+        self.next_reap = time.monotonic() + 60
+        super().__init__(*args, **kwargs)
+
+    def service_actions(self):
+        if time.monotonic() >= self.next_reap:
+            self.rooms.reap()
+            self.next_reap = time.monotonic() + 60
+
+    def server_close(self):
+        self.rooms.reap(closing=True)
+        super().server_close()
 
     def handle_error(self, request, client_address):
         # 手機切換 App 或關掉分頁時常會中斷連線，不必印出錯誤

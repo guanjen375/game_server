@@ -525,7 +525,7 @@
                 </div>
 
                 <!-- 對戰設定 -->
-                <div class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
+                <div data-table-settings class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
                     <div class="text-xs font-black text-amber-300 mb-2">⚙️ 對戰設定（模式與難度立即套用，執子顏色於下一局生效）</div>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <label class="block">
@@ -556,7 +556,7 @@
 
                 <div class="bg-slate-800/80 border border-white/10 rounded-xl p-3.5 text-xs text-slate-300">
                     用方向鍵選能走的棋子，按 Enter 選子，再用方向鍵選落點，按 Enter 走棋或吃子。Esc 可取消選子。在最上方可選的一排再按 ↑ 到功能列，← → 選功能，↓ 回棋盤。選單用 ↑ ↓ 選項目、Enter 確認。<br>
-                    💡 <strong>貼心防呆設計：</strong>點選己方棋子後，可走的點會出現金色光點、可吃的敵子亮起紅圈，被將軍時帥（將）會閃紅光；不合規則的點擊會直接說明原因（送將、蹩馬腳、塞象眼…）。點「教練」可查看建議走法及對手如何應對，走錯也能「悔棋」。您執黑時棋盤會自動翻轉，讓您的棋子在下方。
+                    💡 <strong>貼心防呆設計：</strong>點選己方棋子後，可走的點會出現金色光點、可吃的敵子亮起紅圈，被將軍時帥（將）會閃紅光；不合規則的點擊會直接說明原因（送將、蹩馬腳、塞象眼…）。點「教練」可查看建議走法及對手如何應對<span data-solo-only>，走錯也能「悔棋」</span>。您執黑時棋盤會自動翻轉，讓您的棋子在下方。
                 </div>
             </div>
             <div class="px-6 py-3.5 bg-slate-950 border-t border-white/10 flex justify-end">
@@ -582,7 +582,7 @@
 
             <div class="p-4 sm:p-6 overflow-y-auto space-y-4">
                 <!-- 對戰設定快速切換列 -->
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950/80 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
+                <div data-table-settings class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950/80 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
                     <span class="text-xs font-black text-amber-300 whitespace-nowrap flex items-center gap-1.5">
                         <span>⚙️</span> 對戰設定：
                     </span>
@@ -1400,11 +1400,14 @@
              */
             init() {
                 this.loadSettings();
+                if (window.RoomTable) this.settings.mode = 'pvp';
+                else if (window.RoomSoloSeats) this.settings.mode = 'ai';
                 this.applyMode();
                 this.syncSettingControls();
                 this.boardEl = document.getElementById('xqBoard');
                 this.boardEl.addEventListener('click', e => this.onBoardClick(e));
                 document.addEventListener('keydown', e => this.onKeyDown(e));
+                if (window.RoomTable) return window.RoomTable.mount(this);
                 this.startRound();
             }
 

@@ -490,7 +490,7 @@
                 </div>
 
                 <!-- 對戰設定 -->
-                <div class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
+                <div data-table-settings class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
                     <div class="text-xs font-black text-amber-300 mb-2">⚙️ 牌局設定（難度與出牌方式立即套用；底台於重新開始後生效）</div>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <label class="block">
@@ -521,9 +521,9 @@
 
                 <div class="bg-slate-800/80 border border-white/10 rounded-xl p-3.5 text-xs text-slate-300">
                     💡 <strong>貼心設計：</strong>輪到您時，點一下手牌會抬起並顯示「打這張會聽哪些牌、還剩幾張」，場上（牌河、明牌）同一種牌也會跟著閃藍光，方便打別人打過的牌；可以吃碰槓胡時下方會跳出按鈕，不想要就按「過」。點「教練」可比較打哪張、向聽數和桌上還沒看到的有效進張。<br>
-                    🤖 聽牌後下方會出現「自動胡牌」：按下去就摸什麼打什麼（不吃、不碰、不槓），有人放槍、自摸或可以搶槓時自動胡牌；想自己打就按「取消自動」，每局開始時也會自動關掉。<br>
+                    <span data-solo-only>🤖 聽牌後下方會出現「自動胡牌」：按下去就摸什麼打什麼（不吃、不碰、不槓），有人放槍、自摸或可以搶槓時自動胡牌；想自己打就按「取消自動」，每局開始時也會自動關掉。<br></span>
                     ← → 選手牌或吃、碰、槓、胡，Enter 確認。↑ 到功能列，窄螢幕會先經過「加台牌與聽牌進度」。← → 選功能，↓ 回牌桌。選單用 ↑ ↓ 選項目、Enter 確認。<br>
-                    ↩️ 按錯或打錯牌時，按上方的「悔牌」就回到您上一步（出牌、吃、碰、槓、胡、過，或自動胡牌替您打的那一張）之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把牌局退回去，還沒摸的牌不會重洗。<br>
+                    <span data-solo-only>↩️ 按錯或打錯牌時，按上方的「悔牌」就回到您上一步（出牌、吃、碰、槓、胡、過，或自動胡牌替您打的那一張）之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把牌局退回去，還沒摸的牌不會重洗。<br></span>
                     ⭐ 手牌中的圈風、門風會在右上角標出金色「+1」（圈風剛好也是門風時是「+2」），代表湊成刻子能加的台數；左側「加台牌」列出這一局的圈風、門風與正花，右側則有聽牌進度與還沒出現的餘牌張數。
                 </div>
             </div>
@@ -1385,6 +1385,7 @@
                     </div>`).join('');
                 document.addEventListener('keydown', e => this.onKeyDown(e));
                 if ('speechSynthesis' in window) window.speechSynthesis.getVoices();
+                if (window.RoomTable) return window.RoomTable.mount(this);
                 this.newMatch();
             }
 
@@ -1569,7 +1570,7 @@
 
             /** 自我模式：胡牌被胡限定個人，不是您胡，就是您付錢（電腦不能自摸、不能胡別家電腦的牌）；payer 是 null 表示自摸 */
             canWin(winner, payer) {
-                return winner === 0 || payer === 0;
+                return !this.players[winner].isAI || (payer !== null && !this.players[payer].isAI);
             }
 
             /**
@@ -1664,6 +1665,10 @@
                     c[tile]++;
                     return Hand.isWin(c, 5 - this.players[q].melds.length);
                 });
+                this.offerRob(robbers, seat, tile);
+            }
+
+            offerRob(robbers, seat, tile) {
                 // 能搶槓的每一家都胡（一炮多響）；您也能搶時先問您，自動胡牌就直接搶
                 if (robbers.includes(0)) {
                     if (this.autoWin) return this.robKong(robbers, seat, tile);
@@ -1999,7 +2004,7 @@
              */
             getRecord() {
                 const r = this.phase === 'end' ? this.lastResult : null;
-                if (!r && !this.actionLog.some(e => e.s === 0 && e.a !== 'draw' && e.a !== 'flower')) return null;
+                if (!r && !this.actionLog.some(e => !this.players[e.s].isAI && e.a !== 'draw' && e.a !== 'flower')) return null;
                 return {
                     finished: !!r,
                     round: this.handNo,
@@ -2896,8 +2901,8 @@
 
         // 建立全域遊戲實例並於視窗載入後啟動
         const game = new MahjongGame();
-        window.onload = function () {
-            game.init();
+        window.onload = async function () {
+            await game.init();
             // 牌桌大小改變（平板、手機旋轉，網址列收合，動作按鈕換行）時，重新調整手牌、牌河與左右面板
             const observer = new ResizeObserver(() => game.scheduleFitTable());
             ['riverTable', 'panel-1', 'panel-3', 'valueCard', 'statusCard'].forEach(id => observer.observe(document.getElementById(id)));

@@ -181,7 +181,7 @@ async function run() {
         lines.close();
         assert.ok(Number(port) > 0, 'temporary game server did not start');
         const base = 'http://127.0.0.1:' + Number(port);
-        const alias = await fetch(base + '/' + encodeURIComponent('璀璨寶石') + '/');
+        const alias = await fetch(base + '/' + encodeURIComponent('璀璨寶石') + '/?solo=1');
         assert.ok(alias.ok);
         assert.match(await alias.text(), /src="\/assets\/splendor-table.js"/);
         const bin = await fetch(base + '/assets/splendor-policy.bin');
@@ -215,6 +215,9 @@ async function run() {
         await Promise.all([page.waitForNavigation(), page.click('[data-filter="all"]')]);
         assert.equal(await page.$eval(star, el => el.getAttribute('aria-pressed')), 'false');
         await Promise.all([page.waitForNavigation(), page.click(link)]);
+        await Promise.all([page.waitForNavigation(), page.click('#createRoom button')]);
+        await page.waitForSelector('#startRoom:not(:disabled)');
+        await Promise.all([page.waitForNavigation(), page.click('#startRoom')]);
         await page.waitForSelector('.dev-card');
         await page.evaluate(() => document.fonts.ready);
         await layouts(page);

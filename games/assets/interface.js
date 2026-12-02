@@ -1,5 +1,16 @@
 // 大廳與牌桌共用瀏覽器的主題偏好。獨立打開遊戲檔也能使用。
 (() => {
+    // The room opens the original table in a same-origin frame. Raw HTML files and
+    // standalone games continue to start their own rules engine.
+    if (window.frameElement && new URLSearchParams(location.search).get('table') === '1' && window.parent.roomTable) {
+        const room = window.parent.roomTable;
+        window.RoomTable = {
+            ...room,
+            mount(game) {
+                return import('./room-native.js').then(module => module.mount(game, room)).catch(room.failed);
+            },
+        };
+    }
     const themes = {
         felt: '經典牌桌',
         paper: '紙上棋室',

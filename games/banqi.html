@@ -603,7 +603,7 @@
                 </div>
 
                 <!-- 對戰設定 -->
-                <div class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
+                <div data-table-settings class="bg-slate-800/90 border border-amber-400/30 rounded-xl p-3.5">
                     <div class="text-xs font-black text-amber-300 mb-2">⚙️ 對戰設定（模式與難度立即套用，先手順序於下一局生效）</div>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <label class="block">
@@ -635,7 +635,7 @@
 
                 <div class="bg-slate-800/80 border border-white/10 rounded-xl p-3.5 text-xs text-slate-300">
                     用方向鍵選暗棋或能走的棋子，按 Enter 翻棋或選子。選子後，用方向鍵選落點，再按 Enter 走棋或吃子。在最上方可選的一排再按 ↑ 到功能列，← → 選功能，↓ 回棋盤。選單用 ↑ ↓ 選項目、Enter 確認。<br>
-                    💡 <strong>貼心防呆設計：</strong>輪到您時，滑過暗棋會亮起金框；點選己方棋子後，可走的空格會出現金色光點、可吃的敵子會亮起紅圈，不合規則的點擊會直接提示原因。點「教練」可查看翻棋機會、吃子得分或落點風險；誤觸也能「悔棋」（悔棋只收回走過的步，蓋著的暗棋不會重洗）。
+                    💡 <strong>貼心防呆設計：</strong>輪到您時，滑過暗棋會亮起金框；點選己方棋子後，可走的空格會出現金色光點、可吃的敵子會亮起紅圈，不合規則的點擊會直接提示原因。點「教練」可查看翻棋機會、吃子得分或落點風險<span data-solo-only>；誤觸也能「悔棋」（悔棋只收回走過的步，蓋著的暗棋不會重洗）</span>。
                 </div>
             </div>
             <div class="px-6 py-3.5 bg-slate-950 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
@@ -665,7 +665,7 @@
 
             <div class="p-4 sm:p-6 overflow-y-auto space-y-4">
                 <!-- 對戰設定快速切換列 -->
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950/80 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
+                <div data-table-settings class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950/80 border border-amber-400/30 rounded-xl px-3.5 py-2.5">
                     <span class="text-xs font-black text-amber-300 whitespace-nowrap flex items-center gap-1.5">
                         <span>⚙️</span> 對戰設定：
                     </span>
@@ -1720,6 +1720,8 @@
              */
             init() {
                 this.loadSettings();
+                if (window.RoomTable) this.settings.mode = 'pvp';
+                else if (window.RoomSoloSeats) this.settings.mode = 'ai';
                 this.buildBoard();
                 // 規則說明裡的吃子分數表（分數高的排前面）
                 document.getElementById('pointsRuleText').textContent = [0, 1, 2, 3, 4, 5, 6]
@@ -1729,6 +1731,7 @@
                 this.syncSettingControls();
                 document.getElementById('aiVersion').textContent = `AI ${BanqiAI.VERSION}`;
                 document.addEventListener('keydown', e => this.onKeyDown(e));
+                if (window.RoomTable) return window.RoomTable.mount(this);
                 this.startRound();
             }
 

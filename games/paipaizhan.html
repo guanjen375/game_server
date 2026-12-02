@@ -570,7 +570,7 @@
     </div>
     <p class="rule-small">🃏 <strong>出牌</strong>：點一張手牌會先預告它接在哪一排（別家的牌搶先放的話會變），再點一次同一張牌、或按「出牌」就蓋牌。右邊一欄是這一手四家出的牌，翻開後由上到下、從小到大依序放到排上。</p>
     <p class="rule-small">💡 <strong>教練</strong>會幫您挑一張牌，並說明這一手收排的機會和估計的罰分。再按一次可看下一個選擇。開啟視窗時，牌局會暫停等待。</p>
-    <p class="rule-small">↶ <strong>悔牌</strong>：選錯牌或選錯排時，按上方的「悔牌」就回到您那一次選擇之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把放過的牌收回，各家的手牌不會重洗，電腦這一手蓋的牌也不會換。</p>
+    <p class="rule-small" data-solo-only>↶ <strong>悔牌</strong>：選錯牌或選錯排時，按上方的「悔牌」就回到您那一次選擇之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把放過的牌收回，各家的手牌不會重洗，電腦這一手蓋的牌也不會換。</p>
     <p class="rule-small">📋 <strong>記牌表</strong>依牌號排列。金底是手牌，淡色是已亮出的牌，白底的牌可能在別家手上，也可能沒有發出。點記牌表可查看每手的出牌和收牌紀錄。</p>
     <p class="rule-small">⌨️ ← → 選牌，空白鍵預告（再按一次出牌），Enter 直接出牌。要選一排收走時，↑ ↓ 選排、Enter 確認。從手牌按 ↑ 到功能列、↓ 到「出牌」。H 教練、Esc 取消選取。</p>
   </div><div class="modal-footer"><button class="action-btn primary" data-close>了解，繼續玩</button></div>
@@ -1030,7 +1030,8 @@ class PaiPaiApp {
     this.stageShown = '';
     this.message = '';
     this.bind();
-    this.newRound();
+    if (window.RoomTable) window.RoomTable.mount(this);
+    else this.newRound();
   }
 
   bind() {
@@ -1346,7 +1347,7 @@ class PaiPaiApp {
       this.shown[i] = penalty;
       panel.classList.toggle('active-turn-ring', !!turn);
       panel.innerHTML = `${turn ? `<span class="gz-turn">${turn}</span>` : ''}
-        <div class="gz-seat-head"><strong title="${NAMES[i]}">${DIRECTIONS[i]}</strong>${i === 0 ? '<small>您</small>' : ''}
+        <div class="gz-seat-head"><strong title="${NAMES[i]}">${window.RoomTable ? NAMES[i] : DIRECTIONS[i]}</strong>${i === 0 ? '<small>您</small>' : ''}
           <span class="gz-seat-score"><span>本局</span><b class="${bump}">${penalty}</b></span>
         </div><div class="pp-took" aria-label="本局收走的牌">${taken.length ? `<span>收 ${taken.length} 張</span>` : ''}${marks}</div>`;
       return `<span class="gz-score-row${i === 0 ? ' me' : ''}"><span class="who">${SHORT[i]}</span>
@@ -1520,8 +1521,9 @@ class PaiPaiApp {
     info.textContent = text;
     if (status) info.classList.add(status);
     if ($('turnStatus').textContent !== turn) $('turnStatus').textContent = turn;
-    $('playBtn').disabled = !r.over && !(open && selected);
-    $('playBtn').textContent = r.over ? (this.matchOver ? '開始新的一場' : '開始下一局') : selected ? `出牌　${selected.id}` : '出牌';
+    const waitingForHost = r.over && this.mySeat > 0;
+    $('playBtn').disabled = waitingForHost || !r.over && !(open && selected);
+    $('playBtn').textContent = waitingForHost ? '等待房主開始下一局' : r.over ? (this.matchOver ? '開始新的一場' : '開始下一局') : selected ? `出牌　${selected.id}` : '出牌';
     $('hintBtn').disabled = !(open || this.choosingRow());
   }
 
@@ -1796,7 +1798,7 @@ class PaiPaiApp {
     const result = r.over && this.result ? this.result : null;
     return {
       finished: r.over, match: this.matchNumber, round: this.roundNumber, settings: {limit: MATCH_LIMIT, level: this.level},
-      players: NAMES.map((name, seat) => ({name, ai: seat !== 0})),
+      players: this.roomPlayers ?? NAMES.map((name, seat) => ({name, ai: seat !== 0})),
       rows: this.dealt.rows.slice(), hands: this.dealt.hands.map(hand => hand.slice()),
       totals: this.stats.totals.map((n, seat) => n - (result ? result.penalty[seat] : 0)),
       tricks,
@@ -1809,7 +1811,7 @@ class PaiPaiApp {
   recordBegin(){if(window.GameRecorder)window.GameRecorder.begin(()=>this.getRecord());}
   recordEnd(){if(window.GameRecorder)window.GameRecorder.end();}
 }
-window.game = new PaiPaiApp();
+if (typeof document !== 'undefined') window.game = new PaiPaiApp();
 </script>
 </body>
 </html>

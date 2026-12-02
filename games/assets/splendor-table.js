@@ -57,8 +57,35 @@
         constructor() {
             this.policy = null;
             this.timer = null;
+            this.mySeat = 0;
+            this.online = !!(window.RoomTable || window.RoomMarket);
             this.bind();
-            this.start(4);
+            if (window.RoomTable) {
+                $('newBtn').hidden = true;
+                window.RoomTable.mount(this);
+            } else if (this.online) {
+                const room = window.parent.roomMarket;
+                if (!room) { location.replace('/splendor'); return; }
+                $('newBtn').hidden = true;
+                room.connect((view, seat, seats) => this.syncRoom(view, seat, seats));
+            } else this.start(window.RoomSoloSeats || 4);
+        }
+
+        syncRoom(view, seat, seats, showResult = open => open()) {
+            this.mySeat = seat;
+            this.roomSeats = seats;
+            seats.forEach((kind, i) => {
+                merchants[i] = (kind === 'bot' ? 'BOT ' : '玩家 ') + (i + 1) + (i === seat ? '（您）' : '');
+            });
+            const s = view.market;
+            this.state = {...s, decks: s.deckSizes.map(n => new Array(n))};
+            this.picked = [];
+            this.advice = null;
+            $('coach').textContent = '';
+            document.querySelector('dialog[open]')?.close();
+            this.render();
+            if (view.over) showResult(() => this.score());
+            else if (this.isHuman && s.phase === 'noble') this.showNoble();
         }
 
         bind() {
@@ -66,6 +93,7 @@
             $('recordBtn').onclick = $('lastMove').onclick = () => this.records();
             $('scoreBtn').onclick = () => this.score();
             $('newBtn').onclick = $('nextGame').onclick = () => {
+                if (this.online) return (window.RoomTable || window.parent.roomMarket).next();
                 $('playerCount').value = this.state.players.length;
                 this.open('setupDialog');
             };
@@ -96,7 +124,7 @@
                 const next = this.payment.slice();
                 next[c] += d;
                 next[S.GOLD] -= d;
-                const p = this.state.players[0];
+                const p = this.state.players[this.mySeat];
                 if (next[c] < 0 || next[c] > p.tokens[c] || next[c] > S.quote(p, this.inspected).cost[c] ||
                     next[S.GOLD] < 0 || next[S.GOLD] > p.tokens[S.GOLD]) return;
                 this.payment = next;
@@ -144,9 +172,10 @@
             previous?.close();
             $(id).showModal();
         }
-        get isHuman() { return this.state.phase !== 'over' && S.seat(this.state) === 0; }
+        get isHuman() { return this.state.phase !== 'over' && S.seat(this.state) === this.mySeat; }
 
         flow() {
+            if (this.online) return;
             clearTimeout(this.timer);
             const state = this.state;
             if (!state || document.querySelector('dialog[open]') || state.phase === 'over' || this.isHuman) return;
@@ -159,7 +188,10 @@
         }
 
         humanMove(index, pay) {
-            if (this.isHuman) this.commit(index, pay);
+            if (!this.isHuman) return;
+            if (window.RoomTable) window.RoomTable.move({index, payment: pay, hint: !!this.advice});
+            else if (this.online) window.parent.roomMarket.move(index, pay, !!this.advice);
+            else this.commit(index, pay);
         }
         commit(index, pay, bot) {
             if (!S.play(this.state, index, pay)) return false;
@@ -182,7 +214,7 @@
 
         render() {
             const s = this.state, ended = s.phase === 'over', count = s.players.length;
-            this.legal = S.legalActions(s);
+            this.legal = this.online && !this.isHuman ? [] : S.legalActions(s);
             const round = ended ? s.turn / count : Math.floor(s.turn / count) + 1;
             $('roundInfo').textContent = `第 ${round} 輪 · ${count} 人桌${s.finalRound && !ended ? ' · 最後一輪' : ''}`;
             $('turnText').textContent = ended ? '本局結束' : this.isHuman
@@ -190,13 +222,24 @@
             $('hintBtn').disabled = !this.isHuman;
             this.renderMarket();
             this.renderBank();
-            const p = s.players[0];
+            const p = s.players[this.mySeat];
             $('myScore').textContent = '★ ' + p.points + ' 聲望';
             $('wallet').innerHTML = ledger(p);
             $('reserveCount').textContent = p.reserved.length + ' / 3';
             $('reserved').innerHTML = p.reserved.map(({id}) => `<button type="button" class="reserved-card${this.advice?.card === id ? ' is-hint' : ''}" data-card="${id}" aria-label="${cardName(id)}，${S.cards[id].points} 聲望，價格${costWords(S.cards[id].cost)}">${facet(S.cards[id].color)}${cardName(id)} · ★ ${S.cards[id].points}</button>`).join('') || '<small class="help">尚無預留牌</small>';
-            $('seats').innerHTML = s.players.map((player, i) => `<button type="button" class="seat-line${!ended && S.seat(s) === i ? ' active' : ''}" data-seat="${i}">
-                <strong>${merchants[i]}</strong><small>${i === 0 ? '先手' : 'BOT ' + i} · ${player.owned.length} 張發展</small><b>★ ${player.points}</b></button>`).join('');
+            const recent = [];
+            if (this.online) {
+                for (const action of s.log) {
+                    if (recent[action.seat]?.turn !== action.turn) recent[action.seat] = {turn: action.turn, moves: []};
+                    recent[action.seat].moves.push(describe(action));
+                }
+            }
+            $('seats').innerHTML = s.players.map((player, i) => {
+                const role = i === 0 ? '先手' : this.online ? (this.roomSeats[i] === 'bot' ? 'BOT' : '玩家') : 'BOT ' + i;
+                const action = recent[i] ? ' · ' + recent[i].moves.join('、') : '';
+                return `<button type="button" class="seat-line${!ended && S.seat(s) === i ? ' active' : ''}" data-seat="${i}">
+                    <strong>${merchants[i]}</strong><small>${role} · ${player.owned.length} 張發展${action}</small><b>★ ${player.points}</b></button>`;
+            }).join('');
             const last = s.log.at(-1);
             $('lastMove').textContent = last ? merchants[last.seat] + ' · ' + describe(last) + ' ›' : '尚無行動紀錄';
         }
@@ -231,7 +274,7 @@
             this.renderBank();
         }
         renderBank() {
-            const s = this.state, p = s.players[0], discard = this.isHuman && s.phase === 'discard';
+            const s = this.state, p = s.players[this.mySeat], discard = this.isHuman && s.phase === 'discard';
             const canTake = this.isHuman && s.phase === 'play';
             const focus = $('bank').contains(document.activeElement) ? document.activeElement.dataset.gem : undefined;
             $('bankTitle').textContent = discard ? '退回寶石' : '寶石供應';
@@ -261,12 +304,12 @@
             this.deck = deck;
             this.buy = this.isHuman && this.legal.find(a => a.type === 'buy' && a.card === id);
             this.reserve = this.isHuman && this.legal.find(a => id === null ? a.type === 'blind' && a.tier === deck : a.type === 'reserve' && a.card === id);
-            this.payment = id === null ? null : S.quote(this.state.players[0], id).pay;
+            this.payment = id === null ? null : S.quote(this.state.players[this.mySeat], id).pay;
             this.cardDetail(false);
             this.open('cardDialog');
         }
         cardDetail(editing) {
-            const p = this.state.players[0], id = this.inspected;
+            const p = this.state.players[this.mySeat], id = this.inspected;
             const gold = this.state.bank[S.GOLD] > 0;
             $('reserveBtn').hidden = !this.reserve;
             $('reserveBtn').textContent = (id === null ? '盲抽預留' : '預留') + (gold ? '並領黃金' : '（黃金已空）');
@@ -300,7 +343,7 @@
                 $('nobleDetail').innerHTML = '<p class="detail-copy">您的永久折扣符合多位貴族的要求，請選一位來訪。</p><div class="choice-list">'
                     + this.legal.map(a => nobleTile(a.noble, true, this.advice?.noble === a.noble)).join('') + '</div>';
             } else {
-                const p = this.state.players[0], n = S.nobles[id];
+                const p = this.state.players[this.mySeat], n = S.nobles[id];
                 const need = n.need.map((k, c) => Math.max(0, k - p.bonuses[c]));
                 $('nobleDetail').innerHTML = `<h3>${patrons[id]} · 3 聲望</h3><div class="bill-line"><small>折扣要求</small><span class="prices">${counters(n.need)}</span></div>
                     <div class="bill-line"><small>您還需要</small><span class="prices">${counters(need) || '已達成'}</span></div>`;
@@ -310,7 +353,7 @@
         showSeat(seat) {
             const p = this.state.players[seat];
             $('seatTitle').textContent = merchants[seat] + '的資產';
-            const names = p.reserved.map(r => seat === 0 || !r.blind ? cardName(r.id) : '盲抽牌').join('、');
+            const names = p.reserved.map(r => seat === this.mySeat || !r.blind ? cardName(r.id) : '盲抽牌').join('、');
             $('seatDetail').innerHTML = `<div class="score">★ ${p.points} 聲望</div>${ledger(p)}
                 <h3>已購發展牌 · ${p.owned.length} 張</h3><p class="help">${p.owned.map(cardName).join('、') || '尚無發展牌'}</p>
                 <h3>預留手牌 · ${p.reserved.length} 張</h3><p class="help">${names || '尚無預留牌'}</p>
@@ -340,7 +383,7 @@
             $('scores').innerHTML = (over ? `<p class="winner-text">${winners.map(i => merchants[i]).join('、')}${winners.length > 1 ? '並列獲勝' : '獲勝'}</p>` : '')
                 + s.players.map((p, i) => `<div class="score-line"><strong>${merchants[i]}</strong>${p.owned.length} 張發展 · ${p.nobles.length} 位貴族 <b>★ ${p.points}</b></div>`).join('')
                 + '<p class="help">同聲望時，比較誰用較少發展牌達成。</p>';
-            $('nextGame').hidden = !over;
+            $('nextGame').hidden = !over || (this.online && this.mySeat !== 0);
             this.open('scoreDialog');
         }
         getRecord() {
