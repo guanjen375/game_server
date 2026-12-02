@@ -589,14 +589,14 @@ for (const name of GAMES) {
     }));
 }
 
-test('gongzhu: the dealer enforces suit, heart, high spade and special-card limits at every seat', () => {
+test('gongzhu: the dealer enforces suit limits, heart points, heart and spade protection, and special-card limits at every seat', () => {
     const env = open('gongzhu'), game = env.game;
     const cards = new Map(game.createShuffledDeck().map(card => [card.id, card]));
-    // Every suit appears as a singleton and as an eight-card suit. South has 110 heart points, C10 and D11.
+    // Every suit appears as a singleton and as an eight-card suit. West has 110 heart points. North has the lone heart ace.
     const allowed = [
-        'S3 S4 S5 S6 S7 S8 S13 S14 H14 H13 H11 C10 D11',
-        'H2 H3 H4 H5 H6 H7 H8 H9 S9 C12 C13 C14 D12',
-        'C2 C3 C4 C5 C6 C7 C8 C9 S10 H12 D10 D13 D14',
+        'S3 S4 S5 S6 S7 S8 S13 S14 H3 H7 H11 C10 D11',
+        'H2 H4 H5 H6 H8 H9 H12 H13 S9 C12 C13 C14 D12',
+        'C2 C3 C4 C5 C6 C7 C8 C9 S10 H14 D10 D13 D14',
         'D2 D3 D4 D5 D6 D7 D8 D9 S2 S11 S12 H10 C11'
     ].flatMap(hand => hand.split(' '));
     function swap(...pairs) {
@@ -611,19 +611,23 @@ test('gongzhu: the dealer enforces suit, heart, high spade and special-card limi
     const fourDiamonds = [['D2', 'D11'], ['D3', 'D12'], ['D4', 'D13'], ['D5', 'D14']];
     const fiveClubs = [['C2', 'C10'], ['C3', 'C11'], ['C4', 'C12'], ['C5', 'C13'], ['C6', 'C14']];
     const threeHighSpades = [['D2', 'S13'], ['D3', 'S14'], ['D4', 'S3']]; // East has Q/K/A and 2/3/J.
+    const threeHighHearts = [['S3', 'H12'], ['S4', 'H13'], ['S5', 'H2']]; // South has J/Q/K and 2/3/7.
     const rejected = [
-        swap(['H11', 'H12']),                             // A + K + Q = 120
-        swap(['H11', 'H4'], ['S4', 'H9'], ['S3', 'H2']), // 111 because the four counts as 10
-        swap(['C10', 'S12'], ['H11', 'C11']),             // nine spades
-        swap(['H10', 'H11'], ['C13', 'H10']),             // nine low hearts (only 60 points)
+        swap(['H13', 'H14']), swap(['H6', 'H7']),         // 120 and 111 heart points
+        swap(['C10', 'S12'], ['H11', 'C11'], ['D2', 'H2']), // nine spades
+        swap(['H13', 'H10'], ['C13', 'H11']),             // nine hearts (only 100 points)
         swap(['D10', 'C13']), swap(['S12', 'D10'], ['D13', 'S3']), // nine clubs, nine diamonds
-        swap(['S9', 'D10']), swap(['H12', 'D2']),         // void in spades, void in hearts
+        swap(['S9', 'D10']), swap(['H10', 'S3']),         // void in spades, void in hearts
         swap(['C10', 'D2']), swap(['D11', 'C13']),        // void in clubs, void in diamonds
-        swap(['S2', 'C13']), swap(['D2', 'S13']), swap(...threeHighSpades), // equal low/high counts of 1, 2, 3
+        swap(['S2', 'C13']), swap(['D2', 'S13']), swap(...threeHighSpades), // equal low/high spade counts of 1, 2, 3
+        swap(['H7', 'D2']), swap(['S3', 'H12']), swap(...threeHighHearts),  // equal low/high heart counts of 1, 2, 3
         swap(...fourDiamonds), swap(...fiveClubs), swap(['S13', 'S12'])     // a complete forbidden group
     ];
     const accepted = [
         allowed, // West and North have one low spade and no high spades. East has two low spades and the queen.
+        swap(['H7', 'H10']),                              // H3 and H10 protect H11
+        swap(['S3', 'H12'], ['S4', 'H2']),                // three low hearts protect J/Q
+        swap(...threeHighHearts, ['S13', 'H8']),           // four low hearts protect J/Q/K at exactly 110 points
         swap(['D2', 'S13'], ['D3', 'S3']), swap(...threeHighSpades, ['D5', 'S4']), // 3 low / 2 high and 4 low / 3 high
         swap(['S13', 'S12'], ['C10', 'C11']), swap(['S13', 'S12'], ['D11', 'D2']) // the other special-card pairs
     ];

@@ -408,6 +408,7 @@
                     <ul class="list-disc pl-5 space-y-1 text-slate-300">
                         <li>每人起手 13 張牌，四種花色各有 <strong>1 到 8 張</strong>。為避免一家拿到太多大紅心而容易通吃，起手紅心點數合計最多 <strong>110 點</strong>。</li>
                         <li>每家手上的 ♠2 至 ♠J 至少要比 ♠Q、♠K、♠A 多一張。例如拿到 ♠Q 和 ♠K，就至少要有三張 ♠2 至 ♠J。</li>
+                        <li>紅心的保護方式和黑桃類似，♥2 至 ♥10 至少要比 ♥J 至 ♥A 多一張。若手上只有一張紅心，任何點數都可以。</li>
                         <li>♦J、♦Q、♦K、♦A 四張至少分給兩家。♣10、♣J、♣Q、♣K、♣A 五張也至少分給兩家。</li>
                         <li>♠Q、♦J、♣10 這三張計分牌至少分給兩家。</li>
                         <li>持有 <strong>♠7</strong> 的玩家先手，可選任一張手牌領出，接著順時針出牌。</li>
@@ -651,6 +652,12 @@
         const TRICK_HOLD_MS = 950;
         const TRICK_COLLECT_MS = 900;
 
+        function hasMoreLowCards(ranks, highestLowRank) {
+            const lowCount = ranks.filter(rank => rank <= highestLowRank).length;
+            const highCount = ranks.length - lowCount;
+            return lowCount > highCount;
+        }
+
         function isValidOpeningHand(hand) {
             const ranksBySuit = { S: [], H: [], C: [], D: [] };
             let heartPoints = 0;
@@ -658,12 +665,11 @@
                 ranksBySuit[suit].push(rank);
                 if (suit === 'H') heartPoints -= HEART_POINTS[rank - 2];
             }
-            const { S: spades, D: diamonds, C: clubs } = ranksBySuit;
-            const highSpades = spades.filter(rank => rank >= 12).length;
-            const lowSpades = spades.length - highSpades;
+            const { S: spades, H: hearts, D: diamonds, C: clubs } = ranksBySuit;
             return heartPoints <= MAX_OPENING_HEART_POINTS
                 && Object.values(ranksBySuit).every(ranks => ranks.length > 0 && ranks.length <= MAX_OPENING_CARDS_PER_SUIT)
-                && lowSpades >= highSpades + 1
+                && hasMoreLowCards(spades, 11)
+                && (hearts.length === 1 || hasMoreLowCards(hearts, 10))
                 && ![11, 12, 13, 14].every(rank => diamonds.includes(rank))
                 && ![10, 11, 12, 13, 14].every(rank => clubs.includes(rank))
                 && !(spades.includes(12) && diamonds.includes(11) && clubs.includes(10));
