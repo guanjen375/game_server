@@ -6,6 +6,8 @@ module.exports = function mahjongTable(slug, players) {
     g.players.forEach((p, i) => Object.assign(p, {isAI: players[i].ai, name: players[i].name, short: players[i].name}));
     const name = i => players[i].name;
     let pending = new Map(), decision = 0, settledRecord;
+    let playNumber = 0, capturedAt = -1;
+    const frames = [];
     const hints = new Set();
     const log = g.log.bind(g);
     g.log = (seat, action, tile, more) => {
@@ -40,8 +42,12 @@ module.exports = function mahjongTable(slug, players) {
         }
         finishClaims();
     }
-    g.startClaims = (seat, tile) => ask('claim', seat, tile, [1, 2, 3].map(k => (seat + k) % 4),
-        q => g.claimOptions(q, seat, tile));
+    g.startClaims = (seat, tile) => {
+        capturePlay();
+        ask('claim', seat, tile, [1, 2, 3].map(k => (seat + k) % 4), q => g.claimOptions(q, seat, tile));
+    };
+    // A meld is fully applied at render time, before the caller's next discard.
+    g.render = capturePlay;
     g.offerRob = (order, seat, tile) => ask('rob', seat, tile, order, () => ({win: true, chows: []}));
 
     function buttons(seat) {
@@ -61,7 +67,7 @@ module.exports = function mahjongTable(slug, players) {
         if (opts.win) choices.unshift({key: 'self', label: '自摸'});
         return choices;
     }
-    function nativeView(seat) {
+    function nativeView(seat, playback = false) {
         const {index, order} = perspective(seat, players.length);
         const result = r => r && {...r, dealer: index(r.dealer), payer: index(r.payer),
             winds: order(r.winds), delta: order(r.delta), totals: order(r.totals), notes: order(r.notes),
@@ -89,15 +95,27 @@ module.exports = function mahjongTable(slug, players) {
             dealer: index(over ? g.lastResult.dealer : g.dealer), firstDealer: index(g.firstDealer),
             dealerStreak: over ? g.lastResult.dealerStreak : g.dealerStreak,
             roundWind: over ? settledRecord.roundWind : g.roundWind, jiang: over ? settledRecord.jiang : g.jiang,
-            turn: index(g.turn), remaining: g.remaining(), turnFlags: g.turnFlags, phase: g.phase,
+            turn: index(g.turn), remaining: g.remaining(), turnFlags: g.turnFlags, phase: playback ? 'idle' : g.phase,
             lastDiscard: g.lastDiscard && {...g.lastDiscard, seat: index(g.lastDiscard.seat)},
             lastDiscards: order(lastDiscards),
-            claim: g.claim && {seat: index(g.claim.seat), tile: g.claim.tile, humanOpt: pending.get(seat)},
-            history: g.history.map(result),
+            claim: !playback && g.claim ? {seat: index(g.claim.seat), tile: g.claim.tile, humanOpt: pending.get(seat)} : null,
+            ...(playback ? {} : {history: g.history.map(result)}),
         };
+    }
+    function capturePlay() {
+        const action = g.actionLog?.at(-1)?.a;
+        if (g.phase === 'end' || capturedAt === g.actionLog?.length ||
+            !['discard', 'chow', 'pung', 'kong', 'addedKong', 'concealedKong'].includes(action)) return;
+        capturedAt = g.actionLog.length;
+        playNumber++;
+        frames.push(players.map((p, i) => p.ai ? null : structuredClone(nativeView(i, true))));
+        if (frames.length > 8) frames.shift();
     }
     return {
         start() {
+            frames.length = 0;
+            playNumber = 0;
+            capturedAt = -1;
             pending.clear();
             hints.clear();
             if (!g.handNo) g.newMatch(); else g.startHand();
@@ -116,6 +134,7 @@ module.exports = function mahjongTable(slug, players) {
                 : name(g.turn) + '出牌 · 牌牆可摸 ' + g.drawable() + ' 張';
             return {
                 round: g.handNo, over, turn, native: nativeView(seat), status: (over ? result.label : g.roundLabel()) + ' · ' + status,
+                playNumber, playback: frames.map(f => f[seat]),
                 decision: active ? [g.phase, decision, g.phase === 'turn' ? g.actionLog.length : ''].join('-') : null,
                 stats: g.players.map(q => '東南西北'[over ? result.winds[q.seat] : g.seatWind(q.seat)] +
                     (q.seat === (over ? result.dealer : g.dealer) ? '（莊）' : '家') + ' · ' + q.score + ' 分'),
@@ -130,6 +149,7 @@ module.exports = function mahjongTable(slug, players) {
             };
         },
         move(seat, m) {
+            frames.length = 0;
             if (m.card !== undefined) {
                 check(g.phase === 'turn' && g.turn === seat && g.players[seat].hand.includes(m.card));
                 if (m.hint === true) hints.add(seat);

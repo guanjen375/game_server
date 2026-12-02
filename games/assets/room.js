@@ -56,6 +56,7 @@
         function capacity() { return size ? Number(size.value) : sizes[0]; }
         function preview() {
             const real = Number(humans.value), bots = capacity() - real;
+            $('createRoom').querySelector('button').textContent = real === 1 ? '開始單人遊戲' : '建立房間';
             $('seatPreview').textContent = real + ' 位真人、' + bots + ' 位 BOT。' +
                 (real > 1 ? '建房後可分享邀請連結。' : '可直接與 BOT 開局。');
         }
@@ -75,6 +76,10 @@
         humans.onchange = preview;
         $('createRoom').onsubmit = e => {
             e.preventDefault();
+            if (Number(humans.value) === 1) {
+                location.assign('/' + game + '?solo=1&seats=' + capacity());
+                return;
+            }
             perform(async () => {
                 const r = await request('/api/rooms', {game, count: capacity(), humans: Number(humans.value)});
                 stored(r.code, token);
@@ -127,6 +132,34 @@
         }
     }
 
+    function botSetting(container, r) {
+        if (!r.botChoices) return;
+        const doc = container.ownerDocument;
+        let select = container.querySelector('[data-room-bot]');
+        if (!select) {
+            const field = doc.createElement('label');
+            field.className = 'room-bot-setting';
+            select = doc.createElement('select');
+            select.dataset.roomBot = '';
+            select.disabled = r.seat !== 0 || r.botChoices.length < 2;
+            for (const choice of r.botChoices) select.add(new Option(choice.label, choice.play));
+            field.append('電腦的打法', select);
+            container.append(field);
+            select.onchange = async () => {
+                await command('bot', {play: select.value});
+                select.value = state.botPlay;
+            };
+        }
+        select.value = r.botPlay;
+        let note = container.querySelector('.room-bot-fallback');
+        if (r.botFallback && !note) {
+            note = doc.createElement('small');
+            note.className = 'room-bot-fallback';
+            note.textContent = '模型暫時無法出牌，這一手由內建電腦代打。';
+            container.append(note);
+        } else if (!r.botFallback) note?.remove();
+    }
+
     function waiting(r) {
         const host = r.seat === 0, joined = r.seat !== null, full = !r.seats.includes('open');
         const filled = r.seats.filter(k => k !== 'open').length;
@@ -139,6 +172,7 @@
         }).join('');
         panel.innerHTML = `<div class="roster-head"><h2>房間 <b>${code}</b></h2><span>${filled} / ${r.seats.length} 席</span></div>
             <ol class="roster">${rows}</ol>
+            ${r.botChoices ? '<div id="roomBotSetting"></div>' : ''}
             ${joined ? '<div class="invite"><button id="copyInvite">複製邀請連結</button><input id="inviteLink" aria-label="邀請連結" readonly hidden><small id="copyResult" role="status"></small></div>' : ''}
             <p class="room-help" role="status">${r.phase !== 'waiting' ? '這一桌已經開始。' : host ?
                 (full ? '人數已到齊，可以開始。' : '等待玩家連線，或將空位改由 BOT 補上。') :
@@ -150,6 +184,7 @@
         for (const btn of panel.querySelectorAll('[data-slot]')) {
             btn.onclick = () => command('seat', {target: Number(btn.dataset.slot), kind: btn.dataset.kind});
         }
+        if (r.botChoices) botSetting($('roomBotSetting'), r);
         if ($('copyInvite')) $('copyInvite').onclick = copyInvite;
         if ($('startRoom')) $('startRoom').onclick = () => command('start');
         if ($('joinRoom')) $('joinRoom').onclick = () => command('join');
@@ -210,7 +245,7 @@
             loading.textContent = '正在載入牌桌…';
             table.replaceChildren(loading, frame);
         }
-        if (renderNative) renderNative(r.table, r.seat, r.seats);
+        if (renderNative) renderNative(r);
     }
     function legacyPlay(r) {
         const v = r.table, me = r.seat, fresh = table.hidden;
@@ -285,7 +320,7 @@
         }
     });
     window.roomTable = {
-        game, code, move, next,
+        game, code, move, next, botSetting,
         close() {
             if (state?.seat === 0 && confirm('關閉房間並結束所有玩家的對局？')) command('leave');
         },
@@ -294,9 +329,9 @@
             error.textContent = '牌桌載入失敗，請重新整理以接回座位。';
         },
         connect(fn) {
-            renderNative = (v, seat, seats) => {
+            renderNative = r => {
                 try {
-                    fn(v, seat, seats);
+                    fn(r.table, r.seat, r.seats, r);
                     $('roomLoading')?.remove();
                     const frame = $('roomTableFrame');
                     if (!frame.classList.contains('ready')) {
@@ -305,7 +340,7 @@
                     }
                 } catch (err) { window.roomTable.failed(err); }
             };
-            if (state?.table) renderNative(state.table, state.seat, state.seats);
+            if (state?.table) renderNative(state);
         },
     };
 
@@ -313,6 +348,12 @@
         if (navigating || (state && state.version > r.version)) return;
         if (state?.version === r.version && state.seat === r.seat) return;
         state = r;
+        const presence = $('roomPresence');
+        if (presence) {
+            const absent = (r.offline || []).map(i => label('human', i));
+            presence.hidden = !absent.length;
+            presence.textContent = absent.length ? absent.join('、') + '已離線，座位與回合會保留到本人回來。' : '';
+        }
         if (r.seat !== null && remembered !== token) remember(token);
         if (r.phase === 'closed') {
             remember(null);
@@ -324,7 +365,9 @@
             panel.innerHTML = '<p>房間已關閉。</p><a class="play" href="/">回遊戲大廳</a>';
         } else if (r.phase === 'solo' && r.seat === 0) {
             navigating = true;
-            location.replace('/' + game + '?solo=1&seats=' + r.seats.length);
+            const query = new URLSearchParams({solo: '1', seats: r.seats.length});
+            if (r.botPlay) query.set('bot', r.botPlay);
+            location.replace('/' + game + '?' + query);
         } else if (r.table) play(r);
         else waiting(r);
     }

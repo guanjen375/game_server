@@ -163,7 +163,7 @@
         const menu = document.querySelector('.table-menu');
         if (!menu) return;
         const trigger = menu.querySelector('summary');
-        const items = () => visibleControls(menu, '.menu-panel button');
+        const items = () => visibleControls(menu, '.menu-panel button, .menu-panel select');
         // 開彈窗前先將焦點交回選單開關，關閉彈窗時可從同一處繼續操作。
         menu.addEventListener('click', event => {
             if (event.target.closest('.menu-panel button')) {
@@ -183,6 +183,7 @@
         document.addEventListener('keydown', event => {
             if (!menu.open || event.defaultPrevented || modifiedKey(event)) return;
             const key = event.key;
+            if (event.target.matches('select') && key !== 'Escape') return;
             if (key !== 'Escape' && !arrowStep(key)) return;
             const buttons = items(), current = document.activeElement;
             event.preventDefault();

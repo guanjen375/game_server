@@ -63,6 +63,9 @@ h1, h2, h3, p { margin: 0; }
     border-radius: 14px; box-shadow: 0 2px 5px #152a1d06; transition: box-shadow .18s, border-color .18s;
 }
 .favorite-form { position: absolute; top: 5px; right: 5px; }
+.game-card:has(+ .solo-link) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.solo-link { padding: 10px 16px; border: 1px solid var(--rule); border-top: 0; border-radius: 0 0 13px 13px; background: var(--card); color: var(--brand); font-size: 14px; font-weight: 650; }
+.solo-link:hover { background: var(--wash); }
 .favorite-toggle {
     display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0;
     background: transparent; color: var(--brand); border-radius: 50%;

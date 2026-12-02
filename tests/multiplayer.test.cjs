@@ -48,6 +48,15 @@ function checkRound(game, seats) {
                 for (const [viewer, view] of state.views.entries()) if (view) {
                     assert.deepEqual(Array.from(view.native.lastDiscards, d => d?.tile ?? null),
                         latest.map((_, i) => latest[(viewer + i) % seats.length]));
+                    for (const frame of view.playback) {
+                        assert.equal(frame.phase, 'idle');
+                        assert.equal(frame.claim, null);
+                        for (const p of frame.players.slice(1)) {
+                            assert.equal(typeof p.hand, 'number');
+                            assert.equal(p.drawn, null);
+                            assert.ok(p.melds.every(m => !m.concealed || m.tiles.every(t => t === null)));
+                        }
+                    }
                 }
             }
         }

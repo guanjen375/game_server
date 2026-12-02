@@ -37,6 +37,13 @@ async function start(base, host, guest, game, count) {
     await guest.click('#joinRoom');
     await visible(host, '#startRoom:enabled');
     assert.equal(await guest.$('#startRoom'), null);
+    if (game === 'gongzhu') {
+        const trained = await host.$eval('[data-room-bot]', el => [...el.options].find(o => o.value.startsWith('normal:'))?.value);
+        if (trained) {
+            await host.select('[data-room-bot]', trained);
+            await guest.waitForFunction(play => document.querySelector('[data-room-bot]:disabled')?.value === play, {}, trained);
+        }
+    }
     await host.click('#startRoom');
     await Promise.all([host, guest].map(p => visible(p, '#roomTable:not([hidden])')));
     return code;
@@ -160,6 +167,40 @@ async function playBigTwo(f, v) {
     return ids;
 }
 
+async function watchMahjongDiscards(f) {
+    await f.evaluate(() => {
+        let previous;
+        new MutationObserver(() => {
+            const labels = [...document.querySelectorAll('.room-last-discard')].map(el => el.innerText).join('|');
+            if (previous?.labels === labels) return;
+            const now = performance.now();
+            if (previous?.replaying && now - previous.at >= 400) window.sawPacedDiscard = true;
+            previous = {at: now, labels, replaying: game.phase === 'idle' && !!labels};
+        }).observe(document.querySelector('.mj-layout'), {childList: true, subtree: true});
+    });
+}
+
+async function checkMahjongLabelWithMelds(f) {
+    assert.ok(await f.evaluate(() => {
+        const panel = [2, 1, 3].map(i => document.getElementById('panel-' + i)).find(p => p.querySelector('.room-last-discard'));
+        const seat = Number(panel.id.slice(-1)), p = game.players[seat];
+        const {melds, flowers} = p;
+        try {
+            p.melds = [4, 6].map(t => ({type: 'pung', tiles: [t, t, t], claimed: t, from: 0}));
+            p.flowers = [34, 35, 36];
+            game.renderPanel(seat);
+            game.fitTable();
+            const note = panel.querySelector('.room-last-discard').getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+            return note.height > 0 && note.top >= bounds.top && note.bottom <= bounds.bottom &&
+                note.left >= bounds.left && note.right <= bounds.right && note.bottom <= innerHeight;
+        } finally {
+            Object.assign(p, {melds, flowers});
+            game.renderPanel(seat);
+            game.fitTable();
+        }
+    }), 'the full discard label fits beside two open melds and flowers on the phone');
+}
+
 // Finish these temporary games quickly through the normal API, then use the
 // native settlement dialog from each browser, including the non-host seat.
 async function settle(base, code, pages, slug) {
@@ -197,6 +238,13 @@ async function settle(base, code, pages, slug) {
     for (const f of [host, guest]) await f.waitForSelector('html[data-room-phase="over"]');
     const next = '[data-next-round]';
     assert.ok(await guest.$$eval(next, els => els.every(el => !el.getClientRects().length)), slug);
+    if (slug.startsWith('mahjong')) {
+        for (const f of [host, guest]) {
+            await (await visible(f, '#resultModal button[onclick^="game.closeModal"]')).click();
+            await f.waitForSelector('#resultModal', {hidden: true});
+            await (await visible(f, '#actionBar button[onclick="game.openResultModal()"]')).click();
+        }
+    }
     await (await visible(host, next)).click();
     for (const f of [host, guest]) await f.waitForSelector('html[data-room-phase="playing"]');
 }
@@ -204,10 +252,10 @@ async function settle(base, code, pages, slug) {
 async function run() {
     const data = await fs.mkdtemp(path.join(os.tmpdir(), 'game-rooms-'));
     const server = spawn('python3', ['-u', '-c', [
-        'from open_server import GameServer, GameHandler', 'from pathlib import Path', 'import sys',
+        'from open_server import GameServer, GameHandler', 'from model_bot import Bots', 'from pathlib import Path', 'import sys',
         'GameHandler.log_message = lambda *args: None',
         'with GameServer(("127.0.0.1", 0), GameHandler) as srv:',
-        '    srv.data_dir = Path(sys.argv[1])', '    print(srv.server_port, flush=True)', '    srv.serve_forever()',
+        '    srv.data_dir = Path(sys.argv[1])', '    srv.bots = Bots()', '    print(srv.server_port, flush=True)', '    srv.serve_forever()',
     ].join('\n'), data], {cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'inherit']});
     let browser;
     try {
@@ -296,23 +344,45 @@ async function run() {
                 const restored = await frame(host);
                 assert.equal(await restored.evaluate(() => game.moveLog.length), 2);
             } else if (slug === 'splendor') {
+                await gf.click('#rulesBtn');
                 await (await visible(hf, '[data-deck="0"]:enabled')).click();
                 await hf.click('#reserveBtn');
                 await gf.waitForFunction(() => game.isHuman);
+                assert.ok(await gf.$('#rulesDialog[open]'));
+                await gf.click('#rulesDialog [data-close]');
+                await hf.click('#market [data-card]');
                 assert.deepEqual((await roomState(guest)).table.market.players[0].reserved, [{blind: true}]);
                 assert.equal(typeof (await roomState(host)).table.market.players[0].reserved[0].id, 'number');
                 for (const color of [0, 1, 2]) await gf.click('[data-gem="' + color + '"]');
                 await gf.click('#takeBtn');
                 await hf.waitForFunction(() => game.isHuman && game.state.log.length === 3);
+                assert.ok(await hf.$('#cardDialog[open]'));
+                await hf.click('#cardDialog [data-close]');
+                assert.ok(await gf.$eval('#lastMove', el => el.getBoundingClientRect().bottom <= innerHeight));
                 for (const f of frames) {
                     assert.match(await f.$eval('#seats [data-seat="0"] small', el => el.innerText), /盲抽預留/);
                     assert.match(await f.$eval('#seats [data-seat="1"] small', el => el.innerText), /拿取白、藍、綠/);
                 }
+                const colors = await hf.evaluate(() => game.legal.find(a => a.type === 'take').colors);
+                for (const c of colors) await hf.click('[data-gem="' + c + '"]');
+                await hf.click('#takeBtn');
+                await gf.waitForFunction(() => game.isHuman);
+                const id = await gf.$eval('#market [data-card]', el => el.dataset.card);
+                for (const f of frames) await f.click('#market [data-card="' + id + '"]');
+                await gf.click('#reserveBtn');
+                await hf.waitForFunction(() => game.isHuman && document.querySelector('#cardDialog[open]') &&
+                    document.getElementById('reserveBtn').hidden && document.getElementById('buyBtn').disabled);
+                assert.match(await hf.$eval('#cardDetail', el => el.textContent), /已離開市場/);
+                await hf.click('#cardDialog [data-close]');
             } else if (slug === 'gongzhu') {
+                assert.equal(await hf.$eval('[data-room-bot]', el => el.value), h.botPlay);
+                assert.equal(await gf.$eval('[data-room-bot]', el => el.disabled), true);
                 await checkGongZhuTrick([host, guest], frames);
             } else {
                 const played = new Set();
-                for (let i = 0; i < 80 && played.size < 2; i++) {
+                let paced = !slug.startsWith('mahjong');
+                if (!paced) await watchMahjongDiscards(gf);
+                for (let i = 0; i < 80 && (played.size < 2 || !paced); i++) {
                     const both = await Promise.all([host, guest].map(roomState));
                     const seat = both.findIndex(s => s.table.decision && !s.table.over);
                     assert.ok(seat >= 0);
@@ -321,7 +391,7 @@ async function run() {
                     if (slug === 'bigtwo') {
                         cards = await playBigTwo(f, v);
                     } else if (v.buttons.some(b => b.key === 'pass')) {
-                        await (await visible(f, '#actionBar button:last-child')).click();
+                        await (await visible(f, '#actionBar button[data-turn-action]:last-child')).click();
                     } else {
                         const selector = '#playerHand [data-game-choice="true"]';
                         const button = await visible(f, selector);
@@ -342,10 +412,22 @@ async function run() {
                             }
                         }));
                     }
+                    if (!paced) paced = await gf.evaluate(() => window.sawPacedDiscard);
                 }
                 assert.equal(played.size, 2, slug);
+                assert.ok(paced, slug + ' presents successive discards separately');
+                if (slug.startsWith('mahjong')) await checkMahjongLabelWithMelds(gf);
             }
             await settle(base, code, [host, guest], slug);
+            if (slug === 'gongzhu' && h.botPlay !== 'builtin') {
+                const folder = path.join(data, slug);
+                const [month] = await fs.readdir(folder);
+                const saved = await Promise.all((await fs.readdir(path.join(folder, month))).map(async file =>
+                    JSON.parse(await fs.readFile(path.join(folder, month, file), 'utf8'))));
+                const record = saved.find(r => r.session === code && r.status === 'finished');
+                const moves = record.tricks.flat().filter(p => record.players[p.seat].ai);
+                assert.ok(record.model && moves.length && moves.every(p => p.bot === 'normal'));
+            }
             if (slug === 'splendor') {
                 host.once('dialog', d => d.accept());
                 await hf.click('.table-menu summary');
@@ -359,10 +441,12 @@ async function run() {
         await host.goto(base + '/splendor');
         await host.select('#tableSize', '2');
         await clickNavigate(host, '#createRoom button');
-        await visible(host, '#startRoom:enabled');
-        await clickNavigate(host, '#startRoom');
         await visible(host, '.dev-card');
         assert.equal(await host.evaluate(() => game.state.players.length), 2);
+        await guest.goto(base);
+        await clickNavigate(guest, '.solo-link[href="/splendor?solo=1"]');
+        await visible(guest, '.dev-card');
+        assert.equal(await guest.evaluate(() => game.state.players.length), 4);
         await guest.goto(base + '/balatro');
         assert.equal(await guest.$('#roomCard'), null);
         const card = await visible(guest, '#hand button');

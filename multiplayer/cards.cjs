@@ -147,6 +147,11 @@ function paiPai(players) {
 
 function gongZhu(players) {
     const {game: g, flush} = pageRules('gongzhu', 'game');
+    let useModel, botRequest;
+    g.executeAITurn = () => {
+        if (useModel) botRequest = {seat: g.currentTurn, record: g.roundSoFar()};
+        else g.playComputerCard(g.currentTurn, null);
+    };
     const seats = g.SEAT_ORDER, names = seats.map((k, i) => {
         Object.assign(g.PLAYERS[k], {isAI: players[i].ai, label: players[i].name, name: players[i].name});
         return players[i].name;
@@ -155,7 +160,15 @@ function gongZhu(players) {
     g.roundNumber = 0;
     return {
         start() { g.roundNumber++; g.startRound(); },
-        advance: flush,
+        advance(model) {
+            useModel = model;
+            flush();
+            return botRequest;
+        },
+        answerBot(answer, model) {
+            g.playComputerCard(botRequest.seat, answer, model);
+            botRequest = null;
+        },
         view(seat) {
             const p = g.PLAYERS[seats[seat]], turn = seats.indexOf(g.currentTurn);
             const active = !g.roundOver && turn === seat;

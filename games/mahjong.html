@@ -557,6 +557,7 @@
                 </div>
             </div>
             <div class="px-6 py-3.5 bg-slate-950 border-t border-white/10 flex flex-wrap items-center justify-end gap-2">
+                <button type="button" onclick="game.closeModal('resultModal')" class="px-5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs sm:text-sm transition">返回牌桌</button>
                 <button onclick="game.openScoreModal()" class="px-5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs sm:text-sm transition">
                     📊 計分板
                 </button>
@@ -2574,6 +2575,8 @@
                     html += waits.length
                         ? `<span class="bar-text text-amber-300 font-bold">🀄 聽牌中：${this.waitsText(waits)}</span>${autoBtn}`
                         : `<span class="bar-text text-emerald-200/70">${this.phase === 'turn' ? `等待 ${this.players[this.turn].short} 出牌…` : '　'}</span>`;
+                } else if (this.lastResult) {
+                    html += btn('查看本局結果', 'bg-slate-700 text-white', 'game.openResultModal()');
                 }
                 this.setHTML('actionBar', html);
             }
@@ -2873,7 +2876,7 @@
 
             onKeyDown(e) {
                 if (e.key !== 'Escape') return;
-                const open = ['confirmModal', 'rulesModal', 'scoreModal']
+                const open = ['confirmModal', 'rulesModal', 'scoreModal', 'resultModal']
                     .map(id => document.getElementById(id))
                     .find(el => !el.classList.contains('hidden'));
                 if (open) {

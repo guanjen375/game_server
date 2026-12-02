@@ -18,6 +18,9 @@
 .room-form select, .room-form label strong { min-width: 7em; }
 .room-form label strong { text-align: right; }
 .room-help, #copyResult { color: var(--pencil); font-size: 14px; }
+.room-bot-setting { display: flex; align-items: center; gap: 8px; margin-block: 8px; }
+.room-bot-setting select { max-width: 100%; padding: 5px; }
+#roomPresence { padding: 6px 12px; text-align: center; background: var(--warning-bg); color: var(--warning); font-size: 14px; }
 .room-form + .join-by-code { padding-top: 18px; margin-top: 24px; border-top: 1px solid var(--rule); }
 #roomError:not(:empty) { padding: 10px 14px; background: var(--warning-bg); color: var(--warning); border-radius: 8px; margin-block: 12px; }
 .roster-head, .room-actions, .table-heading, .turn-line, .invite { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
@@ -88,7 +91,8 @@
 
 body.native-room { overflow: hidden; }
 .native-room > .masthead, .native-room > .skip-link { display: none; }
-.native-room #roomTable { position: fixed; inset: 0; }
+.native-room #main { position: fixed; inset: 0; display: flex; flex-direction: column; width: 100%; max-width: none; padding: 0; }
+.native-room #roomTable { position: relative; flex: 1; min-height: 0; }
 #roomTableFrame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; }
 #roomTableFrame.ready { visibility: visible; }
 #roomLoading { position: fixed; inset: 45% 0 auto; text-align: center; color: var(--pencil); }

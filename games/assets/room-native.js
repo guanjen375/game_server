@@ -50,9 +50,12 @@ export function mount(game, room) {
     case 'mahjong': case 'mahjong-me': render = mahjongTable(game, room); break;
     default: render = boardTable(game, room);
     }
-    let previous, resultTimer;
-    room.connect((view, seat, seats) => {
+    let previous, resultTimer, tableVersion;
+    room.connect((view, seat, seats, state) => {
         if (!previous) roomControls(room, seat, seats);
+        if (state?.botChoices) room.botSetting(document.querySelector('.room-seat-info'), state);
+        if (state?.tableVersion != null && tableVersion === state.tableVersion) return;
+        tableVersion = state?.tableVersion;
         const names = seats.map((_, i) => {
             const absolute = (seat + i) % seats.length;
             return (seats[absolute] === 'bot' ? 'BOT ' : '玩家 ') + (absolute + 1);

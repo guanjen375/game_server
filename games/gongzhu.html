@@ -804,8 +804,10 @@
                 // 電腦的打法：'builtin' 原本的電腦（GongZhuAI）；伺服器上有訓練好的模型時還可以選
                 // 'normal'（完全照模型出牌）或 'weak'（照模型，較弱）。伺服器上有好幾個模型時，botModel 是選的那個模型的名稱
                 // （null：伺服器排第一個的）。選了之後這台裝置會記住
-                this.botMode = this.rememberedBotMode();
-                this.botModel = this.rememberedBotModel();
+                const roomPlay = window.RoomSoloSeats && new URLSearchParams(location.search).get('bot');
+                const preset = roomPlay && /^(builtin|normal|weak)(?::([\w-]*))?$/.exec(roomPlay);
+                this.botMode = preset ? preset[1] : this.rememberedBotMode();
+                this.botModel = preset ? preset[2] ?? null : this.rememberedBotModel();
                 this.botTicket = 0;     // 問模型的編號：牌局被悔牌或重新發牌換掉之後，先前問的答案就不用了
                 this.botLookup = null;  // 正在問伺服器有沒有模型（每一局開始時問一次）；問到之前電腦先不出牌
                 this.roundModel = null; // 這一局出牌的是哪一個模型（模型檔的編號，記進對局紀錄）

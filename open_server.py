@@ -535,6 +535,8 @@ def game_card(game, modelled=False, favorite=False, favorites_only=False):
     players = (f'<span class="players"><i class="ui-icon i-people" aria-hidden="true"></i>{game["seats"]} 人</span>'
                if game.get("seats") else "")
     model = '<span class="model">可以和模型對打</span>' if modelled else ""
+    solo = (f'<a class="solo-link" href="/{slug}?solo=1" aria-label="單人遊玩《{name}》">單人遊玩</a>'
+            if slug in rooms.CAPACITIES else "")
     star = ""
     if favorite is not None:
         pressed = "true" if favorite else "false"
@@ -552,7 +554,7 @@ def game_card(game, modelled=False, favorite=False, favorites_only=False):
     <h2>{name}</h2><p>{html.escape(game["desc"])}</p>
     <span class="card-arrow" aria-hidden="true"><i class="ui-icon i-arrow-up-right"></i></span>
   </div>
-</a>{star}<p class="favorite-error" role="status"></p></div>"""
+</a>{solo}{star}<p class="favorite-error" role="status"></p></div>"""
 
 
 def lobby_page(address, bots=None, favorites=(), favorites_only=False):
@@ -606,6 +608,7 @@ def room_page(game, code=""):
       <div id="roomPanel"></div>
     </div>
   </section>
+  <p id="roomPresence" role="status" hidden></p>
   <section id="roomTable" hidden></section>
   <p id="roomError" role="status" aria-live="polite"></p>
   <noscript>請開啟 JavaScript 以安排座位並加入對局。</noscript>
@@ -784,7 +787,7 @@ class GameHandler(BaseHTTPRequestHandler):
                     except OSError as error:
                         print(f"[{now()}] 房間對局紀錄寫入失敗：{error}", flush=True)
 
-                result = self.server.rooms.create(slug, data.get("count"), data.get("humans"), token, save)
+                result = self.server.rooms.create(slug, data.get("count"), data.get("humans"), token, save, self.server.bots)
             else:
                 rooms.require(parts and rooms.CODE_RE.fullmatch(parts[0]), 404, "找不到房間。")
                 room = self.server.rooms.get(parts[0])

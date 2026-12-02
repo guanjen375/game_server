@@ -78,14 +78,45 @@
                 merchants[i] = (kind === 'bot' ? 'BOT ' : '玩家 ') + (i + 1) + (i === seat ? '（您）' : '');
             });
             const s = view.market;
+            const fresh = !this.state || this.roomRound !== view.round;
+            const ended = view.over && (fresh || this.state.phase !== 'over');
+            const acted = !fresh && s.log.slice(this.state.log.length).some(a => a.seat === seat);
+            this.roomRound = view.round;
             this.state = {...s, decks: s.deckSizes.map(n => new Array(n))};
             this.picked = [];
             this.advice = null;
             $('coach').textContent = '';
-            document.querySelector('dialog[open]')?.close();
+            const dialog = document.querySelector('dialog[open]');
+            if (fresh) this.pendingDialog = null;
+            if (fresh || (acted && ['cardDialog', 'nobleDialog'].includes(dialog?.id))) dialog?.close();
             this.render();
-            if (view.over) showResult(() => this.score());
-            else if (this.isHuman && s.phase === 'noble') this.showNoble();
+            if (dialog?.open) {
+                switch (dialog.id) {
+                case 'cardDialog': this.inspectCard(this.inspected, this.deck); break;
+                case 'seatDialog': this.showSeat(this.inspectedSeat); break;
+                case 'nobleDialog': this.showNoble(this.inspectedNoble); break;
+                case 'recordDialog': this.records(); break;
+                case 'scoreDialog': this.score(); break;
+                }
+            }
+            if (ended) showResult(() => {
+                if (!$('scoreDialog').open) {
+                    this.pendingDialog = 'score';
+                    this.showPendingDialog();
+                }
+            });
+            else if (this.isHuman && s.phase === 'noble' && !$('nobleDialog').open) {
+                this.pendingDialog = 'noble';
+                this.showPendingDialog();
+            }
+        }
+
+        showPendingDialog() {
+            if (!this.pendingDialog || document.querySelector('dialog[open]')) return;
+            const pending = this.pendingDialog;
+            this.pendingDialog = null;
+            if (pending === 'score' && this.state.phase === 'over') this.score();
+            if (pending === 'noble' && this.isHuman && this.state.phase === 'noble') this.showNoble();
         }
 
         bind() {
@@ -143,7 +174,10 @@
                 if (button) this.showSeat(Number(button.dataset.seat));
             };
             for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => button.closest('dialog').close();
-            for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', () => this.flow());
+            for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', () => {
+                if (this.online) this.showPendingDialog();
+                else this.flow();
+            });
             document.addEventListener('keydown', event => {
                 if (event.key.toLowerCase() === 'h' && !event.altKey && !event.ctrlKey && !event.metaKey &&
                     !event.repeat && !document.querySelector('dialog[open], .table-menu[open]')) this.hint();
@@ -335,10 +369,14 @@
                     <button type="button" data-pay="${c}" data-change="1" ${this.payment[S.GOLD] && this.payment[c] < Math.min(p.tokens[c], bill.cost[c]) ? '' : 'disabled'}>改用寶石</button></span></div>`).join('')}</details>`;
             }
             if (p.reserved.length === 3 && !p.reserved.some(r => r.id === id)) html += '<p class="help">預留手牌已滿三張。</p>';
+            if (!this.state.market.some(row => row.includes(id)) && !p.reserved.some(r => r.id === id)) {
+                html += '<p class="help">這張牌已離開市場。</p>';
+            }
             $('cardDetail').innerHTML = html;
         }
 
         showNoble(id) {
+            this.inspectedNoble = id;
             if (this.isHuman && this.state.phase === 'noble') {
                 $('nobleDetail').innerHTML = '<p class="detail-copy">您的永久折扣符合多位貴族的要求，請選一位來訪。</p><div class="choice-list">'
                     + this.legal.map(a => nobleTile(a.noble, true, this.advice?.noble === a.noble)).join('') + '</div>';
@@ -351,6 +389,7 @@
             this.open('nobleDialog');
         }
         showSeat(seat) {
+            this.inspectedSeat = seat;
             const p = this.state.players[seat];
             $('seatTitle').textContent = merchants[seat] + '的資產';
             const names = p.reserved.map(r => seat === this.mySeat || !r.blind ? cardName(r.id) : '盲抽牌').join('、');

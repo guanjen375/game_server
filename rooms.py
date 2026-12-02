@@ -1,5 +1,6 @@
 """In-memory multiplayer rooms. Each active table runs its existing JavaScript rules in Node."""
 import json
+import logging
 import re
 import secrets
 import string
@@ -18,6 +19,8 @@ CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_RE = re.compile(r"[A-Z2-9]{6}")
 TOKEN_RE = re.compile(r"[a-f0-9]{48}")
 SEAT_GRACE = 90
+POLL_TIMEOUT = 18
+OFFLINE_AFTER = 2 * POLL_TIMEOUT + 5
 IDLE_LIMIT = 6 * 3600
 WORKER = Path(__file__).with_name("multiplayer") / "table.cjs"
 
@@ -34,7 +37,9 @@ def require(condition, status, message):
 
 
 class Table:
-    def __init__(self):
+    def __init__(self, bots=None):
+        self.bots = bots
+        self.bot_fallback = False
         try:
             self.process = subprocess.Popen(
                 ["node", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -42,7 +47,7 @@ class Table:
         except OSError as error:
             raise RoomError(503, "多人牌桌無法啟動，請確認伺服器已安裝 Node.js。") from error
 
-    def command(self, command):
+    def exchange(self, command):
         try:
             self.process.stdin.write(json.dumps(command, ensure_ascii=False) + "\n")
             self.process.stdin.flush()
@@ -51,6 +56,21 @@ class Table:
             raise RoomError(503, "牌桌連線中斷，請重新開房。") from error
         if "error" in reply:
             raise RoomError(reply.get("status", 409), reply["error"])
+        return reply
+
+    def command(self, command, bot_play="builtin"):
+        mode, _, model = bot_play.partition(":")
+        reply = self.exchange(dict(command, useModel=mode != "builtin"))
+        # These requests travel only over the worker pipe. The browser receives its seat view.
+        while "botRequest" in reply:
+            turn = reply["botRequest"]
+            try:
+                answer = self.bots.play("gongzhu", turn["record"], turn["seat"], mode, model)
+            except Exception:
+                logging.exception("拱豬房模型出牌失敗")
+                answer = None
+            self.bot_fallback = not answer
+            reply = self.exchange(dict(action="botReply", answer=answer, model=model, useModel=True))
         return reply
 
     def close(self):
@@ -68,18 +88,30 @@ class Table:
 
 
 class Room:
-    def __init__(self, code, game, count, humans, token, save_record):
+    def __init__(self, code, game, count, humans, token, save_record, bots=None):
         self.code, self.game = code, game
         self.seats = ["human"] + ["open"] * (humans - 1) + ["bot"] * (count - humans)
         self.tokens = [token] + [None] * (count - 1)
         self.last_seen = [time.monotonic()] * count
+        self.offline = []
         self.touched = self.last_seen[0]
         self.phase = "waiting"
         self.version = 1
         self.changed = threading.Condition()
         self.table = None
         self.views = []
+        self.table_version = 0
         self.save_record = save_record
+        self.bots = bots
+        self.bot_play = "builtin"
+        self.bot_choices = []
+        if game == "gongzhu":
+            info = bots.info(game) if bots else {}
+            self.bot_choices = list(info.get("choices") or [
+                {"play": mode + ":" + m["name"], "label": (m["name"] or "模型") + "・" + label}
+                for m in info.get("models", []) for mode, label in (("normal", "正常"), ("weak", "較弱"))])
+            if not any(c["play"] == "builtin" for c in self.bot_choices):
+                self.bot_choices.insert(0, {"play": "builtin", "label": "遊戲內建"})
 
     def notify(self):
         self.version += 1
@@ -92,6 +124,16 @@ class Room:
                     self.seats[i], self.tokens[i] = "open", None
                     self.notify()
 
+    def touch(self, seat, now):
+        if seat is not None:
+            self.last_seen[seat] = self.touched = now
+        if self.phase == "playing":
+            absent = [i for i, kind in enumerate(self.seats)
+                      if kind == "human" and now - self.last_seen[i] > OFFLINE_AFTER]
+            if absent != self.offline:
+                self.offline = absent
+                self.notify()
+
     def member(self, token):
         return self.tokens.index(token) if token and token in self.tokens else None
 
@@ -100,6 +142,11 @@ class Room:
                     version=self.version, seat=seat)
         if self.phase == "playing" and seat is not None:
             data["table"] = self.views[seat]
+            data["tableVersion"] = self.table_version
+            data["offline"] = list(self.offline)
+        if self.bot_choices and seat is not None and "bot" in self.seats:
+            data.update(botChoices=self.bot_choices, botPlay=self.bot_play,
+                        botFallback=bool(self.table and self.table.bot_fallback))
         return data
 
     def read(self, token, since):
@@ -107,10 +154,10 @@ class Room:
             now = time.monotonic()
             self.release_absent(now)
             seat = self.member(token)
-            if seat is not None:
-                self.last_seen[seat] = self.touched = now
-                if since == self.version and self.phase not in ("closed", "solo"):
-                    self.changed.wait_for(lambda: self.version != since, timeout=18)
+            self.touch(seat, now)
+            if seat is not None and since == self.version and self.phase not in ("closed", "solo"):
+                self.changed.wait_for(lambda: self.version != since, timeout=POLL_TIMEOUT)
+                self.touch(None, time.monotonic())
             return self.view(self.member(token))
 
     def close(self):
@@ -129,6 +176,7 @@ class Room:
 
     def apply_table(self, reply):
         self.views = reply["views"]
+        self.table_version += 1
         self.notify()
         record = reply.get("record")
         if record:
@@ -151,7 +199,7 @@ class Room:
                 self.seats[seat], self.tokens[seat] = "human", token
                 self.notify()
             require(seat is not None, 403, "請先加入房間。")
-            self.last_seen[seat] = self.touched = now
+            self.touch(seat, now)
             if action == "join":
                 return self.view(seat)
             if action == "leave":
@@ -171,6 +219,15 @@ class Room:
                 require(self.seats[target] != "human", 409, "這個座位已經有玩家。")
                 self.seats[target] = kind
                 self.notify()
+            elif action == "bot":
+                require(seat == 0, 403, "只有房主可以選擇電腦的打法。")
+                play = data.get("play")
+                require("bot" in self.seats and any(c["play"] == play for c in self.bot_choices),
+                        400, "請選擇可用的電腦打法。")
+                self.bot_play = play
+                if self.table:
+                    self.table.bot_fallback = False
+                self.notify()
             elif action == "start":
                 require(seat == 0, 403, "只有房主可以開始。")
                 if self.phase == "waiting":
@@ -179,9 +236,9 @@ class Room:
                         self.phase = "solo"
                         self.notify()
                     else:
-                        table = Table()
+                        table = Table(self.bots)
                         try:
-                            reply = table.command(dict(action="start", game=self.game, seats=self.seats))
+                            reply = table.command(dict(action="start", game=self.game, seats=self.seats), self.bot_play)
                         except Exception:
                             table.close()
                             raise
@@ -195,7 +252,7 @@ class Room:
                 require(type(data.get("decision")) is str, 400, "缺少回合編號。")
                 try:
                     reply = self.table.command(dict(action=action, seat=seat, decision=data["decision"],
-                                                    move=data.get("move")))
+                                                    move=data.get("move")), self.bot_play)
                 except RoomError as error:
                     if error.status >= 500:
                         self.close()
@@ -213,7 +270,7 @@ class Rooms:
         self.lock = threading.Lock()
         self.rooms = {}
 
-    def create(self, game, count, humans, token, save_record):
+    def create(self, game, count, humans, token, save_record, bots=None):
         require(isinstance(game, str) and game in CAPACITIES, 400, "這款遊戲無法開多人房。")
         require(type(count) is int and count in CAPACITIES[game] and type(humans) is int and 1 <= humans <= count,
                 400, "請選擇有效的開局人數。")
@@ -225,7 +282,7 @@ class Rooms:
             code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
             while code in self.rooms:
                 code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
-            room = self.rooms[code] = Room(code, game, count, humans, token, save_record)
+            room = self.rooms[code] = Room(code, game, count, humans, token, save_record, bots)
             return room.view(0)
 
     def get(self, code):

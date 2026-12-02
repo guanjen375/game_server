@@ -475,6 +475,8 @@ body.felt-table, .app {
 /* Room membership and host actions live in the same menu as the table's personal settings. */
 .room-seat-info { display: grid; gap: 2px; padding: 7px 10px 9px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
 .room-seat-info strong { color: var(--ink); font-size: 14px; }
+.room-bot-setting { display: grid; gap: 3px; color: var(--ink); font-size: 13px; }
+.room-bot-setting select { max-width: 100%; padding: 4px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; }
 .menu-panel .room-close { color: var(--negative); border-top: 1px solid var(--line); }
 :root[data-room-seat] .menu-panel { max-height: calc(100dvh - 60px); overflow-y: auto; }
 :root[data-room-seat] :is([data-solo-only], #undoBtn, #restartBtn, #redealBtn, .restart-tool, .redeal-tool, [data-bot-setting], [for="levelSelect"], #btnRoundReview, .gz-history-review,
@@ -482,3 +484,9 @@ body.felt-table, .app {
 :root[data-room-seat]:not([data-room-seat="0"]) [data-next-round],
 :root:not([data-room-phase="over"]) .room-next { display: none !important; }
 .room-last-discard { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); font-size: clamp(10px, 1.3vw, 13px); font-weight: 700; line-height: 1.25; }
+@media (max-width: 639px) {
+    .mj-layout :is(#panel-1, #panel-2, #panel-3).room-mj-opponent { display: flex; flex-direction: column; overflow: hidden; }
+    .mj-layout .room-mj-details { min-height: 0; overflow: auto; }
+    .mj-layout #panel-2 .room-mj-details > div { display: block; }
+    .mj-layout :is(#panel-1, #panel-2, #panel-3) > .room-last-discard { display: flex; flex: none; }
+}

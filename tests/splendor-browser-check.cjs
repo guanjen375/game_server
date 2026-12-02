@@ -216,8 +216,6 @@ async function run() {
         assert.equal(await page.$eval(star, el => el.getAttribute('aria-pressed')), 'false');
         await Promise.all([page.waitForNavigation(), page.click(link)]);
         await Promise.all([page.waitForNavigation(), page.click('#createRoom button')]);
-        await page.waitForSelector('#startRoom:not(:disabled)');
-        await Promise.all([page.waitForNavigation(), page.click('#startRoom')]);
         await page.waitForSelector('.dev-card');
         await page.evaluate(() => document.fonts.ready);
         await layouts(page);

@@ -8,10 +8,12 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import open_server
-from rooms import SEAT_GRACE
+from rooms import OFFLINE_AFTER, SEAT_GRACE
+from train_gpu import GongZhu
 
 
 class RoomHTTPTest(unittest.TestCase):
@@ -89,6 +91,62 @@ class RoomHTTPTest(unittest.TestCase):
         self.assertEqual(self.api(path + "/start", self.host, {})[0], 409)
         self.assertEqual(self.api(path)[1]["seats"][1], "open")
         self.assertEqual(self.api(path + "/leave", self.host, {})[1]["phase"], "closed")
+
+    def test_an_offline_player_keeps_the_same_turn_until_their_browser_returns(self):
+        path = self.create("reversi", 2, 2)
+        self.api(path + "/join", self.guest, {})
+        host = self.api(path + "/start", self.host, {})[1]["table"]
+        self.api(path + "/move", self.host, dict(decision=host["decision"], move=host["board"]["legal"][0]))
+        guest = self.api(path, self.guest)[1]
+        room = self.server.rooms.get(path[1:])
+        with room.changed:
+            room.last_seen[1] -= OFFLINE_AFTER + 1
+        away = self.api(path, self.host)[1]
+        self.assertEqual(away["offline"], [1])
+        self.assertEqual(away["table"]["turn"], [1])
+        self.assertEqual(away["tableVersion"], guest["tableVersion"])
+        self.assertGreater(away["version"], guest["version"])
+        back = self.api(path, self.guest)[1]
+        self.assertEqual((back["seat"], back["table"]), (1, guest["table"]))
+        self.assertEqual(self.api(path, self.host)[1]["offline"], [])
+
+    def test_gongzhu_room_uses_the_hosts_model_and_recovers_if_it_is_unavailable(self):
+        bots = self.server.bots = Mock()
+        bots.info.return_value = {"choices": [{"play": "normal:test", "label": "測試模型"}]}
+        def choose(slug, record, seat, mode, model):
+            self.assertEqual((slug, mode, model), ("gongzhu", "normal", "test"))
+            turn, _, legal, entry = GongZhu().upcoming(dict(record, status="unfinished"))
+            self.assertEqual(turn, seat)
+            return {"play": entry(legal.index(1)), "model": "test-id", "mode": mode}
+        bots.play.side_effect = choose
+        path = self.create("gongzhu")
+        self.api(path + "/join", self.guest, {})
+        self.assertEqual(self.api(path + "/bot", self.guest, {"play": "normal:test"})[0], 403)
+        self.assertEqual(self.api(path + "/bot", self.host, {"play": "normal:missing"})[0], 400)
+        self.assertEqual(self.api(path + "/bot", self.host, {"play": "normal:test"})[0], 200)
+        self.api(path + "/start", self.host, {})
+        def play_until(predicate):
+            for _ in range(52):
+                for token in (self.host, self.guest):
+                    state = self.api(path, token)[1]
+                    self.assertNotIn("botRequest", state)
+                    if predicate(state):
+                        return state
+                    v = state["table"]
+                    if v["decision"] and not v["over"]:
+                        card = next(c["id"] for c in v["hand"] if c["enabled"])
+                        self.assertEqual(self.api(path + "/move", token, dict(decision=v["decision"], move={"card": card}))[0], 200)
+            self.fail("the BOT did not act")
+        play_until(lambda state: bots.play.called and any(self.server.data_dir.rglob("*.json")))
+        saved, = self.server.data_dir.rglob("*.json")
+        record = json.loads(saved.read_text())
+        self.assertEqual(record["model"], "test-id")
+        self.assertTrue(any(p.get("bot") == "normal" for tr in record["tricks"] for p in tr))
+        bots.play.side_effect = None
+        bots.play.return_value = None
+        state = play_until(lambda state: state["botFallback"])
+        self.assertIsNotNone(state["table"])
+        self.assertEqual(self.api(path + "/bot", self.host, {"play": "builtin"})[1]["botFallback"], False)
 
     def test_four_devices_can_fill_a_table_and_submit_at_the_same_time(self):
         path = self.create(humans=4)

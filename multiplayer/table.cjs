@@ -14,8 +14,9 @@ function startTable(game, seats) {
     else if (game === 'splendor') table = splendor(players);
     else table = cards[game](players);
     let views, serial = 0;
-    function publish() {
-        table.advance();
+    function publish(useModel) {
+        const botRequest = table.advance(useModel);
+        if (botRequest) return {botRequest};
         views = players.map((p, i) => {
             if (p.ai) return null;
             const v = table.view(i);
@@ -25,19 +26,23 @@ function startTable(game, seats) {
         });
         return {views, record: table.record()};
     }
-    function deal() { serial++; table.start(); return publish(); }
+    function deal(useModel) { serial++; table.start(); return publish(useModel); }
     return {
         start: deal,
-        command({action, seat, decision, move}) {
+        command({action, seat, decision, move, useModel, answer, model}) {
+            if (action === 'botReply') {
+                table.answerBot(answer, model);
+                return publish(useModel);
+            }
             const v = views[seat];
             check(v && v.decision !== null && v.decision === decision, '牌面已更新，請依目前的回合操作。');
             if (action === 'next') {
                 check(v.over && seat === 0);
-                return deal();
+                return deal(useModel);
             }
             check(action === 'move' && v.turn.includes(seat) && move && typeof move === 'object' && !Array.isArray(move));
             table.move(seat, move);
-            return publish();
+            return publish(useModel);
         },
     };
 }
@@ -50,7 +55,7 @@ if (require.main === module) {
             const cmd = JSON.parse(line);
             if (cmd.action === 'start') {
                 table = startTable(cmd.game, cmd.seats);
-                reply = table.start();
+                reply = table.start(cmd.useModel);
             } else reply = table.command(cmd);
         } catch (err) {
             if (err instanceof InvalidMove) reply = {status: 409, error: err.message};

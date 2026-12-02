@@ -241,10 +241,12 @@ dialog::backdrop { background: #071c16aa; }
     .seats { grid-template-columns: repeat(2,minmax(0,1fr)); }
     .dev-card { aspect-ratio: 1.35; }
     .bank-panel .coin { width: 32px; }
+    :root[data-room-seat] .sp-layout { grid-template-areas: "seats seats" "bank wallet" "market market"; }
 }
 @media (max-width: 520px) {
     .sp-layout { display: flex; flex-direction: column; gap: 11px; padding: 9px 8px 18px; }
     .bank-panel { order: -1; }
+    :root[data-room-seat] .seats-panel { order: -2; }
     .sp-heading h2 { font-size: 16px; }
     .bank-panel { display: grid; grid-template-columns: minmax(0,1fr) auto; column-gap: 8px; }
     .bank-panel .sp-heading, .bank-panel .help { grid-column: 1/-1; }

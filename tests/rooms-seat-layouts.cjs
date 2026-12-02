@@ -154,7 +154,7 @@ async function seePublicTable(frame, slug, view) {
             const note = document.querySelector('#seats [data-seat="' + i + '"] small');
             return visible(note) && /拿取|購買|預留|退回|迎接|略過/.test(note.innerText);
         });
-    }, {timeout: 12000, polling: 'mutation'}, slug, view).catch(async err => {
+    }, {timeout: 12000, polling: slug.startsWith('mahjong') ? 60 : 'mutation'}, slug, view).catch(async err => {
         const shown = await frame.evaluate(() => ({
             seat: document.documentElement.dataset.roomSeat,
             riverLabels: [...document.querySelectorAll('.room-last-discard')].map(el => [el.parentElement.id, el.innerText, el.offsetWidth]),
