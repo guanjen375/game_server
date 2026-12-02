@@ -7,6 +7,61 @@ const script = require('./gongzhu/source.cjs');
 const load = compileFunction(script + '\nreturn { game, ai: GongZhuAI };', ['window', 'Math', 'document']);
 const name = card => card.suit + card.label;
 
+test('a live BOT thinks during the turn delay and a cancelled worker cannot play', () => {
+    let now = 0, worker;
+    class FakeWorker {
+        constructor() { worker = this; }
+        postMessage(job) { this.job = job; }
+        terminate() { this.terminated = true; }
+    }
+    const game = compileFunction(script + '\nreturn game;', ['window', 'document', 'Worker', 'performance'])(
+        {}, {querySelector: () => ({src: 'http://localhost/assets/gongzhu-ai.js'})}, FakeWorker, {now: () => now});
+    const hands = game.dealHands();
+    game.SEAT_ORDER.forEach((seat, i) => { game.PLAYERS[seat].hand = hands[i]; });
+    const seat = game.SEAT_ORDER.find(s => game.PLAYERS[s].hand.some(c => c.id === 'S7'));
+    game.currentTurn = seat;
+    game.PLAYERS[seat].isAI = true;
+    const timers = [], plays = [];
+    game.later = (fn, delay) => timers.push({fn, delay});
+    game.playCardFromSeat = (...args) => plays.push(args);
+    game.chooseBestCardForAI = () => assert.fail('the UI thread ran the search');
+    function start() {
+        game.scheduleComputerTurn(550);
+        const timer = timers.shift();
+        assert.equal(timer.delay, 0);
+        timer.fn();
+        return worker.job;
+    }
+
+    const {ticket, seed, view} = start();
+    const id = view.legal[0].id;
+    assert.deepEqual(view.hand, game.PLAYERS[seat].hand);
+    now = 160;
+    worker.onmessage({data: {ticket, card: id, samples: 37}});
+    assert.equal(plays.length, 0);
+    const reveal = timers.shift();
+    assert.equal(reveal.delay, 390);
+    now += reveal.delay;
+    reveal.fn();
+    assert.deepEqual(plays, [[seat, id, false, null, {seed, samples: 37}]]);
+
+    const late = start();
+    game.cancelTimers();
+    assert.ok(worker.terminated);
+    worker.onmessage({data: {ticket: late.ticket, card: id, samples: 24}});
+    assert.equal(timers.length, 0);
+    assert.equal(plays.length, 1);
+
+    start();
+    let fallbacks = 0;
+    game.chooseBestCardForAI = () => { fallbacks++; return view.legal[0]; };
+    now += 600;
+    worker.onerror();
+    assert.equal(fallbacks, 1);
+    assert.equal(timers.length, 0, 'a slow reply has already used the turn delay');
+    assert.equal(plays.length, 2);
+});
+
 // Replay the public tricks in play order. The bot only gets its own remaining hand.
 function position({ history = [], trick, hand, totals = [0, 0, 0, 0], leader = 1, seed = 1 }) {
     const math = Object.create(Math);

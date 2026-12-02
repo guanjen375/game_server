@@ -814,8 +814,10 @@
                 const preset = roomPlay && /^(builtin|normal|weak)(?::([\w-]*))?$/.exec(roomPlay);
                 this.botMode = preset ? preset[1] : this.rememberedBotMode();
                 this.botModel = preset ? preset[2] ?? null : this.rememberedBotModel();
-                this.botTicket = 0;     // 問模型的編號：牌局被悔牌或重新發牌換掉之後，先前問的答案就不用了
+                this.botTicket = 0;     // 悔牌或重發之後，捨棄前一手的模型或背景算牌結果
                 this.botLookup = null;  // 正在問伺服器有沒有模型（每一局開始時問一次）；問到之前電腦先不出牌
+                this.botWorker = null;
+                this.botWorkerFailed = false;
                 this.roundModel = null; // 這一局出牌的是哪一個模型（模型檔的編號，記進對局紀錄）
             }
 
@@ -835,6 +837,8 @@
                 for (const id of this.timers) clearTimeout(id);
                 this.timers.clear();
                 this.botTicket++;
+                this.botWorker?.terminate();
+                this.botWorker = null;
             }
 
             /**
@@ -1093,7 +1097,7 @@
                 this.showCenterBanner(`${redeal ? '已重新發牌' : `第 ${this.roundNumber} 局`} · ${opener.label}持有 ♠7，${opener.isAI ? '先出牌' : '請先出牌'}`, 'bg-amber-400 text-slate-950');
 
                 if (this.PLAYERS[this.currentTurn].isAI) {
-                    this.later(() => this.executeAITurn(), 950);
+                    this.scheduleComputerTurn(950);
                 }
             }
 
@@ -1164,7 +1168,12 @@
                 else if (card.id === 'C10') this.sound.playTransformer();
 
                 // 四張到齊就進入收墩，畫面上不再標示輪到誰（最後出牌的那一家不會還掛著「思考中」）
-                if (this.currentTrick.length === 4) this.isProcessingTrick = true;
+                if (this.currentTrick.length === 4) {
+                    this.isProcessingTrick = true;
+                } else {
+                    const currentIdx = this.SEAT_ORDER.indexOf(seat);
+                    this.currentTurn = this.SEAT_ORDER[(currentIdx + 1) % 4];
+                }
 
                 // 渲染出牌到桌面中央對應位置
                 this.renderTrickCard(seat, card);
@@ -1172,26 +1181,19 @@
                 this.renderAllPlayers();
 
                 // 檢查本墩是否已滿 4 張牌
-                if (this.currentTrick.length === 4) {
+                if (this.isProcessingTrick) {
                     this.later(() => this.resolveTrick(), TRICK_HOLD_MS);
-                } else {
-                    // 輪到下一位玩家
-                    const currentIdx = this.SEAT_ORDER.indexOf(seat);
-                    this.currentTurn = this.SEAT_ORDER[(currentIdx + 1) % 4];
-                    this.renderAllPlayers();
-
-                    if (this.PLAYERS[this.currentTurn].isAI) {
-                        this.later(() => this.executeAITurn(), CARD_PLAY_DELAY_MS);
-                    }
+                } else if (this.PLAYERS[this.currentTurn].isAI) {
+                    this.scheduleComputerTurn(CARD_PLAY_DELAY_MS);
                 }
             }
 
             /**
              * 電腦自己算的出牌（出牌提示也用這個）：交給 GongZhuAI，只提供自己的手牌與桌上公開的資訊
              */
-            chooseBestCardForAI(seat, analysis, random) {
+            botView(seat) {
                 const idx = s => this.SEAT_ORDER.indexOf(s);
-                return GongZhuAI.choose({
+                return {
                     me: idx(seat),
                     legal: this.getLegalCards(seat),
                     hand: this.PLAYERS[seat].hand,
@@ -1199,31 +1201,42 @@
                     history: this.trickHistory.map(tr => tr.map(t => ({ p: idx(t.seat), card: t.card }))),
                     captured: this.SEAT_ORDER.map(s => this.PLAYERS[s].captured),
                     totals: this.SEAT_ORDER.map(s => this.PLAYERS[s].totalScore)
-                }, analysis, random);
+                };
+            }
+
+            chooseBestCardForAI(seat, analysis, random) {
+                return GongZhuAI.choose(this.botView(seat), analysis, random);
+            }
+
+            scheduleComputerTurn(delay) {
+                // 利用兩張牌之間的停頓在背景算下一手，時間到了才亮牌。
+                const background = typeof Worker === 'function' && !this.botWorkerFailed;
+                const playAt = background ? performance.now() + delay : 0;
+                this.later(() => this.executeAITurn(playAt), background ? 0 : delay);
             }
 
             /**
              * 執行 AI 出牌回合。電腦的打法選了模型時問模型（GameBot 是遊戲伺服器加在頁面上的，
              * 見 open_server.py）；選的是原本的電腦、伺服器上沒有模型、或連不上的時候用 GongZhuAI 自己算
              */
-            executeAITurn() {
+            executeAITurn(playAt = 0) {
                 if (this.roundOver || this.isProcessingTrick) return;
                 const seat = this.currentTurn;
                 if (!this.PLAYERS[seat].isAI) return;
 
                 const bot = window.GameBot;
-                if (!bot || this.botMode === 'builtin') return this.playComputerCard(seat, null);
+                if (!bot || this.botMode === 'builtin') return this.playComputerCard(seat, null, null, playAt);
                 if (this.botLookup) {
                     const waiting = ++this.botTicket;
-                    this.botLookup.then(() => { if (waiting === this.botTicket) this.executeAITurn(); });
+                    this.botLookup.then(() => { if (waiting === this.botTicket) this.executeAITurn(playAt); });
                     return;
                 }
-                if (!bot.model() || bot.resting()) return this.playComputerCard(seat, null);
+                if (!bot.model() || bot.resting()) return this.playComputerCard(seat, null, null, playAt);
                 const ticket = ++this.botTicket;
                 const chosen = this.chosenModel(bot);
                 bot.choose(this.roundSoFar(), seat, this.botMode, chosen ? chosen.name : undefined).then(answer => {
                     // 等答案的時候悔牌或重新發牌了：這個答案是舊牌局的，不用
-                    if (ticket === this.botTicket) this.playComputerCard(seat, answer, chosen?.name);
+                    if (ticket === this.botTicket) this.playComputerCard(seat, answer, chosen?.name, playAt);
                 });
             }
 
@@ -1231,17 +1244,60 @@
              * 電腦出一張牌。answer 是模型的答案（{ play: { seat, card }, mode, model }）；
              * 沒有答案、或答案不是這一家現在能出的牌，就用 GongZhuAI 自己算
              */
-            playComputerCard(seat, answer, modelName) {
+            playComputerCard(seat, answer, modelName, playAt = 0) {
                 if (this.isProcessingTrick || this.roundOver || this.currentTurn !== seat) return;
+                const legal = this.getLegalCards(seat);
                 const wanted = answer && answer.play && answer.play.seat === seat ? answer.play.card : null;
-                const fromModel = wanted ? this.getLegalCards(seat).find(c => c.id === wanted) : null;
-                const analysis = {};
-                const seed = fromModel ? null : Math.floor(Math.random() * 4294967296);
-                const card = fromModel || this.chooseBestCardForAI(seat, analysis, GongZhuAI.randomFrom(seed));
-                if (!card) return;
-                if (fromModel) this.roundModel = answer.model;
-                const reviewBot = fromModel ? { model: answer.model, modelName } : { seed, samples: analysis.deals };
-                this.playCardFromSeat(seat, card.id, false, fromModel ? answer.mode : null, reviewBot);
+                const fromModel = legal.find(c => c.id === wanted);
+                const ticket = ++this.botTicket;
+                const play = (card, reviewBot) => {
+                    const reveal = () => {
+                        if (ticket !== this.botTicket) return;
+                        if (fromModel) this.roundModel = answer.model;
+                        this.playCardFromSeat(seat, card.id, false, fromModel ? answer.mode : null, reviewBot);
+                    };
+                    const remaining = playAt - performance.now();
+                    if (remaining > 0) this.later(reveal, remaining);
+                    else reveal();
+                };
+                if (fromModel) play(fromModel, { model: answer.model, modelName });
+                else if (legal.length) this.chooseBuiltinForTurn(seat, legal, ticket, play);
+            }
+
+            chooseBuiltinForTurn(seat, legal, ticket, play) {
+                const seed = Math.floor(Math.random() * 4294967296);
+                if (legal.length === 1) return play(legal[0], { seed });
+                const inPage = () => {
+                    const analysis = {};
+                    const card = this.chooseBestCardForAI(seat, analysis, GongZhuAI.randomFrom(seed));
+                    if (card) play(card, { seed, samples: analysis.deals });
+                };
+                if (typeof Worker !== 'function' || this.botWorkerFailed) return inPage();
+                const failed = () => {
+                    if (ticket !== this.botTicket || this.botWorkerFailed) return;
+                    this.botWorkerFailed = true;
+                    this.botWorker?.terminate();
+                    this.botWorker = null;
+                    inPage();
+                };
+                try {
+                    if (!this.botWorker) {
+                        const source = document.querySelector('script[src$="/gongzhu-ai.js"]').src;
+                        this.botWorker = new Worker(new URL('gongzhu-play-worker.js', source));
+                    }
+                    const worker = this.botWorker;
+                    worker.onerror = worker.onmessageerror = failed;
+                    worker.onmessage = ({ data }) => {
+                        if (ticket !== this.botTicket || data.ticket !== ticket) return;
+                        const card = legal.find(c => c.id === data.card);
+                        if (!card) return failed();
+                        worker.onmessage = worker.onerror = worker.onmessageerror = null;
+                        play(card, { seed, samples: data.samples });
+                    };
+                    worker.postMessage({ ticket, seed, view: this.botView(seat) });
+                } catch {
+                    failed();
+                }
             }
 
             /**
@@ -1354,7 +1410,7 @@
                         this.renderAllPlayers();
 
                         if (this.PLAYERS[this.currentTurn].isAI) {
-                            this.later(() => this.executeAITurn(), 450);
+                            this.scheduleComputerTurn(450);
                         }
                     }
                 }, TRICK_COLLECT_MS);
@@ -1534,17 +1590,25 @@
                 const tricks = this.tricksSoFar();
                 const out = new Set(tricks.flat().map(entry => entry.card.id));
                 const mine = new Set(this.PLAYERS.south.hand.map(c => c.id));
-                const SPECIAL = { S12: '🐷', D11: '🐑', C10: '⚡' };
-                const suits = ['S', 'H', 'C', 'D'];
-
-                const table = this.RANKS.map(r => `<em>${r.label}</em>` + suits.map(suit => {
-                    const s = this.SUITS[suit], id = `${suit}${r.rank}`;
+                if (!this.playedCells) {
+                    const special = { S12: '🐷', D11: '🐑', C10: '⚡' };
+                    const table = this.RANKS.map(r => `<em>${r.label}</em>` + Object.values(this.SUITS).map(s => {
+                        const id = s.code + r.rank;
+                        return `<i data-card="${id}"><span>${s.symbol}</span><b>${r.label}</b>${special[id] ? `<small>${special[id]}</small>` : ''}</i>`;
+                    }).join('')).join('');
+                    document.querySelectorAll('[data-played-table]').forEach(el => { el.innerHTML = table; });
+                    this.playedCells = document.querySelectorAll('[data-played-table] [data-card]');
+                }
+                for (const cell of this.playedCells) {
+                    const id = cell.dataset.card, suit = id[0];
                     const state = out.has(id) ? 'is-out' : mine.has(id) ? 'is-mine' : 'is-live';
+                    if (cell.classList.contains(state)) continue;
                     const where = state === 'is-out' ? '已出' : state === 'is-mine' ? '在您手上' : '還在別家';
-                    return `<i class="${state}${suit === 'H' || suit === 'D' ? ' red' : ''}" data-card="${id}" title="${s.name}${r.label}：${where}"><span>${s.symbol}</span><b>${r.label}</b>${SPECIAL[id] ? `<small>${SPECIAL[id]}</small>` : ''}</i>`;
-                }).join('')).join('');
-                document.querySelectorAll('[data-played-table]').forEach(el => { el.innerHTML = table; });
+                    cell.className = state + (suit === 'H' || suit === 'D' ? ' red' : '');
+                    cell.title = this.SUITS[suit].name + cell.querySelector('b').textContent + '：' + where;
+                }
                 document.querySelectorAll('[data-played-count]').forEach(el => { el.textContent = `${out.size}`; });
+                if (document.getElementById('playedModal').classList.contains('hidden')) return;
                 document.getElementById('playedModalSubtitle').textContent = out.size
                     ? `第 ${this.roundNumber} 局 · 已出 ${out.size} / 52 張 · 打完 ${this.trickHistory.length} / 13 墩`
                     : `第 ${this.roundNumber} 局 · 這一局還沒有人出牌`;
@@ -1583,10 +1647,10 @@
             }
 
             openPlayedModal() {
-                this.renderPlayedRecord();
                 const modal = document.getElementById('playedModal');
                 modal.classList.remove('hidden');
                 modal.classList.add('flex');
+                this.renderPlayedRecord();
             }
 
             closePlayedModal() {
