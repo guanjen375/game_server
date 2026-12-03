@@ -20,6 +20,7 @@
     <div class="table-state" aria-live="polite"><span id="turnText"></span><span>目標 <b>15</b> 聲望</span></div>
     <nav class="table-tools" aria-label="牌桌工具">
         <button type="button" id="hintBtn" class="table-tool hint-tool"><i class="ui-icon i-lightbulb" aria-hidden="true"></i>教練</button>
+        <button type="button" id="undoBtn" class="table-tool" data-solo-only disabled><i class="ui-icon i-arrow-counterclockwise" aria-hidden="true"></i>悔步</button>
         <button type="button" id="rulesBtn" class="table-tool"><i class="ui-icon i-journal-text" aria-hidden="true"></i>規則</button>
         <details class="table-menu"><summary class="table-tool" aria-label="牌桌選單"><i class="ui-icon i-three-dots" aria-hidden="true"></i>選單</summary>
             <div class="menu-panel">
@@ -84,7 +85,7 @@
             <li><b>預留</b>　挑一張市場牌，或點階級牌堆盲抽頂牌。供應有黃金時，同時拿一枚。最多預留三張，只能自行購買。盲抽的牌只有您看得到。</li>
             <li><b>購買</b>　點市場牌或自己的預留牌。每張已購發展牌提供一個同色永久折扣，餘額用寶石支付。黃金可代任何顏色，付款時也能選擇保留手上的同色寶石。</li></ul>
         <h3>收尾才換手</h3><p>寶石和黃金合計超過十枚時，自選退回到十枚，剛拿的也可退。市場牌被拿走後，由同階牌堆補入原位。達成貴族要求的永久折扣就會得到其來訪，每回合最多一位，同時符合多位時由您選擇。</p>
-        <h3>聲望與勝負</h3><p>發展牌的星號和每位貴族的 3 分合計為聲望。有人達到 15 分，就打完當輪，讓每人行動次數相同。聲望最高者勝，同分時已購發展牌較少者勝，再同分則並列。</p>
+        <h3>聲望與勝負</h3><p>發展牌的星號和每位貴族的 3 分合計為聲望。有人達到 15 分，就打完當輪，讓每人行動次數相同。聲望最高者勝，同分時已購發展牌較少者勝，再同分則並列。單人練習時可按「悔步」回到上一步操作之前，即使本局已結算也能撤銷後繼續。</p>
     </div>
 </dialog>
 <dialog id="setupDialog" aria-labelledby="setupTitle">
@@ -97,7 +98,7 @@
 </dialog>
 <dialog id="scoreDialog" aria-labelledby="scoreTitle">
     <div class="modal-head"><h2 id="scoreTitle">計分板</h2><button class="close" data-close aria-label="關閉">×</button></div><div class="modal-body" id="scores"></div>
-    <div class="modal-foot"><button type="button" class="secondary" data-close>返回牌桌</button><button type="button" id="nextGame" class="primary" data-next-round hidden>開新局</button></div>
+    <div class="modal-foot"><button type="button" id="undoScoreBtn" class="secondary" data-solo-only hidden>悔步</button><button type="button" class="secondary" data-close>返回牌桌</button><button type="button" id="nextGame" class="primary" data-next-round hidden>開新局</button></div>
 </dialog>
 </body>
 </html>

@@ -822,6 +822,31 @@ function canPoint(x, y, seat, revision) {
         '#control,.dialog:not(.removing),.handcards .card,#arena .equips .card:is(.selected,.selectable),#arena > .player:is(.selected,.selectable)'
     );
 }
+let savedDelays = null;
+async function setFastForward(fast) {
+    await ready;
+    if (fast && !savedDelays) {
+        savedDelays = {
+            duration: lib.config.duration,
+            delay: game.delay,
+            delayx: game.delayx,
+            delayex: game.delayex,
+            asyncDelay: game.asyncDelay,
+            asyncDelayx: game.asyncDelayx
+        };
+        lib.config.duration = 1;
+        game.delay = game.delayx = game.delayex = () => {};
+        game.asyncDelay = game.asyncDelayx = () => Promise.resolve();
+    } else if (!fast && savedDelays) {
+        lib.config.duration = savedDelays.duration;
+        game.delay = savedDelays.delay;
+        game.delayx = savedDelays.delayx;
+        game.delayex = savedDelays.delayex;
+        game.asyncDelay = savedDelays.asyncDelay;
+        game.asyncDelayx = savedDelays.asyncDelayx;
+        savedDelays = null;
+    }
+}
 window.OlEngine = {
     ready,
     start,
@@ -829,6 +854,7 @@ window.OlEngine = {
     status,
     act,
     canPoint,
+    setFastForward,
     record: () => ({ events: publicEvents, winner }),
     skills: async (id) =>
         (await ready)[id].slice(1).map((k) => [get.translation(k), words(lib.translate[k + '_info'])])

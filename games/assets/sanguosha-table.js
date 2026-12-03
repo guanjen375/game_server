@@ -198,6 +198,8 @@
             this.ghost = null;
             this.boardReady = false;
             this.view = null;
+            this.undoStack = [];
+            if ($('undoBtn')) $('undoBtn').disabled = true;
             document.querySelectorAll('dialog[open]').forEach((d) => d.close());
         }
         start(seed) {
@@ -292,9 +294,21 @@
                     }
                 });
             } else {
+                const isDraft = this.view.phase === '選將';
+                const hadCancel = this.view.options.some((o) => o.key === 'cancel');
+                const beforeLen = this.match.actions.length;
                 const ok = this.match.move(0, move);
                 this.pending = false;
-                if (ok) this.refresh(this.match.view(0));
+                if (ok) {
+                    if (!isDraft && !move.effect) {
+                        if (move.key === 'cancel') {
+                            if (hadCancel && this.undoStack.length) this.undoStack.pop();
+                        } else if (!hadCancel) {
+                            this.undoStack.push(beforeLen);
+                        }
+                    }
+                    this.refresh(this.match.view(0));
+                }
             }
         }
         async chooseCardTarget(cardKey, targetKey) {
@@ -322,7 +336,9 @@
                     this.renderCurrent();
                 }
             } else {
+                const beforeLen = this.match.actions.length;
                 const ok = this.match.move(0, { key: cardKey });
+                if (ok) this.undoStack.push(beforeLen);
                 if (
                     ok &&
                     this.match.prompt?.seat === 0 &&
@@ -347,10 +363,37 @@
                     this.renderBoard();
                 }
             } else if (this.match.move(0, { key: 'cancel' })) {
+                if (this.undoStack.length) this.undoStack.pop();
                 this.view = this.match.view(0);
                 this.selected = this.view.options.some((o) => o.card === id) ? id : null;
                 this.renderBoard();
             }
+        }
+        undo() {
+            if (this.online || !this.match || !this.undoStack?.length) return;
+            const wasOver = this.scored || !!this.match.winner;
+            const targetLen = this.undoStack.pop();
+            this.epoch++;
+            clearTimeout(this.botTimer);
+            this.fx.reset();
+            this.items = [];
+            this.running = false;
+            this.pending = false;
+            this.previewing = false;
+            this.selected = null;
+            this.ghost = null;
+            this.shownTurn = null;
+            this.scored = false;
+            if ($('scoreDialog')?.open) $('scoreDialog').close();
+            if ($('detailDialog')?.open) $('detailDialog').close();
+            const seats = this.match.players.map(({ name, ai }) => ({ name, ai }));
+            const next = new S.Match(seats, this.match.seed, this.match.rulesVersion);
+            for (const a of this.match.actions.slice(0, targetLen)) next.move(a.seat, a);
+            this.match = next;
+            if (wasOver) window.GameRecorder?.reopen?.();
+            this.lastId = 0;
+            this.refresh(this.match.view(0), true);
+            $('notice').textContent = wasOver ? '已撤銷結算並悔牌，回到上一步決策之前' : '已悔牌，回到上一步決策之前';
         }
         primarySelectedOption() {
             const v = this.view;
@@ -689,6 +732,7 @@
         renderBoard() {
             const v = this.view;
             if (!v || v.phase === '選將') return;
+            if ($('undoBtn')) $('undoBtn').disabled = this.online || !this.undoStack?.length;
             const me = v.players[this.seat];
             this.renderSeats();
             $('statusLine').textContent =
@@ -906,6 +950,7 @@
                             '</span></div>'
                     )
                     .join('');
+            if ($('undoScoreBtn')) $('undoScoreBtn').hidden = this.online || !this.undoStack?.length;
             $('nextBtn').hidden = this.online && this.seat !== 0;
             this.open('scoreDialog');
         }
@@ -1029,6 +1074,8 @@
             };
             if (window.ResizeObserver) new ResizeObserver(() => this.fitHand()).observe($('hand'));
             $('rulesBtn').onclick = () => this.open('rulesDialog');
+            if ($('undoBtn')) $('undoBtn').onclick = () => this.undo();
+            if ($('undoScoreBtn')) $('undoScoreBtn').onclick = () => this.undo();
             $('newBtn').onclick = () => this.open('newDialog');
             $('restart').onclick = () => this.start();
             $('nextBtn').onclick = () => (this.online ? window.RoomTable.next() : this.start());

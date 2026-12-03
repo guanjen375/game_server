@@ -130,6 +130,7 @@
             };
             $('startBtn').onclick = () => this.start(Number($('playerCount').value));
             $('hintBtn').onclick = () => this.hint();
+            $('undoBtn').onclick = $('undoScoreBtn').onclick = () => this.undo();
             $('bank').onclick = event => {
                 const button = event.target.closest('[data-gem]');
                 if (button) this.pickGem(Number(button.dataset.gem));
@@ -189,6 +190,7 @@
             document.querySelector('dialog[open]')?.close();
             if (this.state) window.GameRecorder?.end();
             this.state = S.createGame(count, seed);
+            this.undoStack = [];
             this.picked = [];
             this.advice = null;
             this.announced = false;
@@ -225,7 +227,24 @@
             if (!this.isHuman) return;
             if (window.RoomTable) window.RoomTable.move({index, payment: pay, hint: !!this.advice});
             else if (this.online) window.parent.roomMarket.move(index, pay, !!this.advice);
-            else this.commit(index, pay);
+            else {
+                const snap = structuredClone(this.state);
+                if (this.commit(index, pay)) this.undoStack.push(snap);
+            }
+        }
+        undo() {
+            if (this.online || !this.undoStack?.length) return;
+            clearTimeout(this.timer);
+            const wasOver = this.announced || this.state?.phase === 'over';
+            document.querySelector('dialog[open]')?.close();
+            this.state = this.undoStack.pop();
+            this.picked = [];
+            this.advice = null;
+            this.announced = false;
+            if (wasOver) window.GameRecorder?.reopen?.();
+            this.render();
+            $('coach').textContent = wasOver ? '已撤銷結算並悔步，回到上一步操作之前。' : '已悔步，回到上一步操作之前。';
+            if (this.isHuman && this.state.phase === 'noble') this.showNoble();
         }
         commit(index, pay, bot) {
             if (!S.play(this.state, index, pay)) return false;
@@ -254,6 +273,7 @@
             $('turnText').textContent = ended ? '本局結束' : this.isHuman
                 ? ({play: '輪到您', discard: '請退回寶石', noble: '請選一位貴族'}[s.phase]) : merchants[S.seat(s)] + '行動中';
             $('hintBtn').disabled = !this.isHuman;
+            $('undoBtn').disabled = this.online || !this.undoStack?.length;
             this.renderMarket();
             this.renderBank();
             const p = s.players[this.mySeat];
@@ -422,6 +442,7 @@
             $('scores').innerHTML = (over ? `<p class="winner-text">${winners.map(i => merchants[i]).join('、')}${winners.length > 1 ? '並列獲勝' : '獲勝'}</p>` : '')
                 + s.players.map((p, i) => `<div class="score-line"><strong>${merchants[i]}</strong>${p.owned.length} 張發展 · ${p.nobles.length} 位貴族 <b>★ ${p.points}</b></div>`).join('')
                 + '<p class="help">同聲望時，比較誰用較少發展牌達成。</p>';
+            $('undoScoreBtn').hidden = !over || this.online || !this.undoStack?.length;
             $('nextGame').hidden = !over || (this.online && this.mySeat !== 0);
             this.open('scoreDialog');
         }

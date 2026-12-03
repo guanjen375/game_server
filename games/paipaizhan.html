@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#143c30">
-    <title>排排站｜四人數字牌桌</title>
+    <title>誰是牛頭王｜四人數字牌桌</title>
     <link rel="stylesheet" href="assets/layout.css">
     <link rel="stylesheet" href="assets/palette.css">
     <link rel="stylesheet" href="assets/tables.css">
@@ -488,8 +488,8 @@
 <body class="felt-table">
     <header class="table-header">
         <div class="table-identity">
-            <span class="table-emblem" data-game-mark aria-hidden="true">排</span>
-            <div><h1>排排站</h1><p class="table-round"><span id="roundBadge">第 1 局</span><span class="round-limit" id="limitBadge"></span></p></div>
+            <span class="table-emblem" data-game-mark aria-hidden="true">牛</span>
+            <div><h1>誰是牛頭王</h1><p class="table-round"><span id="roundBadge">第 1 局</span><span class="round-limit" id="limitBadge"></span></p></div>
         </div>
         <div class="table-state" aria-label="手數與牌序">
             <span>第 <b id="trickNumber">1</b> / 10 手</span><span class="order-hint">牌號 <b>1–104</b></span>
@@ -512,7 +512,7 @@
         </nav>
     </header>
     <output id="coachAdvice" class="table-coach" aria-label="教練建議" aria-live="polite" aria-atomic="true"></output>
-    <main class="gz-layout" aria-label="排排站牌桌">
+    <main class="gz-layout" aria-label="誰是牛頭王牌桌">
         <div class="gz-table">
             <section class="gz-seat" id="panel-west" aria-label="西家 BOT003"></section>
             <section class="gz-seat" id="panel-north" aria-label="北家 BOT002"></section>
@@ -547,7 +547,7 @@
 <div id="flyLayer" aria-hidden="true"></div>
 <div class="toast" id="toast" role="status" hidden></div>
 <dialog id="rulesDialog" aria-labelledby="rulesTitle">
-  <div class="modal-header"><div><h2 id="rulesTitle">📖 排排站・規則</h2><p>看好四排的空位，讓別人接下第六張。整場累計罰分最少的人獲勝。</p></div><button class="close" data-close aria-label="關閉規則">×</button></div>
+  <div class="modal-header"><div><h2 id="rulesTitle">📖 誰是牛頭王・規則</h2><p>看好四排的空位，讓別人接下第六張。整場累計牛頭罰分最少的人獲勝。</p></div><button class="close" data-close aria-label="關閉規則">×</button></div>
   <div class="modal-body">
     <label class="setting-row" for="levelSelect"><span>電腦的強度<small>普通估計這一手的風險，進階有時會推算後續，高手每手都會推算到局末。下一次選牌就會套用。</small></span>
       <select id="levelSelect"><option value="normal">普通</option><option value="advanced">進階</option><option value="strong">高手</option></select></label>

@@ -276,6 +276,9 @@ dialog::backdrop { background: #071c16aa; }
     .deck b { font-size: 18px; }
     .deck small, .deck em { font-size: 9px; }
 }
+@media (max-width: 375px) {
+    .table-header .table-tools > .table-tool, .table-header .table-menu summary { min-width: 34px; padding-inline: 3px; }
+}
 @media (prefers-reduced-motion: no-preference) {
     button:enabled { transition: background-color .13s, box-shadow .13s, filter .13s; }
 }

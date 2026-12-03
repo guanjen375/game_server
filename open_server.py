@@ -114,9 +114,9 @@ CATALOG = {
         "aliases": ["大老二"],
     },
     "paipaizhan": {
-        "name": "排排站", "category": "卡牌", "icon": "排", "seats": 4,
-        "desc": "四家同時蓋下數字牌，第六張收走前五張，累計罰分越少越好。",
-        "aliases": ["排排站"],
+        "name": "誰是牛頭王", "category": "卡牌", "icon": "牛", "seats": 4,
+        "desc": "四家同時蓋下牛頭數字牌，第六張收走前五張，累計牛頭罰分越少越好。",
+        "aliases": ["誰是牛頭王", "排排站"],
     },
     "sanguosha": {
         "name": "三國殺", "category": "卡牌", "icon": "殺", "seats": 4,

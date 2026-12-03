@@ -31,7 +31,8 @@ bigtwo.webp
 For Taiwanese Big Two, three oversized real paper playing cards fanned diagonally on a smoky SLATE BLUE studio surface. Closest cards are a prominent black two of SPADES and a three of CLUBS, another partly visible. Classic crisp ranks in the corners, ivory stock, black pips, light from upper left, gentle long shadows.
 
 paipaizhan.webp
-排排站的原創數字牌封面。以遊戲本身的 HTML 與 CSS 牌面組成四排，配上綠絨底色、透視與紙牌陰影，在瀏覽器截取為 680×383。牌上的數字與分標都由文字排版繪製。
+誰是牛頭王封面，以內建 ImageGen 產生並縮放為 680×383。
+Use case: product-mockup. A premium tabletop game catalog cover photograph, wide 16:9 composition, editorial still-life photography with tactile realistic physical pieces for an inviting modern Taiwanese game club. On a rich deep forest-green and warm amber-lit felt tabletop, a tight focal grouping in the central-right area: several thick ivory tabletop number cards arranged in a neat row with a dramatic card 55 in sharp focus in the foreground, featuring a bold stylized crimson-and-gold bull head emblem in the center and tiny red bull-head penalty icons along the top, alongside neighboring cards showing 11, 20, and 33 with amber and terracotta bull-head icons. Soft warm directional studio lighting from the upper right, rich tactile paper grain and crisp shadows. Keep the left third calm dark green felt in soft shadow for website typography. Edge-to-edge clean composition, three-quarter overhead angle, no hands, no humans, no Chinese or English words/letters, no logos, no border, no watermark.
 
 三國殺
 sanguosha-ol-art-0.webp 至 sanguosha-ol-art-9.webp 的 591 格武將圖、及 vendor/noname/cards.zip 的牌圖取自 libnoname/noname。來源檔逐將列在 vendor/noname/portraits.json。三國殺美術為游卡及相關權利人的作品。

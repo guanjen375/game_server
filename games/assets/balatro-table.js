@@ -25,8 +25,8 @@
     }
     let saved = readSave();
     let run = Run.restore(saved) || freshRun();
-    let sort = 'rank', lesson = 'pair', activeJoker = null;
-    const selected = new Set();
+    let sort = 'rank', lesson = 'pair', activeJoker = null, reopened = false;
+    const selected = new Set(), undoStack = [];
 
     function save() {
         const data = run.save();
@@ -34,17 +34,19 @@
         catch { el('notice').textContent += ' 此瀏覽器暫時無法保存進度。'; }
     }
     function startRecording() {
+        reopened = false;
         if (run.phase === 'lost' || run.phase === 'won') return;
-        const current = run, offset = current.actions.length;
+        const offset = run.actions.length;
         window.GameRecorder?.begin(() => {
-            if (current.actions.length === offset) return null;
+            if (run.actions.length <= offset && !reopened) return null;
             return {
-                finished: current.phase === 'lost' || current.phase === 'won', version: 1,
-                seed: current.seed, actionOffset: offset, actions: current.actions,
-                blind: current.step + 1, phase: current.phase, score: current.score, best: current.best, total: current.total
+                finished: run.phase === 'lost' || run.phase === 'won', version: 1,
+                seed: run.seed, actionOffset: offset, actions: run.actions,
+                blind: currentStep(), phase: run.phase, score: run.score, best: run.best, total: run.total
             };
         });
     }
+    function currentStep() { return run.step + 1; }
     function syncSave() {
         const raw = readSave();
         if (raw === saved) return false;
@@ -53,6 +55,7 @@
         if (!other) return false;
         window.GameRecorder?.end();
         run = other;
+        undoStack.length = 0;
         selected.clear();
         if (el('jokerDialog').open) el('jokerDialog').close();
         if (el('restartDialog').open) el('restartDialog').close();
@@ -64,6 +67,7 @@
         if (syncSave()) return;
         window.GameRecorder?.end();
         run = freshRun();
+        undoStack.length = 0;
         selected.clear();
         lesson = 'pair';
         startRecording();
@@ -272,11 +276,16 @@
             el('endResult').textContent = (won ? '已闖過全部 ' + blindCount + ' 關。' : '第 ' + run.blind.act + ' 幕' + run.blind.name + '，距過關還差 ' + number(run.blind.target - run.score) + ' 分。')
                 + '最高單手 ' + number(run.best) + ' 分，累計 ' + number(run.total) + ' 分。';
         }
+        el('undoButton').disabled = !undoStack.length;
+        el('undoEndButton').hidden = !undoStack.length;
         el('notice').textContent = message || handResult();
         if (el('rulesDialog').open) drawGuide();
     }
     function act(event, message = '') {
-        if (syncSave() || !run.apply(event)) return;
+        if (syncSave()) return;
+        const prev = run.save();
+        if (!run.apply(event)) return;
+        undoStack.push(prev);
         selected.clear();
         if (event.type === 'play' && run.phase === 'shop') lesson = run.last.kind;
         if (run.phase === 'won' || run.phase === 'lost') window.GameRecorder?.end();
@@ -309,6 +318,23 @@
             if (el('jokerDialog').open) drawJoker();
         });
     }
+    function undo() {
+        if (syncSave() || !undoStack.length) return;
+        const wasEnded = run.phase === 'won' || run.phase === 'lost';
+        const prev = Run.restore(undoStack.pop());
+        if (!prev) return;
+        if (el('jokerDialog').open) el('jokerDialog').close();
+        run = prev;
+        selected.clear();
+        if (wasEnded) {
+            reopened = true;
+            window.GameRecorder?.reopen?.();
+        }
+        render(wasEnded ? '已撤銷結算並悔牌，回到上一手之前。' : '已悔牌，回到上一步操作之前。');
+        save();
+    }
+    el('undoButton').addEventListener('click', undo);
+    el('undoEndButton').addEventListener('click', undo);
     el('rulesButton').addEventListener('click', () => { drawGuide(); el('rulesDialog').showModal(); });
     el('restartButton').addEventListener('click', () => el('restartDialog').showModal());
     el('confirmRestart').addEventListener('click', () => { el('restartDialog').close(); newGame(); });

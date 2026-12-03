@@ -144,6 +144,7 @@ button.playing-card:focus-visible, [data-keyboard-mode] button.playing-card:focu
 .sold { display: grid; place-items: center; color: var(--muted); border: 1px dashed var(--line); min-height: 110px; border-radius: 9px; }
 .ending { text-align: center; padding-block: 40px; }
 .ending p { margin: 12px 0 20px; }
+.end-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 dialog { width: min(520px, calc(100% - 24px)); max-height: 85vh; max-height: 85dvh; overflow: auto; padding: 0; background: var(--surface); }
 dialog::backdrop { background: #051c1bbc; }
 .dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; gap: 8px; background: var(--surface); border-bottom: 1px solid var(--line); }

@@ -468,7 +468,7 @@
                 <div class="bg-slate-800/80 border border-white/10 rounded-xl p-3.5 text-xs text-slate-300">
                     💡 <strong>貼心防呆設計：</strong>輪到您出牌時，系統會自動將可出的合法手牌向上抬起並亮起金框；不合規則的手牌則會變暗並鎖定，避免誤出。點「教練」可查看本墩誰領先，以及教練怎麼選牌。<br>
                     ⌨️ <strong>鍵盤出牌</strong>　← → 選合法牌，Enter 出牌。↑ 到功能列，← → 選功能，↓ 回到手牌。選單用 ↑ ↓ 選項目、Enter 確認。<br>
-                    <span data-solo-only>↩️ <strong>悔牌：</strong>按錯牌或出錯牌時，按上方的「悔牌」就回到您那一張出牌之前，可以連續按；一局結算之後就不能悔牌了。悔牌只會把出過的牌收回，各家的手牌不會重洗。<br></span>
+                    <span data-solo-only>↩️ <strong>悔牌：</strong>按錯牌或出錯牌時，按「悔牌」就回到您那一張出牌之前，可以連續按；就算最後一手剛好觸發提前結算或本局結算，只要還沒開始下一局，也能在計分板或上方按「悔牌」撤銷結算並蓋過紀錄。悔牌只會把出過的牌收回，各家的手牌不會重洗。<br></span>
                     <span data-solo-only>🔄 <strong>本局重新發牌：</strong>拿到沒辦法打的牌時，在「選單」裡選「本局重新發牌」，這一局作廢、四家重新發牌，局數和累計總分都不變。<br></span>
                     🃏 牌桌上的<strong>「記牌」</strong>列出整副牌。白底是別家的牌，金底是您的手牌。已出的牌在淺色主題用灰底虛線框標示，在深色主題以淡字顯示。點一下記牌表可查看每一墩的出牌與贏家。
                 </div>
@@ -549,6 +549,9 @@
                     🔄 重置總分重新開始
                 </button>
                 <div class="flex items-center gap-2">
+                    <button id="btnUndoSettlement" data-solo-only onclick="game.undo()" class="hidden px-5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs sm:text-sm transition">
+                        ↩️ 悔牌
+                    </button>
                     <button id="btnCloseScoreboardOnly" onclick="game.closeScoreModal()" class="px-5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs sm:text-sm transition">
                         關閉視窗
                     </button>
@@ -1072,6 +1075,7 @@
                 this.hintCardId = null;
                 this.trickHistory = [];
                 this.roundOver = false;
+                this.reopenedAfterSettlement = false;
                 this.undoStack = [];
                 this.roundModel = null;
                 if (window.GameBot) {
@@ -1494,7 +1498,7 @@
              * 這一局還沒打完、您也還沒出過牌時回傳 null（只是打開頁面，不用記）
              */
             getRecord() {
-                if (!this.roundOver && !this.tricksSoFar().some(trick => trick.some(t => !this.PLAYERS[t.seat].isAI))) return null;
+                if (!this.roundOver && !this.reopenedAfterSettlement && !this.tricksSoFar().some(trick => trick.some(t => !this.PLAYERS[t.seat].isAI))) return null;
                 return this.roundSoFar();
             }
 
@@ -1554,6 +1558,10 @@
                 if (window.GameRecorder) window.GameRecorder.end();
             }
 
+            recordReopen() {
+                if (window.GameRecorder?.reopen) window.GameRecorder.reopen();
+            }
+
             /**
              * 悔牌：您每次出牌之前，把四家手牌、已吃的計分牌和桌上這一墩記下來
              */
@@ -1570,19 +1578,31 @@
             }
 
             /**
-             * 悔牌：回到您上一次出牌之前，那之後電腦出的牌一起收回；可以連續按。一局結算之後不能悔牌。
+             * 悔牌：回到您上一次出牌之前，那之後電腦出的牌一起收回；可以連續按。
+             * 若最後一手剛好觸發提前結算或本局結算，還沒開始下一局前仍可悔牌撤銷結算並蓋過紀錄。
              * 四家手牌照原樣還原、不重洗：悔牌是防按錯用的，不該改變牌局
              */
             undo() {
-                if (this.roundOver) {
-                    this.showCenterBanner('本局已結算，無法悔牌', 'bg-slate-800 text-amber-300');
-                    return;
-                }
                 if (!this.undoStack.length) {
                     this.showCenterBanner('目前沒有可以悔牌的步驟（這一局您還沒出過牌）', 'bg-slate-800 text-amber-300');
                     return;
                 }
                 this.cancelTimers();
+                const undoingSettlement = this.roundOver;
+                if (undoingSettlement) {
+                    this.closeScoreModal();
+                    for (const seat of this.SEAT_ORDER) {
+                        const p = this.PLAYERS[seat];
+                        if (typeof p.totalBeforeSettlement === 'number') {
+                            p.totalScore = p.totalBeforeSettlement;
+                        }
+                    }
+                    if (this.roundHistory[0]?.round === this.roundNumber) {
+                        this.roundHistory.shift();
+                    }
+                    this.roundOver = false;
+                    this.reopenedAfterSettlement = true;
+                }
                 const snap = this.undoStack.pop();
                 for (const seat of this.SEAT_ORDER) {
                     this.PLAYERS[seat].hand = snap.hands[seat];
@@ -1595,14 +1615,21 @@
                 this.currentTurn = 'south';
                 this.isProcessingTrick = false;
                 this.hintCardId = null;
+                if (undoingSettlement) this.recordReopen();
 
                 // 桌面只留下這一墩在您之前出的牌
                 this.clearTrickSlots();
                 for (const { seat, card } of this.currentTrick) this.renderTrickCard(seat, card);
                 this.updateHeaderInfo();
                 this.renderAllPlayers();
+                if (undoingSettlement && document.documentElement.hasAttribute('data-keyboard-mode')) {
+                    document.querySelector('#playerHandContainer [data-game-choice]:not(:disabled)')?.focus({ preventScroll: true });
+                }
                 this.sound.playTone(330, 'sine', 0.09, 0, 0.1);
-                this.showCenterBanner('已悔牌，回到您出牌之前', 'bg-sky-500 text-slate-950');
+                this.showCenterBanner(
+                    undoingSettlement ? '已撤銷結算並悔牌，回到上一手出牌之前' : '已悔牌，回到您出牌之前',
+                    'bg-sky-500 text-slate-950'
+                );
             }
 
             /**
@@ -1921,13 +1948,15 @@
                 const nextBtn = document.getElementById('btnNextRound');
 
                 if (this.roundOver) {
-                    titleEl.innerHTML = `🏆 第 ${this.roundNumber} 局結算計分板`;
-                    subEl.textContent = `第 ${this.trickNumber} 墩結束 · 16 張計分牌已收齊`;
+                    const early = this.trickNumber < 13;
+                    titleEl.innerHTML = `🏆 第 ${this.roundNumber} 局${early ? '提前結算' : '結算'}計分板`;
+                    subEl.textContent = `第 ${this.trickNumber} 墩結束 · 16 張計分牌已收齊${this.undoStack.length ? '（按錯可點下方「悔牌」撤銷）' : ''}`;
                 } else {
                     titleEl.innerHTML = `📊 第 ${this.roundNumber} 局即時戰況與計分板`;
                     subEl.textContent = `特殊規則 · 第 ${this.trickNumber} / 13 墩`;
                 }
                 nextBtn.classList.toggle('hidden', !this.roundOver);
+                document.getElementById('btnUndoSettlement')?.classList.toggle('hidden', !this.roundOver || !this.undoStack.length);
                 document.getElementById('btnRoundReview').classList.toggle('hidden', !this.roundOver);
 
                 // 渲染四家得分明細

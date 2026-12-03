@@ -18,6 +18,7 @@
         <div><h1>小丑牌</h1><p class="table-round">午夜劇場</p></div>
     </div>
     <nav class="table-tools" aria-label="牌桌工具">
+        <button type="button" class="table-tool" id="undoButton" disabled><i class="ui-icon i-arrow-counterclockwise" aria-hidden="true"></i>悔牌</button>
         <button type="button" class="table-tool" id="rulesButton"><i class="ui-icon i-journal-text" aria-hidden="true"></i>牌型與設定</button>
         <button type="button" class="table-tool" id="restartButton"><i class="ui-icon i-arrow-repeat" aria-hidden="true"></i>重新開局</button>
     </nav>
@@ -76,7 +77,10 @@
 
         <section class="tableau ending" id="endPanel" aria-labelledby="endHeading" hidden>
             <h2 id="endHeading"></h2><p id="endResult"></p>
-            <button class="action primary" type="button" id="againButton">再演一場</button>
+            <div class="end-actions">
+                <button class="action" type="button" id="undoEndButton" hidden>悔牌（回到上一手）</button>
+                <button class="action primary" type="button" id="againButton">再演一場</button>
+            </div>
         </section>
         <p id="notice" role="status" aria-live="polite"></p>
     </div>
@@ -88,7 +92,7 @@
         <p>每次選 1 至 5 張牌，籌碼乘以倍率就是這手得分，小數無條件捨去。棄牌可換新牌。用完出牌次數前達到目標，即可領獎金、逛商店。</p>
         <p>只有組成牌型的牌會加上牌面籌碼。A 算 11，J、Q、K 算 10，其餘照點數。順子可用 A 接 2 或 K。</p>
         <p>小丑由左至右觸發，可在商店換位或出售。每剩一次出牌多領 1 金幣，每存 5 金幣多領 1 金幣利息，利息最多 5 枚。</p>
-        <p>每幕有三關。下關會重洗整副牌，買到的小丑、牌型等級和銀箔牌會保留。闖過第八幕首領即通關。此瀏覽器會自動保存進度。</p>
+        <p>每幕有三關。下關會重洗整副牌，買到的小丑、牌型等級和銀箔牌會保留。闖過第八幕首領即通關。出錯牌或買錯商品可按「悔牌」回到上一步（即使本關落幕也能撤銷後重出）。此瀏覽器會自動保存進度。</p>
         <h3>本局牌型</h3>
         <table class="hand-list"><thead><tr><th>牌型</th><th>等級</th><th>底籌 × 倍率</th></tr></thead><tbody id="guideHands"></tbody></table>
     </div>

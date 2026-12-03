@@ -133,6 +133,31 @@
     let generation = 0,
         scoreSaved = false;
     let boardOpen = false;
+    let soloSeed = 0,
+        soloLog = [],
+        soloCheckpoints = [],
+        soloPendingCheckpoint = null,
+        replaying = false;
+    function hasUncommittedSelection() {
+        return (
+            soloPendingCheckpoint !== null &&
+            !!(view?.controls?.some((c) => c.selected) || view?.prompt?.startsWith('【'))
+        );
+    }
+    function canUndoSolo() {
+        return (
+            !room &&
+            !replaying &&
+            !busy &&
+            !!engine &&
+            !view?.draft &&
+            (soloCheckpoints.length > 0 || hasUncommittedSelection())
+        );
+    }
+    function updateUndoBtn() {
+        if ($('undoBtn')) $('undoBtn').disabled = !canUndoSolo();
+        if ($('undoOverBtn')) $('undoOverBtn').hidden = !(!room && view?.over && canUndoSolo());
+    }
     const fx = new F.Effects($('overview'), $('fxLayer'), (cardOrId, as, back) => {
         if (back) return F.cardElement({ back: true });
         if (cardOrId && typeof cardOrId === 'object')
@@ -181,6 +206,12 @@
         busy = false;
         scoreSaved = false;
         boardOpen = false;
+        soloSeed = 0;
+        soloLog = [];
+        soloCheckpoints = [];
+        soloPendingCheckpoint = null;
+        replaying = false;
+        updateUndoBtn();
         setBoardOpen(false);
         pick = linkedHero?.id ?? null;
         query = linkedHero?.name || '';
@@ -200,6 +231,7 @@
         $('battle').hidden = true;
         $('draft').hidden = false;
         $('core').hidden = true;
+        delete $('core').dataset.seed;
         $('core').removeAttribute('src');
         $('screen').hidden = true;
         $('screen').removeAttribute('src');
@@ -406,7 +438,12 @@
         }
     }
     async function localBattle() {
+        soloSeed = (Math.random() * 0x100000000) >>> 0;
+        soloLog = [];
+        soloCheckpoints = [];
+        soloPendingCheckpoint = null;
         const frame = $('core');
+        frame.dataset.seed = String(soloSeed);
         const loaded = new Promise((resolve, reject) => {
             frame.onload = resolve;
             frame.onerror = () => reject(Error('無法開啟牌桌。'));
@@ -415,10 +452,93 @@
         await loaded;
         engine = frame.contentWindow.OlEngine;
         if (!engine) throw Error('無法載入無名殺核心，請重新整理。');
-        await engine.start(draft.seats);
         frame.hidden = false;
+        await engine.start(draft.seats);
         localPoll();
         tick = setInterval(localPoll, 180);
+    }
+    async function undoSolo() {
+        if (!canUndoSolo()) return;
+        const targetLen =
+            soloCheckpoints.length > 0 ? soloCheckpoints.pop() : soloPendingCheckpoint;
+        if (targetLen == null) return;
+        const wasOver = scoreSaved || !!view?.over;
+        replaying = true;
+        busy = true;
+        generation++;
+        clearInterval(tick);
+        fx.reset();
+        queue = [];
+        playing = false;
+        scoreSaved = false;
+        soloPendingCheckpoint = null;
+        const prefix = soloLog.slice(0, targetLen);
+        soloLog = prefix.slice();
+        $('prompt').textContent = '正在悔牌還原牌局…';
+        updateUndoBtn();
+        try {
+            const frame = $('core');
+            frame.dataset.seed = String(soloSeed);
+            const loaded = new Promise((resolve, reject) => {
+                frame.onload = resolve;
+                frame.onerror = () => reject(Error('無法開啟牌桌。'));
+            });
+            if (frame.getAttribute('src')) frame.contentWindow.location.reload();
+            else frame.src = '/assets/noname/frame.html';
+            await loaded;
+            engine = frame.contentWindow.OlEngine;
+            if (!engine) throw Error('無法載入無名殺核心，請重新整理。');
+            frame.hidden = false;
+            await engine.setFastForward?.(true);
+            await engine.start(draft.seats);
+            for (const step of prefix) {
+                const deadline = performance.now() + 8000;
+                let usedRev = null;
+                while (performance.now() < deadline) {
+                    const st = engine.status();
+                    if (st.over) break;
+                    if (st.actor === seat && engine.act(step.index, seat, st.revision, step.label)) {
+                        usedRev = st.revision;
+                        break;
+                    }
+                    await pause(8);
+                }
+                if (usedRev !== null && step.advance) {
+                    const advDeadline = performance.now() + 8000;
+                    while (performance.now() < advDeadline) {
+                        const st2 = engine.status();
+                        if (st2.over || st2.actor !== seat || st2.revision !== usedRev) break;
+                        await pause(8);
+                    }
+                } else {
+                    await pause(8);
+                }
+            }
+            const settleDeadline = performance.now() + 8000;
+            while (performance.now() < settleDeadline) {
+                const st = engine.status();
+                if (st.over || st.actor === seat) break;
+                await pause(10);
+            }
+            await engine.setFastForward?.(false);
+            if (wasOver) window.GameRecorder?.reopen?.();
+            const s = engine.view(0);
+            last = s.events.at(-1)?.id || 0;
+            localStamp = '';
+            replaying = false;
+            busy = false;
+            renderBattle(s, true);
+            $('action').textContent = wasOver
+                ? '已撤銷結算並悔牌，回到上一步操作之前'
+                : '已悔牌，回到上一步操作之前';
+            tick = setInterval(localPoll, 180);
+        } catch (error) {
+            replaying = false;
+            busy = false;
+            showError(error);
+        } finally {
+            updateUndoBtn();
+        }
     }
     async function submit(move) {
         if (busy) return;
@@ -439,8 +559,28 @@
                 rememberHero(move.id);
                 await localBattle();
             } else if (!isDraft && engine) {
-                engine.act(move.index, seat, view.revision, view.controls[move.index]?.label);
+                const beforeLen = soloLog.length;
+                const oldRevision = view.revision;
+                const label = view.controls[move.index]?.label;
+                const ok = engine.act(move.index, seat, oldRevision, label);
                 localPoll();
+                if (ok) {
+                    if (soloPendingCheckpoint === null) soloPendingCheckpoint = beforeLen;
+                    const entry = { index: move.index, label, advance: false };
+                    soloLog.push(entry);
+                    const gen = generation;
+                    pause(25).then(() => {
+                        if (gen !== generation || !engine || replaying) return;
+                        const st = engine.status();
+                        const advance = Boolean(st.over || st.actor !== seat || st.revision !== oldRevision);
+                        entry.advance = advance;
+                        if (advance && soloPendingCheckpoint !== null) {
+                            soloCheckpoints.push(soloPendingCheckpoint);
+                            soloPendingCheckpoint = null;
+                        }
+                        updateUndoBtn();
+                    });
+                }
             }
         } catch (error) {
             showError(error);
@@ -449,6 +589,7 @@
             $('battle').removeAttribute('aria-busy');
             if (view?.draft) renderDraft(view);
             else if (room && view) renderPrompt(view);
+            updateUndoBtn();
         }
     }
     function history() {
@@ -910,6 +1051,7 @@
             if (!room) window.GameRecorder?.end();
         }
         $('next').hidden = !v.over || seat !== 0;
+        updateUndoBtn();
         if ($('history').open) history();
     }
     for (const p of new Set(heroes.map((h) => h.pack))) {
@@ -1108,6 +1250,8 @@
         setBoardOpen(boardOpen);
         if (boardOpen) $('olField').scrollIntoView({ block: 'nearest' });
     };
+    if ($('undoBtn')) $('undoBtn').onclick = undoSolo;
+    if ($('undoOverBtn')) $('undoOverBtn').onclick = undoSolo;
     $('rulesBtn').onclick = () => $('rules').showModal();
     $('logBtn').onclick = () => {
         history();

@@ -26,6 +26,9 @@
                 </div>
             </div>
             <nav class="table-tools" aria-label="牌桌工具">
+                <button id="undoBtn" class="table-tool" type="button" data-solo-only disabled>
+                    <i class="ui-icon i-arrow-counterclockwise" aria-hidden="true"></i>悔牌
+                </button>
                 <button id="rulesBtn" class="table-tool" type="button">
                     <i class="ui-icon i-journal-text" aria-hidden="true"></i>規則
                 </button>
@@ -200,7 +203,8 @@
             </div>
             <div id="scores" class="modal-body"></div>
             <div class="modal-foot">
-                <button data-close class="quiet">回看牌桌</button
+                <button id="undoScoreBtn" class="quiet" type="button" data-solo-only hidden>悔牌</button
+                ><button data-close class="quiet">回看牌桌</button
                 ><button id="nextBtn" class="gold" data-next-round>再戰一局</button>
             </div>
         </dialog>
