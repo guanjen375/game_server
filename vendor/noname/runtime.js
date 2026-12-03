@@ -8,6 +8,7 @@ import './game/package.js';
 import { game, lib, ui, get, ai, _status } from 'noname';
 import { loadCard, loadCardPile, loadCharacter, loadMode } from './noname/init/loading.js';
 import { CacheContext } from './noname/library/cache/cacheContext.js';
+import { initializeSandboxRealms, security } from './noname/util/sandbox.js';
 import identity from './mode/identity.js';
 import standard from './card/standard.js';
 import extra from './card/extra.js';
@@ -89,6 +90,16 @@ function cardName(card) {
         (card.name === 'sha' ? { fire: '火', thunder: '雷' }[card.nature] || '' : '') +
         (publicCards[card.name] || words(get.translation(card.name)))
     );
+}
+const suitMarks = { club: '♣', diamond: '♦', heart: '♥', spade: '♠' };
+const suitNames = { club: '梅花', diamond: '方塊', heart: '紅心', spade: '黑桃' };
+function face(card) {
+    const rank = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K' }[card.number] || card.number || '';
+    return {
+        name: cardName(card),
+        pip: (suitMarks[card.suit] || '') + rank,
+        red: ['heart', 'diamond'].includes(card.suit)
+    };
 }
 function eventHooks() {
     const kills = [0, 0, 0, 0];
@@ -272,6 +283,8 @@ async function initialize() {
     });
     _status.event = lib.element.GameEvent.initialGameEvent();
     _status.mode = 'normal';
+    await initializeSandboxRealms(!config.debug && !get.is.safari());
+    await security.initSecurity({ lib, game, ui, get, ai, _status });
     CacheContext.setProxy({ lib, game, get });
     game.layout = 'mobile';
     // The upstream arena scans the optional local fonts/skins directory on desktop.
@@ -336,7 +349,8 @@ function status() {
         mine &&
         ui.dialog?.isConnected &&
         !ui.dialog.matches('.hidden,.removing') &&
-        ui.dialog.querySelector('canvas,input,button,.button,.moves,.choose-to-move');
+        (event.name === 'chooseToMove' ||
+            ui.dialog.querySelector('canvas,input,textarea,select,button,.button,.moves,.choose-to-move'));
     const actor = mine && (actions().length || custom) ? seat : -1;
     if (actor >= 0 && !prompts.has(event)) prompts.set(event, ++nextPrompt);
     return { over: !!winner, actor, revision: actor >= 0 ? prompts.get(event) : null };
@@ -344,7 +358,7 @@ function status() {
 function actions() {
     const result = [];
     for (const el of document.querySelectorAll(
-        '#control > .control:not(.removing):not(.hidden) > div, .dialog:not(.removing):not(.hidden) .button.selectable, .dialog:not(.removing) .button.selected, .handcards .card.selectable, .handcards .card.selected, #arena > .player.selectable, #arena > .player.selected'
+        '#control > .control:not(.removing,.hidden,.disabled) > div, .dialog:not(.removing,.hidden) .button:is(.selectable,.selected), .handcards .card:is(.selectable,.selected), #arena .equips .card:is(.selectable,.selected), #arena > .player:is(.selectable,.selected)'
     )) {
         if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
         const label =
@@ -362,6 +376,69 @@ function actions() {
     }
     return result;
 }
+function describeAction({ el, label, selected }, hand, player) {
+    const option = { label, selected };
+    const index = hand.indexOf(el);
+    if (index >= 0) Object.assign(option, { kind: 'hand', handIndex: index });
+    else if (el.closest('.equips') && el.classList.contains('card')) option.kind = 'equip';
+    else if (seats.includes(el)) Object.assign(option, { kind: 'target', seat: playerSeat(el) });
+    else if (el.parentElement.skills?.includes(el.link))
+        Object.assign(option, { kind: 'skill', skill: el.link });
+    else if (el.link === 'ok') option.kind = 'confirm';
+    else if (el.link === 'cancel') option.kind = 'cancel';
+    else if (el.closest('.dialog')) option.kind = 'choice';
+    if (_status.event.skill === 'relonghun' && (option.kind === 'hand' || option.kind === 'equip')) {
+        const as = lib.skill.relonghun.viewAs([el], player);
+        if (as) {
+            option.as = cardName(as);
+            option.suit = suitNames[get.suit(el, player)];
+        }
+    }
+    return option;
+}
+function instruction(controls, prompt) {
+    const event = _status.event;
+    const confirm = controls.some((c) => c.kind === 'confirm');
+    const target = controls.some((c) => c.kind === 'target');
+    if (event.skill === 'relonghun') {
+        const cards = controls.filter((c) => c.as);
+        const selected = cards.filter((c) => c.selected);
+        if (selected.length) {
+            const next = confirm ? '可按確定' : target ? '請點選目標武將' : '請繼續選擇';
+            return '龍魂 · 已選 ' + selected.length + ' 張牌當【' + selected[0].as + '】，' + next + '。';
+        }
+        const suits = new Set(cards.map((c) => c.suit));
+        if (suits.size === 1)
+            return (
+                '龍魂 · 選 1 張' + cards[0].suit + '牌當【' + cards[0].as + '】，也可選 2 張同花色牌加強。'
+            );
+        return '龍魂 · 點選手牌或裝備，牌上標有轉化效果。可選 1 或 2 張同花色牌。';
+    }
+    if (event.type === 'respondShan' && !event.skill) {
+        const attacker = event.respondTo?.[0];
+        if (confirm && ui.selected.cards.length) return '已選【閃】，請按確定。';
+        const dragon = controls.some((c) => c.skill === 'relonghun');
+        return (
+            (attacker ? get.translation(attacker.name) + '對你出【殺】' : '你受到【殺】') +
+            '，請出【閃】。' +
+            (dragon ? '可發動【龍魂】把梅花牌當閃。' : '')
+        );
+    }
+    if (target && !confirm && (ui.selected.cards.length || event.skill))
+        return '請點選目標武將。' + (prompt || '');
+    return (
+        prompt || (event.type === 'phase' ? '你的出牌階段，請選手牌、技能或結束回合。' : '請選擇本次操作。')
+    );
+}
+function needsBoard(dialog, controls) {
+    if (!dialog) return false;
+    if (
+        _status.event.name === 'chooseToMove' ||
+        dialog.querySelector('canvas,input,textarea,select,button,.moves,.choose-to-move')
+    )
+        return true;
+    return !!dialog.querySelector('.button') && !controls.some((c) => c.kind === 'choice');
+}
 async function start(draft, shared = false) {
     const editions = await ready;
     if (seats.length || draft.length !== 4) throw new Error('牌桌已啟動或缺少座位');
@@ -369,6 +446,8 @@ async function start(draft, shared = false) {
     lib.onfree = null;
     game.prepareArena(4);
     seats.push(...game.players);
+    // Player.init registers each triggered skill under its owner's existing playerid.
+    for (const p of seats) p.getId();
     for (const [i, pick] of draft.entries()) {
         const p = seats[i],
             code = editions[pick.id][0];
@@ -384,7 +463,6 @@ async function start(draft, shared = false) {
             p.group = factions[pick.faction];
             p.node.name.dataset.nature = get.groupnature(p.group);
         }
-        p.getId();
         p.setIdentity();
         p.identityShown = true;
         p.ai.shown = 1;
@@ -420,6 +498,13 @@ async function start(draft, shared = false) {
 function view(seat) {
     const { actor, over, revision } = status();
     const p = seats[seat];
+    const hand = p.getCards('hs');
+    const controls = actor === seat ? actions().map((c) => describeAction(c, hand, p)) : [];
+    const dialog =
+        actor === seat && ui.dialog?.isConnected && !ui.dialog.matches('.removing,.hidden')
+            ? ui.dialog
+            : null;
+    const prompt = dialog?.content?.innerText || '';
     return {
         over,
         winner,
@@ -446,15 +531,14 @@ function view(seat) {
                 .filter((k) => lib.translate[k] && !lib.skill[k]?.charlotte)
                 .map((k) => [get.translation(k), words(lib.translate[k + '_info'])])
         })),
-        hand: p.getCards('h').map((c) => get.translation(c)),
+        hand: hand.map((c) => get.translation(c)),
+        handFaces: hand.map(face),
         deck: ui.cardPile.childElementCount,
         roundNo: game.roundNumber,
         events: publicEvents,
-        controls: actor === seat ? actions().map(({ label, selected }) => ({ label, selected })) : [],
-        prompt:
-            actor === seat && ui.dialog?.isConnected && !ui.dialog.matches('.removing,.hidden')
-                ? ui.dialog.content?.innerText || ''
-                : ''
+        controls,
+        prompt: actor === seat ? instruction(controls, prompt) : '',
+        needsBoard: needsBoard(dialog, controls)
     };
 }
 function currentPrompt(seat, revision) {
@@ -476,7 +560,7 @@ function canPoint(x, y, seat, revision) {
     if (!currentPrompt(seat, revision)) return false;
     const el = document.elementFromPoint(x, y);
     return !!el?.closest(
-        '#control,.dialog:not(.removing),.handcards .card,#arena > .player.selectable,#arena > .player.selected'
+        '#control,.dialog:not(.removing),.handcards .card,#arena .equips .card:is(.selected,.selectable),#arena > .player:is(.selected,.selectable)'
     );
 }
 window.OlEngine = {

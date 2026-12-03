@@ -12,6 +12,7 @@
         <script src="assets/interface.js" defer></script>
         <script src="assets/sanguosha-ol-roster.js" defer></script>
         <script src="assets/sanguosha-ol-draft.js" defer></script>
+        <script src="assets/sanguosha-ol-search.js" defer></script>
         <script src="assets/sanguosha-data.js" defer></script>
         <script src="assets/sanguosha-fx.js" defer></script>
         <script src="assets/sanguosha-ol-table.js" defer></script>
@@ -47,27 +48,50 @@
                 </div>
                 <div class="draft-grid">
                     <section class="roster">
+                        <div class="filters ol-collections" role="group" aria-label="武將清單">
+                            <button type="button" id="usualHeroes" aria-pressed="true">常用武將</button>
+                            <button type="button" id="allHeroes" aria-pressed="false">全部武將</button>
+                        </div>
                         <div class="ol-search">
                             <input
                                 id="search"
                                 type="search"
-                                placeholder="搜尋武將或技能"
-                                aria-label="搜尋武將或技能"
-                            /><select id="pack" aria-label="武將包">
-                                <option value="">全部武將包</option></select
-                            ><span id="count"></span>
+                                placeholder="搜尋全部武將或技能"
+                                aria-label="搜尋全部武將或技能"
+                                enterkeyhint="search"
+                                autocomplete="off"
+                                autocapitalize="none"
+                                spellcheck="false"
+                            />
+                            <select id="pack" aria-label="武將包">
+                                <option value="">全部武將包</option>
+                            </select>
+                            <span id="count" role="status"></span>
                         </div>
                         <div id="generals" class="generals"></div>
+                        <p id="noHeroes" hidden>找不到符合的武將，可以更換關鍵字或武將包。</p>
+                        <nav id="rosterPages" aria-label="武將清單分頁" hidden>
+                            <button type="button" id="prevPage" class="quiet">上一頁</button>
+                            <span id="pageNumber"></span>
+                            <button type="button" id="nextPage" class="quiet">下一頁</button>
+                        </nav>
                     </section>
                     <section class="enlist">
                         <h3>你的身分</h3>
-                        <div id="roles" class="roles"></div>
-                        <div class="hero-panel">
+                        <div id="roles" class="roles">
+                            <button type="button" data-role="主公">主公</button>
+                            <button type="button" data-role="忠臣">忠臣</button>
+                            <button type="button" data-role="反賊">反賊</button>
+                        </div>
+                        <div class="hero-panel" id="heroPanel">
                             <div id="draftPortrait" class="large-portrait"></div>
                             <div>
                                 <small id="origin"></small>
                                 <h3 id="heroName"></h3>
                                 <span id="heroHealth"></span>
+                                <button type="button" id="favoriteHero" class="quiet" aria-pressed="false">
+                                    ☆ 加入最愛
+                                </button>
                             </div>
                         </div>
                         <label id="godFaction" class="setting" hidden
@@ -79,29 +103,38 @@
                 </div>
             </section>
             <section id="battle" hidden>
-                <div id="seats" class="ol-seats"></div>
-                <div id="olField">
-                    <iframe id="core" title="三國殺 OL 牌桌" hidden></iframe
-                    ><img id="screen" alt="目前可操作的牌桌，可點選或拖曳" draggable="false" hidden />
-                    <div id="waiting" hidden></div>
+                <div id="overview">
+                    <div id="seats" class="ol-seats"></div>
                     <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
                 </div>
-                <div class="command">
-                    <div class="action-feed">
-                        <div id="currentUse" hidden><span>目前用牌</span><strong id="useText"></strong></div>
-                        <div class="current-action">
-                            <span>目前動作</span><strong id="action" aria-live="polite"></strong
-                            ><small id="elapsed"></small>
-                        </div>
+                <section class="ol-turn" aria-labelledby="prompt">
+                    <h2 id="prompt" aria-live="polite"></h2>
+                    <div id="olField" class="ol-stowed" inert>
+                        <iframe id="core" title="三國殺 OL 原始牌桌" hidden></iframe>
+                        <img id="screen" alt="目前可操作的牌桌，可點選或拖曳" draggable="false" hidden />
+                        <div id="waiting" hidden></div>
                     </div>
-                    <strong id="prompt"></strong>
+                    <div id="skillActions" class="actions" aria-label="可用技能"></div>
+                    <h3>我的手牌</h3>
+                    <div id="hand" class="ol-hand"></div>
                     <div id="actions" class="actions" aria-label="可用操作"></div>
-                    <details>
-                        <summary>我的手牌</summary>
-                        <div id="hand" class="ol-hand"></div>
-                    </details>
                     <button class="gold" data-next-round id="next" hidden>再戰一局</button>
+                </section>
+                <div class="action-feed">
+                    <div id="currentUse" hidden><span>目前用牌</span><strong id="useText"></strong></div>
+                    <div class="current-action">
+                        <span>目前動作</span><strong id="action"></strong><small id="elapsed"></small>
+                    </div>
                 </div>
+                <button
+                    type="button"
+                    id="boardToggle"
+                    class="quiet"
+                    aria-controls="olField"
+                    aria-expanded="false"
+                >
+                    展開原始牌桌
+                </button>
             </section>
             <p id="error" role="alert"></p>
         </main>
@@ -117,7 +150,7 @@
                 </p>
                 <p>消滅兩名反賊，主忠獲勝。主公陣亡，反賊獲勝。牌堆使用標準、EX 及軍爭共 160 張牌。</p>
                 <p>
-                    點手牌、技能及目標後確認。可在桌面完成拼點、觀星及需要拖曳的技能。點上方武將可查看技能和公開裝備。
+                    依提示點選亮起的手牌、技能或目標，再按確定。點武將可查看技能和公開裝備。需要拖曳或排列牌時，原始牌桌會自動展開。
                 </p>
                 <label class="setting"
                     >動作最短顯示時間<select id="gap">
@@ -142,7 +175,8 @@
                     <a href="https://github.com/libnoname/noname" target="_blank" rel="noopener"
                         >無名殺規則核心</a
                     >
-                    · <a href="/assets/noname/LICENSE" target="_blank" rel="noopener">GPLv3</a> · <a href="/assets/noname/core.zip" download>核心原始碼</a>
+                    · <a href="/assets/noname/LICENSE" target="_blank" rel="noopener">GPLv3</a> ·
+                    <a href="/assets/noname/core.zip" download>核心原始碼</a>
                 </p>
             </div>
         </dialog>

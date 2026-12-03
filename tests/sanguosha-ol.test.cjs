@@ -2,8 +2,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Draft, heroes, byId } = require('../games/assets/sanguosha-ol-draft.js');
+const { index } = require('../games/assets/sanguosha-ol-search.js');
 const editions = require('../vendor/noname/editions.json');
 const text = require('../vendor/noname/skills.json');
+
+test('search finds individual editions by name and skill across Chinese scripts', () => {
+    const search = index(heroes);
+    const ids = (query, pack) => search(query, pack).map((h) => h.id);
+    assert.deepEqual(ids('赵云'), ids('趙雲'));
+    assert.deepEqual(ids(' 神 赵云 龙魂 '), [207]);
+    assert.deepEqual(ids('ＳＰ・赵云'), [108]);
+    assert.deepEqual(ids('刘焉 图射'), [634]);
+    assert.deepEqual(ids('龙魂', '標準'), []);
+    assert.deepEqual(ids('张昭张弘'), [55]);
+    for (const h of heroes) assert.ok(ids(h.name, h.pack).includes(h.id), h.name);
+});
 
 test('every identity edition has its own upstream character and executable skill IDs', () => {
     assert.equal(heroes.length, 591);

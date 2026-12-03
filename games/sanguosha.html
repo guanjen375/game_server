@@ -10,6 +10,7 @@
         <link rel="stylesheet" href="assets/sanguosha.css" />
         <script src="assets/interface.js" defer></script>
         <script src="assets/sanguosha-ol-roster.js" defer></script>
+        <script src="assets/sanguosha-ol-search.js" defer></script>
         <script src="assets/sanguosha-data.js" defer></script>
         <script src="assets/sanguosha.js" defer></script>
         <script src="assets/sanguosha-fx.js" defer></script>
@@ -106,7 +107,8 @@
             <div class="modal-head"><h2 id="catalogTitle">OL 武將圖鑑</h2><button data-close aria-label="關閉">×</button></div>
             <div class="modal-body">
                 <div class="catalog-filters">
-                    <input type="search" id="catalogSearch" aria-label="搜尋武將或技能" placeholder="搜尋武將或技能" />
+                    <input type="search" id="catalogSearch" aria-label="搜尋武將或技能" placeholder="搜尋武將或技能"
+                        enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" />
                     <select id="catalogPack" aria-label="武將包"><option value="">全部武將包</option></select>
                     <label><input type="checkbox" id="catalogPlayable" /> 經典桌可出陣</label>
                 </div>

@@ -20,11 +20,44 @@
     const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const room = window.RoomTable;
     const seatName = (p, i) => (p.bot ? 'BOT ' : '玩家 ') + (i + 1);
+    const searchHeroes = window.SanguoshaHeroSearch.index(heroes);
+    const favoritesKey = 'sanguosha-ol-favorites',
+        recentKey = 'sanguosha-ol-recent';
+    const pageSize = 24,
+        recentLimit = 8;
+    // First-time players see a few standard generals from all four factions.
+    const starters = [1, 5, 15, 17, 8, 12, 22, 23];
+    function loadIds(key) {
+        try {
+            const ids = JSON.parse(localStorage.getItem(key));
+            return Array.isArray(ids) ? [...new Set(ids.filter((id) => byId.has(id)))] : [];
+        } catch {
+            return [];
+        }
+    }
+    function saveIds(key, ids) {
+        try {
+            localStorage.setItem(key, JSON.stringify(ids));
+        } catch {
+            // The in-memory list still works when browser storage is unavailable.
+        }
+    }
+    let favorites = loadIds(favoritesKey),
+        recent = loadIds(recentKey).slice(0, recentLimit);
+    function rememberHero(id) {
+        recent = [id, ...recent.filter((other) => other !== id)].slice(0, recentLimit);
+        saveIds(recentKey, recent);
+    }
+    let linkedHero = byId.get(Number(new URLSearchParams(location.search).get('hero'))),
+        query = '',
+        collection = 'usual',
+        page = 0,
+        pendingPick = null;
     let draft,
         view,
         seat = 0,
         round = 0,
-        pick = Number(new URLSearchParams(location.search).get('hero')),
+        pick = null,
         role = '主公',
         rules = {};
     let busy = false,
@@ -38,7 +71,8 @@
         lastTime;
     let generation = 0,
         scoreSaved = false;
-    const fx = new window.SanguoshaFx.Effects($('olField'), $('fxLayer'), (id, as, back) => {
+    let boardOpen = false;
+    const fx = new window.SanguoshaFx.Effects($('overview'), $('fxLayer'), (id, as, back) => {
         const el = node('span', back ? '' : as, 'ol-fx-card' + (back ? ' recorded-back' : ''));
         return el;
     });
@@ -83,6 +117,16 @@
         view = null;
         busy = false;
         scoreSaved = false;
+        boardOpen = false;
+        setBoardOpen(false);
+        pick = linkedHero?.id ?? null;
+        query = linkedHero?.name || '';
+        linkedHero = null;
+        pendingPick = null;
+        collection = 'usual';
+        page = 0;
+        $('search').value = query;
+        $('pack').value = '';
         $('error').textContent = '';
         $('action').textContent = '';
         $('elapsed').textContent = '';
@@ -134,68 +178,108 @@
                 return li;
             })
         );
-        const h = byId.get(
-            !myTurn && v.players[seat].id
-                ? v.players[seat].id
-                : v.heroes.includes(pick)
-                  ? pick
-                  : v.heroes[0] || heroes[0].id
-        );
-        if (!h) return;
-        pick = h.id;
         if (myTurn && !v.roles.includes(role)) role = v.roles[0];
         if (!myTurn && v.players[seat].role) role = v.players[seat].role;
-        $('roles').replaceChildren(
-            ...['主公', '忠臣', '反賊'].map((r) => {
-                const b = button(r, () => {
-                    role = r;
-                    renderDraft(v);
-                });
-                b.dataset.role = r;
-                b.disabled = !myTurn || !v.roles.includes(r);
-                b.setAttribute('aria-pressed', r === role);
-                return b;
-            })
-        );
-        const keyword = $('search').value.trim().toLowerCase(),
-            pack = $('pack').value;
-        const list = heroes.filter(
-            (h) =>
-                (!pack || h.pack === pack) &&
-                (!keyword || (h.name + h.skills.join(' ')).toLowerCase().includes(keyword))
-        );
-        $('count').textContent = list.length + ' / ' + heroes.length;
-        const items = list.map((hero) => {
-            const b = button(
-                '',
-                () => {
-                    pick = hero.id;
-                    renderDraft(v);
-                },
-                'hero-tile'
-            );
+        for (const b of $('roles').children) b.disabled = !myTurn || !v.roles.includes(b.dataset.role);
+        renderRoster();
+    }
+    function renderRoster() {
+        if (!view?.draft) return;
+        const pack = $('pack').value,
+            all = collection === 'all' || !!query.trim() || !!pack;
+        $('usualHeroes').setAttribute('aria-pressed', !all);
+        $('allHeroes').setAttribute('aria-pressed', all);
+
+        let groups;
+        if (all) {
+            groups = [['', searchHeroes(query, pack).map((h) => h.id)]];
+        } else if (favorites.length || recent.length) {
+            groups = [
+                ['我的最愛', favorites],
+                ['最近出陣', recent.filter((id) => !favorites.includes(id))]
+            ];
+        } else {
+            groups = [['入門武將', starters]];
+        }
+        const list = groups.flatMap(([heading, ids]) => ids.map((id) => ({ heading, id })));
+        const pages = Math.max(1, Math.ceil(list.length / pageSize));
+        page = Math.min(page, pages - 1);
+        const visible = list.slice(page * pageSize, (page + 1) * pageSize);
+        const ownId = view.players[seat].id;
+        const available = view.actor === seat ? new Set(view.heroes) : null;
+        const canPreview = (id) => !ownId && (!available || available.has(id));
+        if (ownId) pick = ownId;
+        else if (!visible.some(({ id }) => id === pick && canPreview(id))) {
+            pick = visible.find(({ id }) => canPreview(id))?.id ?? null;
+        }
+
+        const grid = $('generals'),
+            focused = document.activeElement.closest('#generals [data-id]')?.dataset.id;
+        const items = document.createDocumentFragment();
+        let section;
+        for (const { heading, id } of visible) {
+            if (heading && heading !== section) items.append(node('h3', heading, 'ol-group'));
+            section = heading;
+            const hero = byId.get(id),
+                b = node('button', null, 'hero-tile');
+            b.type = 'button';
+            b.dataset.id = id;
             b.dataset.hero = hero.name;
-            b.disabled = !myTurn || !v.heroes.includes(hero.id);
-            b.setAttribute('aria-pressed', pick === hero.id);
+            b.disabled = !canPreview(id);
+            b.setAttribute('aria-pressed', pick === id);
+            if (favorites.includes(id)) {
+                b.classList.add('ol-favorite');
+                b.setAttribute('aria-label', hero.name + '，最愛武將');
+            }
             const pic = node('span', null, 'portrait');
-            artwork(pic, byId.get(hero.id));
+            artwork(pic, hero);
             b.append(pic, node('strong', hero.name));
-            return b;
-        });
-        $('generals').replaceChildren(...items);
+            items.append(b);
+        }
+        grid.replaceChildren(items);
+        if (focused) {
+            const target =
+                grid.querySelector('[data-id="' + focused + '"]:enabled') ||
+                grid.querySelector('button:enabled') ||
+                $('search');
+            target.focus({ preventScroll: true });
+        }
+        $('count').textContent = '共 ' + list.length + ' 位';
+        $('noHeroes').hidden = list.length !== 0;
+        $('rosterPages').hidden = pages < 2;
+        $('prevPage').disabled = page === 0;
+        $('nextPage').disabled = page + 1 === pages;
+        $('pageNumber').textContent = page + 1 + ' / ' + pages;
+        renderHero();
+    }
+    function renderHero() {
+        const h = byId.get(pick);
+        const myTurn = view.actor === seat;
+        for (const b of $('roles').children) b.setAttribute('aria-pressed', b.dataset.role === role);
+        $('confirmDraft').disabled = busy || !myTurn || !view.heroes.includes(pick);
+        $('heroPanel').hidden = !h;
+        $('godFaction').hidden = h?.faction !== '神';
+        if (!h) {
+            $('heroName').textContent = '';
+            $('skills').replaceChildren();
+            return;
+        }
         artwork($('draftPortrait'), h);
         $('heroName').textContent = h.name;
         $('origin').textContent = h.pack + ' · ' + h.faction;
         const bonus = role === '主公' ? 1 : 0;
         $('heroHealth').textContent =
             '體力 ' + (h.hp + bonus) + ' / ' + (h.max + bonus) + (bonus ? '（主公 +1）' : '');
-        $('godFaction').hidden = h.faction !== '神';
+        const favorite = favorites.includes(pick);
+        $('favoriteHero').textContent = favorite ? '★ 已加入最愛' : '☆ 加入最愛';
+        $('favoriteHero').setAttribute('aria-pressed', favorite);
+        $('favoriteHero').setAttribute('aria-label', h.name + '的最愛標記');
+        $('favoriteHero').title = favorite ? '從最愛移除' : '加入最愛';
         $('faction').disabled = !myTurn;
         showSkills(
             $('skills'),
             h.skills.map((name, i) => [name, rules[pick]?.[i]])
         );
-        $('confirmDraft').disabled = busy || !myTurn;
     }
     function localPoll() {
         try {
@@ -207,6 +291,7 @@
                     s.controls,
                     s.prompt,
                     s.hand,
+                    s.needsBoard,
                     s.over
                 ]);
             if (stamp === localStamp) return;
@@ -239,16 +324,28 @@
         if (isDraft) {
             $('confirmDraft').disabled = true;
             $('draftStatus').textContent = '正在確認出陣…';
+        } else if (room) {
+            $('battle').setAttribute('aria-busy', 'true');
+            $('prompt').textContent = '正在送出操作…';
         }
         try {
-            if (room) await room.move(move);
-            else if (isDraft && draft.choose(seat, move)) await localBattle();
-            else if (!isDraft && engine?.act(move.index)) localPoll();
+            if (room) {
+                if (isDraft) pendingPick = move.id;
+                await room.move(move);
+            } else if (isDraft && draft.choose(seat, move)) {
+                rememberHero(move.id);
+                await localBattle();
+            } else if (!isDraft && engine) {
+                engine.act(move.index, seat, view.revision, view.controls[move.index]?.label);
+                localPoll();
+            }
         } catch (error) {
             showError(error);
         } finally {
             busy = false;
+            $('battle').removeAttribute('aria-busy');
             if (view?.draft) renderDraft(view);
+            else if (room && view) renderPrompt(view);
         }
     }
     function history() {
@@ -278,10 +375,6 @@
             lastTime = now;
             $('action').textContent = e.text;
             $('elapsed').textContent = interval == null ? '' : '距上一動作 ' + interval.toFixed(1) + ' 秒';
-            if (e.kind === 'card' || e.kind === 'response') {
-                $('currentUse').hidden = false;
-                $('useText').textContent = e.text;
-            }
             if ($('history').open) history();
             const v = {
                 ...view,
@@ -299,19 +392,44 @@
         }
         if (current === generation) playing = false;
     }
+    function setBoardOpen(open) {
+        const field = open ? $('olField') : $('overview');
+        if (fx.field !== field) {
+            fx.reset();
+            fx.field = field;
+            field.append(fx.layer);
+        }
+        $('olField').classList.toggle('ol-stowed', !open);
+        $('olField').inert = !open;
+        $('boardToggle').setAttribute('aria-expanded', open);
+        $('boardToggle').textContent = open ? '收起原始牌桌' : '展開原始牌桌';
+    }
+    function renderPrompt(v) {
+        $('prompt').textContent = v.over
+            ? v.winner + ' · 對局結束'
+            : v.actor === seat
+              ? (v.needsBoard ? '請在原始牌桌操作。' : '') + (v.prompt || '選擇手牌、技能或結束回合')
+              : v.actor >= 0
+                ? '等候 ' + v.players[v.actor].name + ' 操作'
+                : '牌桌結算中';
+    }
     function renderBattle(v, joining = false) {
         view = v;
         $('draft').hidden = true;
         $('battle').hidden = false;
+        $('overview').classList.toggle('ol-deciding', v.actor === seat && $('fxSource').value !== 'original');
         $('statusLine').textContent = v.over
             ? v.winner + ' · 對局結束'
             : '第 ' + (v.roundNo || 1) + ' 輪 · 牌堆 ' + v.deck;
+        const controls = (v.controls || []).map((c, index) => ({ ...c, index }));
         $('seats').replaceChildren(
             ...v.players.map((p, i) => {
                 const h = byId.get(p.id);
+                const target = controls.find((c) => c.kind === 'target' && c.seat === i);
                 const b = button(
                     '',
                     () => {
+                        if (target) return submit({ index: target.index });
                         $('detailName').textContent = p.name + ' · ' + p.role + ' · ' + p.faction;
                         showSkills($('detailText'), [
                             ...p.skills,
@@ -322,6 +440,11 @@
                     },
                     'ol-seat'
                 );
+                b.dataset.seat = i;
+                if (target) {
+                    b.classList.add('ol-target');
+                    b.setAttribute('aria-pressed', target.selected);
+                }
                 b.setAttribute('aria-current', v.active === i);
                 const face = node('span', null, 'ol-face');
                 artwork(face, h);
@@ -333,11 +456,32 @@
                         (p.alive ? '體力 ' + p.hp + '/' + p.max : '陣亡') + ' · 手牌 ' + p.handCount
                     )
                 );
+                if (target)
+                    text.append(node('span', target.selected ? '✓ 已選目標' : '選為目標', 'ol-target-label'));
+                else if (i === seat) text.append(node('span', '你', 'ol-self'));
                 b.append(face, text);
                 return b;
             })
         );
-        $('hand').textContent = v.hand.join('、') || '沒有手牌';
+        $('hand').replaceChildren(
+            ...v.hand.map((label, i) => {
+                const c = controls.find((choice) => choice.kind === 'hand' && choice.handIndex === i);
+                const b = button('', () => c && submit({ index: c.index }), 'ol-card');
+                b.dataset.hand = i;
+                b.disabled = !c;
+                b.setAttribute('aria-pressed', !!c?.selected);
+                const face = v.handFaces?.[i];
+                if (face) {
+                    b.append(
+                        node('strong', face.name),
+                        node('span', '【' + face.pip + '】', face.red ? 'ol-red' : '')
+                    );
+                } else b.append(node('strong', label));
+                if (c?.as) b.append(node('small', '當' + c.as));
+                return b;
+            })
+        );
+        if (!v.hand.length) $('hand').textContent = '沒有手牌';
         if (room) {
             $('screen').hidden = !v.screen;
             if (v.screen) $('screen').src = v.screen;
@@ -349,30 +493,36 @@
                   ? '等候 ' + v.players[v.actor].name + ' 操作'
                   : '結算中';
         }
-        $('prompt').textContent = v.over
-            ? v.winner + ' · 對局結束'
-            : v.actor === seat
-              ? v.prompt || '選擇手牌、技能或結束回合'
-              : v.actor >= 0
-                ? '等候 ' + v.players[v.actor].name + ' 操作'
-                : '牌桌結算中';
-        $('actions').replaceChildren(
-            ...(v.controls || []).map((c, index) => {
-                const b = button(c.label, () => submit({ index }), 'quiet');
-                b.setAttribute('aria-pressed', c.selected);
-                return b;
-            })
-        );
+        renderPrompt(v);
+        const skills = [],
+            commands = [];
+        const translated = { 结束回合: '結束回合', AI代选: 'AI 代選' };
+        for (const c of controls) {
+            if (c.kind === 'hand' || c.kind === 'target') continue;
+            let label = translated[c.label] || c.label;
+            if (c.kind === 'equip') label = '裝備 · ' + label + (c.as ? '（當' + c.as + '）' : '');
+            if (c.kind === 'skill') label = '發動【' + label + '】';
+            const b = button(
+                label,
+                () => submit({ index: c.index }),
+                c.kind === 'confirm' ? 'gold' : 'quiet'
+            );
+            if (c.kind) b.dataset.kind = c.kind;
+            b.setAttribute('aria-pressed', c.selected);
+            (c.kind === 'skill' ? skills : commands).push(b);
+        }
+        $('skillActions').replaceChildren(...skills);
+        $('actions').replaceChildren(...commands);
+        setBoardOpen(boardOpen || !!v.needsBoard);
+        $('boardToggle').hidden = !!v.needsBoard;
         const fresh = v.events.filter((e) => e.id > last);
+        const card = v.events.findLast((e) => e.kind === 'card' || e.kind === 'response');
+        $('currentUse').hidden = !card;
+        $('useText').textContent = card?.text || '';
         last = v.events.at(-1)?.id || 0;
         if (joining) {
             const e = v.events.at(-1);
             $('action').textContent = e?.text || '';
-            const card = v.events.findLast((e) => e.kind === 'card' || e.kind === 'response');
-            if (card) {
-                $('currentUse').hidden = false;
-                $('useText').textContent = card.text;
-            }
         } else {
             queue.push(...fresh.filter((e) => e.kind !== 'log'));
             present();
@@ -385,12 +535,63 @@
         if ($('history').open) history();
     }
     for (const p of new Set(heroes.map((h) => h.pack))) $('pack').add(new Option(p, p));
-    $('search').oninput = $('pack').onchange = () => {
-        if (view?.draft) renderDraft(view);
+    function showPage(number = 0) {
+        page = number;
+        renderRoster();
+        $('generals').scrollTop = 0;
+    }
+    window.SanguoshaHeroSearch.onCommit($('search'), (value) => {
+        if (query === value) return;
+        query = value;
+        showPage();
+    });
+    $('pack').onchange = () => showPage();
+    $('usualHeroes').onclick = () => {
+        collection = 'usual';
+        $('search').value = query = '';
+        $('pack').value = '';
+        showPage();
+    };
+    $('allHeroes').onclick = () => {
+        collection = 'all';
+        showPage();
+    };
+    $('prevPage').onclick = () => showPage(page - 1);
+    $('nextPage').onclick = () => showPage(page + 1);
+    $('generals').onclick = (event) => {
+        const b = event.target.closest('[data-id]');
+        if (!b || b.disabled || !view?.draft) return;
+        $('generals').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', false);
+        pick = Number(b.dataset.id);
+        b.setAttribute('aria-pressed', true);
+        renderHero();
+    };
+    $('favoriteHero').onclick = () => {
+        if (!byId.has(pick)) return;
+        favorites = favorites.includes(pick) ? favorites.filter((id) => id !== pick) : [pick, ...favorites];
+        saveIds(favoritesKey, favorites);
+        renderRoster();
+    };
+    window.addEventListener('storage', (event) => {
+        if (event.key !== null && event.key !== favoritesKey && event.key !== recentKey) return;
+        favorites = loadIds(favoritesKey);
+        recent = loadIds(recentKey).slice(0, recentLimit);
+        renderRoster();
+    });
+    $('roles').onclick = (event) => {
+        const b = event.target.closest('[data-role]');
+        if (!b || b.disabled || !view?.draft) return;
+        role = b.dataset.role;
+        renderHero();
     };
     for (const name of factions) $('faction').add(new Option(name, name));
     $('confirmDraft').onclick = () => submit({ id: pick, role, faction: $('faction').value });
     $('next').onclick = () => (room ? room.next() : localStart());
+    $('boardToggle').onclick = () => {
+        boardOpen = !boardOpen;
+        setBoardOpen(boardOpen);
+        if (boardOpen) $('olField').scrollIntoView({ block: 'nearest' });
+    };
     $('rulesBtn').onclick = () => $('rules').showModal();
     $('logBtn').onclick = () => {
         history();
@@ -442,15 +643,15 @@
         submit({ ...coords(e), scroll: e.deltaY > 0 ? 1 : -1 });
     };
     for (let i = 0; i < 4; i++) {
-        const spot = node('span', null, 'ol-fx-anchor');
-        spot.dataset.seat = i;
-        $('olField').append(spot);
+        const anchor = node('span', null, 'ol-fx-anchor');
+        anchor.dataset.seat = i;
+        field.append(anchor);
     }
     fetch('/assets/noname/skills.json')
         .then(async (r) => {
             if (!r.ok) throw Error('技能說明載入失敗');
             rules = await r.json();
-            if (view?.draft) renderDraft(view);
+            if (view?.draft) renderHero();
         })
         .catch(showError);
     if (room)
@@ -462,6 +663,10 @@
                     round = v.round;
                 }
                 seat = who;
+                if (pendingPick !== null && v.players[seat]?.id === pendingPick) {
+                    rememberHero(pendingPick);
+                    pendingPick = null;
+                }
                 if (v.draft) renderDraft(v);
                 else renderBattle(v, newRound);
             }

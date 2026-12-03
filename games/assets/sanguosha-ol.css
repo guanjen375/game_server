@@ -1,3 +1,6 @@
+.ol-collections {
+    margin: 0;
+}
 .ol-search {
     display: flex;
     gap: 0.55rem;
@@ -17,6 +20,8 @@
 .ol-search input {
     flex: 1;
     min-width: 9rem;
+    font: inherit;
+    font-size: max(1rem, 16px);
 }
 .ol-search #count {
     font-size: 0.84rem;
@@ -27,12 +32,183 @@
     overflow: auto;
     align-content: start;
 }
+#generals .ol-group {
+    display: block;
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 0.92rem;
+}
+#generals .ol-group:not(:first-child) {
+    margin-top: 0.65rem;
+}
+.hero-tile.ol-favorite::after {
+    content: '★';
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: 0.1rem 0.28rem;
+    border-bottom-left-radius: 4px;
+    color: #ffe09a;
+    background: #342b1ee6;
+}
+#noHeroes {
+    margin: 0.8rem 0;
+    color: #e4d8bc;
+}
+#rosterPages {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.8rem;
+    margin-top: 0.55rem;
+    font-variant-numeric: tabular-nums;
+}
+#rosterPages button:disabled {
+    opacity: 0.45;
+}
+#favoriteHero {
+    display: block;
+    margin-top: 0.4rem;
+    padding: 0.3rem 0.65rem;
+    color: #5f482a;
+    font-size: 0.9rem;
+}
+#favoriteHero[aria-pressed='true'] {
+    background: #eed9a5;
+    border-color: #906b2a;
+}
 #olField {
     position: relative;
     overflow: hidden;
     isolation: isolate;
     border-radius: 9px;
     background: #25312b url(sanguosha-battlefield.webp) center/cover;
+    margin-top: 0.65rem;
+}
+/* The native engine measures its cards even when the compact controls are in use. */
+#olField.ol-stowed {
+    position: fixed;
+    left: -1100px;
+    top: 0;
+    width: 1024px;
+    height: 660px;
+    pointer-events: none;
+}
+#overview {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: 0.35rem;
+}
+#overview.ol-deciding #fxLayer {
+    visibility: hidden;
+}
+.ol-fx-anchor {
+    position: absolute;
+    visibility: hidden;
+    width: 12%;
+    height: 22%;
+    left: 2%;
+    top: 73%;
+}
+.ol-fx-anchor[data-seat='1'] {
+    left: 81%;
+    top: 27%;
+}
+.ol-fx-anchor[data-seat='2'] {
+    left: 44%;
+    top: 7%;
+}
+.ol-fx-anchor[data-seat='3'] {
+    left: 3%;
+    top: 27%;
+}
+.ol-turn {
+    margin: 0.6rem 0;
+    padding: clamp(0.85rem, 2vw, 1.5rem);
+    border: 1px solid #726b52;
+    border-radius: 7px;
+    background: #29322d;
+}
+.ol-turn h2 {
+    margin: 0;
+    color: #fff2cb;
+    font:
+        650 clamp(1.05rem, 2vw, 1.35rem) / 1.45 system-ui,
+        sans-serif;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+}
+.ol-turn h3 {
+    margin: 0.9rem 0 0.4rem;
+    color: #d9d8c8;
+    font:
+        550 0.95rem system-ui,
+        sans-serif;
+}
+.ol-turn .actions:not(:empty) {
+    margin: 0.75rem 0 0;
+}
+.ol-turn .actions button,
+#boardToggle {
+    min-height: 40px;
+}
+.ol-turn #actions .gold {
+    background: #ebcf8b;
+    color: #302611;
+}
+.ol-hand {
+    display: flex;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+.ol-card {
+    display: grid;
+    align-content: center;
+    gap: 0.1rem;
+    min-width: 4.7rem;
+    min-height: 4.1rem;
+    padding: 0.4rem 0.65rem;
+    background: #f5efdc;
+    color: #30291e;
+    border: 1px solid #c7b995;
+    border-radius: 5px;
+    font: inherit;
+}
+.ol-card:disabled {
+    background: #363f38;
+    color: #c4c9be;
+    border-color: #596257;
+}
+.ol-card .ol-red {
+    color: #932d32;
+}
+.ol-card:disabled .ol-red {
+    color: #e5adac;
+}
+.ol-card[aria-pressed='true'],
+.ol-seat.ol-target[aria-pressed='true'] {
+    background: #efce85;
+    color: #312610;
+    outline: 2px solid #fff0b4;
+}
+.ol-card[aria-pressed='true'] small::before {
+    content: '✓ ';
+}
+.ol-seat.ol-target {
+    border: 2px solid #edce87;
+}
+.ol-target-label,
+.ol-self {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 650;
+}
+#battle > .action-feed {
+    margin: 0.75rem 0;
+}
+#boardToggle {
+    margin-bottom: 0.5rem;
 }
 #core,
 #screen {
@@ -124,6 +300,20 @@
     font: bold 1.25rem serif;
 }
 @media (max-width: 680px) {
+    #generals {
+        max-height: 35dvh;
+    }
+    .ol-seats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .ol-seat {
+        position: relative;
+    }
+    .ol-seat .ol-self {
+        position: absolute;
+        right: 0.45rem;
+        top: 0.35rem;
+    }
     .ol-seat .ol-face {
         display: none;
     }
@@ -136,27 +326,6 @@
     #core {
         min-height: 360px;
     }
-}
-.ol-fx-anchor {
-    position: absolute;
-    pointer-events: none;
-    visibility: hidden;
-    width: 12%;
-    height: 22%;
-    left: 2%;
-    top: 73%;
-}
-.ol-fx-anchor[data-seat='1'] {
-    left: 81%;
-    top: 27%;
-}
-.ol-fx-anchor[data-seat='2'] {
-    left: 44%;
-    top: 7%;
-}
-.ol-fx-anchor[data-seat='3'] {
-    left: 3%;
-    top: 27%;
 }
 #olField.ol-compact {
     aspect-ratio: 800/560;

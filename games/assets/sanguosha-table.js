@@ -15,6 +15,7 @@
         反賊: '與另一名反賊合力擊敗主公。'
     };
     const draftPacks = [...new Set(D.generals.map((h) => h.pack))];
+    const searchCatalog = window.SanguoshaHeroSearch.index(D.catalog);
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const actionGaps = [0.5, 1, 2, 3];
     function collateralBlock(view, seat, id) {
@@ -138,6 +139,7 @@
     }
     class Table {
         constructor() {
+            this.catalogQuery = '';
             this.seat = 0;
             this.epoch = 0;
             this.items = [];
@@ -437,14 +439,10 @@
             else if (this.view) this.renderBoard();
         }
         renderCatalog() {
-            const search = $('catalogSearch').value.trim().toLocaleLowerCase();
             const pack = $('catalogPack').value;
             const playable = $('catalogPlayable').checked;
             const available = this.view?.draft?.heroes || [];
-            const matches = D.catalog.filter((h) =>
-                (!pack || h.pack === pack) && (!playable || D.heroes[h.name]) &&
-                [h.name, ...h.skills].some((s) => s.toLocaleLowerCase().includes(search))
-            );
+            const matches = searchCatalog(this.catalogQuery, pack).filter((h) => !playable || D.heroes[h.name]);
             $('catalogCount').textContent = matches.length + ' 個版本，其中 ' +
                 matches.filter((h) => D.heroes[h.name]).length + ' 個可在經典桌出陣';
             $('catalogList').innerHTML = matches.map((h) => {
@@ -854,7 +852,12 @@
                 this.open('catalogDialog');
                 $('catalogSearch').focus();
             };
-            $('catalogSearch').oninput = $('catalogPack').onchange = $('catalogPlayable').onchange = () => this.renderCatalog();
+            window.SanguoshaHeroSearch.onCommit($('catalogSearch'), (value) => {
+                if (value === this.catalogQuery) return;
+                this.catalogQuery = value;
+                this.renderCatalog();
+            });
+            $('catalogPack').onchange = $('catalogPlayable').onchange = () => this.renderCatalog();
             $('catalogList').onclick = (e) => {
                 const hero = e.target.closest('[data-pick-general]')?.dataset.pickGeneral;
                 if (!hero || !this.view?.draft?.heroes.includes(hero)) return;
