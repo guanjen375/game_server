@@ -20,7 +20,7 @@ async function openLog(frame) {
     await frame.click('#logBtn');
     await frame.waitForSelector('#logDialog[open]');
 }
-async function exerciseRoom(base, a, b, decline) {
+async function openRoom(base, a, b) {
     await a.goto(base + '/sanguosha');
     await a.select('#humanCount', '2');
     await Promise.all([a.waitForNavigation(), a.click('#createRoom button')]);
@@ -29,9 +29,10 @@ async function exerciseRoom(base, a, b, decline) {
     await b.click('#joinRoom');
     await a.waitForSelector('#startRoom:enabled');
     await a.click('#startRoom');
-    const [host, initialGuest] = await Promise.all(
-        [a, b].map(async (p) => (await p.waitForSelector('#roomTableFrame.ready')).contentFrame())
-    );
+    return Promise.all([a, b].map(async (p) => (await p.waitForSelector('#roomTableFrame.ready')).contentFrame()));
+}
+async function exerciseRoom(base, a, b, decline) {
+    const [host, initialGuest] = await openRoom(base, a, b);
     let guest = initialGuest;
     await draft(host, '主公', '張飛');
     await guest.waitForFunction(
@@ -145,6 +146,70 @@ async function exerciseRoom(base, a, b, decline) {
     }
     console.log('Two players and two bots, actual clicks:', decline ? 'weapon transferred' : 'slash resolved');
 }
+async function recastFromHand(frame, cardName, skill = '') {
+    await waitPlay(frame);
+    const before = await frame.evaluate(
+        (name, viaSkill) => {
+            const hand = game.view.players[game.seat].hand;
+            return {
+                id: hand.find(
+                    (i) =>
+                        SanguoshaData.cards[i].name === name && (!viaSkill || SanguoshaData.cards[i].suit === '♣')
+                ),
+                count: hand.length,
+                chained: game.view.players.map((p) => p.chained),
+                deck: game.view.deck,
+                event: game.view.events.at(-1).id
+            };
+        },
+        cardName,
+        !!skill
+    );
+    assert.equal(typeof before.id, 'number');
+    await frame.locator('#hand [data-card="' + before.id + '"]').click();
+    const button = '#actions [data-choice="重鑄/' + before.id + '"]';
+    assert.equal(await frame.$eval(button, (b) => b.textContent), skill + '重鑄（摸一張牌）');
+    await frame.locator(button).click();
+    await frame.waitForFunction(
+        (id) => !game.running && !game.view.players[game.seat].hand.includes(id),
+        {},
+        before.id
+    );
+    const after = await frame.evaluate(
+        (last) => ({
+            count: game.view.players[game.seat].hand.length,
+            deck: game.view.deck,
+            chained: game.view.players.map((p) => p.chained),
+            events: game.view.events.filter((e) => e.id > last).map((e) => e.kind)
+        }),
+        before.event
+    );
+    assert.equal(after.count, before.count);
+    assert.equal(after.deck, before.deck - 1);
+    assert.deepEqual(after.chained, before.chained);
+    assert.deepEqual(after.events, skill ? ['skill', 'card', 'draw'] : ['card', 'draw']);
+    return before.id;
+}
+async function fireSlashAtFullHealth(frame, double) {
+    await frame.waitForSelector('#actions [data-choice="蜀"]');
+    await frame.click('#actions [data-choice="蜀"]');
+    await waitPlay(frame);
+    const diamonds = await frame.evaluate(() =>
+        game.view.players[0].hand.filter((id) => SanguoshaData.cards[id].suit === '♦')
+    );
+    assert.equal(await frame.evaluate(() => game.view.players[0].hp), 2);
+    const first = diamonds[0],
+        single = '火殺/龍魂♦/' + first;
+    await frame.locator('#hand [data-card="' + first + '"]').click();
+    assert.match(await frame.$eval('#actions [data-choice="' + single + '"]', (b) => b.textContent), /單張/);
+    await frame.click('#actions [data-choice="' + single + (double ? '/雙張' : '') + '"]');
+    if (double) {
+        await frame.waitForFunction(() => !game.running && game.view.prompt?.includes('再選一張同花色牌'));
+        await frame.click('#actions [data-choice="' + diamonds[1] + '"]');
+    }
+    await frame.waitForSelector('.seat.target[data-seat="1"]');
+    await frame.click('.seat.target[data-seat="1"]');
+}
 (async () => {
     const temp = await mkdtemp(path.join(tmpdir(), 'sanguosha-collateral-'));
     const preload = path.join(temp, 'seed.cjs');
@@ -243,6 +308,39 @@ async function exerciseRoom(base, a, b, decline) {
         console.log('Solo unavailable reason');
         await exerciseRoom(base, a, b, true);
         await exerciseRoom(base, a, b, false);
+        await b.goto(base + '/sanguosha?solo=1');
+        await b.evaluate(() => game.start(6));
+        await draft(b, '主公', '張飛');
+        await recastFromHand(b, '鐵索連環');
+        const [host, guest] = await openRoom(base, a, b);
+        await draft(host, '主公', '龐統');
+        await draft(guest, '反賊', '黃忠');
+        const recast = await recastFromHand(host, '殺', '連環 · ');
+        await guest.waitForFunction(
+            (id) => !game.running && game.view.events.some((e) => e.recast && e.card === id),
+            {},
+            recast
+        );
+        await openLog(guest);
+        assert.ok((await guest.$eval('#history', (h) => h.textContent)).includes('龐統以【連環】重鑄【殺】'));
+        console.log('Iron Chain recast from hand in solo and in a two-player room using 連環');
+        await b.goto(base + '/sanguosha?solo=1');
+        await b.evaluate(() => game.start(7));
+        await draft(b, '主公', '神趙雲');
+        await fireSlashAtFullHealth(b, true);
+        await b.waitForFunction(() =>
+            game.view.events.some((e) => e.kind === 'damage' && e.nature === '火' && e.amount === 2)
+        );
+        const [god, defender] = await openRoom(base, a, b);
+        await draft(god, '主公', '神趙雲');
+        await draft(defender, '反賊', '黃忠');
+        await fireSlashAtFullHealth(god, false);
+        await defender.waitForFunction(() => !game.running && game.view.prompt?.includes('請出閃'));
+        await defender.click('#actions [data-choice="pass"]');
+        await god.waitForFunction(() =>
+            game.view.events.some((e) => e.kind === 'damage' && e.nature === '火' && e.amount === 1)
+        );
+        console.log('OL 龍魂 at full health, single diamond in multiplayer and two diamonds in solo');
         assert.deepEqual(errors, []);
     } finally {
         if (browser) await browser.close();

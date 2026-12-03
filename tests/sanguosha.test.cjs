@@ -91,8 +91,7 @@ test('all 65 classic generals play, both sides can win and the complete public a
         results.add(g.winner);
         if (i % 8 === 0) {
             const record = g.record(),
-                replay = new Match(layout, record.seed);
-            for (const action of record.actions) assert.ok(replay.move(action.seat, action));
+                replay = Match.replay(record);
             assert.deepEqual(replay.record(), record);
             assert.deepEqual(replay.events, g.events);
         }
@@ -162,6 +161,7 @@ function collateralTable({
 } = {}) {
     const g = new Match(seats(Array(4).fill('human')), 16);
     heroes.forEach((hero, i) => g.move(i, { hero, role: D.roles[i] }));
+    while (g.prompt?.text === '神將 · 選擇本局勢力') g.move(g.prompt.seat, { key: '蜀' });
     g.pile = D.cards.map((_, id) => id);
     const take = (name) => {
         const i = g.pile.findIndex((id) => D.cards[id].name === name);
@@ -318,8 +318,10 @@ test('龍魂 cannot pay both the weapon and offensive horse when together they w
         hand = wielder.hand[0];
     playCollateral(g);
     assert.ok(g.move(0, { key: '1' }) && g.move(0, { key: '3' }));
-    assert.ok(g.move(1, { key: g.view(1).options.find((o) => o.skill === '龍魂♦').key }));
-    assert.ok(g.move(1, { key: String(weapon) }));
+    const double = g
+        .view(1)
+        .options.find((o) => o.card === weapon && o.skill === '龍魂♦' && o.label.includes('雙張'));
+    assert.ok(double && g.move(1, { key: double.key }));
     assert.deepEqual(
         g.view(1).options.map((o) => o.card),
         [hand]
@@ -327,7 +329,7 @@ test('龍魂 cannot pay both the weapon and offensive horse when together they w
     assert.equal(g.move(1, { key: String(horse) }), false);
     assert.ok(g.move(1, { key: String(hand) }));
     assert.equal(wielder.equip.進攻馬, horse);
-    assert.equal(victim.hp, victim.max - 1);
+    assert.equal(victim.hp, victim.max - 2);
     assert.ok(g.discard.includes(weapon) && g.discard.includes(hand));
     assert.equal(new Set(cardIds(g)).size, 160);
 });
@@ -396,4 +398,262 @@ test('area tricks name every target, and nullification identifies precisely whos
     assert.equal(block.text, '呂蒙打出【無懈可擊】回應張飛的【萬箭齊發】（對象為周瑜）');
     assert.equal(g.events.find((e) => e.kind === 'nullified').text, '【無懈可擊】抵銷了【萬箭齊發】對周瑜的效果');
     assert.equal(g.players[1].hp, g.players[1].max);
+});
+
+test('鐵索連環 offers an immediate recast from the hand and draws once without a trick response or a target', () => {
+    const g = collateralTable({
+        heroes: ['黃月英', '周瑜', '呂蒙', '甘寧'],
+        hands: [['鐵索連環'], ['無懈可擊']]
+    });
+    const [p, q] = g.players,
+        id = p.hand[0],
+        replacement = g.pile.at(-1);
+    q.chained = true;
+    const choices = g.view(0).options.filter((o) => o.card === id);
+    assert.deepEqual(
+        choices.map((o) => o.label),
+        ['鐵索連環（指定角色）', '重鑄（摸一張牌）']
+    );
+    const start = g.events.length;
+    assert.ok(g.move(0, { key: choices[1].key }));
+    assert.deepEqual(p.hand, [replacement]);
+    assert.deepEqual(g.discard, [id]);
+    assert.deepEqual(
+        g.players.map((t) => t.chained),
+        [false, true, false, false]
+    );
+    assert.equal(g.prompt.seat, 0);
+    assert.match(g.prompt.text, /出牌階段/);
+    const events = g.events.slice(start);
+    assert.deepEqual(
+        events.map((e) => e.kind),
+        ['card', 'draw']
+    );
+    assert.ok(events[0].recast);
+    assert.deepEqual(events[0].targets, []);
+    assert.match(events[0].text, /黃月英重鑄【鐵索連環】/);
+    assert.equal(events[1].count, 1);
+    assert.equal(events[1].useId, events[0].id);
+    assert.equal(g.move(0, { key: choices[1].key }), false);
+    assert.deepEqual(g.view(1).players[0].hand, undefined);
+});
+
+test('龐統 can recast a club from hand using 連環, including a card with no legal ordinary use', () => {
+    const g = collateralTable({
+        heroes: ['龐統', '周瑜', '呂蒙', '甘寧'],
+        hands: [['借刀殺人', '桃']],
+        equipment: [['仁王盾']]
+    });
+    const [p] = g.players,
+        [club, heart] = p.hand;
+    const recasts = g.view(0).options.filter((o) => o.key.startsWith('重鑄/'));
+    assert.deepEqual(
+        recasts.map((o) => o.card),
+        [club]
+    );
+    assert.equal(recasts[0].label, '連環 · 重鑄（摸一張牌）');
+    assert.equal(g.move(0, { key: '重鑄/' + heart }), false);
+    assert.equal(g.move(0, { key: '重鑄/' + p.equip.防具 }), false);
+    const next = g.pile.at(-1);
+    assert.ok(g.move(0, { key: recasts[0].key }));
+    assert.deepEqual(p.hand, [heart, next]);
+    assert.deepEqual(g.discard, [club]);
+    assert.match(g.events.find((e) => e.recast).text, /龐統以【連環】重鑄【借刀殺人】/);
+});
+
+test('the first target can be cancelled or recast, and the second target can be skipped without recasting', () => {
+    for (const outcome of ['recast', 'one', 'two']) {
+        const g = collateralTable({ hands: [['鐵索連環']] });
+        const id = g.players[0].hand[0],
+            normal = '鐵索連環//' + id;
+        const start = g.events.length;
+        g.players[1].chained = true;
+        assert.ok(g.move(0, { key: normal }) && g.move(0, { key: 'cancel' }));
+        assert.deepEqual(g.players[0].hand, [id]);
+        assert.equal(g.events.length, start);
+        assert.ok(g.move(0, { key: normal }));
+        assert.equal(g.view(0).options.find((o) => o.key === 'pass').label, '重鑄（摸一張牌）');
+        if (outcome === 'recast') {
+            assert.ok(g.move(0, { key: 'pass' }));
+            assert.ok(g.events.slice(start).some((e) => e.recast));
+        } else {
+            assert.ok(g.move(0, { key: '1' }));
+            assert.equal(g.view(0).options.find((o) => o.key === 'pass').label, '只指定周瑜');
+            assert.ok(g.move(0, { key: outcome === 'one' ? 'pass' : '2' }));
+            assert.deepEqual(
+                g.players.map((p) => p.chained),
+                [false, false, outcome === 'two', false]
+            );
+            assert.ok(!g.events.slice(start).some((e) => e.recast || e.kind === 'draw'));
+        }
+    }
+});
+
+function chooseDragon(g, seat, card, double = false) {
+    const label = double ? '雙張' : '單張';
+    const option = g
+        .view(seat)
+        .options.find((o) => o.card === card && o.skill?.startsWith('龍魂') && o.label.includes(label));
+    assert.ok(option, '龍魂 ' + label + ' ' + D.cards[card].name);
+    assert.ok(g.move(seat, { key: option.key }));
+}
+
+test('OL 龍魂 offers a single card of each suit at full health, at one health and while dying', () => {
+    const g = collateralTable({
+        heroes: ['神趙雲', '周瑜', '呂蒙', '甘寧'],
+        hands: [['赤兔', '朱雀羽扇', '仁王盾']],
+        equipment: [['青釭劍']]
+    });
+    const p = g.players[0],
+        cards = [...p.hand, p.equip.武器];
+    for (const hp of [2, 1, 0]) {
+        p.hp = hp;
+        for (const [i, as] of ['桃', '火殺', '閃', '無懈可擊'].entries()) {
+            const forms = g.responseOptions(p, as).filter((f) => f.dragonCount);
+            assert.deepEqual(
+                forms.map((f) => [f.ids, f.dragonCount]),
+                [[[cards[i]], 1]]
+            );
+        }
+    }
+});
+
+test('one diamond deals one fire damage and two diamonds deal two, including at one health', () => {
+    for (const double of [false, true]) {
+        const g = collateralTable({
+            heroes: ['神趙雲', '周瑜', '呂蒙', '甘寧'],
+            hands: [['方天畫戟', '朱雀羽扇', '酒']]
+        });
+        const [p, q] = g.players,
+            [first, second, spade] = p.hand;
+        p.hp = double ? 1 : 2;
+        chooseDragon(g, 0, first, double);
+        if (double) {
+            assert.deepEqual(
+                g.view(0).options.map((o) => o.card),
+                [second]
+            );
+            assert.equal(g.move(0, { key: String(first) }), false);
+            assert.equal(g.move(0, { key: String(spade) }), false);
+            assert.ok(g.move(0, { key: String(second) }));
+        }
+        assert.ok(g.move(0, { key: '1' }));
+        assert.equal(q.hp, q.max - (double ? 2 : 1));
+        assert.deepEqual(p.hand, double ? [spade] : [second, spade]);
+        const damage = g.events.find((e) => e.kind === 'damage');
+        assert.equal(damage.nature, '火');
+        assert.equal(damage.amount, double ? 2 : 1);
+    }
+});
+
+test('two hearts restore two health for an ordinary 桃 and while rescuing another player', () => {
+    const own = collateralTable({ heroes: ['神趙雲', '周瑜', '呂蒙', '甘寧'], hands: [['麒麟弓', '赤兔']] });
+    const p = own.players[0],
+        [a, b] = p.hand;
+    p.max = 3;
+    p.hp = 1;
+    own.driver = own.playPhase(p);
+    own.resume();
+    chooseDragon(own, 0, a, true);
+    assert.ok(own.move(0, { key: String(b) }));
+    assert.equal(p.hp, 3);
+
+    for (const double of [false, true]) {
+        const g = collateralTable({
+            heroes: ['張飛', '呂蒙', '神趙雲', '甘寧'],
+            hands: [['殺'], [], ['麒麟弓', '赤兔']]
+        });
+        const [source, victim, rescuer] = g.players,
+            [first, second] = rescuer.hand;
+        victim.hp = 1;
+        assert.ok(g.move(0, { key: '殺//' + source.hand[0] }) && g.move(0, { key: '1' }));
+        assert.equal(victim.hp, 0);
+        chooseDragon(g, 2, first, double);
+        if (double) assert.ok(g.move(2, { key: String(second) }));
+        assert.equal(victim.hp, double ? 2 : 1);
+        assert.ok(victim.alive);
+        assert.deepEqual(rescuer.hand, double ? [] : [second]);
+    }
+});
+
+test('a two-club dodge discards from the current turn player even when another player made the slash', () => {
+    for (const double of [false, true]) {
+        const g = collateralTable({
+            heroes: ['張飛', '周瑜', '神趙雲', '甘寧'],
+            hands: [['借刀殺人', '桃'], ['殺'], ['的盧', '仁王盾']],
+            equipment: [['諸葛連弩'], ['青龍偃月刀']]
+        });
+        const [issuer, attacker, defender] = g.players,
+            [one, two] = defender.hand;
+        const weapon = issuer.equip.武器,
+            otherWeapon = attacker.equip.武器;
+        playCollateral(g);
+        assert.ok(g.move(0, { key: '1' }) && g.move(0, { key: '2' }));
+        assert.ok(g.move(1, { key: '殺//' + attacker.hand[0] }));
+        chooseDragon(g, 2, one, double);
+        if (double) {
+            assert.ok(g.move(2, { key: String(two) }));
+            assert.equal(g.view(2).panel.owner, issuer.i);
+            assert.equal(g.view(0).panel, null);
+            assert.ok(g.view(2).options.some((o) => o.back && o.card === undefined));
+            assert.ok(g.move(2, { key: String(weapon) }));
+        }
+        assert.equal(issuer.equip.武器, double ? undefined : weapon);
+        assert.equal(attacker.equip.武器, otherWeapon);
+        assert.equal(defender.hp, defender.max);
+        assert.deepEqual(defender.hand, double ? [] : [two]);
+    }
+});
+
+test('two spades nullify a trick and let the owner choose their own discard during their turn', () => {
+    const g = collateralTable({
+        heroes: ['神趙雲', '周瑜', '呂蒙', '甘寧'],
+        hands: [['決鬥', '殺', '過河拆橋', '朱雀羽扇']]
+    });
+    const [p, q] = g.players,
+        [duel, first, second, discard] = p.hand;
+    assert.ok(g.move(0, { key: '決鬥//' + duel }) && g.move(0, { key: '1' }));
+    chooseDragon(g, 0, first, true);
+    assert.ok(g.move(0, { key: String(second) }));
+    assert.equal(g.view(0).panel.owner, 0);
+    assert.deepEqual(
+        g.view(0).options.map((o) => o.card),
+        [discard]
+    );
+    assert.ok(g.move(0, { key: String(discard) }));
+    assert.equal(q.hp, q.max);
+    assert.equal(g.events.filter((e) => e.kind === 'nullified').length, 1);
+    assert.equal(g.events.filter((e) => e.kind === 'discard').length, 1);
+    assert.deepEqual(p.hand, []);
+});
+
+test('unversioned recordings replay with the original health-based 龍魂 cost', () => {
+    const g = new Match(seats(['human', 'human', 'bot', 'bot']), 275, 1);
+    assert.ok(g.move(0, { role: '主公', hero: '神趙雲' }) && g.move(1, { role: '反賊', hero: '黃忠' }));
+    assert.ok(g.move(0, { key: '蜀' }));
+    const recorded = g.record();
+    assert.equal(recorded.rulesVersion, undefined);
+    const restored = Match.replay(recorded);
+    const oldDragon = restored.offers(restored.players[0]).filter((f) => f.skill.startsWith('龍魂'));
+    assert.ok(oldDragon.length > 0);
+    assert.ok(oldDragon.every((f) => f.count === 2 && !f.dragonCount));
+    assert.deepEqual(restored.record(), recorded);
+});
+
+test('劉備 can use the two-diamond fire slash supplied through 激將 by a Shu 神趙雲', () => {
+    const g = collateralTable({
+        heroes: ['劉備', '神趙雲', '周瑜', '呂蒙'],
+        hands: [[], ['朱雀羽扇', '方天畫戟']]
+    });
+    const [lord, ally, , victim] = g.players,
+        [first, second] = ally.hand;
+    assert.ok(g.move(lord.i, { key: '技/激將' }) && g.move(lord.i, { key: String(victim.i) }));
+    chooseDragon(g, ally.i, first, true);
+    assert.ok(g.move(ally.i, { key: String(second) }));
+    assert.equal(victim.hp, victim.max - 2);
+    assert.deepEqual(ally.hand, []);
+    const use = g.events.find((e) => e.kind === 'card' && e.providedBy === ally.i);
+    assert.equal(use.as, '火殺');
+    assert.equal(use.seat, lord.i);
+    assert.equal(g.events.find((e) => e.kind === 'damage').source, lord.i);
 });

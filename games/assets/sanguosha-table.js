@@ -372,7 +372,8 @@
                 else if (names.length) description += ' → ' + names.join('、');
                 else description += '（重鑄）';
                 if (use.forcedTarget != null) description += '，指定攻擊' + players[use.forcedTarget].hero;
-                $('useText').textContent = '【' + use.as + '】 ' + description;
+                const name = use.recast ? D.cards[use.card].name : use.as;
+                $('useText').textContent = '【' + name + '】 ' + description;
             }
         }
         present(e) {
@@ -632,7 +633,7 @@
             if (this.selected != null && opts.some((o) => o.card === this.selected))
                 opts = opts.filter((o) => o.card === this.selected || ['end', 'pass'].includes(o.key));
             else if (play) {
-                opts = opts.filter((o) => o.card == null);
+                opts = opts.filter((o) => o.card == null || !me.hand.includes(o.card));
             }
             const frag = document.createDocumentFragment();
             for (const o of opts) {
@@ -993,7 +994,8 @@
         南蠻入侵: '其他角色須出殺，否則受一點傷害。',
         借刀殺人:
             '先選一名已裝備武器的其他角色，再選其攻擊範圍內的一人，可以選你自己。持武器者須對該角色使用殺，否則將武器交到你的手牌。',
-        鐵索連環: '橫置或重置至多兩人，也可重鑄摸一張。'
+        鐵索連環:
+            '出牌階段可指定一至兩人，各自橫置或重置。也可直接點「重鑄（摸一張牌）」，將這張牌置入棄牌堆後摸一張。'
     };
     window.game = new Table();
 })();

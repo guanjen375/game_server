@@ -5,6 +5,22 @@
     const { cards, heroes, generals, roles, red, slashes, basics, delayed } = D;
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const pass = () => choice('pass', '略過', 0);
+    const recastLabel = '重鑄（摸一張牌）';
+    const canRecast = (f) => f.name === '鐵索連環' && f.ids.length === 1 && (!f.skill || f.skill === '連環');
+    const dragonEffects = {
+        火殺: '傷害加一',
+        桃: '回復加一',
+        閃: '棄當前回合角色一張牌',
+        無懈可擊: '棄當前回合角色一張牌'
+    };
+    function formChoice(f, score) {
+        let label = f.recast ? recastLabel : f.name === '鐵索連環' ? '鐵索連環（指定角色）' : f.name;
+        if (f.dragonCount) label += f.dragonCount === 1 ? '（單張）' : '（雙張，' + dragonEffects[f.name] + '）';
+        return choice(f.key, (f.skill ? f.skill + ' · ' : '') + label, score, {
+            card: f.ids[0],
+            skill: f.skill || undefined
+        });
+    }
     const cardLabel = (id) => cards[id].suit + D.rank(cards[id].rank) + ' ' + cards[id].name;
     const forbiddenForms =
         '護駕 激將 救援 黃天 頌威 暴虐 血裔 制霸 若愚 鑿險 志繼 魂姿 拜印 涅槃 亂武 業炎 化身 新生 狂暴 武魂 忍戒 七星'.split(
@@ -12,9 +28,10 @@
         );
     const allZones = (p) => [...p.hand, ...Object.values(p.equip), ...p.judges.map((j) => j.id)];
     class Match {
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 2) {
             if (seats.length !== 4) throw Error('三國殺須四個座位');
             this.seed = seed >>> 0;
+            this.rulesVersion = rulesVersion;
             this.rng = this.seed;
             this.players = seats.map((s, i) => ({
                 i,
@@ -399,11 +416,17 @@
         }
         *zone(p, q, text, take = true, judges = true) {
             const options = [];
-            const backs = this.shuffle(q.hand.slice());
+            const backs = p === q ? [] : this.shuffle(q.hand.slice());
             for (let i = 0; i < backs.length; i++)
                 options.push(choice('hand/' + i, '手牌 ' + (i + 1), 5, { back: true }));
-            for (const id of [...Object.values(q.equip), ...(judges ? q.judges.map((j) => j.id) : [])])
-                options.push(choice(id, cardLabel(id), cards[id].slot ? 7 : 1, { card: id }));
+            for (const id of [
+                ...(p === q ? q.hand : []),
+                ...Object.values(q.equip),
+                ...(judges ? q.judges.map((j) => j.id) : [])
+            ])
+                options.push(
+                    choice(id, cardLabel(id), p === q ? -this.value(id) : cards[id].slot ? 7 : 1, { card: id })
+                );
             if (!options.length) return null;
             const k = yield* this.ask(p, text + ' · ' + q.hero, options, { title: text, owner: q.i });
             if (k === null) return null;
@@ -527,7 +550,12 @@
                         { rescue: p }
                     );
                     if (!use) break;
-                    this.recover(p, 1 + (q !== p && q.faction === '吳' && this.lordHas(p, '救援') ? 1 : 0));
+                    this.recover(
+                        p,
+                        1 +
+                            Number(use.dragonCount === 2) +
+                            (q !== p && q.faction === '吳' && this.lordHas(p, '救援') ? 1 : 0)
+                    );
                 }
             }
             if (p.hp < 1) yield* this.die(p, source);
@@ -772,10 +800,12 @@
         offers(p, request = null) {
             const out = [],
                 accept = (name) => !request || (request === '殺' ? slashes.includes(name) : request === name);
-            const add = (name, ids, skill = '', pool = null, count = 0) => {
+            const add = (name, ids, skill = '', pool = null, count = 0, dragonCount = 0) => {
                 if (!accept(name)) return;
-                const key = [name, skill, ...ids].join('/');
-                out.push({ name, ids, skill, pool, count, key });
+                const key = [name, skill, ...ids].join('/') + (dragonCount === 2 ? '/雙張' : '');
+                const form = { name, ids, skill, pool, count, key, dragonCount };
+                out.push(form);
+                if (!request && canRecast(form)) out.push({ ...form, key: '重鑄/' + ids[0], recast: true });
             };
             for (const id of [...p.hand, ...Object.values(p.equip)]) {
                 const hand = p.hand.includes(id),
@@ -806,8 +836,25 @@
             for (const [s, n] of Object.entries({ '♥': '桃', '♦': '火殺', '♣': '閃', '♠': '無懈可擊' })) {
                 const h = p.hand.filter((id) => this.suit(p, id) === s),
                     z = [...h, ...Object.values(p.equip).filter((id) => this.suit(p, id) === s)];
-                if (this.has(p, '龍魂') && z.length >= Math.max(1, p.hp))
-                    add(n, [], '龍魂' + s, z, Math.max(1, p.hp));
+                if (this.has(p, '龍魂') && accept(n)) {
+                    if (this.rulesVersion < 2) {
+                        const cost = Math.max(1, p.hp);
+                        if (z.length >= cost) add(n, [], '龍魂' + s, z, cost);
+                    } else {
+                        for (const id of z) {
+                            add(n, [id], '龍魂' + s, null, 0, 1);
+                            if (z.length > 1)
+                                add(
+                                    n,
+                                    [id],
+                                    '龍魂' + s,
+                                    z.filter((other) => other !== id),
+                                    1,
+                                    2
+                                );
+                        }
+                    }
+                }
                 if (this.has(p, '亂擊') && h.length >= 2) add('萬箭齊發', [], '亂擊' + s, h, 2);
             }
             if (this.has(p, '蠱惑') && p.hand.length) {
@@ -826,6 +873,11 @@
         responseOptions(p, name) {
             return this.offers(p, name);
         }
+        *completeDragonPair(p, f, eligible) {
+            const pool = eligible ? f.pool.filter(eligible) : f.pool;
+            const id = yield* this.pick(p, f.skill + ' · 已選' + cardLabel(f.ids[0]) + '，再選一張同花色牌', pool);
+            return id == null ? null : { ...f, ids: [f.ids[0], id], pool: null };
+        }
         *payForm(p, f) {
             const ids = f.pool
                 ? yield* this.many(
@@ -841,10 +893,18 @@
             const honest =
                 f.skill === '蠱惑' &&
                 (this.name(p, ids[0]) === f.name || (f.name === '殺' && slashes.includes(this.name(p, ids[0]))));
-            const suit = ids.length === 1 ? this.suit(p, ids[0]) : null;
+            const suit = ids.length === 1 || f.dragonCount === 2 ? this.suit(p, ids[0]) : null;
             this.lose(p, ids);
             this.table.push(...ids);
-            if (f.skill) this.skill(p, f.skill.replace(/[♥♦♣♠]/g, ''));
+            if (f.dragonCount) {
+                const effect = f.dragonCount === 2 ? '，' + dragonEffects[f.name] : '';
+                this.event(
+                    'skill',
+                    p,
+                    p.hero + '以 ' + ids.length + ' 張' + suit + '牌發動【龍魂】轉化為【' + f.name + '】' + effect,
+                    { skill: '龍魂' }
+                );
+            } else if (f.skill) this.skill(p, f.skill.replace(/[♥♦♣♠]/g, ''));
             if (f.skill === '蠱惑') {
                 const challengers = [];
                 for (const q of this.others(p))
@@ -896,14 +956,26 @@
                 this.draw(p, 1);
             }
         }
-        *chooseForm(p, forms, text, score) {
+        dragonScore(p, f, rescue = null, attacking = false) {
+            if (f.dragonCount !== 2) return 0;
+            if (f.name === '火殺') return attacking ? 2 : -2;
+            if (f.name === '桃') return (rescue || p).max - (rescue || p).hp >= 2 ? 2 : -2;
+            const actor = this.players[this.turn];
+            return actor?.alive &&
+                (actor.hand.length || Object.keys(actor.equip).length) &&
+                this.friendly(p, actor) < 0
+                ? 2
+                : -2;
+        }
+        *chooseForm(p, forms, text, score, rescue = null, attacking = false) {
             if (!forms.length) return null;
             const opts = forms.map((f) =>
-                choice(
-                    f.key,
-                    (f.skill ? f.skill + ' · ' : '') + f.name,
-                    score - (f.ids.length ? this.value(f.ids[0]) * 0.1 : 1) - (f.skill === '蠱惑' ? 2 : 0),
-                    { card: f.ids[0], skill: f.skill || undefined }
+                formChoice(
+                    f,
+                    score +
+                        this.dragonScore(p, f, rescue, attacking) -
+                        (f.ids.length ? this.value(f.ids[0]) * 0.1 : 1) -
+                        (f.skill === '蠱惑' ? 2 : 0)
                 )
             );
             opts.push(pass());
@@ -951,11 +1023,16 @@
             );
         }
         *chooseResponse(p, forms, text, score = 6, context = null) {
-            const f = yield* this.chooseForm(p, forms, text, score);
+            let f = yield* this.chooseForm(p, forms, text, score, context?.rescue);
+            if (f?.dragonCount === 2) f = yield* this.completeDragonPair(p, f);
             if (!f) return null;
             const paid = yield* this.payForm(p, f);
             if (!paid) return null;
             this.responseEvent(p, f.name, paid.ids, context);
+            if (f.dragonCount === 2 && !red(paid.suit)) {
+                const actor = this.players[this.turn];
+                if (actor?.alive) yield* this.zone(p, actor, '龍魂 · 棄置當前回合角色一張牌', false, false);
+            }
             if (f.name === '無懈可擊') yield* this.trickPlayed(p);
             if (slashes.includes(f.name) && this.turn === p.i && this.phase === '出牌') p.usedSlash = true;
             this.reclaim(paid.ids, this.discard);
@@ -1071,39 +1148,34 @@
                 (form.ids.includes(user.hand[0]) || (form.pool?.length === 1 && form.pool[0] === user.hand[0]));
             return this.others(wielder).filter((q) => !(last && q === user) && this.canSlash(wielder, q, true));
         }
-        collateralSlashForms(p, q) {
-            return this.offers(p, '殺').filter((f) => {
-                // Only the weapon and the offensive horse can shorten reach when spent as part of a slash.
-                const gear = [p.equip.武器, p.equip.進攻馬].filter((id) => id != null && f.pool?.includes(id));
-                if (!gear.length) return this.targets(p, f, true).includes(q);
-                let combinations = [[]];
-                for (const id of gear)
-                    combinations = combinations.concat(combinations.map((cost) => [...cost, id]));
-                const safeCount = f.pool.length - gear.length;
-                const legal = combinations.filter(
+        slashPayment(p, f, targets, free) {
+            // A weapon or offensive horse spent on a slash must already be excluded from its range.
+            const unlimited = this.has(p, '武神') && f.ids.length === 1 && this.suit(p, f.ids[0]) === '♥';
+            const reaches = (cost) => targets.every((q) => this.canSlash(p, q, free, unlimited, cost));
+            const gear = [p.equip.武器, p.equip.進攻馬].filter((id) => id != null && f.pool?.includes(id));
+            if (!gear.length) return reaches(f.ids) ? () => true : null;
+            let combinations = [[]];
+            for (const id of gear) combinations = combinations.concat(combinations.map((cost) => [...cost, id]));
+            const safeCount = f.pool.length - gear.length;
+            const legal = combinations.filter(
+                (cost) =>
+                    cost.length <= f.count && f.count - cost.length <= safeCount && reaches([...f.ids, ...cost])
+            );
+            if (!legal.length) return null;
+            return (selected) => {
+                const spentGear = selected.filter((id) => gear.includes(id));
+                return legal.some(
                     (cost) =>
-                        cost.length <= f.count &&
-                        f.count - cost.length <= safeCount &&
-                        this.canSlash(p, q, true, false, cost)
+                        spentGear.every((id) => cost.includes(id)) &&
+                        selected.length - spentGear.length <= f.count - cost.length
                 );
-                f.canComplete = (selected) => {
-                    const spentGear = selected.filter((id) => gear.includes(id));
-                    return legal.some(
-                        (cost) =>
-                            spentGear.every((id) => cost.includes(id)) &&
-                            selected.length - spentGear.length <= f.count - cost.length
-                    );
-                };
-                return legal.length > 0;
-            });
+            };
         }
         targets(p, f, free = false) {
             const n = f.name,
                 c = f.ids[0],
                 s = c != null ? this.suit(p, c) : null;
-            const rangeFree = this.has(p, '武神') && s === '♥';
-            if (slashes.includes(n))
-                return this.others(p).filter((q) => this.canSlash(p, q, free, rangeFree, f.ids));
+            if (slashes.includes(n)) return this.others(p).filter((q) => this.slashPayment(p, f, [q], free));
             const xs = this.others(p).filter((q) => !(this.has(q, '帷幕') && s && !red(s)));
             switch (n) {
                 case '決鬥':
@@ -1141,9 +1213,13 @@
         }
         playable(p, f) {
             const n = f.name;
+            if (f.recast) return true;
             if (n === '閃' || n === '無懈可擊' || (n === '桃' && p.hp >= p.max) || (n === '酒' && p.used.酒))
                 return false;
-            return this.targets(p, f).length > 0 || n === '鐵索連環';
+            return this.targets(p, f).length > 0;
+        }
+        chainScore(p, q) {
+            return this.friendly(p, q) * (q.chained ? 3 : -1);
         }
         playScore(p, f) {
             const n = f.name;
@@ -1158,7 +1234,11 @@
             if (n === '酒') return this.offers(p, '殺').some((x) => this.playable(p, x)) ? 10 : -2;
             if (n === '桃園結義')
                 return this.alive().reduce((s, q) => s + (q.hp < q.max ? this.friendly(p, q) * 3 : 0), 0);
-            if (n === '鐵索連環') return 2;
+            if (n === '鐵索連環') {
+                const usefulTarget = this.targets(p, f).some((q) => this.chainScore(p, q) > 0);
+                if (f.recast) return usefulTarget ? 1 : 2;
+                return usefulTarget ? 2 : -1;
+            }
             if (n === '五穀豐登') return 4;
             return (
                 Math.max(0, ...this.targets(p, f).map((q) => this.aggression(p, q))) +
@@ -1215,8 +1295,8 @@
                 this.trash(p, [pay]);
                 yield* this.losses();
             }
-            const armor = off ? null : cards[q.equip.防具]?.name,
-                w = cards[p.equip.武器]?.name;
+            const armor = off ? null : cards[q.equip.防具]?.name;
+            let w = cards[p.equip.武器]?.name;
             const suit = ids.length === 1 ? this.suit(p, ids[0]) : null;
             if ((armor === '仁王盾' && suit && !red(suit)) || (armor === '藤甲' && n === '殺')) {
                 this.skill(q, armor);
@@ -1267,6 +1347,7 @@
                 );
                 if (!dodged) this.unanswered(q, p, n, '閃', doubles ? '第 ' + (i + 1) + ' 張' : '');
             }
+            w = cards[p.equip.武器]?.name;
             if (dodged) {
                 if (this.has(p, '猛進') && (yield* this.yes(p, '猛進')))
                     yield* this.zone(p, q, '猛進', false, false);
@@ -1312,7 +1393,9 @@
                     ally,
                     this.offers(ally, '殺'),
                     '激將 · 代' + lord.hero + '出殺',
-                    this.friendly(ally, lord) * 6
+                    this.friendly(ally, lord) * 6,
+                    null,
+                    true
                 );
                 if (form && (yield* this.use(lord, form, [victim], free, ally))) return true;
             }
@@ -1321,7 +1404,7 @@
         *forcedSlash(p, q, why, allowRally = true) {
             if (!p.alive || !q?.alive) return false;
             const collateral = why === '借刀殺人';
-            const forms = collateral ? this.collateralSlashForms(p, q) : this.offers(p, '殺');
+            const forms = this.offers(p, '殺').filter((f) => this.slashPayment(p, f, [q], true));
             const rally =
                 collateral &&
                 allowRally &&
@@ -1331,12 +1414,7 @@
             if (!forms.length && !rally) return false;
             const weapon = cards[p.equip.武器];
             const key = yield* this.ask(p, why + ' · 對' + q.hero + '用殺', [
-                ...forms.map((f) =>
-                    choice(f.key, (f.skill ? f.skill + ' · ' : '') + f.name, this.aggression(p, q), {
-                        card: f.ids[0],
-                        skill: f.skill || undefined
-                    })
-                ),
+                ...forms.map((f) => formChoice(f, this.aggression(p, q) + this.dragonScore(p, f, null, true))),
                 ...(rally ? [choice('技/激將', '激將 · 請蜀勢力代出殺', this.aggression(p, q) - 1)] : []),
                 collateral && weapon ? choice('pass', '交出' + weapon.name) : pass()
             ]);
@@ -1371,15 +1449,45 @@
                 [p, q] = [q, p];
             }
         }
+        *chainTargets(p, f, group) {
+            const score = (q) => this.chainScore(p, q);
+            const options = group.map((q) => choice(q.i, q.hero, score(q), { target: q.i }));
+            // Earlier records use "pass" at the first target to recast, and at the second to keep one target.
+            if (canRecast(f)) options.push(choice('pass', recastLabel));
+            options.push(choice('cancel', '取消出牌', -100));
+            const key = yield* this.ask(p, '鐵索連環 · 選擇第一名角色', options);
+            if (key === 'pass') return [];
+            const first = this.players[key];
+            if (!first) return null;
+            const next = yield* this.target(
+                p,
+                '鐵索連環 · 可再指定一名角色',
+                group.filter((q) => q !== first),
+                score,
+                choice('pass', '只指定' + first.hero)
+            );
+            return next ? [first, next] : [first];
+        }
         *use(p, f, fixed = null, free = false, provider = p) {
             const n = f.name;
+            if (f.dragonCount === 2) {
+                const reachable = (id) => {
+                    const targets = this.targets(p, { ...f, ids: [f.ids[0], id], pool: null }, free);
+                    return fixed ? fixed.every((q) => targets.includes(q)) : targets.length > 0;
+                };
+                f = yield* this.completeDragonPair(
+                    provider,
+                    f,
+                    provider === p && slashes.includes(n) ? reachable : null
+                );
+                if (!f) return false;
+            }
             const area = ['南蠻入侵', '萬箭齊發', '五穀豐登', '桃園結義'].includes(n);
             const group = area
                 ? this.order(p.i).filter((q) => !['南蠻入侵', '萬箭齊發'].includes(n) || q !== p)
                 : this.targets(p, f, free);
-            let targets = fixed,
-                borrow = null,
-                recast = false;
+            let targets = f.recast ? [] : fixed,
+                borrow = null;
             if (!targets) {
                 if (n === '借刀殺人') {
                     const cancel = choice('cancel', '取消出牌', -100);
@@ -1401,26 +1509,8 @@
                     if (!borrow) return false;
                     targets = [wielder];
                 } else if (n === '鐵索連環') {
-                    const to = yield* this.target(
-                        p,
-                        '鐵索連環 · 選擇目標，略過可重鑄',
-                        group,
-                        (q) => (q.chained ? this.friendly(p, q) * 3 : -this.friendly(p, q)),
-                        true
-                    );
-                    if (!to) {
-                        recast = true;
-                        targets = [];
-                    } else {
-                        const next = yield* this.target(
-                            p,
-                            '可再選一人',
-                            group.filter((q) => q !== to),
-                            (q) => (q.chained ? this.friendly(p, q) * 2 : -this.friendly(p, q)),
-                            true
-                        );
-                        targets = [to, ...(next ? [next] : [])];
-                    }
+                    targets = yield* this.chainTargets(p, f, group);
+                    if (!targets) return false;
                 } else if (area || (group.length === 1 && group[0] === p)) targets = group;
                 else {
                     const q = yield* this.target(p, n + ' · 選擇目標', group);
@@ -1437,7 +1527,9 @@
                         const t = yield* this.target(
                             p,
                             '可增加殺的目標',
-                            group.filter((q) => !targets.includes(q)),
+                            group.filter(
+                                (q) => !targets.includes(q) && this.slashPayment(p, f, [...targets, q], free)
+                            ),
                             (q) => this.aggression(p, q),
                             true
                         );
@@ -1446,22 +1538,38 @@
                     }
                 }
             }
+            if (provider === p && f.pool && slashes.includes(n)) {
+                const canComplete = this.slashPayment(p, f, targets, free);
+                if (!canComplete) return false;
+                f = { ...f, canComplete };
+            }
             const paid = yield* this.payForm(provider, f);
             if (!paid) return false;
             const { ids, suit } = paid;
+            const recast = n === '鐵索連環' && !targets.length;
             return yield* this.cardAction(
                 p,
                 n,
                 targets,
                 ids,
-                this.resolveCard(p, n, targets, borrow, ids, suit, free, recast),
+                this.resolveCard(
+                    p,
+                    n,
+                    targets,
+                    borrow,
+                    ids,
+                    suit,
+                    free,
+                    recast,
+                    Number(f.dragonCount === 2 && red(suit))
+                ),
                 { provider, borrow, recast }
             );
         }
         *cardAction(p, n, targets, ids, resolution, { provider = p, borrow = null, recast = false } = {}) {
             const pip = ids.length === 1 ? '（' + cards[ids[0]].suit + D.rank(cards[ids[0]].rank) + '）' : '';
             const announcement = recast
-                ? p.hero + '重鑄【' + n + '】'
+                ? p.hero + (cards[ids[0]].name === n ? '' : '以【連環】') + '重鑄【' + cards[ids[0]].name + '】'
                 : p.hero + '對' + this.targetNames(p, targets) + '使用了【' + n + '】';
             const parent = this.currentUseId;
             this.currentUseId = this.event(
@@ -1473,6 +1581,7 @@
                     as: n,
                     cards: ids,
                     targets: targets.map((q) => q.i),
+                    ...(recast ? { recast: true } : {}),
                     ...(borrow ? { forcedTarget: borrow.i } : {}),
                     ...(provider === p ? {} : { providedBy: provider.i })
                 }
@@ -1483,11 +1592,11 @@
                 this.currentUseId = parent;
             }
         }
-        *resolveCard(p, n, targets, borrow, ids, suit, free, recast) {
+        *resolveCard(p, n, targets, borrow, ids, suit, free, recast, redBonus) {
             if (recast) {
                 this.reclaim(ids, this.discard);
-                this.draw(p, 1);
                 yield* this.losses();
+                this.draw(p, 1);
                 return true;
             }
             yield* this.losses();
@@ -1501,7 +1610,7 @@
                 return true;
             }
             if (n === '桃') {
-                this.recover(p);
+                this.recover(p, 1 + redBonus);
                 this.reclaim(ids, this.discard);
                 return true;
             }
@@ -1522,7 +1631,7 @@
             if (slashes.includes(n)) {
                 if (!free) p.slashCount++;
                 if (this.turn === p.i) p.usedSlash = true;
-                boost += p.drunk || 0;
+                boost += (p.drunk || 0) + redBonus;
                 p.drunk = 0;
                 if (n === '殺' && cards[p.equip.武器]?.name === '朱雀羽扇' && (yield* this.yes(p, '朱雀羽扇')))
                     n = '火殺';
@@ -1937,6 +2046,10 @@
                         others.filter((q) => this.canSlash(p, q))
                     );
                     this.skill(p, k, q);
+                    if (this.rulesVersion >= 2) {
+                        p.used.激將失敗 = !(yield* this.rallySlash(p, q, false));
+                        break;
+                    }
                     for (const helper of others.filter((t) => t.faction === '蜀')) {
                         if (
                             yield* this.respond(
@@ -2452,13 +2565,10 @@
         }
         *playPhase(p) {
             while (p.alive && !this.winner) {
-                const fs = this.offers(p).filter((f) => this.playable(p, f)),
-                    opts = fs.map((f) =>
-                        choice(f.key, (f.skill ? f.skill + ' · ' : '') + f.name, this.playScore(p, f), {
-                            card: f.ids[0],
-                            skill: f.skill || undefined
-                        })
-                    );
+                const fs = this.offers(p).filter((f) => this.playable(p, f));
+                const opts = fs.map((f) =>
+                    formChoice(f, this.playScore(p, f) + this.dragonScore(p, f, null, true))
+                );
                 opts.push(...this.activeSkills(p), choice('end', '結束出牌', 0.2));
                 const k = yield* this.ask(p, '出牌階段 · 選手牌或武將技', opts);
                 if (k === 'end' || k === null) break;
@@ -2762,9 +2872,18 @@
                 events: this.events.slice()
             };
         }
+        static replay(record) {
+            const seats = record.players.map(({ name, ai }) => ({ name, ai }));
+            const match = new Match(seats, record.seed, record.rulesVersion ?? 1);
+            for (const move of record.actions)
+                if (!match.move(move.seat, move))
+                    throw Error('無法重播第 ' + (match.actions.length + 1) + ' 個動作');
+            return match;
+        }
         record() {
             if (!this.actions.length) return null;
             return {
+                ...(this.rulesVersion >= 2 ? { rulesVersion: this.rulesVersion } : {}),
                 finished: !!this.winner,
                 seed: this.seed,
                 players: this.players.map(({ name, ai, hero, role }) => ({ name, ai, hero, role })),
