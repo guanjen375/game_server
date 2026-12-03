@@ -1,0 +1,175 @@
+.ol-search {
+    display: flex;
+    gap: 0.55rem;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 0.75rem 0;
+}
+.ol-search input,
+.ol-search select {
+    color: var(--ink, #202a23);
+    background: #f1e9d5;
+    border: 1px solid #9b967d;
+    border-radius: 5px;
+    padding: 0.5rem;
+    max-width: 100%;
+}
+.ol-search input {
+    flex: 1;
+    min-width: 9rem;
+}
+.ol-search #count {
+    font-size: 0.84rem;
+    white-space: nowrap;
+}
+#generals {
+    max-height: 65vh;
+    overflow: auto;
+    align-content: start;
+}
+#olField {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    border-radius: 9px;
+    background: #25312b url(sanguosha-battlefield.webp) center/cover;
+}
+#core,
+#screen {
+    border: 0;
+    display: block;
+    width: 100%;
+    aspect-ratio: 1024 / 660;
+    max-height: 74vh;
+}
+#screen {
+    height: auto;
+    max-height: none;
+    touch-action: none;
+    cursor: pointer;
+}
+#olField [hidden],
+#battle[hidden],
+#draft[hidden] {
+    display: none !important;
+}
+#waiting {
+    display: grid;
+    place-items: center;
+    min-height: 10rem;
+    color: white;
+    background: #212e25b0;
+}
+.ol-seats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+}
+.ol-seat {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    text-align: left;
+    padding: 0.4rem;
+    border: 1px solid #827654;
+    background: #343b32;
+    color: #f3ecd4;
+    border-radius: 6px;
+}
+.ol-seat[aria-current='true'] {
+    outline: 2px solid #b38f41;
+}
+.ol-seat .ol-face {
+    flex: none;
+    width: 2.6rem;
+    height: 3.4rem;
+    border-radius: 3px;
+}
+.ol-seat strong,
+.ol-seat small {
+    display: block;
+    overflow-wrap: anywhere;
+}
+.ol-seat small,
+.ol-hand {
+    font-size: 0.83rem;
+}
+#actions button {
+    padding: 0.48rem 0.75rem;
+}
+#actions [aria-pressed='true'] {
+    outline: 2px solid #bd974e;
+}
+#entries p {
+    margin: 0.3rem 0;
+}
+#entries time {
+    color: #776a4d;
+    font-size: 0.84rem;
+    padding-right: 0.6rem;
+}
+#error {
+    color: #a53324;
+}
+.ol-fx-card {
+    display: grid;
+    place-items: center;
+    border: 2px solid #a18c5a;
+    border-radius: 5px;
+    background: #f0e1c2;
+    color: #332b1f;
+    writing-mode: vertical-rl;
+    font: bold 1.25rem serif;
+}
+@media (max-width: 680px) {
+    .ol-seat .ol-face {
+        display: none;
+    }
+    .ol-seat {
+        font-size: 0.8rem;
+    }
+    .ol-seat small {
+        font-size: 0.71rem;
+    }
+    #core {
+        min-height: 360px;
+    }
+}
+.ol-fx-anchor {
+    position: absolute;
+    pointer-events: none;
+    visibility: hidden;
+    width: 12%;
+    height: 22%;
+    left: 2%;
+    top: 73%;
+}
+.ol-fx-anchor[data-seat='1'] {
+    left: 81%;
+    top: 27%;
+}
+.ol-fx-anchor[data-seat='2'] {
+    left: 44%;
+    top: 7%;
+}
+.ol-fx-anchor[data-seat='3'] {
+    left: 3%;
+    top: 27%;
+}
+#olField.ol-compact {
+    aspect-ratio: 800/560;
+}
+#olField.ol-compact #core {
+    position: absolute;
+    inset: 0;
+    width: 800px;
+    height: 560px;
+    max-height: none;
+    transform-origin: top left;
+    transform: scale(var(--core-scale, 1));
+}
+.ol-fx-card.recorded-back {
+    background: #394c40 url(sanguosha-back.webp) center/cover;
+}

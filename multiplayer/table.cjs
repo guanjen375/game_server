@@ -51,22 +51,26 @@ function startTable(game, seats) {
 
 if (require.main === module) {
     let table;
-    createInterface({input: process.stdin}).on('line', line => {
-        let reply;
-        try {
-            const cmd = JSON.parse(line);
-            if (cmd.action === 'start') {
-                table = startTable(cmd.game, cmd.seats);
-                reply = table.start(cmd.useModel);
-            } else reply = table.command(cmd);
-        } catch (err) {
-            if (err instanceof InvalidMove) reply = {status: 409, error: err.message};
-            else {
-                console.error(err);
-                reply = {status: 500, error: '牌桌運作異常，請重新開房。'};
+    const lines = createInterface({input: process.stdin});
+    (async () => {
+        for await (const line of lines) {
+            let reply;
+            try {
+                const cmd = JSON.parse(line);
+                if (cmd.action === 'start') {
+                    table = cmd.game === 'sanguosha-ol' ? require('./sanguosha-ol.cjs')(cmd.seats,cmd.engineOrigin) : startTable(cmd.game, cmd.seats);
+                    reply = await table.start(cmd.useModel);
+                } else reply = await table.command(cmd);
+            } catch (err) {
+                if (err instanceof InvalidMove) reply = {status: 409, error: err.message};
+                else {
+                    console.error(err);
+                    reply = {status: 500, error: '牌桌運作異常，請重新開房。'};
+                }
             }
+            process.stdout.write(JSON.stringify(reply) + '\n');
         }
-        process.stdout.write(JSON.stringify(reply) + '\n');
-    });
+        await table?.close?.();
+    })().catch(err => { console.error(err);process.exitCode=1; });
 }
 module.exports = {startTable};

@@ -78,10 +78,18 @@
             ['神司馬懿', 'god_simayi', '神', 4, '忍戒 拜印 連破']
         ]
     };
-    const generals = Object.values(packs)
-        .flatMap((rows) => rows)
-        .map(([name, art, faction, hp, skills, female], i) => ({
+    const officialPacks = typeof module === 'object' ? require('./sanguosha-ol-roster.js') : window.SanguoshaOlRoster;
+    const catalog = Object.entries(officialPacks).flatMap(([pack, rows]) =>
+        rows.map(([id, name, faction, hp, initialHp, skills]) => ({
+            id, name, pack, faction, hp, initialHp: initialHp || hp, skills: skills ? skills.split(' ') : []
+        }))
+    );
+    const catalogByName = Object.fromEntries(catalog.map((h) => [h.name, h]));
+    const generals = Object.entries(packs)
+        .flatMap(([pack, rows]) => rows.map((row) => [pack, ...row]))
+        .map(([pack, name, art, faction, hp, skills, female], i) => ({
             name,
+            pack,
             art,
             faction,
             hp,
@@ -89,6 +97,9 @@
             female: !!female,
             i
         }));
+    for (const [name, art] of [['華雄', 'huaxiong'], ['標袁術', 'yuanshu'], ['劉焉', 'liuyan']]) {
+        generals.push({ ...catalogByName[name], art, portrait: 'sanguosha-' + art + '.png', female: false, since: 4 });
+    }
     const skills = {
         奸雄: '受傷後可取得造成這次傷害的牌。',
         護駕: '主公技。需要閃時，可請魏將代出。',
@@ -210,7 +221,12 @@
         忍戒: '每受一點傷害或棄牌階段每棄一張牌獲一枚忍。',
         拜印: '覺醒技。準備時至少四忍，減一體力上限並獲極略。',
         極略: '花一忍可發動鬼才、放逐、集智、制衡或完殺。',
-        連破: '每回合若你曾殺死角色，該回合後可額外進行一回合。'
+        連破: '每回合若你曾殺死角色，該回合後可額外進行一回合。',
+        耀武: '紅色的殺對你造成傷害時，傷害來源選擇摸一張牌或回復一點體力。',
+        妄尊: '主公進入準備階段時，你可摸一張牌，使主公本回合的手牌上限減一。',
+        同疾: '鎖定技。你的手牌比體力多時，攻擊範圍涵蓋你的其他角色只能指定你為殺的目標。',
+        圖射: '你使用非裝備牌指定目標後，若手中沒有基本牌，可依目標人數摸等量的牌。',
+        立牧: '出牌時可用一張方片對自己使用樂不思蜀，再回復一點體力。你的判定區有牌時，對攻擊範圍內其他角色用牌不限距離與次數。'
     };
     const faces = {
         殺: '♠7 ♠8 ♠8 ♠9 ♠9 ♠10 ♠10 ♣2 ♣3 ♣4 ♣5 ♣6 ♣7 ♣8 ♣8 ♣9 ♣9 ♣10 ♣10 ♣11 ♣11 ♥10 ♥10 ♥11 ♦6 ♦7 ♦8 ♦9 ♦10 ♦13',
@@ -307,6 +323,8 @@
     );
     const D = {
         packs,
+        catalog,
+        catalogByName,
         generals,
         heroes: Object.fromEntries(generals.map((g) => [g.name, g])),
         skills,

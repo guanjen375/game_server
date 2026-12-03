@@ -267,7 +267,7 @@ async function fireSlashAtFullHealth(frame, double) {
             await page.reload();
             assert.equal(await page.$eval('#actionGap', (e) => e.value), '0.5');
         }
-        await a.evaluate(() => game.start(7));
+        await a.evaluate(() => game.start(27));
         await draft(a, '主公', '張飛');
         await a.waitForFunction(() => game.running && game.items.length > 1);
         await openLog(a);

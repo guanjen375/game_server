@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>三國殺 OL 牌桌</title>
+        <script type="importmap">
+            {
+                "imports": {
+                    "noname": "./noname.js",
+                    "vue": "./node_modules/.pnpm/vue@3.5.28/node_modules/vue/dist/vue.esm-browser.js",
+                    "pinyin-pro": "./node_modules/.pnpm/pinyin-pro@3.28.0/node_modules/pinyin-pro/dist/index.js",
+                    "dedent": "./node_modules/.pnpm/dedent@1.7.1/node_modules/dedent/dist/dedent.js"
+                }
+            }
+        </script>
+        <link rel="stylesheet" href="./layout/default/layout.css" />
+        <link rel="stylesheet" href="./layout/mobile/layout.css" />
+        <link rel="stylesheet" href="./layout/others/dialog.css" />
+        <link rel="stylesheet" href="./layout/others/skill.css" />
+        <link rel="stylesheet" href="./theme/simple/style.css" />
+        <link rel="stylesheet" href="./theme/style/card/simple.css" />
+        <link rel="stylesheet" href="./theme/style/cardback/default.css" />
+        <link rel="stylesheet" href="./theme/style/hp/default.css" />
+        <link rel="stylesheet" href="./frame.css" />
+        <script>
+            Promise.try ??= (fn, ...args) => new Promise((resolve) => resolve(fn(...args)));
+            Promise.withResolvers ??= () => {
+                let resolve, reject;
+                const promise = new Promise((r, j) => {
+                    resolve = r;
+                    reject = j;
+                });
+                return { promise, resolve, reject };
+            };
+        </script>
+        <script src="../sanguosha-ol-roster.js"></script>
+        <script type="module" src="./runtime.js"></script>
+    </head>
+    <body></body>
+</html>

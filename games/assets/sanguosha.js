@@ -22,17 +22,19 @@
         });
     }
     const cardLabel = (id) => cards[id].suit + D.rank(cards[id].rank) + ' ' + cards[id].name;
-    const startingHp = (hero, role, rulesVersion) => hero.hp + (role === '主公' && rulesVersion >= 3 ? 1 : 0);
+    const maximumHp = (hero, role, rulesVersion) => hero.hp + (role === '主公' && rulesVersion >= 3 ? 1 : 0);
+    const startingHp = (hero, role, rulesVersion) => maximumHp(hero, role, rulesVersion) - (hero.hp - (hero.initialHp ?? hero.hp));
     const forbiddenForms =
         '護駕 激將 救援 黃天 頌威 暴虐 血裔 制霸 若愚 鑿險 志繼 魂姿 拜印 涅槃 亂武 業炎 化身 新生 狂暴 武魂 忍戒 七星'.split(
             ' '
         );
     const allZones = (p) => [...p.hand, ...Object.values(p.equip), ...p.judges.map((j) => j.id)];
     class Match {
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 3) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 4) {
             if (seats.length !== 4) throw Error('三國殺須四個座位');
             this.seed = seed >>> 0;
             this.rulesVersion = rulesVersion;
+            this.generals = generals.filter((h) => !h.since || h.since <= rulesVersion);
             this.rng = this.seed;
             this.players = seats.map((s, i) => ({
                 i,
@@ -93,13 +95,13 @@
             for (const p of this.players) if (p.role) r.splice(r.indexOf(p.role), 1);
             return {
                 roles: r,
-                heroes: generals.filter((h) => !this.players.some((p) => p.hero === h.name)).map((h) => h.name)
+                heroes: this.generals.filter((h) => !this.players.some((p) => p.hero === h.name)).map((h) => h.name)
             };
         }
         assign(p, role, hero) {
             const h = heroes[hero];
             const hp = startingHp(h, role, this.rulesVersion);
-            Object.assign(p, { role, hero, hp, max: hp, faction: h.faction, female: h.female });
+            Object.assign(p, { role, hero, hp, max: maximumHp(h, role, this.rulesVersion), faction: h.faction, female: h.female });
         }
         launch() {
             const a = this.available();
@@ -552,6 +554,7 @@
                         { rescue: p }
                     );
                     if (!use) break;
+                    yield* this.tushe(q, 1);
                     this.recover(
                         p,
                         1 +
@@ -645,6 +648,15 @@
                     if (to.alive) this.draw(to, Math.max(0, to.max - to.hp));
                     return;
                 }
+            }
+            if (source?.alive && this.has(p, '耀武') && slashes.includes(cause) && ids.length === 1 &&
+                red(this.suit(source, ids[0]))) {
+                this.skill(p, '耀武', source);
+                const heal = source.hp < source.max && (yield* this.ask(source, '耀武 · 選擇效果', [
+                    choice('heal', '回復一點體力', 3), choice('draw', '摸一張牌', 2)
+                ])) === 'heal';
+                if (heal) this.recover(source);
+                else this.draw(source, 1);
             }
             const linked = !!nature && p.chained;
             const chain = linked && !spread ? this.order().filter((q) => q !== p && q.chained) : [];
@@ -815,6 +827,7 @@
                     r = red(s),
                     n = this.name(p, id);
                 if (hand) add(n, [id]);
+                if (!request && s === '♦' && this.has(p, '立牧')) add('樂不思蜀', [id], '立牧');
                 const convert = (skill, test, name) => {
                     if (test && this.has(p, skill) && (!hand || n !== name)) add(name, [id], skill);
                 };
@@ -1129,13 +1142,18 @@
                 }
             }
         }
+        limuReaches(p, q, excluded = []) {
+            return p !== q && p.judges.length > 0 && this.has(p, '立牧') && this.distance(p, q, excluded) <= this.range(p, excluded);
+        }
         canSlash(p, q, free = false, ignoreDistance = false, excluded = []) {
             return (
                 q !== p &&
                 q.alive &&
                 !(this.has(q, '空城') && !q.hand.length) &&
+                !this.others(p).some((r) => r !== q && this.has(r, '同疾') && r.hand.length > r.hp &&
+                    this.distance(p, r, excluded) <= this.range(p, excluded)) &&
                 (ignoreDistance || p.tianyi === 1 || this.distance(p, q, excluded) <= this.range(p, excluded)) &&
-                (free ||
+                (free || (p.tianyi !== -1 && this.limuReaches(p, q, excluded)) ||
                     (p.tianyi !== -1 &&
                         (this.has(p, '咆哮') ||
                             cards[p.equip.武器]?.name === '諸葛連弩' ||
@@ -1174,6 +1192,7 @@
             };
         }
         targets(p, f, free = false) {
+            if (f.skill === '立牧') return p.judges.some((j) => j.name === '樂不思蜀') || this.has(p, '謙遜') ? [] : [p];
             const n = f.name,
                 c = f.ids[0],
                 s = c != null ? this.suit(p, c) : null;
@@ -1189,7 +1208,7 @@
                         (q) =>
                             !this.has(q, '謙遜') &&
                             allZones(q).length &&
-                            (this.has(p, '奇才') || this.distance(p, q, f.ids) <= 1)
+                            (this.has(p, '奇才') || this.limuReaches(p, q, f.ids) || this.distance(p, q, f.ids) <= 1)
                     );
                 case '過河拆橋':
                     return xs.filter((q) => allZones(q).length);
@@ -1203,6 +1222,7 @@
                             (n === '樂不思蜀'
                                 ? !this.has(q, '謙遜')
                                 : this.has(p, '奇才') ||
+                                  this.limuReaches(p, q, f.ids) ||
                                   this.distance(p, q, f.ids) <= (this.has(p, '斷糧') ? 2 : 1))
                     );
                 case '鐵索連環':
@@ -1225,6 +1245,7 @@
         }
         playScore(p, f) {
             const n = f.name;
+            if (f.skill === '立牧') return p.hp < p.max ? 14 : p.hand.filter((id) => slashes.includes(cards[id].name)).length > 1 ? 7 : -1;
             if (n === '桃') return 18;
             if (D.slot(n)) return p.equip[D.slot(n)] == null ? 12 : this.has(p, '梟姬') ? 5 : -2;
             if (n === '無中生有')
@@ -1549,7 +1570,7 @@
             if (!paid) return false;
             const { ids, suit } = paid;
             const recast = n === '鐵索連環' && !targets.length;
-            return yield* this.cardAction(
+            const used = yield* this.cardAction(
                 p,
                 n,
                 targets,
@@ -1567,6 +1588,15 @@
                 ),
                 { provider, borrow, recast }
             );
+            if (used && f.skill === '立牧') this.recover(p);
+            return used;
+        }
+        *tushe(p, count) {
+            if (count && this.has(p, '圖射') && !p.hand.some((id) => basics.includes(this.name(p, id))) &&
+                (yield* this.yes(p, '圖射'))) {
+                this.skill(p, '圖射');
+                this.draw(p, count);
+            }
         }
         *cardAction(p, n, targets, ids, resolution, { provider = p, borrow = null, recast = false } = {}) {
             const pip = ids.length === 1 ? '（' + cards[ids[0]].suit + D.rank(cards[ids[0]].rank) + '）' : '';
@@ -1589,6 +1619,7 @@
                 }
             );
             try {
+                if (!recast && !D.slot(n)) yield* this.tushe(p, targets.length);
                 return yield* resolution;
             } finally {
                 this.currentUseId = parent;
@@ -2249,7 +2280,7 @@
         addForms(p, n) {
             const taken = new Set(this.players.flatMap((q) => [q.hero, ...q.forms]));
             const pool = this.shuffle(
-                generals.filter((h) => h.faction !== '神' && !taken.has(h.name)).map((h) => h.name)
+                this.generals.filter((h) => h.faction !== '神' && !taken.has(h.name)).map((h) => h.name)
             );
             p.forms.push(...pool.slice(0, n));
         }
@@ -2312,6 +2343,15 @@
             p.stolenSkills.push(...skills);
         }
         *startPhase(p) {
+            if (p.role === '主公') {
+                for (const q of this.order(p.i)) {
+                    if (this.has(q, '妄尊') && (yield* this.yes(q, '妄尊'))) {
+                        this.skill(q, '妄尊', p);
+                        this.draw(q, 1);
+                        p.used.妄尊 = (p.used.妄尊 || 0) + 1;
+                    }
+                }
+            }
             if (this.has(p, '化身') && p.forms.length) yield* this.form(p);
             if (this.has(p, '鑿險') && !p.marks.鑿險 && p.field.length >= 3) this.awaken(p, '鑿險', ['急襲']);
             if (this.lordHas(p, '若愚') && !p.marks.若愚 && this.alive().every((q) => q.hp >= p.hp)) {
@@ -2584,7 +2624,7 @@
         }
         limit(p) {
             return (
-                Math.max(0, p.hp) +
+                Math.max(0, p.hp) - (p.i === this.turn ? (p.used.妄尊 || 0) : 0) +
                 (this.has(p, '絕境') ? 2 : 0) +
                 (this.lordHas(p, '血裔') ? 2 * this.others(p).filter((q) => q.faction === '群').length : 0)
             );
@@ -2895,7 +2935,7 @@
             };
         }
     }
-    const S = { Match, cardLabel, startingHp };
+    const S = { Match, cardLabel, startingHp, maximumHp };
     if (typeof module === 'object') module.exports = S;
     else window.Sanguosha = S;
 })();

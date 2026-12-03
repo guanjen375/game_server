@@ -29,6 +29,9 @@ import errno
 import gzip
 import hashlib
 import html
+import mimetypes
+from functools import lru_cache
+from zipfile import ZipFile
 import ipaddress
 import json
 import os
@@ -120,6 +123,11 @@ CATALOG = {
         "desc": "選身分、點將，與同陣營玩家或 BOT 在四人軍爭桌交鋒。",
         "aliases": ["三國殺", "三国杀"],
     },
+    "sanguosha-ol": {
+        "name": "三國殺 OL", "category": "卡牌", "icon": "殺", "seats": 4,
+        "desc": "591 個身分局武將版本。與真人或 BOT 選將，四人明陣營對戰。",
+        "aliases": [],
+    },
     "splendor": {
         "name": "璀璨寶石", "category": "卡牌", "icon": "◆", "seats": "2–4",
         "desc": "收集寶石、投資工坊，爭取貴族來訪與最高聲望。",
@@ -136,8 +144,16 @@ SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 ASSETS_DIR = GAMES_DIR / "assets"
 ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-               ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+               ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
                ".bin": "application/octet-stream", ".mp4": "video/mp4"}
+
+NONAME_DIR = BASE_DIR / "vendor" / "noname"
+NONAME_LOCAL = {"frame.html", "frame.css", "runtime.js", "tianfeng.js", "ol-rules.js", "backport.js", "editions.json", "skills.json", "LICENSE", "THIRD-PARTY.txt", "core.zip", "package.py", "README.md"}
+
+@lru_cache(maxsize=2)
+def noname_archive(name):
+    return ZipFile(NONAME_DIR / name)
+
 
 # 插在每個遊戲頁面最後：點左上角的遊戲圖示回到大廳（手機「加入主畫面」後沒有上一頁按鈕）
 HOME_BUTTON = """<script>
@@ -533,8 +549,9 @@ def page_shell(title, body):
 def game_card(game, modelled=False, favorite=False, favorites_only=False):
     slug, category = game["slug"], html.escape(game["category"], quote=True)
     name = html.escape(game["name"])
-    if (ASSETS_DIR / f"{slug}.webp").is_file():
-        cover = f'<img src="/assets/{slug}.webp" alt="" width="680" height="383" loading="lazy" decoding="async">'
+    art = "sanguosha" if slug == "sanguosha-ol" else slug
+    if (ASSETS_DIR / f"{art}.webp").is_file():
+        cover = f'<img src="/assets/{art}.webp" alt="" width="680" height="383" loading="lazy" decoding="async">'
     else:
         cover = f'<span class="cover-letter" aria-hidden="true">{html.escape(game["icon"])}</span>'
     players = (f'<span class="players"><i class="ui-icon i-people" aria-hidden="true"></i>{game["seats"]} 人</span>'
@@ -605,12 +622,14 @@ def lobby_page(address, bots=None, favorites=(), favorites_only=False):
 def room_page(game, code=""):
     slug = game["slug"]
     sizes = ",".join(str(n) for n in rooms.CAPACITIES[slug])
+    art = "sanguosha" if slug == "sanguosha-ol" else slug
+    editions = '<p><a href="/sanguosha-ol">三國殺 OL · 591 個武將版本</a></p>' if slug == "sanguosha" and not code else ""
     body = f"""<link rel="stylesheet" href="/assets/room.css">
 <main class="shell room-main" id="main" data-game="{slug}" data-code="{code}" data-sizes="{sizes}">
   <section class="room-card" id="roomCard">
-    <div class="room-cover"><img src="/assets/{slug}.webp" alt=""></div>
+    <div class="room-cover"><img src="/assets/{art}.webp" alt=""></div>
     <div class="room-content"><h1>{html.escape(game["name"])}</h1>
-      <div id="roomPanel"></div>
+      <div id="roomPanel"></div>{editions}
     </div>
   </section>
   <p id="roomPresence" role="status" hidden></p>
@@ -988,6 +1007,42 @@ class GameHandler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
+    def send_noname(self, name, send_body):
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or not name:
+            return self.send_page(HTTPStatus.NOT_FOUND, not_found_page(), send_body)
+        try:
+            if name in NONAME_LOCAL:
+                file = NONAME_DIR / name
+                stamp = file.stat().st_mtime_ns
+                read = file.read_bytes
+            else:
+                archive = noname_archive("cards.zip" if name.startswith("image/card/") else "core.zip")
+                entry = archive.getinfo(name)
+                stamp = entry.CRC
+                read = lambda: archive.read(entry)
+        except (OSError, KeyError):
+            return self.send_page(HTTPStatus.NOT_FOUND, not_found_page(), send_body)
+        etag = f'"noname-{stamp:x}"'
+        cached = self.headers.get("If-None-Match") == etag
+        self.send_response(HTTPStatus.NOT_MODIFIED if cached else HTTPStatus.OK)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        if not cached:
+            body = read()
+            media = "text/plain; charset=utf-8" if name == "LICENSE" else (mimetypes.guess_type(name)[0] or "application/octet-stream")
+            self.send_header("Content-Type", media)
+            if len(body) > 2048 and path.suffix in (".js", ".json", ".css", ".html"):
+                self.send_header("Vary", "Accept-Encoding")
+                if "gzip" in self.headers.get("Accept-Encoding", ""):
+                    body = gzip.compress(body, compresslevel=3, mtime=0)
+                    self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if send_body and not cached:
+            self.wfile.write(body)
+
     def send_asset(self, name, send_body):
         # 僅公開 assets 裡的前端檔案。請求路徑不能包含子目錄。
         media = ASSET_TYPES.get(Path(name).suffix)
@@ -1037,6 +1092,8 @@ class GameHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             return self.send_page(HTTPStatus.OK, room_page(dict(slug=room.game, **CATALOG[room.game]), code), send_body)
+        if path.startswith("/assets/noname/"):
+            return self.send_noname(path[len("/assets/noname/"):], send_body)
         if path.startswith("/assets/"):
             return self.send_asset(path[len("/assets/"):], send_body)
         if path in ("/", "/index.html"):
@@ -1111,9 +1168,10 @@ class GameServer(ThreadingHTTPServer):
     bots = None               # 訓練好的模型（model_bot.Bots）；None＝沒有模型可以選，電腦都用遊戲頁面自己的打法
 
     def __init__(self, *args, **kwargs):
-        self.rooms = rooms.Rooms()
         self.next_reap = time.monotonic() + 60
         super().__init__(*args, **kwargs)
+        host, port = self.server_address[:2]
+        self.rooms = rooms.Rooms(f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{port}")
 
     def service_actions(self):
         if time.monotonic() >= self.next_reap:

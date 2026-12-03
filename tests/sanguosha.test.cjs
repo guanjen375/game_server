@@ -24,7 +24,7 @@ test('all humans choose before any BOT, including a human behind a BOT, with con
     const table = startTable('sanguosha', ['human', 'bot', 'human', 'bot']);
     let { views } = table.start();
     assert.deepEqual(views[0].draft.roles, D.roles);
-    assert.equal(views[0].draft.heroes.length, 65);
+    assert.equal(views[0].draft.heroes.length, D.generals.length);
     assert.equal(views[2].decision, null);
     const original = views[0].decision;
     const draft = (seat, role, hero, decision = views[seat].decision) =>
@@ -58,7 +58,7 @@ test('a BOT lord gains one starting and maximum HP and recordings retain the rul
     assert.ok(g.move(0, { role: '忠臣', hero: '劉備' }));
     assert.ok(g.players[g.lord].ai);
     const record = g.record();
-    assert.equal(record.rulesVersion, 3);
+    assert.equal(record.rulesVersion, 4);
     const old = Match.replay({ ...record, rulesVersion: 2 });
     for (const [match, bonus] of [[g, 1], [Match.replay(record), 1], [old, 0]]) {
         for (const p of match.view(0).players) {
@@ -85,7 +85,7 @@ test('all four seats see both camps from the opening turn and bots recognize the
     }
 });
 
-test('all 65 classic generals play, both sides can win and the complete public action sequence can be replayed', () => {
+test('all available generals play, both sides can win and the complete public action sequence can be replayed', () => {
     assert.deepEqual(
         Object.values(D.packs).map((p) => p.length),
         [25, 10, 10, 10, 10]
@@ -96,7 +96,7 @@ test('all 65 classic generals play, both sides can win and the complete public a
     for (let i = 0; i < D.generals.length; i++) {
         const g = new Match(layout, 177 + i);
         for (let j = 0; j < 4; j++)
-            assert.ok(g.move(j, { role: D.roles[(i + j) % 4], hero: D.generals[(i + 17 * j) % 65].name }));
+            assert.ok(g.move(j, { role: D.roles[(i + j) % 4], hero: D.generals[(i + 17 * j) % D.generals.length].name }));
         while (!g.winner) {
             assert.ok(g.prompt && g.actions.length < 4000, 'stuck ' + D.generals[i].name);
             assert.ok(g.move(g.prompt.seat, g.bot()));
@@ -670,4 +670,64 @@ test('劉備 can use the two-diamond fire slash supplied through 激將 by a Shu
     assert.equal(use.as, '火殺');
     assert.equal(use.seat, lord.i);
     assert.equal(g.events.find((e) => e.kind === 'damage').source, lord.i);
+});
+
+test('劉焉 can use 立牧 on himself, draw for confirmed targets, and continue using in-range slashes', () => {
+    const g=new Match(seats(Array(4).fill('human')),4);
+    for (const [i,hero] of ['劉焉','曹操','張飛','關羽'].entries()) g.move(i,{hero,role:D.roles[i]});
+    const [p,q]=g.players;
+    const diamond=D.cards.findIndex(c=>c.name==='閃' && c.suit==='♦');
+    for (const player of g.players) player.hand=[];
+    p.hand=[diamond];
+    p.hp=p.max-1;
+    g.pile=D.cards.map((_,i)=>i).filter(i=>i!==diamond);
+    const form=g.offers(p).find(f=>f.skill==='立牧');
+    assert.deepEqual(g.targets(p,form),[p]);
+    const use=g.use(p,form,[p]);
+    assert.match(use.next().value.text,/圖射/);
+    assert.equal(use.next('yes').done,true);
+    assert.equal(p.hp,p.max);
+    assert.equal(p.hand.length,1);
+    assert.deepEqual(p.judges,[{name:'樂不思蜀',id:diamond,source:p.i}]);
+    p.slashCount=1;
+    assert.equal(g.canSlash(p,q),true);
+    p.judges=[];
+    assert.equal(g.canSlash(p,q),false);
+    p.hand=[D.cards.findIndex(c=>c.name==='殺')];
+    assert.equal(g.tushe(p,2).next().done,true);
+    p.hand=[];
+    const draw=g.tushe(p,2);
+    assert.match(draw.next().value.text,/圖射/);
+    draw.next('yes');assert.equal(p.hand.length,2);
+});
+
+test('標袁術 restricts in-range 殺 targets and chooses 妄尊 during the lord preparation', () => {
+    const g=new Match(seats(Array(4).fill('human')),8);
+    for (const [i,hero] of ['張飛','標袁術','關羽','黃蓋'].entries()) g.move(i,{hero,role:D.roles[i]});
+    const [lord,yuan,,other]=g.players;
+    yuan.hand=D.cards.map((_,i)=>i).slice(0,yuan.hp+1);
+    assert.ok(g.canSlash(lord,yuan));
+    assert.equal(g.canSlash(lord,other),false);
+    yuan.hand.pop();
+    assert.ok(g.canSlash(lord,other));
+    const prepare=g.startPhase(lord), hand=yuan.hand.length;
+    assert.equal(prepare.next().value.seat,1);
+    assert.equal(prepare.next('yes').done,true);
+    assert.equal(yuan.hand.length,hand+1);
+    assert.equal(g.limit(lord),lord.hp-1);
+});
+
+test('華雄 grants the source of a red slash its choice before damage', () => {
+    const g=new Match(seats(Array(4).fill('human')),11);
+    for (const [i,hero] of ['張飛','華雄','關羽','周瑜'].entries()) g.move(i,{hero,role:D.roles[i]});
+    const [attacker,victim]=g.players, hp=victim.hp;
+    attacker.hp=attacker.max-1;
+    const redSlash=D.cards.findIndex(c=>c.name==='殺' && D.red(c.suit));
+    const hit=g.damage(attacker,victim,1,'',[redSlash],'殺');
+    const question=hit.next().value;
+    assert.equal(question.seat,0);
+    assert.match(question.text,/耀武/);
+    assert.equal(hit.next('heal').done,true);
+    assert.equal(attacker.hp,attacker.max);
+    assert.equal(victim.hp,hp-1);
 });

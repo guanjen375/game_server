@@ -83,6 +83,7 @@ main {
         url('sanguosha.webp') center/cover;
 }
 .draft-head,
+.roster-heading,
 .decision-line,
 .hand-heading,
 .modal-head,
@@ -92,6 +93,34 @@ main {
     justify-content: space-between;
     gap: 12px;
 }
+.catalog-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+}
+.catalog-filters input[type='search'] {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+.catalog-filters input[type='search'], .catalog-filters select {
+    padding: 0.5rem;
+    border-radius: 4px;
+}
+#catalogCount { margin: 0.8rem 0 0.3rem; }
+#catalogList { list-style: none; margin: 0; padding: 0; }
+#catalogList li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.65rem 0;
+    border-bottom: 1px solid #746750;
+}
+#catalogList li div { display: grid; gap: 0.25rem; }
+#catalogList li div:last-child { flex-shrink: 0; text-align: center; }
+#catalogList small { opacity: 0.8; }
+#catalogList a { color: inherit; }
 h1,
 h2,
 h3,

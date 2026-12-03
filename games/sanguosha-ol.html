@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-Hant" data-game="sanguosha-ol">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+        <meta name="theme-color" content="#232924" />
+        <title>三國殺 OL｜四人明身分局</title>
+        <link rel="stylesheet" href="assets/palette.css" />
+        <link rel="stylesheet" href="assets/tables.css" />
+        <link rel="stylesheet" href="assets/sanguosha.css" />
+        <link rel="stylesheet" href="assets/sanguosha-ol.css" />
+        <script src="assets/interface.js" defer></script>
+        <script src="assets/sanguosha-ol-roster.js" defer></script>
+        <script src="assets/sanguosha-ol-draft.js" defer></script>
+        <script src="assets/sanguosha-data.js" defer></script>
+        <script src="assets/sanguosha-fx.js" defer></script>
+        <script src="assets/sanguosha-ol-table.js" defer></script>
+    </head>
+    <body>
+        <header class="table-header">
+            <div class="table-identity">
+                <span class="table-emblem" data-game-mark>殺</span>
+                <div>
+                    <h1>三國殺 OL</h1>
+                    <p class="table-round" id="statusLine">四人明身分局</p>
+                </div>
+            </div>
+            <nav class="table-tools">
+                <button class="table-tool" id="rulesBtn">規則</button>
+                <details class="table-menu">
+                    <summary class="table-tool" aria-label="牌桌選單">選單</summary>
+                    <div class="menu-panel">
+                        <button class="table-tool" id="logBtn">戰報</button
+                        ><button class="table-tool" id="newBtn">重新點將</button>
+                    </div>
+                </details>
+            </nav>
+        </header>
+        <main>
+            <section class="draft-shell" id="draft">
+                <div class="draft-head">
+                    <div>
+                        <h2>點將臺</h2>
+                        <p id="draftStatus" aria-live="polite"></p>
+                    </div>
+                    <ul id="draftSeats" class="draft-seats"></ul>
+                </div>
+                <div class="draft-grid">
+                    <section class="roster">
+                        <div class="ol-search">
+                            <input
+                                id="search"
+                                type="search"
+                                placeholder="搜尋武將或技能"
+                                aria-label="搜尋武將或技能"
+                            /><select id="pack" aria-label="武將包">
+                                <option value="">全部武將包</option></select
+                            ><span id="count"></span>
+                        </div>
+                        <div id="generals" class="generals"></div>
+                    </section>
+                    <section class="enlist">
+                        <h3>你的身分</h3>
+                        <div id="roles" class="roles"></div>
+                        <div class="hero-panel">
+                            <div id="draftPortrait" class="large-portrait"></div>
+                            <div>
+                                <small id="origin"></small>
+                                <h3 id="heroName"></h3>
+                                <span id="heroHealth"></span>
+                            </div>
+                        </div>
+                        <label id="godFaction" class="setting" hidden
+                            >神將本局勢力<select id="faction"></select
+                        ></label>
+                        <div id="skills" class="skill-list"></div>
+                        <button id="confirmDraft" class="gold primary">確認出陣</button>
+                    </section>
+                </div>
+            </section>
+            <section id="battle" hidden>
+                <div id="seats" class="ol-seats"></div>
+                <div id="olField">
+                    <iframe id="core" title="三國殺 OL 牌桌" hidden></iframe
+                    ><img id="screen" alt="目前可操作的牌桌，可點選或拖曳" draggable="false" hidden />
+                    <div id="waiting" hidden></div>
+                    <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+                </div>
+                <div class="command">
+                    <div class="action-feed">
+                        <div id="currentUse" hidden><span>目前用牌</span><strong id="useText"></strong></div>
+                        <div class="current-action">
+                            <span>目前動作</span><strong id="action" aria-live="polite"></strong
+                            ><small id="elapsed"></small>
+                        </div>
+                    </div>
+                    <strong id="prompt"></strong>
+                    <div id="actions" class="actions" aria-label="可用操作"></div>
+                    <details>
+                        <summary>我的手牌</summary>
+                        <div id="hand" class="ol-hand"></div>
+                    </details>
+                    <button class="gold" data-next-round id="next" hidden>再戰一局</button>
+                </div>
+            </section>
+            <p id="error" role="alert"></p>
+        </main>
+        <dialog id="rules">
+            <div class="modal-head">
+                <h2>規則與設定</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body">
+                <p>
+                    主公一名、忠臣一名、反賊兩名。真人依座位先選，BOT
+                    從剩餘的身分和武將抽取。身分公開，主公先行，起始體力及上限各加一。每人四張起手牌。
+                </p>
+                <p>消滅兩名反賊，主忠獲勝。主公陣亡，反賊獲勝。牌堆使用標準、EX 及軍爭共 160 張牌。</p>
+                <p>
+                    點手牌、技能及目標後確認。可在桌面完成拼點、觀星及需要拖曳的技能。點上方武將可查看技能和公開裝備。
+                </p>
+                <label class="setting"
+                    >動作最短顯示時間<select id="gap">
+                        <option value="0.5">0.5 秒</option>
+                        <option value="1" selected>1 秒</option>
+                        <option value="2">2 秒</option>
+                        <option value="3">3 秒</option>
+                    </select></label
+                >
+                <label class="setting"
+                    >戰鬥動畫<select id="fxSource">
+                        <option value="table">四人牌桌特效</option>
+                        <option value="original">同步播放原片</option>
+                    </select></label
+                >
+                <label class="setting"><input type="checkbox" id="sound" />播放動畫原音</label>
+                <p>
+                    <a href="https://www.sanguosha.com/hero" target="_blank" rel="noopener"
+                        >三國殺 OL 武將庫</a
+                    >
+                    ·
+                    <a href="https://github.com/libnoname/noname" target="_blank" rel="noopener"
+                        >無名殺規則核心</a
+                    >
+                    · <a href="/assets/noname/LICENSE" target="_blank" rel="noopener">GPLv3</a> · <a href="/assets/noname/core.zip" download>核心原始碼</a>
+                </p>
+            </div>
+        </dialog>
+        <dialog id="history">
+            <div class="modal-head">
+                <h2>戰報</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="entries" class="modal-body"></div>
+        </dialog>
+        <dialog id="detail">
+            <div class="modal-head">
+                <h2 id="detailName"></h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="detailText" class="modal-body"></div>
+        </dialog>
+        <dialog id="restart">
+            <div class="modal-head"><h2>重新點將</h2></div>
+            <div class="modal-body"><p>目前的對局會存成未完成。</p></div>
+            <div class="modal-foot">
+                <button data-close>留在牌桌</button><button class="gold" id="restartConfirm">開新局</button>
+            </div>
+        </dialog>
+    </body>
+</html>

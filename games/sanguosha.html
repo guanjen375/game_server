@@ -9,6 +9,7 @@
         <link rel="stylesheet" href="assets/tables.css" />
         <link rel="stylesheet" href="assets/sanguosha.css" />
         <script src="assets/interface.js" defer></script>
+        <script src="assets/sanguosha-ol-roster.js" defer></script>
         <script src="assets/sanguosha-data.js" defer></script>
         <script src="assets/sanguosha.js" defer></script>
         <script src="assets/sanguosha-fx.js" defer></script>
@@ -50,7 +51,7 @@
                 </div>
                 <div class="draft-grid">
                     <section class="roster">
-                        <h3>武將</h3>
+                        <div class="roster-heading"><h3>武將</h3><button type="button" class="quiet" id="catalogBtn">OL 武將圖鑑</button><a class="quiet" href="/sanguosha-ol" target="_top">進入 OL 全武將桌</a></div>
                         <div id="filters" class="filters" aria-label="武將擴充包"></div>
                         <div id="generals" class="generals"></div>
                     </section>
@@ -101,6 +102,18 @@
                 </div>
             </section>
         </main>
+        <dialog id="catalogDialog" aria-labelledby="catalogTitle">
+            <div class="modal-head"><h2 id="catalogTitle">OL 武將圖鑑</h2><button data-close aria-label="關閉">×</button></div>
+            <div class="modal-body">
+                <div class="catalog-filters">
+                    <input type="search" id="catalogSearch" aria-label="搜尋武將或技能" placeholder="搜尋武將或技能" />
+                    <select id="catalogPack" aria-label="武將包"><option value="">全部武將包</option></select>
+                    <label><input type="checkbox" id="catalogPlayable" /> 經典桌可出陣</label>
+                </div>
+                <p id="catalogCount" role="status"></p>
+                <ul id="catalogList"></ul>
+            </div>
+        </dialog>
         <dialog id="rulesDialog">
             <div class="modal-head">
                 <h2>規則與設定</h2>
@@ -121,7 +134,7 @@
                 </p>
                 <h3>牌與武將</h3>
                 <p>
-                    牌堆使用標準、EX 和軍爭共 160 張。65 名武將使用經典技能，神趙雲的【龍魂】採 OL
+                    牌堆使用標準、EX 和軍爭共 160 張。經典桌開放 68 名武將，神趙雲的【龍魂】採 OL
                     版，可選單張轉化或雙張加強。點武將查看技能、裝備與判定區，點手牌選擇用法。可點亮起的武將指定目標。
                 </p>
                 <p>

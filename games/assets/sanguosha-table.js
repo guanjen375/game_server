@@ -14,7 +14,7 @@
         忠臣: '保護主公，消滅兩名反賊。',
         反賊: '與另一名反賊合力擊敗主公。'
     };
-    const packOf = (hero) => Object.entries(D.packs).find(([, rows]) => rows.some(([n]) => n === hero))?.[0];
+    const draftPacks = [...new Set(D.generals.map((h) => h.pack))];
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const actionGaps = [0.5, 1, 2, 3];
     function collateralBlock(view, seat, id) {
@@ -249,7 +249,7 @@
                 if (fresh && !this.ghost)
                     this.ghost = v.players.map((p) => ({
                         ...p,
-                        hp: p.max,
+                        hp: S.startingHp(D.heroes[p.hero], p.role, v.rulesVersion),
                         alive: true,
                         chained: false,
                         faceDown: false,
@@ -436,6 +436,27 @@
             if (this.view?.phase === '選將') this.renderDraft();
             else if (this.view) this.renderBoard();
         }
+        renderCatalog() {
+            const search = $('catalogSearch').value.trim().toLocaleLowerCase();
+            const pack = $('catalogPack').value;
+            const playable = $('catalogPlayable').checked;
+            const available = this.view?.draft?.heroes || [];
+            const matches = D.catalog.filter((h) =>
+                (!pack || h.pack === pack) && (!playable || D.heroes[h.name]) &&
+                [h.name, ...h.skills].some((s) => s.toLocaleLowerCase().includes(search))
+            );
+            $('catalogCount').textContent = matches.length + ' 個版本，其中 ' +
+                matches.filter((h) => D.heroes[h.name]).length + ' 個可在經典桌出陣';
+            $('catalogList').innerHTML = matches.map((h) => {
+                const stats = h.initialHp === h.hp ? h.hp : h.initialHp + '/' + h.hp;
+                return '<li><div><strong>' + esc(h.name) + '</strong><small>' + esc(h.pack) + ' · ' +
+                    esc(h.faction) + ' · 體力 ' + stats + '</small><span>' + esc(h.skills.join('、')) +
+                    '</span></div><div><a href="https://www.sanguosha.com/hero/' + h.id +
+                    '" target="_blank" rel="noopener noreferrer">官網技能</a><a href="/sanguosha-ol?solo=1&amp;hero=' + h.id + '" target="_blank" rel="noopener">OL 單人出陣</a>' +
+                    (available.includes(h.name) ? '<button type="button" class="quiet" data-pick-general="' +
+                        esc(h.name) + '">選將</button>' : '') + '</div></li>';
+            }).join('');
+        }
         renderDraft() {
             const v = this.view,
                 me = v.players[this.seat],
@@ -488,13 +509,13 @@
                 )
                 .join('');
             $('roleGoal').textContent = goal[this.role] || '主公一名、忠臣一名、反賊兩名。';
-            $('filters').innerHTML = ['全部', ...Object.keys(D.packs)]
+            $('filters').innerHTML = ['全部', ...draftPacks]
                 .map(
                     (k) =>
                         '<button data-pack="' + k + '" aria-pressed="' + (k === this.pack) + '">' + k + '</button>'
                 )
                 .join('');
-            const heroes = this.pack === '全部' ? D.generals : D.packs[this.pack].map((row) => D.heroes[row[0]]);
+            const heroes = this.pack === '全部' ? D.generals : D.generals.filter((h) => h.pack === this.pack);
             $('generals').innerHTML = heroes
                 .map(
                     (h) =>
@@ -513,13 +534,15 @@
                 .join('');
             const h = D.heroes[this.hero];
             const hp = h && S.startingHp(h, this.role, v.rulesVersion);
+            const max = h && S.maximumHp(h, this.role, v.rulesVersion);
             $('draftPortrait').className = 'large-portrait' + (h ? ' portrait' : '');
             $('draftPortrait').style = h ? F.heroArt(h) : '';
-            $('heroOrigin').textContent = h ? packOf(h.name) + ' · ' + h.faction : '';
+            $('heroOrigin').textContent = h ? h.pack + ' · ' + h.faction : '';
             $('heroName').textContent = h?.name || '等候選將';
-            $('heroHealth').textContent = h ? '體力 ' + hp + (hp > h.hp ? '（主公 +1）' : '') : '';
+            $('heroHealth').textContent = h ? '體力 ' + hp + (hp < max ? '/' + max : '') + (max > h.hp ? '（主公 +1）' : '') : '';
             $('heroDetail').innerHTML = h ? skillList(h.skills) : '';
             $('confirmDraft').disabled = !mine || !h || !this.role || this.pending;
+            if ($('catalogDialog').open) this.renderCatalog();
         }
         renderSeats() {
             const v = this.view;
@@ -789,7 +812,7 @@
                     players: names.map((hero, i) => {
                         const h = D.heroes[hero], role = D.roles[i];
                         const hp = S.startingHp(h, role, v.rulesVersion);
-                        return { ...v.players[i], role, hero, hp, max: hp, faction: h.faction };
+                        return { ...v.players[i], role, hero, hp, max: S.maximumHp(h, role, v.rulesVersion), faction: h.faction };
                     })
                 };
                 $('battle').hidden = false;
@@ -825,6 +848,21 @@
             this.open('filmDialog');
         }
         bind() {
+            for (const pack of new Set(D.catalog.map((h) => h.pack))) $('catalogPack').add(new Option(pack, pack));
+            $('catalogBtn').onclick = () => {
+                this.renderCatalog();
+                this.open('catalogDialog');
+                $('catalogSearch').focus();
+            };
+            $('catalogSearch').oninput = $('catalogPack').onchange = $('catalogPlayable').onchange = () => this.renderCatalog();
+            $('catalogList').onclick = (e) => {
+                const hero = e.target.closest('[data-pick-general]')?.dataset.pickGeneral;
+                if (!hero || !this.view?.draft?.heroes.includes(hero)) return;
+                this.hero = hero;
+                this.pack = '全部';
+                $('catalogDialog').close();
+                this.renderDraft();
+            };
             if (window.ResizeObserver) new ResizeObserver(() => this.fitHand()).observe($('hand'));
             $('rulesBtn').onclick = () => this.open('rulesDialog');
             $('newBtn').onclick = () => this.open('newDialog');

@@ -29,7 +29,11 @@
     const root = new URL('.', document.currentScript.src);
     const asset = (name) => new URL('sanguosha-' + name, root).href;
     const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const heroArt = (h) => '--gx:' + ((h.i % 10) * 100) / 9 + '%;--gy:' + (Math.floor(h.i / 10) * 100) / 6 + '%';
+    const heroArt = (h) => h?.hidden ? "background:#495449" : Number.isInteger(h?.olIndex)
+        ? "background-image:url(/assets/sanguosha-ol-art-" + Math.floor(h.olIndex / 64) + ".webp);background-size:800% 800%;background-position:" + (h.olIndex % 8) * 100 / 7 + "% " + (Math.floor(h.olIndex / 8) % 8) * 100 / 7 + "%"
+        : h.portrait
+        ? 'background-image:url(' + new URL(h.portrait,root).href + ');background-size:cover;background-position:center top'
+        : '--gx:' + ((h.i % 10) * 100) / 9 + '%;--gy:' + (Math.floor(h.i / 10) * 100) / 6 + '%';
     function recordedSegment(event) {
         if (event.kind === 'card' && event.targets?.some((seat) => seat !== event.seat)) {
             return event.as === '雷殺' ? [381.35, 381.82] : [121.25, 121.8];
@@ -469,7 +473,7 @@
                 sash = node('fx-victory-sash'),
                 portrait = node('portrait victory-portrait'),
                 word = document.createElement('img');
-            portrait.style = heroArt(window.SanguoshaData.heroes[who.hero]);
+            portrait.style = heroArt(who.art || window.SanguoshaData.heroes[who.hero]);
             word.src = asset('victory.webp');
             word.alt = '';
             sheet.append(sash, portrait, word);
@@ -593,12 +597,13 @@
                     return this.localMovie('strike', e.seat, sound);
                 }
                 case 'skill': {
+                    if (e.skill === '圖射') return this.play({ ...e, kind: 'cutin' }, v, me, sound, original);
                     if (
                         ['涅槃', '業炎', '亂武', '神憤', '鑿險', '志繼', '魂姿', '拜印', '若愚'].includes(e.skill)
                     ) {
                         const x = from.x < w * 0.5 ? 0 : w * 0.55;
                         const art = node('portrait fx-general');
-                        art.style = heroArt(window.SanguoshaData.heroes[v.players[e.seat].hero]);
+                        art.style = heroArt(v.players[e.seat].art || window.SanguoshaData.heroes[v.players[e.seat].hero]);
                         this.place(art, x + w * 0.08, h * 0.26, w * 0.26, h * 0.73);
                         await Promise.all([
                             animate(

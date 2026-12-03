@@ -13,7 +13,7 @@ from pathlib import Path
 CAPACITIES = {
     "banqi": (2,), "xiangqi": (2,), "reversi": (2,),
     "mahjong": (4,), "mahjong-me": (4,), "gongzhu": (4,), "bigtwo": (4,),
-    "paipaizhan": (4,), "sanguosha": (4,), "splendor": (2, 3, 4),
+    "paipaizhan": (4,), "sanguosha": (4,), "sanguosha-ol": (4,), "splendor": (2, 3, 4),
 }
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_RE = re.compile(r"[A-Z2-9]{6}")
@@ -88,7 +88,8 @@ class Table:
 
 
 class Room:
-    def __init__(self, code, game, count, humans, token, save_record, bots=None):
+    def __init__(self, code, game, count, humans, token, save_record, bots=None, engine_origin=None):
+        self.engine_origin = engine_origin
         self.code, self.game = code, game
         self.seats = ["human"] + ["open"] * (humans - 1) + ["bot"] * (count - humans)
         self.tokens = [token] + [None] * (count - 1)
@@ -101,6 +102,7 @@ class Room:
         self.table = None
         self.views = []
         self.table_version = 0
+        self.last_engine_poll = 0
         self.save_record = save_record
         self.bots = bots
         self.bot_play = "builtin"
@@ -156,9 +158,32 @@ class Room:
             seat = self.member(token)
             self.touch(seat, now)
             if seat is not None and since == self.version and self.phase not in ("closed", "solo"):
-                self.changed.wait_for(lambda: self.version != since, timeout=POLL_TIMEOUT)
+                if self.game == "sanguosha-ol" and self.phase == "playing" and not self.views[seat].get("draft"):
+                    self.wait_ol(since)
+                else:
+                    self.changed.wait_for(lambda: self.version != since, timeout=POLL_TIMEOUT)
                 self.touch(None, time.monotonic())
             return self.view(self.member(token))
+
+    def wait_ol(self, since):
+        # A timed skill can finish without a network move. Refresh once for all seated readers.
+        deadline = time.monotonic() + POLL_TIMEOUT
+        while self.version == since:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            if self.changed.wait_for(lambda: self.version != since, timeout=min(2, remaining)):
+                break
+            now = time.monotonic()
+            if now - self.last_engine_poll >= 1.9 and not self.views[0].get("over"):
+                self.last_engine_poll = now
+                try:
+                    reply = self.table.command({"action": "poll"})
+                except RoomError:
+                    self.close()
+                    raise
+                if not reply.get("unchanged"):
+                    self.apply_table(reply)
 
     def close(self):
         with self.changed:
@@ -238,7 +263,7 @@ class Room:
                     else:
                         table = Table(self.bots)
                         try:
-                            reply = table.command(dict(action="start", game=self.game, seats=self.seats), self.bot_play)
+                            reply = table.command(dict(action="start", game=self.game, seats=self.seats, engineOrigin=self.engine_origin), self.bot_play)
                         except Exception:
                             table.close()
                             raise
@@ -266,7 +291,8 @@ class Room:
 
 
 class Rooms:
-    def __init__(self):
+    def __init__(self, engine_origin=None):
+        self.engine_origin = engine_origin
         self.lock = threading.Lock()
         self.rooms = {}
 
@@ -282,7 +308,7 @@ class Rooms:
             code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
             while code in self.rooms:
                 code = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
-            room = self.rooms[code] = Room(code, game, count, humans, token, save_record, bots)
+            room = self.rooms[code] = Room(code, game, count, humans, token, save_record, bots, self.engine_origin)
             return room.view(0)
 
     def get(self, code):
