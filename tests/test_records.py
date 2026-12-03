@@ -173,6 +173,37 @@ class RecordServerTest(unittest.TestCase):
         connection.request("GET", "/assets/layout.css", headers={"If-None-Match": etag})
         self.assertEqual(connection.getresponse().status, 304)
 
+    def test_reference_movie_seeks_and_revalidates_without_reading_the_whole_file(self):
+        assets = self.data.parent / "assets"
+        assets.mkdir()
+        self.addCleanup(setattr, open_server, "ASSETS_DIR", open_server.ASSETS_DIR)
+        open_server.ASSETS_DIR = assets
+        movie = b"0123456789abcdef"
+        (assets / "sanguosha-reference.mp4").write_bytes(movie)
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        self.addCleanup(conn.close)
+
+        def fetch(method, headers=None):
+            conn.request(method, "/assets/sanguosha-reference.mp4", headers=headers or {})
+            response = conn.getresponse()
+            return response.status, response.headers, response.read()
+
+        status, headers, body = fetch("HEAD")
+        self.assertEqual((status, headers["Content-Length"], headers["Accept-Ranges"], body),
+                         (200, "16", "bytes", b""))
+        for request_range, content_range, chunk in (("2-5", "2-5", movie[2:6]),
+                                                    ("-4", "12-15", movie[-4:]),
+                                                    ("12-", "12-15", movie[12:]),
+                                                    ("14-30", "14-15", movie[14:])):
+            status, part, body = fetch("GET", {"Range": "bytes=" + request_range})
+            self.assertEqual((status, part["Content-Range"], body),
+                             (206, "bytes " + content_range + "/16", chunk))
+        for invalid_range in ("30-", "9-3", "-0", "0-1,8-9"):
+            status, part, body = fetch("GET", {"Range": "bytes=" + invalid_range})
+            self.assertEqual((status, part["Content-Range"], body), (416, "bytes */16", b""))
+        self.assertEqual(fetch("GET", {"If-None-Match": headers["ETag"]})[0], 304)
+        self.assertEqual(fetch("GET", {"If-Range": '"obsolete"', "Range": "bytes=2-3"})[2], movie)
+
     def test_new_game_gets_a_lobby_card_without_cover_art(self):
         (open_server.GAMES_DIR / "new-game.html").write_text(
             "<title>新遊戲 &amp; 測試</title>", encoding="utf-8")

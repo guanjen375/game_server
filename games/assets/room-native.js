@@ -44,7 +44,7 @@ function roomControls(room, seat, seats) {
 export function mount(game, room) {
     let render;
     switch (room.game) {
-    case 'splendor': render = (view, ctx) => game.syncRoom(view, ctx.seat, ctx.seats, ctx.showResult); break;
+    case 'sanguosha': case 'splendor': render = (view, ctx) => game.syncRoom(view, ctx.seat, ctx.seats, ctx.showResult); break;
     case 'gongzhu': render = gongZhuTable(game, room); break;
     case 'bigtwo': case 'paipaizhan': render = pokerTable(game, room); break;
     case 'mahjong': case 'mahjong-me': render = mahjongTable(game, room); break;

@@ -33,6 +33,11 @@ For Taiwanese Big Two, three oversized real paper playing cards fanned diagonall
 paipaizhan.webp
 排排站的原創數字牌封面。以遊戲本身的 HTML 與 CSS 牌面組成四排，配上綠絨底色、透視與紙牌陰影，在瀏覽器截取為 680×383。牌上的數字與分標都由文字排版繪製。
 
+三國殺
+sanguosha-generals.webp、sanguosha-cards.webp、sanguosha-chain.webp 的武將圖、牌圖及鐵索取自 donle/sgs 的桌面版素材，重新裁切排版。原作三國殺及遊戲美術為游卡相關權利人的作品。來源專案附有 GNU GPL 第三版，收於 sanguosha-license.txt。
+https://github.com/donle/sgs/tree/4f5583b9bc7ad67ffd6c1831ecbece20ad02d79b/src/ui/platforms/desktop/src/image_loader/images
+sanguosha-streak-1.mp4 至 sanguosha-streak-7.mp4、武將特寫、互動、戰場及勝利字樣取材自本伺服器提供的《劉焉1k7.mp4》。動態素材以同一影格的彩色畫面及透明遮罩合成在目前桌面。
+
 璀璨寶石
 splendor.webp 與 splendor-workshops.webp 以內建 ImageGen 產生。後者為三階、五色共十五幅工坊與市集插畫。
 splendor.webp

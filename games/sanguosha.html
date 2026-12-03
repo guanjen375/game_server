@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hant" data-game="sanguosha">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="theme-color" content="#232924" />
+        <title>三國殺｜四人明身分局</title>
+        <link rel="stylesheet" href="assets/palette.css" />
+        <link rel="stylesheet" href="assets/tables.css" />
+        <link rel="stylesheet" href="assets/sanguosha.css" />
+        <script src="assets/interface.js" defer></script>
+        <script src="assets/sanguosha-data.js" defer></script>
+        <script src="assets/sanguosha.js" defer></script>
+        <script src="assets/sanguosha-fx.js" defer></script>
+        <script src="assets/sanguosha-table.js" defer></script>
+    </head>
+    <body>
+        <header class="table-header">
+            <div class="table-identity">
+                <span class="table-emblem" data-game-mark aria-hidden="true">殺</span>
+                <div>
+                    <h1>三國殺</h1>
+                    <p id="statusLine" class="table-round">四人明身分局</p>
+                </div>
+            </div>
+            <nav class="table-tools" aria-label="牌桌工具">
+                <button id="rulesBtn" class="table-tool" type="button">
+                    <i class="ui-icon i-journal-text" aria-hidden="true"></i>規則
+                </button>
+                <details class="table-menu">
+                    <summary class="table-tool" aria-label="牌桌選單">
+                        <i class="ui-icon i-three-dots" aria-hidden="true"></i>選單
+                    </summary>
+                    <div class="menu-panel">
+                        <button id="logBtn" class="table-tool" type="button">戰報</button
+                        ><button id="filmBtn" class="table-tool" type="button">動畫對照</button>
+                        <button id="newBtn" class="table-tool" type="button">開新局</button>
+                    </div>
+                </details>
+            </nav>
+        </header>
+        <main>
+            <section id="draft" class="draft-shell" aria-label="選擇身分與武將">
+                <div class="draft-head">
+                    <div>
+                        <h2>點將臺</h2>
+                        <p id="draftStatus" aria-live="polite"></p>
+                    </div>
+                    <ul id="draftSeats" class="draft-seats" aria-label="各座位的公開身分" aria-live="polite"></ul>
+                </div>
+                <div class="draft-grid">
+                    <section class="roster">
+                        <h3>武將</h3>
+                        <div id="filters" class="filters" aria-label="武將擴充包"></div>
+                        <div id="generals" class="generals"></div>
+                    </section>
+                    <section class="enlist">
+                        <h3>你的身分</h3>
+                        <div id="roles" class="roles"></div>
+                        <p id="roleGoal"></p>
+                        <div class="hero-panel">
+                            <div id="draftPortrait" class="large-portrait"></div>
+                            <div>
+                                <small id="heroOrigin"></small>
+                                <h3 id="heroName"></h3>
+                                <span id="heroHealth"></span>
+                            </div>
+                        </div>
+                        <div id="heroDetail" class="skill-list"></div>
+                        <button id="confirmDraft" type="button" class="gold primary">確認出陣</button>
+                    </section>
+                </div>
+            </section>
+            <section id="battle" hidden aria-label="三國殺牌桌">
+                <div id="field" class="field">
+                    <div class="table-meta"><span id="round"></span><span id="deck"></span></div>
+                    <div id="rivals" class="rivals"></div>
+                    <div id="center" class="card-lane" aria-label="桌面出牌"></div>
+                    <div id="self"></div>
+                    <div class="hand-shelf">
+                        <div class="hand-heading"><strong id="myRole"></strong><span id="handCount"></span></div>
+                        <div id="hand" class="hand" aria-label="我的手牌"></div>
+                    </div>
+                    <div id="choicePanel" class="choice-panel" hidden></div>
+                    <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+                </div>
+                <div class="command">
+                    <div class="action-feed">
+                        <div id="currentUse" hidden><span>目前用牌</span><strong id="useText"></strong></div>
+                        <div class="current-action">
+                            <span>目前動作</span><strong id="notice" aria-live="polite"></strong
+                            ><small id="actionInterval" hidden></small>
+                        </div>
+                    </div>
+                    <div class="decision-line">
+                        <div><span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong></div>
+                        <button id="inspectBtn" type="button" class="quiet">武將資料</button>
+                    </div>
+                    <div id="publicCards" class="public-cards"></div>
+                    <div id="actions" class="actions"></div>
+                </div>
+            </section>
+        </main>
+        <dialog id="rulesDialog">
+            <div class="modal-head">
+                <h2>規則與設定</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body">
+                <h3>身分與勝負</h3>
+                <p>
+                    主公一名、忠臣一名、反賊兩名。身分選定即向全桌公開，武將旁會顯示完整身分。主公和忠臣合力消滅所有反賊即可獲勝。主公陣亡時，兩名反賊一同獲勝。
+                </p>
+                <h3>開局與回合</h3>
+                <p>
+                    真人依座位順序選身分及武將，BOT
+                    從剩餘的選項抽取。每人四張起手牌，四人局主公使用武將原體力。主公先行，依序進行準備、判定、摸牌、出牌、棄牌與結束階段。
+                </p>
+                <p>
+                    一般摸兩張牌，每回合出牌階段可用一張殺，目標須在攻擊範圍內。受殺可出閃，瀕死時可求桃，自救時也能用酒。棄牌時的手牌上限為目前體力。
+                </p>
+                <h3>牌與武將</h3>
+                <p>
+                    牌堆使用標準、EX 和軍爭共 160 張。65
+                    名武將使用經典技能。點武將查看技能、裝備與判定區，點手牌選擇用法。可點亮起的武將指定目標。
+                </p>
+                <p>
+                    擊殺反賊摸三張。主公誤殺忠臣須棄掉全部手牌和裝備。翻面的武將跳過下一回合，橫置的武將會傳導火焰和雷電傷害。
+                </p>
+                <label class="setting"
+                    >戰鬥動畫
+                    <select id="fxSource">
+                        <option value="table">四人牌桌特效</option>
+                        <option value="original">同步播放原片（八人局畫面）</option>
+                    </select>
+                </label>
+                <label class="setting"><input type="checkbox" id="fxSound" />播放動畫原音</label>
+                <label class="setting"
+                    >動作最短顯示時間
+                    <select id="actionGap">
+                        <option value="0.5">0.5 秒</option>
+                        <option value="1" selected>1 秒</option>
+                        <option value="2">2 秒</option>
+                        <option value="3">3 秒</option>
+                    </select>
+                </label>
+            </div>
+        </dialog>
+        <dialog id="detailDialog">
+            <div class="modal-head">
+                <h2 id="detailTitle">武將資料</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="detail" class="modal-body"></div>
+        </dialog>
+        <dialog id="logDialog">
+            <div class="modal-head">
+                <h2>戰報</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="history" class="modal-body"></div>
+        </dialog>
+        <dialog id="filmDialog">
+            <div class="modal-head">
+                <h2>動畫對照</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body">
+                <label class="film-select">原片段落<select id="chapter"></select></label>
+                <video id="reference" controls playsinline preload="none" aria-label="劉焉一局七破原片"></video>
+                <p id="filmCaption"></p>
+                <button class="quiet" id="replayFx" type="button">在牌桌預覽特效</button>
+            </div>
+        </dialog>
+        <dialog id="scoreDialog">
+            <div class="modal-head">
+                <h2>本局結算</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="scores" class="modal-body"></div>
+            <div class="modal-foot">
+                <button data-close class="quiet">回看牌桌</button
+                ><button id="nextBtn" class="gold" data-next-round>再戰一局</button>
+            </div>
+        </dialog>
+        <dialog id="newDialog">
+            <div class="modal-head">
+                <h2>重新點將</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body"><p>本局會存為未完成，所有座位重新選將。</p></div>
+            <div class="modal-foot">
+                <button data-close class="quiet">留在牌桌</button><button id="restart" class="gold">開新局</button>
+            </div>
+        </dialog>
+    </body>
+</html>

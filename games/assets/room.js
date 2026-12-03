@@ -111,7 +111,7 @@
     }
     function move(m) {
         const decision = state?.table?.decision;
-        if (decision != null && !state.table.over) command('move', {decision, move: m});
+        if (decision != null && !state.table.over) return command('move', {decision, move: m});
     }
     function next() {
         if (state?.seat === 0 && state.table?.over) command('next', {decision: state.table.decision});

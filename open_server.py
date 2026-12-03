@@ -115,6 +115,11 @@ CATALOG = {
         "desc": "四家同時蓋下數字牌，第六張收走前五張，累計罰分越少越好。",
         "aliases": ["排排站"],
     },
+    "sanguosha": {
+        "name": "三國殺", "category": "卡牌", "icon": "殺", "seats": 4,
+        "desc": "選身分、點將，與同陣營玩家或 BOT 在四人軍爭桌交鋒。",
+        "aliases": ["三國殺", "三国杀"],
+    },
     "splendor": {
         "name": "璀璨寶石", "category": "卡牌", "icon": "◆", "seats": "2–4",
         "desc": "收集寶石、投資工坊，爭取貴族來訪與最高聲望。",
@@ -132,7 +137,7 @@ SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 ASSETS_DIR = GAMES_DIR / "assets"
 ASSET_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
-               ".bin": "application/octet-stream"}
+               ".bin": "application/octet-stream", ".mp4": "video/mp4"}
 
 # 插在每個遊戲頁面最後：點左上角的遊戲圖示回到大廳（手機「加入主畫面」後沒有上一頁按鈕）
 HOME_BUTTON = """<script>
@@ -927,13 +932,73 @@ class GameHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_movie(self, file, send_body):
+        # Safari and the reference chapter picker both seek with HTTP byte ranges.
+        try:
+            stream = file.open("rb")
+        except OSError:
+            return self.send_error(HTTPStatus.NOT_FOUND)
+        with stream:
+            stat = os.fstat(stream.fileno())
+            size = stat.st_size
+            etag = f'"{stat.st_mtime_ns:x}-{size:x}"'
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(HTTPStatus.NOT_MODIFIED)
+                self.send_header("ETag", etag)
+                self.end_headers()
+                return
+            start, end = 0, size - 1
+            requested = self.headers.get("Range")
+            partial = requested and self.headers.get("If-Range", etag) == etag
+            if partial:
+                m = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", requested)
+                if m and any(m.groups()):
+                    if m[1]:
+                        start = int(m[1])
+                        end = min(end, int(m[2])) if m[2] else end
+                    else:
+                        start = max(0, size - int(m[2]))
+                else:
+                    start = size
+                if start > end:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "private, no-cache")
+            self.send_header("Content-Length", str(end - start + 1))
+            if partial:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if send_body:
+                stream.seek(start)
+                remaining = end - start + 1
+                try:
+                    while remaining > 0:
+                        chunk = stream.read(min(256 * 1024, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
     def send_asset(self, name, send_body):
         # 僅公開 assets 裡的前端檔案。請求路徑不能包含子目錄。
         media = ASSET_TYPES.get(Path(name).suffix)
         if not media or not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9]+", name):
             return self.send_page(HTTPStatus.NOT_FOUND, not_found_page(), send_body)
+        file = ASSETS_DIR / name
+        if media == "video/mp4":
+            if name == "sanguosha-reference.mp4" and not file.is_file():
+                file = Path.home() / "劉焉1k7.mp4"
+            return self.send_movie(file, send_body)
         try:
-            file = ASSETS_DIR / name
             with file.open("rb") as stream:
                 stat = os.fstat(stream.fileno())
                 etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
