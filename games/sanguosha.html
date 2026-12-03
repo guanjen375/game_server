@@ -75,7 +75,11 @@
             </section>
             <section id="battle" hidden aria-label="三國殺牌桌">
                 <div id="field" class="field">
-                    <div class="table-meta"><span id="round"></span><span id="deck"></span></div>
+                    <div class="table-meta">
+                        <span id="round"></span>
+                        <div id="phaseStrip" class="phase-strip" aria-label="回合階段"></div>
+                        <span id="deck"></span>
+                    </div>
                     <div id="rivals" class="rivals"></div>
                     <div id="center" class="card-lane" aria-label="桌面出牌"></div>
                     <div id="self"></div>
@@ -87,6 +91,14 @@
                     <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
                 </div>
                 <div class="command">
+                    <div class="decision-bar">
+                        <div class="decision-line">
+                            <div><span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong></div>
+                            <button id="inspectBtn" type="button" class="quiet">武將資料</button>
+                        </div>
+                        <div id="publicCards" class="public-cards"></div>
+                        <div id="actions" class="actions"></div>
+                    </div>
                     <div class="action-feed">
                         <div id="currentUse" hidden><span>目前用牌</span><strong id="useText"></strong></div>
                         <div class="current-action">
@@ -94,12 +106,6 @@
                             ><small id="actionInterval" hidden></small>
                         </div>
                     </div>
-                    <div class="decision-line">
-                        <div><span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong></div>
-                        <button id="inspectBtn" type="button" class="quiet">武將資料</button>
-                    </div>
-                    <div id="publicCards" class="public-cards"></div>
-                    <div id="actions" class="actions"></div>
                 </div>
             </section>
         </main>

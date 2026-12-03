@@ -103,38 +103,54 @@
                 </div>
             </section>
             <section id="battle" hidden>
-                <div id="overview">
+                <div id="overview" class="ol-battlefield">
+                    <div class="table-meta">
+                        <span id="tableRound"></span>
+                        <div id="phaseStrip" class="phase-strip" aria-label="回合階段"></div>
+                        <span id="tableDeck"></span>
+                    </div>
                     <div id="seats" class="ol-seats"></div>
+                    <div id="center" class="card-lane" aria-label="桌面出牌"></div>
+                    <div id="choicePanel" class="choice-panel" hidden></div>
+                    <section class="ol-turn" aria-labelledby="prompt">
+                        <div class="ol-prompt-bar">
+                            <h2 id="prompt" aria-live="polite"></h2>
+                            <div class="ol-bar-actions">
+                                <div id="skillActions" class="actions" aria-label="可用技能"></div>
+                                <div id="actions" class="actions" aria-label="可用操作"></div>
+                                <button class="gold" data-next-round id="next" hidden>再戰一局</button>
+                            </div>
+                        </div>
+                        <div class="ol-bottom-tray">
+                            <div id="myEquips" class="ol-equip-rack" aria-label="我的裝備區"></div>
+                            <h3 class="sr-only">我的手牌</h3>
+                            <div id="hand" class="ol-hand" aria-label="我的手牌"></div>
+                        </div>
+                    </section>
                     <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
                 </div>
-                <section class="ol-turn" aria-labelledby="prompt">
-                    <h2 id="prompt" aria-live="polite"></h2>
-                    <div id="olField" class="ol-stowed" inert>
-                        <iframe id="core" title="三國殺 OL 原始牌桌" hidden></iframe>
-                        <img id="screen" alt="目前可操作的牌桌，可點選或拖曳" draggable="false" hidden />
-                        <div id="waiting" hidden></div>
-                    </div>
-                    <div id="skillActions" class="actions" aria-label="可用技能"></div>
-                    <h3>我的手牌</h3>
-                    <div id="hand" class="ol-hand"></div>
-                    <div id="actions" class="actions" aria-label="可用操作"></div>
-                    <button class="gold" data-next-round id="next" hidden>再戰一局</button>
-                </section>
-                <div class="action-feed">
-                    <div id="currentUse" hidden><span>目前用牌</span><strong id="useText"></strong></div>
-                    <div class="current-action">
-                        <span>目前動作</span><strong id="action"></strong><small id="elapsed"></small>
-                    </div>
+                <div id="olField" class="ol-stowed" inert>
+                    <iframe id="core" title="三國殺 OL 原始牌桌" hidden></iframe>
+                    <img id="screen" alt="目前可操作的牌桌，可點選或拖曳" draggable="false" hidden />
+                    <div id="waiting" hidden></div>
                 </div>
-                <button
-                    type="button"
-                    id="boardToggle"
-                    class="quiet"
-                    aria-controls="olField"
-                    aria-expanded="false"
-                >
-                    展開原始牌桌
-                </button>
+                <div class="ol-footer">
+                    <div class="action-feed">
+                        <div id="currentUse" hidden><span>目前用牌</span><strong id="useText"></strong></div>
+                        <div class="current-action">
+                            <span>目前動作</span><strong id="action"></strong><small id="elapsed"></small>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        id="boardToggle"
+                        class="quiet"
+                        aria-controls="olField"
+                        aria-expanded="false"
+                    >
+                        展開原始牌桌
+                    </button>
+                </div>
             </section>
             <p id="error" role="alert"></p>
         </main>

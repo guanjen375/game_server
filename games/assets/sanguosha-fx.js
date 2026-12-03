@@ -29,6 +29,150 @@
     const root = new URL('.', document.currentScript.src);
     const asset = (name) => new URL('sanguosha-' + name, root).href;
     const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const D = window.SanguoshaData || {};
+    const faceIndex = Object.fromEntries(Object.keys(D.faces || {}).map((name, i) => [name, i]));
+    const backArt = Object.keys(D.faces || {}).length || 44;
+    function cardMeta(name) {
+        if (!name || !D.slot) return '';
+        if (D.weapon?.[name]) return '範圍 ' + D.weapon[name];
+        const slot = D.slot(name);
+        if (slot === '防具') return '防具';
+        if (slot === '防禦馬') return '+1 馬';
+        if (slot === '進攻馬') return '-1 馬';
+        if (D.delayed?.includes(name)) return '延時';
+        return '';
+    }
+    function equipShort(name) {
+        if (!name || !D.slot) return name || '';
+        if (D.weapon?.[name]) return '⚔' + name + ' ' + D.weapon[name];
+        const slot = D.slot(name);
+        if (slot === '防具') return '🛡' + name;
+        if (slot === '防禦馬') return '+1 ' + name;
+        if (slot === '進攻馬') return '-1 ' + name;
+        return name;
+    }
+    const judgeShort = (name) => ({ 樂不思蜀: '樂', 兵糧寸斷: '兵', 閃電: '電' })[name] || (name || '').slice(0, 1);
+    const phases = ['準備', '判定', '摸牌', '出牌', '棄牌', '結束'];
+    function renderPhaseBar(el, current) {
+        if (!el) return;
+        el.replaceChildren(
+            ...phases.map((p) => {
+                const item = document.createElement('span');
+                item.textContent = p;
+                if (p === current) {
+                    item.className = 'is-phase-active';
+                    item.setAttribute('aria-current', 'step');
+                }
+                return item;
+            })
+        );
+    }
+    function cardElement(spec = {}) {
+        const {
+            name = '',
+            rawName = '',
+            suit = '',
+            rank = '',
+            pip = '',
+            red = D.red ? D.red(suit) : false,
+            as = '',
+            back = false,
+            badge = '',
+            srText = ''
+        } = spec;
+        const el = document.createElement('span');
+        if (back) {
+            el.className = 'playing-card recorded-back';
+            el.style.setProperty('--cx', ((backArt % 8) * 100) / 7 + '%');
+            el.style.setProperty('--cy', Math.floor(backArt / 8) * 20 + '%');
+            el.setAttribute('aria-label', '牌背');
+            return el;
+        }
+        const artName = faceIndex[name] != null ? name : faceIndex[as] != null ? as : '';
+        const art = artName ? faceIndex[artName] : null;
+        const hasOlImg = art == null && /^[a-z0-9_]+$/i.test(rawName);
+        el.className =
+            art != null ? 'playing-card' : hasOlImg ? 'playing-card token-card ol-art-card' : 'playing-card token-card';
+        if (art != null) {
+            el.style.setProperty('--cx', ((art % 8) * 100) / 7 + '%');
+            el.style.setProperty('--cy', Math.floor(art / 8) * 20 + '%');
+        } else if (hasOlImg) {
+            el.style.setProperty('--card-img', 'url("/assets/noname/image/card/' + rawName + '.png")');
+        }
+        const rankText = rank !== '' && rank != null ? (D.rank ? D.rank(rank) : rank) : '';
+        const label = [suit + rankText || pip, name || as].filter(Boolean).join(' ') || '卡牌';
+        el.setAttribute('aria-label', label);
+        if (srText) {
+            const sr = document.createElement('span');
+            sr.className = 'sr-only';
+            sr.textContent = srText;
+            el.append(sr);
+        }
+        if (suit || rankText || pip) {
+            const pipEl = document.createElement('b');
+            pipEl.className = 'pip' + (red ? ' red' : '');
+            pipEl.setAttribute('aria-hidden', srText ? 'true' : 'false');
+            if (suit && rankText !== '') {
+                pipEl.append(
+                    document.createTextNode(String(rankText)),
+                    Object.assign(document.createElement('span'), { textContent: suit })
+                );
+            } else {
+                pipEl.textContent = pip;
+            }
+            el.append(pipEl);
+        }
+        if (art == null && !hasOlImg && (name || as)) {
+            const title = document.createElement('strong');
+            title.className = 'token-title';
+            if (srText) title.setAttribute('aria-hidden', 'true');
+            title.textContent = name || as;
+            el.append(title);
+        } else if (hasOlImg && (name || as)) {
+            const title = document.createElement('strong');
+            title.className = 'ol-card-title';
+            if (srText) title.setAttribute('aria-hidden', 'true');
+            title.textContent = name || as;
+            el.append(title);
+        }
+        const meta = badge || cardMeta(name || as);
+        if (meta && !(as && name && as !== name)) {
+            const tag = document.createElement('small');
+            tag.className = 'card-meta';
+            tag.setAttribute('aria-hidden', 'true');
+            tag.textContent = meta;
+            el.append(tag);
+        }
+        if (as && (!name || as !== name)) {
+            const asEl = document.createElement('b');
+            asEl.className = 'card-as';
+            asEl.textContent = srText ? '當' + as : as;
+            el.append(asEl);
+        }
+        return el;
+    }
+    function laneCard(entry) {
+        const wrap = document.createElement('div');
+        wrap.className = 'lane-item' + (entry.past ? ' is-past' : '');
+        const card = entry.cardEl || cardElement(entry);
+        if (entry.who || entry.what) {
+            const stamp = document.createElement('span');
+            stamp.className = 'lane-stamp';
+            if (entry.who) stamp.append(Object.assign(document.createElement('b'), { textContent: entry.who }));
+            if (entry.what) {
+                const line = document.createElement('small');
+                if (entry.verb) {
+                    const v = document.createElement('em');
+                    v.textContent = entry.verb;
+                    line.append(v, document.createTextNode(entry.what));
+                } else line.textContent = entry.what;
+                stamp.append(line);
+            }
+            card.append(stamp);
+        }
+        wrap.append(card);
+        return wrap;
+    }
     const heroArt = (h) => h?.hidden ? "background:#495449" : Number.isInteger(h?.olIndex)
         ? "background-image:url(/assets/sanguosha-ol-art-" + Math.floor(h.olIndex / 64) + ".webp);background-size:800% 800%;background-position:" + (h.olIndex % 8) * 100 / 7 + "% " + (Math.floor(h.olIndex / 8) % 8) * 100 / 7 + "%"
         : h.portrait
@@ -325,7 +469,7 @@
                 h = this.field.clientHeight,
                 cardH = Math.max(35, h * 0.19),
                 cardW = (cardH * 160) / 216;
-            const travel = this.cardNode(e.card, e.as, back);
+            const travel = this.cardNode(e.card ?? e.cardFace, e.as, back);
             travel.classList.add('fx-card');
             this.place(travel, point.x - cardW / 2, point.y - cardH / 2, cardW, cardH);
             await animate(
@@ -525,7 +669,16 @@
             const w = this.field.clientWidth,
                 h = this.field.clientHeight,
                 from = this.rect(e.seat ?? me),
-                center = { x: w * 0.5, y: h * 0.6 };
+                laneEl = this.field.querySelector('.card-lane'),
+                laneBox = laneEl?.getBoundingClientRect(),
+                outerBox = laneBox && this.field.getBoundingClientRect(),
+                center =
+                    laneBox && laneBox.height > 0
+                        ? {
+                              x: laneBox.left - outerBox.left + laneBox.width / 2,
+                              y: laneBox.top - outerBox.top + laneBox.height / 2
+                          }
+                        : { x: w * 0.5, y: h * 0.52 };
             const to = e.target != null ? this.rect(e.target) : null;
             switch (e.kind) {
                 case 'streak':
@@ -641,5 +794,16 @@
             }
         }
     }
-    window.SanguoshaFx = { Effects, chapters, heroArt, asset };
+    window.SanguoshaFx = {
+        Effects,
+        chapters,
+        heroArt,
+        asset,
+        cardElement,
+        laneCard,
+        cardMeta,
+        equipShort,
+        judgeShort,
+        renderPhaseBar
+    };
 })();

@@ -1536,7 +1536,13 @@
                     if (!targets) return false;
                 } else if (area || (group.length === 1 && group[0] === p)) targets = group;
                 else {
-                    const q = yield* this.target(p, n + ' · 選擇目標', group);
+                    const q = yield* this.target(
+                        p,
+                        n + ' · 選擇目標',
+                        group,
+                        undefined,
+                        !fixed && !free && provider === p ? choice('cancel', '取消出牌', -100) : false
+                    );
                     if (!q) return false;
                     targets = [q];
                 }
@@ -2608,9 +2614,22 @@
         *playPhase(p) {
             while (p.alive && !this.winner) {
                 const fs = this.offers(p).filter((f) => this.playable(p, f));
-                const opts = fs.map((f) =>
-                    formChoice(f, this.playScore(p, f) + this.dragonScore(p, f, null, true))
-                );
+                const opts = fs.map((f) => {
+                    const area = ['南蠻入侵', '萬箭齊發', '五穀豐登', '桃園結義'].includes(f.name);
+                    const group = f.recast
+                        ? []
+                        : area
+                          ? this.order(p.i).filter((q) => !['南蠻入侵', '萬箭齊發'].includes(f.name) || q !== p)
+                          : this.targets(p, f);
+                    const directTargets =
+                        !f.recast && f.dragonCount !== 2 && !area && !(group.length === 1 && group[0] === p)
+                            ? group.map((q) => q.i)
+                            : undefined;
+                    return {
+                        ...formChoice(f, this.playScore(p, f) + this.dragonScore(p, f, null, true)),
+                        ...(directTargets ? { directTargets } : {})
+                    };
+                });
                 opts.push(...this.activeSkills(p), choice('end', '結束出牌', 0.2));
                 const k = yield* this.ask(p, '出牌階段 · 選手牌或武將技', opts);
                 if (k === 'end' || k === null) break;

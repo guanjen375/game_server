@@ -1,6 +1,8 @@
 (() => {
     'use strict';
     const { Draft, heroes, byId, factions } = window.OlDraft;
+    const F = window.SanguoshaFx,
+        D = window.SanguoshaData;
     const $ = (id) => document.getElementById(id);
     const node = (tag, text, cls) => {
         const el = document.createElement(tag);
@@ -15,7 +17,7 @@
         return b;
     };
     const artwork = (el, h) => {
-        el.style.cssText = h ? window.SanguoshaFx.heroArt({ olIndex: h.index }) : 'background:#495449';
+        el.style.cssText = h ? F.heroArt({ olIndex: h.index }) : 'background:#495449';
     };
     const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const room = window.RoomTable;
@@ -72,9 +74,11 @@
     let generation = 0,
         scoreSaved = false;
     let boardOpen = false;
-    const fx = new window.SanguoshaFx.Effects($('overview'), $('fxLayer'), (id, as, back) => {
-        const el = node('span', back ? '' : as, 'ol-fx-card' + (back ? ' recorded-back' : ''));
-        return el;
+    const fx = new F.Effects($('overview'), $('fxLayer'), (cardOrId, as, back) => {
+        if (back) return F.cardElement({ back: true });
+        if (cardOrId && typeof cardOrId === 'object')
+            return F.cardElement({ ...cardOrId, as: as || cardOrId.as });
+        return F.cardElement({ name: as || '卡牌', as });
     });
     const read = (key, fallback) => {
         try {
@@ -131,6 +135,9 @@
         $('action').textContent = '';
         $('elapsed').textContent = '';
         $('currentUse').hidden = true;
+        $('center').replaceChildren();
+        $('choicePanel').replaceChildren();
+        $('choicePanel').hidden = true;
         $('battle').hidden = true;
         $('draft').hidden = false;
         $('core').hidden = true;
@@ -286,13 +293,27 @@
             const s = engine.view(0),
                 stamp = JSON.stringify([
                     s.actor,
+                    s.active,
                     s.phase,
+                    s.turnPhase,
                     s.events.length,
                     s.controls,
                     s.prompt,
                     s.hand,
                     s.needsBoard,
-                    s.over
+                    s.over,
+                    s.players.map((p) => [
+                        p.hp,
+                        p.max,
+                        p.alive,
+                        p.dying,
+                        p.chained,
+                        p.faceDown,
+                        p.handCount,
+                        p.equip.length,
+                        p.judges.length,
+                        p.marks
+                    ])
                 ]);
             if (stamp === localStamp) return;
             localStamp = stamp;
@@ -368,6 +389,9 @@
         const current = generation;
         playing = true;
         while (queue.length && current === generation) {
+            if (view?.actor === seat && queue.length > 2) {
+                queue.splice(0, queue.length - 2);
+            }
             const e = queue.shift(),
                 now = performance.now(),
                 interval = lastTime == null ? null : (now - lastTime) / 1000;
@@ -376,6 +400,7 @@
             $('action').textContent = e.text;
             $('elapsed').textContent = interval == null ? '' : '距上一動作 ' + interval.toFixed(1) + ' 秒';
             if ($('history').open) history();
+            if (!view) break;
             const v = {
                 ...view,
                 players: view.players.map((p, i) => ({
@@ -385,8 +410,17 @@
                     art: p.id ? { olIndex: byId.get(p.id).index } : { hidden: true }
                 }))
             };
+            const baseGap = (Number($('gap').value) || 1) * 1000;
+            const pace =
+                view.actor === seat
+                    ? Math.min(380, baseGap * 0.5)
+                    : e.kind === 'phase'
+                      ? Math.min(260, baseGap * 0.4)
+                      : queue.length > 3
+                        ? Math.min(520, baseGap * 0.65)
+                        : baseGap;
             await Promise.all([
-                pause((Number($('gap').value) || 1) * 1000),
+                pause(pace),
                 fx.play(e, v, seat, $('sound').checked, $('fxSource').value === 'original').catch(showError)
             ]);
         }
@@ -404,84 +438,335 @@
         $('boardToggle').setAttribute('aria-expanded', open);
         $('boardToggle').textContent = open ? '收起原始牌桌' : '展開原始牌桌';
     }
+    function fitHand() {
+        const hand = $('hand'),
+            n = hand.children.length;
+        if (n < 2) {
+            hand.style.removeProperty('--card-gap');
+            return;
+        }
+        const first = hand.firstElementChild;
+        if (!first || !first.classList.contains('playing-card')) return;
+        const width = first.getBoundingClientRect().width;
+        if (!width) return;
+        const gap = Math.min(4, Math.max(22 - width, (hand.clientWidth - width - 6) / (n - 1) - width));
+        hand.style.setProperty('--card-gap', gap + 'px');
+    }
+    function renderLane(v) {
+        const recent = [];
+        for (let i = v.events.length - 1; i >= 0 && recent.length < 4; i--) {
+            const e = v.events[i];
+            if (e.kind === 'phase' || e.kind === 'deal') break;
+            if (e.kind === 'card' || e.kind === 'response' || e.kind === 'judge') recent.unshift(e);
+        }
+        const items = recent.map((e, idx) => {
+            const who = e.who || (e.seat != null ? v.players[e.seat]?.name : '') || '';
+            let verb = '',
+                what = '';
+            const name = e.as || e.cardFace?.name || '';
+            if (e.kind === 'card') {
+                if (e.recast) what = '重鑄';
+                else if (D.slot(name)) what = '裝備';
+                else if (['南蠻入侵', '萬箭齊發', '五穀豐登', '桃園結義'].includes(name)) {
+                    verb = '對';
+                    what = '全場';
+                } else if (e.targetNames?.length) {
+                    if (e.targets?.length === 1 && e.targets[0] === e.seat) what = '對自己';
+                    else {
+                        verb = '對';
+                        what = e.targetNames.join('、');
+                    }
+                } else if (name === '閃') what = '出閃';
+                else if (name === '無懈可擊') what = '無懈抵銷';
+                else what = '使用';
+            } else if (e.kind === 'response') {
+                if (e.targetNames?.length) {
+                    verb = '對';
+                    what = e.targetNames.join('、');
+                } else what = '打出' + name;
+            } else if (e.kind === 'judge') {
+                what = (e.skill || '判定') + '判定';
+            }
+            const spec = e.cardFace ? { ...e.cardFace, as: e.recast ? '' : e.as } : { name, as: name };
+            return F.laneCard({ ...spec, who, verb, what, past: idx < recent.length - 1 });
+        });
+        $('center').replaceChildren(...items);
+    }
     function renderPrompt(v) {
         $('prompt').textContent = v.over
             ? v.winner + ' · 對局結束'
             : v.actor === seat
-              ? (v.needsBoard ? '請在原始牌桌操作。' : '') + (v.prompt || '選擇手牌、技能或結束回合')
+              ? (v.needsBoard ? '請在下方展開的原始牌桌操作 · ' : '') +
+                (v.prompt || '選擇手牌、技能或結束回合')
               : v.actor >= 0
-                ? '等候 ' + v.players[v.actor].name + ' 操作'
-                : '牌桌結算中';
+                ? '等候 ' + v.players[v.actor].name + ' 操作…'
+                : v.active >= 0 && v.players[v.active]
+                  ? v.players[v.active].name + ' 回合進行中…'
+                  : '牌桌結算中…';
+    }
+    function renderSeatButton(p, i, pos, v, controls) {
+        const h = byId.get(p.id);
+        const target = controls.find((c) => c.kind === 'target' && c.seat === i);
+        const confirm = controls.find((c) => c.kind === 'confirm');
+        const isActive = v.active === i && p.alive && !v.over;
+        const isResponding = v.actor === i && v.active !== i && p.alive && !v.over;
+        const b = button(
+            '',
+            () => {
+                if (target) {
+                    if (
+                        target.selected &&
+                        confirm &&
+                        !controls.some((c) => c.kind === 'target' && !c.selected)
+                    )
+                        return submit({ index: confirm.index });
+                    return submit({ index: target.index });
+                }
+                $('detailName').textContent = p.name + ' · ' + p.role + ' · ' + p.faction;
+                showSkills($('detailText'), [
+                    ...p.skills,
+                    ['裝備', p.equip.join('、') || '無'],
+                    ['判定', p.judges.join('、') || '無']
+                ]);
+                $('detail').showModal();
+            },
+            [
+                'ol-seat',
+                pos === 'self' ? 'is-self' : 'is-rival',
+                isActive ? 'active' : '',
+                isResponding ? 'responding' : '',
+                p.alive ? (p.dying ? 'dying' : '') : 'dead',
+                p.faceDown ? 'face-down' : ''
+            ]
+                .filter(Boolean)
+                .join(' ')
+        );
+        b.dataset.seat = i;
+        b.dataset.pos = pos;
+        if (p.faction) b.dataset.faction = p.faction;
+        if (target) {
+            b.classList.add('ol-target');
+            b.setAttribute('aria-pressed', target.selected);
+        }
+        b.setAttribute('aria-current', v.active === i);
+
+        const face = node('span', null, 'ol-face portrait');
+        artwork(face, h);
+        b.append(face);
+
+        const banner = node('span', null, 'ol-faction-strip');
+        banner.setAttribute('aria-hidden', 'true');
+        banner.append(node('small', p.faction || ''), document.createTextNode(p.name));
+        b.append(banner);
+
+        if (p.role) {
+            const badge = node('span', p.role, 'identity');
+            badge.dataset.camp = D.camps[p.role] || '';
+            badge.setAttribute('aria-hidden', 'true');
+            b.append(badge);
+        }
+
+        const judges = p.judgeNames || p.judges || [];
+        if (judges.length) {
+            const jWrap = node('span', null, 'judge-badges');
+            jWrap.setAttribute('aria-hidden', 'true');
+            for (const j of judges) {
+                const pill = node('i', F.judgeShort(j), 'judge-pill');
+                pill.title = j;
+                jWrap.append(pill);
+            }
+            b.append(jWrap);
+        }
+
+        if (p.alive && p.max > 0 && p.max <= 10) {
+            const life = node('span', null, 'life');
+            life.setAttribute('aria-hidden', 'true');
+            for (let k = 0; k < p.max; k++) {
+                life.append(node('i', null, 'jade' + (k < p.hp ? '' : ' spent')));
+            }
+            b.append(life);
+        }
+
+        const equips = (p.equipNames || p.equip || []).map((n) => F.equipShort(n));
+        if (equips.length) {
+            const eWrap = node('span', null, 'equip-strip');
+            eWrap.setAttribute('aria-hidden', 'true');
+            for (const eq of equips) eWrap.append(node('i', eq));
+            b.append(eWrap);
+        }
+
+        if (p.marks?.length) {
+            const mWrap = node('span', null, 'conditions');
+            mWrap.setAttribute('aria-hidden', 'true');
+            for (const mk of p.marks) mWrap.append(node('i', mk));
+            b.append(mWrap);
+        }
+
+        if (p.chained) {
+            const chain = node('span', null, 'linked');
+            chain.setAttribute('aria-hidden', 'true');
+            b.append(chain);
+        }
+
+        const text = node('span', null, 'ol-seat-info');
+        text.append(
+            node('strong', p.name + ' · ' + p.role),
+            node('small', (p.alive ? '體力 ' + p.hp + '/' + p.max : '陣亡') + ' · 手牌 ' + p.handCount)
+        );
+        if (target)
+            text.append(node('span', target.selected ? '✓ 已選目標' : '點此指定', 'ol-target-label'));
+        else if (i === seat) text.append(node('span', '你', 'ol-self'));
+        else if (p.alive && p.dying) text.append(node('span', '瀕死求桃…', 'ol-target-label'));
+        else if (isResponding) text.append(node('span', '回應中…', 'ol-target-label'));
+        b.append(text);
+
+        if (!p.alive || p.dying || p.faceDown) {
+            const seal = node(
+                'span',
+                !p.alive ? (p.role || '') + '陣亡' : p.dying ? '救我…' : '翻面',
+                'seal'
+            );
+            seal.setAttribute('aria-hidden', 'true');
+            b.append(seal);
+        }
+        return b;
     }
     function renderBattle(v, joining = false) {
         view = v;
         $('draft').hidden = true;
         $('battle').hidden = false;
-        $('overview').classList.toggle('ol-deciding', v.actor === seat && $('fxSource').value !== 'original');
+        const roundLabel = '第 ' + (v.roundNo || 1) + ' 輪';
+        const deckLabel = '牌堆 ' + v.deck + (v.discard != null ? ' · 棄牌 ' + v.discard : '');
         $('statusLine').textContent = v.over
             ? v.winner + ' · 對局結束'
-            : '第 ' + (v.roundNo || 1) + ' 輪 · 牌堆 ' + v.deck;
+            : roundLabel + ' · ' + (v.players[v.active]?.name ? v.players[v.active].name + '回合' : '牌堆 ' + v.deck);
+        $('tableRound').textContent = roundLabel;
+        F.renderPhaseBar($('phaseStrip'), v.over ? '' : v.turnPhase || '');
+        $('tableDeck').textContent = deckLabel;
         const controls = (v.controls || []).map((c, index) => ({ ...c, index }));
+        const hasTargetChoice = controls.some((c) => c.kind === 'target');
+        $('overview').classList.toggle('is-targeting', hasTargetChoice);
+
+        const order = [
+            [(seat + 3) % 4, 'left'],
+            [(seat + 2) % 4, 'top'],
+            [(seat + 1) % 4, 'right'],
+            [seat, 'self']
+        ];
         $('seats').replaceChildren(
-            ...v.players.map((p, i) => {
-                const h = byId.get(p.id);
-                const target = controls.find((c) => c.kind === 'target' && c.seat === i);
+            ...order.map(([idx, pos]) => renderSeatButton(v.players[idx], idx, pos, v, controls))
+        );
+
+        renderLane(v);
+
+        const dialogChoices = controls.filter((c) => c.dialogCard);
+        const choicePanel = $('choicePanel');
+        choicePanel.replaceChildren();
+        choicePanel.hidden = !dialogChoices.length;
+        if (dialogChoices.length) {
+            const confirm = controls.find((c) => c.kind === 'confirm');
+            const heading = node('h3', (v.prompt || '選擇卡牌').split(/[，。·]/)[0]);
+            const row = node('div', null, 'fx-panel-cards');
+            for (const c of dialogChoices) {
                 const b = button(
                     '',
                     () => {
-                        if (target) return submit({ index: target.index });
-                        $('detailName').textContent = p.name + ' · ' + p.role + ' · ' + p.faction;
-                        showSkills($('detailText'), [
-                            ...p.skills,
-                            ['裝備', p.equip.join('、') || '無'],
-                            ['判定', p.judges.join('、') || '無']
-                        ]);
-                        $('detail').showModal();
+                        if (c.selected && confirm) return submit({ index: confirm.index });
+                        submit({ index: c.index });
                     },
-                    'ol-seat'
+                    'zone-card'
                 );
-                b.dataset.seat = i;
-                if (target) {
-                    b.classList.add('ol-target');
-                    b.setAttribute('aria-pressed', target.selected);
+                b.setAttribute('aria-pressed', !!c.selected);
+                b.title = (c.zone ? c.zone + ' · ' : '') + c.label;
+                b.setAttribute('aria-label', b.title);
+                const cardEl = F.cardElement(c.dialogCard.back ? { back: true } : c.dialogCard);
+                if (c.zone) {
+                    const z = node('small', c.zone.replace(/區$/, ''), 'zone-tag');
+                    cardEl.append(z);
                 }
-                b.setAttribute('aria-current', v.active === i);
-                const face = node('span', null, 'ol-face');
-                artwork(face, h);
-                const text = node('span');
-                text.append(
-                    node('strong', p.name + ' · ' + p.role),
+                b.append(cardEl);
+                row.append(b);
+            }
+            choicePanel.append(heading, row);
+        }
+
+        const mePlayer = v.players[seat];
+        const eqList = mePlayer?.equipSlots || [];
+        const baseSlots = ['武器', '防具', '+1馬', '-1馬'];
+        if (eqList.some((e) => e.slot === '寶物')) baseSlots.push('寶物');
+        $('myEquips').replaceChildren(
+            ...baseSlots.map((slotName) => {
+                const item = eqList.find((e) => e.slot === slotName);
+                const ctrl = item
+                    ? controls.find(
+                          (c) =>
+                              c.kind === 'equip' &&
+                              (c.equipIndex === item.equipIndex || c.equipName === item.name)
+                      )
+                    : null;
+                const el = ctrl
+                    ? button('', () => submit({ index: ctrl.index }), 'ol-equip-slot is-filled is-selectable')
+                    : node('div', null, 'ol-equip-slot ' + (item ? 'is-filled' : 'is-empty'));
+                if (ctrl) el.setAttribute('aria-pressed', !!ctrl.selected);
+                el.append(
+                    node('small', slotName, 'ol-slot-tag'),
                     node(
-                        'small',
-                        (p.alive ? '體力 ' + p.hp + '/' + p.max : '陣亡') + ' · 手牌 ' + p.handCount
+                        'strong',
+                        item
+                            ? (item.pip ? item.pip + ' ' : '') +
+                                  item.name +
+                                  (D.weapon?.[item.name] ? ' · 距' + D.weapon[item.name] : '') +
+                                  (ctrl?.as ? '（當' + ctrl.as + '）' : '')
+                            : '—',
+                        'ol-slot-name'
                     )
                 );
-                if (target)
-                    text.append(node('span', target.selected ? '✓ 已選目標' : '選為目標', 'ol-target-label'));
-                else if (i === seat) text.append(node('span', '你', 'ol-self'));
-                b.append(face, text);
-                return b;
+                if (item) el.title = slotName + '：' + (item.pip || '') + item.name;
+                return el;
             })
         );
+
+        const confirmCtrl = controls.find((c) => c.kind === 'confirm');
+        const multiCardMode = v.prompt?.startsWith('龍魂') || v.prompt?.startsWith('棄牌階段');
         $('hand').replaceChildren(
             ...v.hand.map((label, i) => {
                 const c = controls.find((choice) => choice.kind === 'hand' && choice.handIndex === i);
-                const b = button('', () => c && submit({ index: c.index }), 'ol-card');
+                const face = v.handFaces?.[i];
+                const srText = face ? face.name + '【' + face.pip + '】' : label;
+                const cardEl = F.cardElement(
+                    face
+                        ? { ...face, as: c?.as || '', srText }
+                        : { name: label, as: c?.as || '', srText }
+                );
+                const b = button(
+                    '',
+                    () => {
+                        if (!c) return;
+                        if (
+                            c.selected &&
+                            confirmCtrl &&
+                            !multiCardMode &&
+                            !controls.some((x) => x.kind === 'target' && !x.selected)
+                        ) {
+                            return submit({ index: confirmCtrl.index });
+                        }
+                        submit({ index: c.index });
+                    },
+                    cardEl.className + ' ol-card sg-handcard' + (!c ? ' inactive' : '')
+                );
+                b.style.cssText = cardEl.style.cssText;
+                b.append(...cardEl.childNodes);
                 b.dataset.hand = i;
                 b.disabled = !c;
+                b.title = srText + (c?.as ? '（當' + c.as + '）' : '');
+                b.setAttribute('aria-label', b.title);
                 b.setAttribute('aria-pressed', !!c?.selected);
-                const face = v.handFaces?.[i];
-                if (face) {
-                    b.append(
-                        node('strong', face.name),
-                        node('span', '【' + face.pip + '】', face.red ? 'ol-red' : '')
-                    );
-                } else b.append(node('strong', label));
-                if (c?.as) b.append(node('small', '當' + c.as));
                 return b;
             })
         );
-        if (!v.hand.length) $('hand').textContent = '沒有手牌';
+        if (!v.hand.length) $('hand').replaceChildren(node('span', '沒有手牌', 'ol-empty-hand'));
+        fitHand();
+
         if (room) {
             $('screen').hidden = !v.screen;
             if (v.screen) $('screen').src = v.screen;
@@ -497,19 +782,30 @@
         const skills = [],
             commands = [];
         const translated = { 结束回合: '結束回合', AI代选: 'AI 代選' };
+        const selectedPlayable = controls.find((c) => (c.kind === 'hand' || c.kind === 'equip') && c.selected);
+        const hideEndTurn = !!(selectedPlayable && v.prompt?.includes('出牌階段'));
         for (const c of controls) {
-            if (c.kind === 'hand' || c.kind === 'target') continue;
+            if (c.kind === 'hand' || c.kind === 'target' || c.dialogCard) continue;
             let label = translated[c.label] || c.label;
-            if (c.kind === 'equip') label = '裝備 · ' + label + (c.as ? '（當' + c.as + '）' : '');
+            if (hideEndTurn && label === '結束回合') continue;
+            if (c.kind === 'equip')
+                label = '裝備 · ' + (c.equipName || label) + (c.as ? '（當' + c.as + '）' : '');
             if (c.kind === 'skill') label = '發動【' + label + '】';
-            const b = button(
-                label,
-                () => submit({ index: c.index }),
-                c.kind === 'confirm' ? 'gold' : 'quiet'
-            );
+            const cls =
+                c.kind === 'confirm'
+                    ? 'gold'
+                    : label === '結束回合'
+                      ? 'quiet end-turn-btn'
+                      : 'quiet';
+            const b = button(label, () => submit({ index: c.index }), cls);
             if (c.kind) b.dataset.kind = c.kind;
             b.setAttribute('aria-pressed', c.selected);
             (c.kind === 'skill' ? skills : commands).push(b);
+        }
+        if (selectedPlayable && !controls.some((c) => c.kind === 'cancel')) {
+            const unselect = button('取消選牌', () => submit({ index: selectedPlayable.index }), 'quiet');
+            unselect.dataset.kind = 'cancel';
+            commands.push(unselect);
         }
         $('skillActions').replaceChildren(...skills);
         $('actions').replaceChildren(...commands);
@@ -603,14 +899,14 @@
     document
         .querySelectorAll('[data-close]')
         .forEach((el) => (el.onclick = () => el.closest('dialog').close()));
-    const field = $('olField'),
-        core = $('core');
+    const field = $('olField');
     new ResizeObserver(() => {
+        fitHand();
         if (room || field.clientWidth === 0) return;
         const compact = field.clientWidth < 680;
         field.classList.toggle('ol-compact', compact);
         if (compact) field.style.setProperty('--core-scale', field.clientWidth / 800);
-    }).observe(field);
+    }).observe(document.body);
     const screen = $('screen');
     const coords = (e) => {
         const box = screen.getBoundingClientRect();

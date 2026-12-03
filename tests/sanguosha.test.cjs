@@ -731,3 +731,24 @@ test('華雄 grants the source of a red slash its choice before damage', () => {
     assert.equal(attacker.hp,attacker.max);
     assert.equal(victim.hp,hp-1);
 });
+
+test('play-phase options publish direct target seats and allow cancelling targeted cards before payment', () => {
+    const g = collateralTable({
+        heroes: ['張飛', '周瑜', '呂蒙', '甘寧'],
+        hands: [['殺', '過河拆橋', '無中生有', '青釭劍', '南蠻入侵'], ['閃'], [], []]
+    });
+    const opts = g.view(0).options;
+    const byName = (name) => opts.find((o) => o.card != null && D.cards[o.card].name === name);
+    assert.deepEqual(byName('殺').directTargets, [1, 3]);
+    assert.deepEqual(byName('過河拆橋').directTargets, [1]);
+    assert.equal(byName('無中生有').directTargets, undefined);
+    assert.equal(byName('青釭劍').directTargets, undefined);
+    assert.equal(byName('南蠻入侵').directTargets, undefined);
+
+    const beforeHand = g.players[0].hand.slice();
+    assert.ok(g.move(0, { key: byName('殺').key }));
+    assert.ok(g.view(0).options.some((o) => o.key === 'cancel'));
+    assert.ok(g.move(0, { key: 'cancel' }));
+    assert.deepEqual(g.players[0].hand, beforeHand);
+    assert.equal(g.players[0].slashCount, 0);
+});

@@ -81,9 +81,10 @@
     position: relative;
     overflow: hidden;
     isolation: isolate;
+    border: 1px solid #827350;
     border-radius: 9px;
     background: #25312b url(sanguosha-battlefield.webp) center/cover;
-    margin-top: 0.65rem;
+    margin-top: 0.55rem;
 }
 /* The native engine measures its cards even when the compact controls are in use. */
 #olField.ol-stowed {
@@ -94,14 +95,23 @@
     height: 660px;
     pointer-events: none;
 }
-#overview {
+#overview.ol-battlefield {
     position: relative;
     isolation: isolate;
     overflow: hidden;
-    padding: 0.35rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: clamp(470px, 74dvh, 740px);
+    padding: 0;
+    border: 2px solid #846e4f;
+    border-radius: 8px;
+    background: #9daeb9 url('sanguosha-battlefield.webp') center / 100% 100% no-repeat;
+    box-shadow: 0 8px 24px #0006;
 }
-#overview.ol-deciding #fxLayer {
-    visibility: hidden;
+#overview.ol-battlefield > .table-meta {
+    position: relative;
+    pointer-events: none;
 }
 .ol-fx-anchor {
     position: absolute;
@@ -123,92 +133,434 @@
     left: 3%;
     top: 27%;
 }
-.ol-turn {
-    margin: 0.6rem 0;
-    padding: clamp(0.85rem, 2vw, 1.5rem);
-    border: 1px solid #726b52;
-    border-radius: 7px;
-    background: #29322d;
-}
-.ol-turn h2 {
-    margin: 0;
-    color: #fff2cb;
-    font:
-        650 clamp(1.05rem, 2vw, 1.35rem) / 1.45 system-ui,
-        sans-serif;
-    overflow-wrap: anywhere;
-    white-space: pre-line;
-}
-.ol-turn h3 {
-    margin: 0.9rem 0 0.4rem;
-    color: #d9d8c8;
-    font:
-        550 0.95rem system-ui,
-        sans-serif;
-}
-.ol-turn .actions:not(:empty) {
-    margin: 0.75rem 0 0;
-}
-.ol-turn .actions button,
-#boardToggle {
-    min-height: 40px;
-}
-.ol-turn #actions .gold {
-    background: #ebcf8b;
-    color: #302611;
-}
-.ol-hand {
+.ol-seats {
     display: flex;
-    gap: 0.45rem;
-    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    gap: clamp(8px, 4.5vw, 68px);
+    padding: clamp(6px, 1.2vh, 14px) 10px 0;
+    margin: 0;
 }
-.ol-card {
+.ol-seat {
+    --faction: #564737;
+    position: relative;
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-width: 0;
+    width: clamp(86px, 15vw, 154px);
+    aspect-ratio: 0.72;
+    padding: 0;
+    text-align: left;
+    border: 2px solid #645947;
+    border-radius: 8px;
+    background: #2f2a22;
+    color: #fff;
+    box-shadow: 1px 3px 8px #1f1914cc;
+    isolation: isolate;
+}
+.ol-seat[data-faction='魏'] {
+    --faction: #385b83;
+}
+.ol-seat[data-faction='蜀'] {
+    --faction: #874238;
+}
+.ol-seat[data-faction='吳'] {
+    --faction: #42734a;
+}
+.ol-seat[data-faction='群'] {
+    --faction: #696351;
+}
+.ol-seat[data-faction='晉'] {
+    --faction: #5d4679;
+}
+.ol-seat.is-rival[data-pos='left'],
+.ol-seat.is-rival[data-pos='right'] {
+    transform: translateY(10%);
+}
+.ol-seat.is-self {
+    position: absolute;
+    right: clamp(6px, 1.2%, 16px);
+    bottom: clamp(6px, 1.5%, 14px);
+    z-index: 3;
+    width: clamp(84px, 14vw, 148px);
+}
+.ol-seat .ol-face {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    height: auto;
+    border-radius: 6px;
+    z-index: -2;
+}
+.ol-seat .ol-face::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(0deg, #10100eeb 22%, #10100e55 50%, transparent 72%);
+}
+.ol-faction-strip {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 24%;
+    min-width: 1.42em;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    writing-mode: vertical-rl;
+    background: linear-gradient(var(--faction), #201e1bba);
+    font-family: var(--serif);
+    font-size: clamp(10px, 9.2cqw, 18px);
+    border-radius: 5px 0 4px 0;
+    padding: 3px 1px;
+    text-shadow: 0 1px 2px #000;
+    overflow: hidden;
+    pointer-events: none;
+}
+.ol-faction-strip small {
+    display: inline;
+    font-size: 0.78em;
+    opacity: 0.88;
+}
+.ol-seat .identity {
+    position: absolute;
+    top: -5px;
+    right: -3px;
+    font-size: clamp(10px, 8.8cqw, 20px);
+    box-shadow: 0 1px 4px #0008;
+    pointer-events: none;
+}
+.ol-seat .life {
+    left: 2px;
+    bottom: 26%;
+    max-height: 44%;
+}
+.ol-seat .equip-strip {
+    bottom: 26%;
+    left: 18%;
+}
+.ol-seat .conditions {
+    position: absolute;
+    right: 2px;
+    top: 22%;
     display: grid;
-    align-content: center;
-    gap: 0.1rem;
-    min-width: 4.7rem;
-    min-height: 4.1rem;
-    padding: 0.4rem 0.65rem;
-    background: #f5efdc;
-    color: #30291e;
-    border: 1px solid #c7b995;
-    border-radius: 5px;
-    font: inherit;
+    gap: 2px;
+    max-width: 74%;
+    font-size: clamp(8px, 6.8cqw, 13px);
+    color: #fff2b5;
+    text-shadow: 0 1px 2px #000;
+    pointer-events: none;
 }
-.ol-card:disabled {
-    background: #363f38;
-    color: #c4c9be;
-    border-color: #596257;
+.ol-seat-info {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    padding: 3px 5px 4px;
+    background: #171916de;
+    border-radius: 0 0 6px 6px;
+    line-height: 1.22;
 }
-.ol-card .ol-red {
-    color: #932d32;
+.ol-seat-info strong {
+    display: block;
+    font-size: clamp(10px, 8.4cqw, 14px);
+    color: #fff3cf;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
-.ol-card:disabled .ol-red {
-    color: #e5adac;
-}
-.ol-card[aria-pressed='true'],
-.ol-seat.ol-target[aria-pressed='true'] {
-    background: #efce85;
-    color: #312610;
-    outline: 2px solid #fff0b4;
-}
-.ol-card[aria-pressed='true'] small::before {
-    content: '✓ ';
-}
-.ol-seat.ol-target {
-    border: 2px solid #edce87;
+.ol-seat-info small {
+    display: block;
+    font-size: clamp(9px, 7.2cqw, 12px);
+    color: #ddd4bc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .ol-target-label,
 .ol-self {
-    display: block;
-    font-size: 0.78rem;
+    display: inline-block;
+    margin-top: 1px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: clamp(9px, 7cqw, 11px);
+    font-weight: 700;
+    background: #3d3321e6;
+    color: #ffe7a3;
+}
+.ol-seat.active,
+.ol-seat[aria-current='true'] {
+    outline: none;
+    border-color: #77e337;
+    box-shadow:
+        0 0 0 2px #53bf36,
+        0 0 15px 4px #55eb46b8;
+}
+.ol-seat.responding {
+    border-color: #e7b7f3;
+    box-shadow:
+        0 0 0 2px #c550e7,
+        0 0 12px 3px #e87ee8af;
+}
+.ol-seat.ol-target {
+    border: 2px solid #ffda73;
+    outline: 2px solid #ffda73;
+    box-shadow:
+        0 0 0 2px #b67d1b,
+        0 0 18px 4px #ffcf59bf;
+    cursor: crosshair;
+}
+.ol-seat.ol-target .ol-target-label {
+    background: linear-gradient(90deg, #7f4f12, #ad6f18);
+    color: #fff9e3;
+}
+.ol-seat.ol-target[aria-pressed='true'] {
+    border-color: #fff3b8;
+    outline: 3px solid #ffe078;
+    box-shadow:
+        0 0 0 3px #d9821e,
+        0 0 22px 6px #ffd257d9;
+}
+#overview.is-targeting .ol-seat:not(.ol-target):not(.active) {
+    filter: brightness(0.76) saturate(0.85);
+}
+.ol-seat.dying .ol-face {
+    filter: brightness(0.55) saturate(0.7);
+}
+.ol-seat.dead .ol-face {
+    filter: grayscale(1) brightness(0.35);
+}
+.ol-seat.face-down .ol-face {
+    filter: grayscale(0.85) brightness(0.55);
+}
+#overview.ol-battlefield > .card-lane {
+    position: relative;
+    top: auto;
+    left: auto;
+    width: 90%;
+    height: clamp(86px, 18dvh, 144px);
+    margin: 10px auto 4px;
+}
+#overview.ol-battlefield > .choice-panel {
+    inset: 24% 3% auto;
+    z-index: 4;
+    border-radius: 8px;
+}
+.choice-panel .zone-card[aria-pressed='true'] .playing-card {
+    outline: 3px solid #ffe07d;
+    transform: translateY(-4px);
+}
+.zone-tag {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: #181410e0;
+    color: #ffe7ad;
+    font-size: 10px;
+    padding: 1px 2px;
+    text-align: center;
+}
+.ol-turn {
+    position: relative;
+    z-index: 2;
+    margin: 0;
+    padding: 8px clamp(94px, 15.5vw, 168px) 8px clamp(8px, 1.4vw, 16px);
+    border: 0;
+    border-top: 1px solid #8a785266;
+    border-radius: 0;
+    background: linear-gradient(180deg, #1b191de0, #211f24f5 32%);
+}
+.ol-prompt-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    margin-bottom: 4px;
+}
+.ol-turn h2 {
+    margin: 0;
+    flex: 1 1 15rem;
+    color: #fff3ce;
+    text-shadow: 0 1px 3px #000;
+    font:
+        650 clamp(0.92rem, 1.35vw, 1.14rem) / 1.35 system-ui,
+        sans-serif;
+    overflow-wrap: anywhere;
+}
+.ol-bar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.ol-turn .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    max-height: none;
+}
+.ol-turn .actions:empty {
+    display: none;
+}
+.ol-turn .actions button,
+#boardToggle {
+    min-height: 36px;
+    padding: 5px 12px;
+    font-size: 0.9rem;
+}
+.ol-turn #skillActions button {
+    background: linear-gradient(#53442b, #3a2f1d);
+    border-color: #cfa968;
+    color: #ffebb6;
     font-weight: 650;
 }
-#battle > .action-feed {
-    margin: 0.75rem 0;
+.ol-turn #actions .gold {
+    background: linear-gradient(#f6e2b3, #cfa763);
+    border-color: #ffe59e;
+    color: #291f0d;
+    font-weight: 750;
+}
+.ol-bottom-tray {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    min-width: 0;
+}
+.ol-equip-rack {
+    flex: 0 0 clamp(128px, 14.5vw, 172px);
+    display: grid;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid #75644499;
+    border-radius: 5px;
+    background: #141614cc;
+}
+.ol-equip-slot {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 24px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid #594e3866;
+    background: #232520bf;
+    color: #efe2c2;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: left;
+    min-width: 0;
+}
+.ol-equip-slot.is-empty {
+    opacity: 0.56;
+    background: #191b1799;
+}
+.ol-equip-slot.is-selectable {
+    cursor: pointer;
+    border-color: #e6be6a;
+    background: #3b301ce6;
+    box-shadow: 0 0 8px #ffcf6659;
+}
+.ol-equip-slot.is-selectable[aria-pressed='true'] {
+    border-color: #ffe699;
+    outline: 2px solid #ffd875;
+    background: #534121;
+}
+.ol-slot-tag {
+    flex: none;
+    color: #cdb98c;
+    font-size: 10px;
+    min-width: 2.3em;
+}
+.ol-slot-name {
+    flex: 1;
+    min-width: 0;
+    font-weight: 650;
+    color: #fff2cf;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ol-equip-slot.is-empty .ol-slot-name {
+    color: #8f846b;
+    font-weight: 400;
+}
+.ol-hand {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 0;
+    height: clamp(102px, 18.5dvh, 152px);
+    padding: 14px 4px 2px 2px;
+    overflow-x: auto;
+    overflow-y: visible;
+    scrollbar-width: thin;
+}
+.ol-card.playing-card {
+    height: 100%;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border-radius: 4px;
+    transition: transform 0.14s ease, filter 0.14s ease, box-shadow 0.14s ease;
+}
+.ol-card.sg-handcard + .ol-card.sg-handcard {
+    margin-left: var(--card-gap, 4px);
+}
+.ol-card.playing-card:not(:disabled):hover {
+    transform: translateY(-5px);
+}
+.ol-card.playing-card:disabled {
+    background-color: #e9ddbd;
+    border-color: #6b5c43;
+    filter: brightness(0.58) saturate(0.72);
+}
+.ol-card.playing-card[aria-pressed='true'] {
+    transform: translateY(-12px);
+    background-color: #e9ddbd;
+    border: 2px solid #ffe07d;
+    outline: none;
+    box-shadow:
+        0 6px 14px #000a,
+        0 0 0 2px #d79c2b80;
+    z-index: 2;
+}
+.ol-empty-hand {
+    align-self: center;
+    color: #cfc6af;
+    font-size: 0.9rem;
+}
+.ol-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    margin-top: 6px;
+    padding: 6px 12px;
+    border: 1px solid #6e6349;
+    border-radius: 7px;
+    background: #222923;
+}
+.ol-footer > .action-feed {
+    flex: 1 1 16rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
 }
 #boardToggle {
-    margin-bottom: 0.5rem;
+    margin: 0;
+    flex: none;
 }
 #core,
 #screen {
@@ -236,47 +588,8 @@
     color: white;
     background: #212e25b0;
 }
-.ol-seats {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
-}
-.ol-seat {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    min-width: 0;
-    text-align: left;
-    padding: 0.4rem;
-    border: 1px solid #827654;
-    background: #343b32;
-    color: #f3ecd4;
-    border-radius: 6px;
-}
-.ol-seat[aria-current='true'] {
-    outline: 2px solid #b38f41;
-}
-.ol-seat .ol-face {
-    flex: none;
-    width: 2.6rem;
-    height: 3.4rem;
-    border-radius: 3px;
-}
-.ol-seat strong,
-.ol-seat small {
-    display: block;
-    overflow-wrap: anywhere;
-}
-.ol-seat small,
-.ol-hand {
-    font-size: 0.83rem;
-}
-#actions button {
-    padding: 0.48rem 0.75rem;
-}
 #actions [aria-pressed='true'] {
-    outline: 2px solid #bd974e;
+    outline: 2px solid #ffd87d;
 }
 #entries p {
     margin: 0.3rem 0;
@@ -287,41 +600,71 @@
     padding-right: 0.6rem;
 }
 #error {
-    color: #a53324;
-}
-.ol-fx-card {
-    display: grid;
-    place-items: center;
-    border: 2px solid #a18c5a;
-    border-radius: 5px;
-    background: #f0e1c2;
-    color: #332b1f;
-    writing-mode: vertical-rl;
-    font: bold 1.25rem serif;
+    color: #e56b58;
 }
 @media (max-width: 680px) {
     #generals {
         max-height: 35dvh;
     }
+    #overview.ol-battlefield {
+        min-height: clamp(430px, 72dvh, 620px);
+    }
     .ol-seats {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3%;
+        padding: 4px 6px 0;
     }
     .ol-seat {
-        position: relative;
+        width: 30%;
     }
-    .ol-seat .ol-self {
-        position: absolute;
-        right: 0.45rem;
-        top: 0.35rem;
+    .ol-seat.is-self {
+        width: 24%;
+        right: 4px;
+        bottom: 6px;
     }
-    .ol-seat .ol-face {
+    #overview.ol-battlefield > .card-lane {
+        height: 82px;
+        width: 94%;
+        margin: 8px auto 2px;
+    }
+    .ol-turn {
+        padding: 6px 26% 6px 8px;
+    }
+    .ol-turn h2 {
+        font-size: 0.92rem;
+    }
+    .ol-turn .actions button,
+    #boardToggle {
+        min-height: 34px;
+        padding: 4px 9px;
+        font-size: 0.82rem;
+    }
+    .ol-bottom-tray {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+    }
+    .ol-equip-rack {
+        flex: none;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+    .ol-equip-rack:not(:has(.is-filled)) {
         display: none;
     }
-    .ol-seat {
-        font-size: 0.8rem;
+    .ol-equip-slot.is-empty {
+        display: none;
     }
-    .ol-seat small {
-        font-size: 0.71rem;
+    .ol-equip-slot {
+        min-height: 22px;
+        padding: 1px 6px;
+    }
+    .ol-hand {
+        height: 98px;
+        padding-top: 12px;
     }
     #core {
         min-height: 360px;
@@ -338,7 +681,4 @@
     max-height: none;
     transform-origin: top left;
     transform: scale(var(--core-scale, 1));
-}
-.ol-fx-card.recorded-back {
-    background: #394c40 url(sanguosha-back.webp) center/cover;
 }
