@@ -4,7 +4,8 @@
 //     model's card and steps aside whenever there is no model or no answer;
 //   - the Gong Zhu page, where the player may pick the model (in its normal or its weaker way) instead of the
 //     page's own computer; it then plays the card it is given, keeps to its own computer whenever there is none,
-//     and marks in the round's record which cards a model chose.
+//     and marks in the round's record which cards a model chose. A computer that takes a trick is asked for its
+//     lead while the trick is still on the table, so the model's answer is there when the lead is due.
 // What the page asks is then handed to the server's own code (the PageRequests part of tests/test_model_bot.py).
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), vm = require('node:vm');
@@ -319,8 +320,9 @@ function fakeBot(model = MODEL, list = null) {
 
 // Loads games/gongzhu.html the way a browser would, minus the screen. Time only moves when step() runs a timer.
 // `mode` is what the player picks for the computers right away ('normal', 'weak'); `disk` is the browser's
-// localStorage, which outlives the page.
-function open(seed, bot, mode = null, disk = new Map()) {
+// localStorage, which outlives the page. `paced` adds what the page times a computer's card with in a browser,
+// background workers and a clock: it then asks at once and shows the card when it is due.
+function open(seed, bot, mode = null, disk = new Map(), paced = false) {
     const timers = [];
     let now = 0, ids = 0, clock = Date.UTC(2026, 10, 21), ticks = 0;
     const tick = () => (clock += 40);
@@ -347,13 +349,15 @@ function open(seed, bot, mode = null, disk = new Map()) {
             removeItem(key) { disk.delete(key); }
         },
         Math: Object.assign(Object.create(Math), { random: rng(seed) }),
-        Date: FakeDate, performance: { now: () => (ticks += 50) },
+        Date: FakeDate, performance: { now: () => (paced ? now : (ticks += 50)) },
         setTimeout(fn, delay) { timers.push({ id: ++ids, at: now + (delay || 0), fn }); return ids; },
         clearTimeout(id) { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
         requestAnimationFrame: () => 0, matchMedia: () => nothing(), ResizeObserver: class { observe() {} },
         addEventListener() {}, GameRecorder: recorder
     };
     if (bot) sandbox.GameBot = bot;
+    // (opened as a file, which keeps the page from preparing the review of a finished round)
+    if (paced) Object.assign(sandbox, { Worker: class { postMessage() {} terminate() {} }, location: { protocol: 'file:' } });
     sandbox.window = sandbox;
     const context = vm.createContext(sandbox);
     vm.runInContext(require('./gongzhu/source.cjs'), context, { filename: 'gongzhu.html' });
@@ -365,6 +369,7 @@ function open(seed, bot, mode = null, disk = new Map()) {
     const random = rng(seed * 7919 + 13);
     return {
         game, recorder, bot, random, disk,
+        now: () => now,
         step() {
             if (!timers.length) return false;
             timers.sort((a, b) => a.at - b.at || a.id - b.id);
@@ -372,6 +377,15 @@ function open(seed, bot, mode = null, disk = new Map()) {
             now = timer.at;
             timer.fn();
             return true;
+        },
+        // Runs whatever is due within the next `ms` and leaves the clock there (step() leaves it at the last timer).
+        async pass(ms) {
+            for (const until = now + ms; ;) {
+                await settle();
+                timers.sort((a, b) => a.at - b.at || a.id - b.id);
+                if (!timers.length || timers[0].at > until) { now = until; break; }
+                this.step();
+            }
         }
     };
 }
@@ -380,9 +394,16 @@ const mine = game => !game.isProcessingTrick && game.currentTurn === 'south' && 
 const hands = game => clone(Object.fromEntries(game.SEAT_ORDER.map(seat => [seat, game.PLAYERS[seat].hand.map(c => c.id)])));
 const table = game => clone(game.currentTrick.map(t => [t.seat, t.card.id]));
 
+// The cards the seat that is asked about may play. Its lead of the next trick is asked for while the trick it
+// took is still on the table, where the page would have it follow that trick's suit: it may lead any card.
+function legalFor(question, env) {
+    const lead = question.record.tricks.at(-1)?.length === 4;
+    return lead ? [...env.game.PLAYERS[question.seat].hand] : env.game.getLegalCards(question.seat);
+}
+
 // The model's stand-in: always the last card the seat may play (the page's own computer seldom agrees for long).
 function lastLegal(question, env) {
-    const legal = env.game.getLegalCards(question.seat);
+    const legal = legalFor(question, env);
     return { play: { seat: question.seat, card: legal[legal.length - 1].id }, mode: question.mode, model: MODEL.id };
 }
 
@@ -650,7 +671,7 @@ test('gongzhu: a card that breaks the rules is not played even when the model as
     const env = open(11, fakeBot(), 'normal');
     let refused = 0;
     const offSuit = (question, env) => {
-        const game = env.game, hand = game.PLAYERS[question.seat].hand, legal = game.getLegalCards(question.seat);
+        const hand = env.game.PLAYERS[question.seat].hand, legal = legalFor(question, env);
         const illegal = hand.find(card => !legal.some(c => c.id === card.id));
         if (!illegal) return lastLegal(question, env);
         refused++;
@@ -720,7 +741,7 @@ test('gongzhu: an old answer that arrives while the same computer is being asked
         act(env);
         await wait(env, lastLegal, [], () => env.bot.asked.length > 0);
         if (!env.bot.asked.length) continue;
-        const fresh = env.bot.asked.shift(), legal = game.getLegalCards(fresh.seat);
+        const fresh = env.bot.asked.shift(), legal = legalFor(fresh, env);
         if (fresh.seat !== stale.seat || legal.length < 2) continue;    // needs two cards to tell the answers apart
         const cards = game.tricksSoFar().flat().length;
         stale.resolve({ play: { seat: stale.seat, card: legal[0].id }, mode: 'normal', model: MODEL.id });
@@ -728,12 +749,140 @@ test('gongzhu: an old answer that arrives while the same computer is being asked
         assert.equal(game.tricksSoFar().flat().length, cards, 'the old answer is not played');
         fresh.resolve(lastLegal(fresh, env));
         await settle();
+        // a lead that was asked for with the trick before it still on the table is played once that is collected
+        while (game.tricksSoFar().flat().length === cards && env.step()) await settle();
         const played = game.tricksSoFar().flat();
         assert.equal(played.length, cards + 1);
         assert.equal(played[cards].card.id, legal[legal.length - 1].id, 'the new one is');
         checked++;
     }
     assert.equal(checked, 3, 'the check ran on three deals');
+});
+
+// ---------------------------------------------------------------- asking for a lead early
+// A full trick stays on the table for a moment and is then collected. The computer that takes it is asked for its
+// lead the moment the fourth card is played, not once the table is clear: a lead has the most cards to choose
+// from and takes the model longest, and everything it takes beyond the short pause before a lead shows as a stall.
+const HOLD = 950, COLLECT = 900, LEAD = 450, NEXT = 550;    // the page's own pauses between cards, in ms
+
+// The page as it runs in a browser (see open()), noting when each card reaches the table.
+function paced(seed, bot = fakeBot()) {
+    const env = open(seed, bot, 'normal', new Map(), true), play = env.game.playCardFromSeat;
+    env.shown = [];
+    env.game.playCardFromSeat = function (...args) {
+        const cards = this.tricksSoFar().flat().length;
+        play.apply(this, args);
+        if (this.tricksSoFar().flat().length > cards) env.shown.push(env.now());
+    };
+    return env;
+}
+
+// Plays on until a computer has taken a trick and has been asked for its lead; hands back that question, unanswered.
+async function untilAskedEarly(env) {
+    const early = () => env.game.isProcessingTrick && env.bot.asked.length > 0;
+    for (let guard = 0; guard < 60; guard++) {
+        assert.ok(await wait(env, lastLegal, [], early), 'the round ended first');
+        if (early()) return env.bot.asked.shift();
+        act(env);
+    }
+    assert.fail('no computer ever took a trick');
+}
+
+test('gongzhu: a computer that takes a trick is asked for its lead while the trick is still on the table, and every card comes when it always did', async () => {
+    let leads = 0, follows = 0;
+    for (const seed of [3, 6]) {
+        const env = paced(seed), game = env.game;
+        const answered = await playRound(env, (question, env) => {
+            Object.assign(question, { at: env.now(), early: game.isProcessingTrick });
+            return lastLegal(question, env);
+        });
+        const plays = env.recorder.rounds[0].tricks.flat(), shown = env.shown;
+        assert.equal(shown.length, plays.length);
+        assert.equal(answered.length, plays.filter(play => play.seat !== 'south').length, 'one question for every card of a computer, none twice');
+        for (const { question, answer, played } of answered) {
+            assert.deepEqual(plays[played], { seat: question.seat, card: answer.play.card, bot: 'normal' }, `card ${played + 1}`);
+            if (played === 0) continue;    // the first card of the round has nothing before it
+            if (played % 4) {
+                assert.equal(question.early, false);
+                assert.equal(shown[played] - shown[played - 1], NEXT, `card ${played + 1} follows at the usual pace`);
+                follows++;
+            } else {
+                const trick = played / 4 + 1;
+                assert.equal(question.early, true, `the lead of trick ${trick} is asked for before the table is cleared`);
+                assert.equal(question.at, shown[played - 1], 'at the moment the fourth card is played');
+                assert.equal(question.record.tricks.length, trick - 1);
+                assert.equal(question.record.tricks.at(-1).length, 4, 'the question carries the whole trick');
+                assert.equal(shown[played] - shown[played - 1], HOLD + COLLECT + LEAD, `the lead of trick ${trick} is shown when it always was`);
+                leads++;
+            }
+        }
+    }
+    assert.ok(leads >= 8 && follows >= 30, `the rounds had their share of both (${leads} leads, ${follows} other cards)`);
+});
+
+test('gongzhu: an early answer waits until the lead is due, and a late one is played the moment it arrives, without asking twice', async () => {
+    const quick = paced(4), ready = await untilAskedEarly(quick);
+    const full = quick.now(), cards = quick.game.tricksSoFar().flat().length, first = lastLegal(ready, quick);
+    ready.resolve(first);
+    await quick.pass(HOLD + COLLECT + LEAD - 1);
+    assert.equal(quick.game.tricksSoFar().flat().length, cards, 'the answer is there, but the trick is collected first');
+    assert.deepEqual(table(quick.game), []);
+    await quick.pass(1);
+    assert.deepEqual(table(quick.game), [[ready.seat, first.play.card]]);
+    assert.equal(quick.shown.at(-1), full + HOLD + COLLECT + LEAD);
+
+    const slow = paced(4), late = await untilAskedEarly(slow);
+    await slow.pass(HOLD + COLLECT + LEAD + 700);
+    assert.equal(slow.bot.asked.length, 0, 'the lead is not asked for a second time while the answer is awaited');
+    assert.deepEqual([table(slow.game), slow.game.currentTurn], [[], late.seat], 'the computer is still to lead');
+    const second = lastLegal(late, slow);
+    late.resolve(second);
+    await settle();
+    assert.deepEqual(table(slow.game), [[late.seat, second.play.card]]);
+    assert.equal(slow.shown.at(-1), slow.now(), 'the late answer is not kept waiting any longer');
+    await playRound(slow);
+    assert.ok(slow.recorder.rounds[0].tricks.flat().every(play => play.seat === 'south' || play.bot === 'normal'), 'and the round goes on by the model');
+});
+
+test('gongzhu: a lead asked for early is asked for again when the player takes the move back or picks another way of playing', async () => {
+    const env = paced(7), game = env.game, stale = await untilAskedEarly(env);
+    game.undo();
+    const before = { hands: hands(game), table: table(game) }, cards = game.tricksSoFar().flat().length;
+    stale.resolve(lastLegal(stale, env));
+    await env.pass(5000);
+    assert.deepEqual({ hands: hands(game), table: table(game) }, before, 'the answer from before the move was taken back is not played');
+    assert.ok(mine(game));
+    assert.equal(env.bot.asked.length, 0);
+    act(env);
+    const answered = await playRound(env);
+    const after = env.recorder.rounds[0].tricks.flat().slice(cards).filter(play => play.seat !== 'south');
+    assert.equal(answered.length, after.length, 'every card of a computer after that has a question of its own');
+    assert.ok(after.every(play => play.bot === 'normal'));
+
+    for (const [picked, mode, name] of [['weak', 'weak', '20261123_b'], ['normal:20261123_a', 'normal', '20261123_a']]) {
+        const other = paced(8, fakeBot(MODELS[0], MODELS)), old = await untilAskedEarly(other);
+        assert.deepEqual([old.mode, old.name], ['normal', '20261123_b']);
+        other.game.setBotMode(picked);
+        await other.pass(HOLD + COLLECT);
+        assert.equal(other.bot.asked.length, 1, `${picked}: the lead is asked for again, the way now picked`);
+        const fresh = other.bot.asked.shift(), legal = legalFor(fresh, other);
+        assert.deepEqual([fresh.seat, fresh.mode, fresh.name, fresh.record], [old.seat, mode, name, old.record]);
+        assert.ok(legal.length > 1, 'two cards to tell the answers apart');
+        old.resolve({ play: { seat: old.seat, card: legal[0].id }, mode: 'normal', model: MODELS[0].id });
+        await other.pass(LEAD + 500);
+        assert.deepEqual(table(other.game), [], `${picked}: the answer asked for the old way is not played`);
+        fresh.resolve({ play: { seat: fresh.seat, card: legal.at(-1).id }, mode, model: MODELS.find(model => model.name === name).id });
+        await settle();
+        assert.deepEqual(clone(other.game.currentTrick.map(play => [play.seat, play.card.id, play.bot])), [[fresh.seat, legal.at(-1).id, mode]]);
+    }
+
+    const own = paced(9), unused = await untilAskedEarly(own);
+    own.game.setBotMode('builtin');
+    unused.resolve(lastLegal(unused, own));
+    await own.pass(HOLD + COLLECT + LEAD + 100);
+    assert.equal(own.game.currentTrick.length, 1, 'the page plays the lead itself');
+    assert.equal(own.game.currentTrick[0].bot, undefined);
+    assert.equal(own.bot.asked.length, 0);
 });
 
 test('gongzhu: an answer for a round that was restarted in the meantime is not played either', async () => {

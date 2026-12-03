@@ -816,6 +816,7 @@
                 this.botModel = preset ? preset[2] ?? null : this.rememberedBotModel();
                 this.botTicket = 0;     // 悔牌或重發之後，捨棄前一手的模型或背景算牌結果
                 this.botLookup = null;  // 正在問伺服器有沒有模型（每一局開始時問一次）；問到之前電腦先不出牌
+                this.botAhead = null;   // 收墩的時候先問好的下一墩帶頭那一手（見 askModelAhead）
                 this.botWorker = null;
                 this.botWorkerFailed = false;
                 this.roundModel = null; // 這一局出牌的是哪一個模型（模型檔的編號，記進對局紀錄）
@@ -837,6 +838,7 @@
                 for (const id of this.timers) clearTimeout(id);
                 this.timers.clear();
                 this.botTicket++;
+                this.botAhead = null;
                 this.botWorker?.terminate();
                 this.botWorker = null;
             }
@@ -1182,6 +1184,7 @@
 
                 // 檢查本墩是否已滿 4 張牌
                 if (this.isProcessingTrick) {
+                    this.askModelAhead();
                     this.later(() => this.resolveTrick(), TRICK_HOLD_MS);
                 } else if (this.PLAYERS[this.currentTurn].isAI) {
                     this.scheduleComputerTurn(CARD_PLAY_DELAY_MS);
@@ -1223,6 +1226,8 @@
                 if (this.roundOver || this.isProcessingTrick) return;
                 const seat = this.currentTurn;
                 if (!this.PLAYERS[seat].isAI) return;
+                const ahead = this.botAhead;
+                this.botAhead = null;
 
                 const bot = window.GameBot;
                 if (!bot || this.botMode === 'builtin') return this.playComputerCard(seat, null, null, playAt);
@@ -1231,13 +1236,31 @@
                     this.botLookup.then(() => { if (waiting === this.botTicket) this.executeAITurn(playAt); });
                     return;
                 }
-                if (!bot.model() || bot.resting()) return this.playComputerCard(seat, null, null, playAt);
+                const chosen = this.chosenModel(bot), name = chosen ? chosen.name : undefined;
+                // 收墩的時候已經先問過這一手、之後也沒換打法：用那個答案，不再問一次
+                const asked = ahead && ahead.seat === seat && ahead.mode === this.botMode && ahead.name === name;
+                if (!asked && (!bot.model() || bot.resting())) return this.playComputerCard(seat, null, null, playAt);
                 const ticket = ++this.botTicket;
-                const chosen = this.chosenModel(bot);
-                bot.choose(this.roundSoFar(), seat, this.botMode, chosen ? chosen.name : undefined).then(answer => {
+                (asked ? ahead.answer : bot.choose(this.roundSoFar(), seat, this.botMode, name)).then(answer => {
                     // 等答案的時候悔牌或重新發牌了：這個答案是舊牌局的，不用
-                    if (ticket === this.botTicket) this.playComputerCard(seat, answer, chosen?.name, playAt);
+                    if (ticket === this.botTicket) this.playComputerCard(seat, answer, name, playAt);
                 });
+            }
+
+            /**
+             * 一墩四張到齊、吃下它的是電腦：趁收墩的動畫先問模型下一墩帶頭出什麼，答案留給 executeAITurn。
+             * 帶頭能選的牌最多、模型算得最久；等收完墩才問，就只剩帶頭前那一小段停頓可以等
+             */
+            askModelAhead() {
+                this.botAhead = null;
+                const bot = window.GameBot;
+                if (!bot || this.botMode === 'builtin' || this.botLookup || !bot.model() || bot.resting()) return;
+                const seat = this.trickWinner(this.currentTrick).seat;
+                // 四家手上都沒有計分牌了：這一墩收完就結算，沒有下一墩
+                const lastTrick = !this.SEAT_ORDER.some(s => this.PLAYERS[s].hand.some(card => card.isScoring));
+                if (!this.PLAYERS[seat].isAI || lastTrick) return;
+                const chosen = this.chosenModel(bot), name = chosen ? chosen.name : undefined;
+                this.botAhead = { seat, mode: this.botMode, name, answer: bot.choose(this.roundSoFar(), seat, this.botMode, name) };
             }
 
             /**
