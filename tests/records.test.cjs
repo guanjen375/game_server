@@ -42,13 +42,20 @@ function open(name, seed = 1) {
         static now() { return tick(); }
     }
     const recorder = {
-        current: null, rounds: [], begun: 0,
-        begin(snapshot) { this.current = snapshot; this.begun++; },
+        current: null, ended: null, rounds: [], begun: 0,
+        begin(snapshot) { this.current = snapshot; this.ended = null; this.begun++; },
         end() {
             if (!this.current) return;
             const record = clone(this.current());
+            this.ended = record ? this.current : null;
             this.current = null;
             if (record) this.rounds.push(record);
+        },
+        reopen() {
+            if (this.current || !this.ended) return;
+            this.current = this.ended;
+            this.ended = null;
+            this.rounds.pop();
         },
         peek() { return this.current ? clone(this.current()) : null; }    // what leaving the page now would save
     };
@@ -653,7 +660,7 @@ test('gongzhu: the dealer enforces suit limits, heart points, heart and spade pr
     assert.equal(candidates.length, 0);
 });
 
-test('gongzhu: the last scoring card goes to the trick winner before the round ends with cards still in hand', () => {
+test('gongzhu: taking back the last scoring card reopens the early settlement and scoring it again counts once', () => {
     const env = open('gongzhu'), game = env.game;
     // In this deal South leads D11 after the other 15 scoring cards have been collected.
     const cards = new Map(game.createShuffledDeck().map(card => [card.id, card]));
@@ -670,8 +677,13 @@ test('gongzhu: the last scoring card goes to the trick winner before the round e
         const legal = game.getLegalCards(seat);
         return legal.find(card => card.isScoring) || legal[0];
     };
+    let beforeLastCard, recordBeforeLastCard;
     while (wait(env)) {
         const card = game.chooseBestCardForAI('south');
+        if (card.id === 'D11') {
+            beforeLastCard = stateOf(env);
+            recordBeforeLastCard = env.recorder.peek();
+        }
         game.onPlayerCardClick(card.id);
         if (card.id === 'D11') {
             assert.equal(game.currentTrick.length, 1, 'south leads the last scoring card');
@@ -691,9 +703,18 @@ test('gongzhu: the last scoring card goes to the trick winner before the round e
         assert.equal(game.getLegalCards(seat).length, 0);
     }
     game.onPlayerCardClick(settled.hands.south[0]);
+    assert.deepEqual(stateOf(env), settled, 'cards in hand cannot be played after settlement');
     game.undo();
-    while (env.step()) {}
+    assert.ok(wait(env));
+    assert.deepEqual(stateOf(env), beforeLastCard);
+    assert.deepEqual(env.recorder.peek(), recordBeforeLastCard);
+    assert.equal(game.roundHistory.length, 0);
+
+    game.onPlayerCardClick('D11');
+    assert.equal(wait(env), false);
     assert.deepEqual(stateOf(env), settled);
+    assert.deepEqual(env.recorder.rounds, [record]);
+    assert.equal(game.roundHistory.length, 1);
     game.startNextRound();
     assert.equal(env.recorder.rounds.length, 1);
     assert.equal(game.roundNumber, 2);
