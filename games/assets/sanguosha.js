@@ -22,13 +22,14 @@
         });
     }
     const cardLabel = (id) => cards[id].suit + D.rank(cards[id].rank) + ' ' + cards[id].name;
+    const startingHp = (hero, role, rulesVersion) => hero.hp + (role === '主公' && rulesVersion >= 3 ? 1 : 0);
     const forbiddenForms =
         '護駕 激將 救援 黃天 頌威 暴虐 血裔 制霸 若愚 鑿險 志繼 魂姿 拜印 涅槃 亂武 業炎 化身 新生 狂暴 武魂 忍戒 七星'.split(
             ' '
         );
     const allZones = (p) => [...p.hand, ...Object.values(p.equip), ...p.judges.map((j) => j.id)];
     class Match {
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 2) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 3) {
             if (seats.length !== 4) throw Error('三國殺須四個座位');
             this.seed = seed >>> 0;
             this.rulesVersion = rulesVersion;
@@ -97,7 +98,8 @@
         }
         assign(p, role, hero) {
             const h = heroes[hero];
-            Object.assign(p, { role, hero, hp: h.hp, max: h.hp, faction: h.faction, female: h.female });
+            const hp = startingHp(h, role, this.rulesVersion);
+            Object.assign(p, { role, hero, hp, max: hp, faction: h.faction, female: h.female });
         }
         launch() {
             const a = this.available();
@@ -2822,6 +2824,7 @@
             const options = actor === seat && this.prompt ? this.prompt.options.map(({ score, ...o }) => o) : [];
             return {
                 native: true,
+                rulesVersion: this.rulesVersion,
                 over: !!this.winner,
                 turn: actor != null && !this.winner ? [actor] : [],
                 decision: actor === seat && !this.winner ? String(this.serial) : null,
@@ -2892,7 +2895,7 @@
             };
         }
     }
-    const S = { Match, cardLabel };
+    const S = { Match, cardLabel, startingHp };
     if (typeof module === 'object') module.exports = S;
     else window.Sanguosha = S;
 })();

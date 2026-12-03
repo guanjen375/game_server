@@ -69,12 +69,9 @@ async function exerciseRoom(base, a, b, decline) {
     await host.click('#actions [data-choice="青龍偃月刀//' + weapon + '"]');
     await host.waitForFunction((w) => !game.running && game.view.players[0].equip.武器 === w, {}, weapon);
     await host.click('#actions [data-choice="end"]');
-    await host.waitForFunction(() => !game.running && game.view.prompt?.includes('棄置的牌'));
-    const discard = await host.evaluate(
-        () => game.view.options.find((o) => !SanguoshaData.slashes.includes(SanguoshaData.cards[o.card].name)).key
-    );
-    await host.click('#actions [data-choice="' + discard + '"]');
     await waitPlay(guest);
+    const lord = await guest.evaluate(() => game.view.players[0]);
+    assert.deepEqual([lord.hp, lord.max, lord.handCount], [5, 5, 5]);
     const id = await guest.evaluate(() =>
         game.view.players[1].hand.find((id) => SanguoshaData.cards[id].name === '借刀殺人')
     );
@@ -197,7 +194,7 @@ async function fireSlashAtFullHealth(frame, double) {
     const diamonds = await frame.evaluate(() =>
         game.view.players[0].hand.filter((id) => SanguoshaData.cards[id].suit === '♦')
     );
-    assert.equal(await frame.evaluate(() => game.view.players[0].hp), 2);
+    assert.deepEqual(await frame.evaluate(() => [game.view.players[0].hp, game.view.players[0].max]), [3, 3]);
     const first = diamonds[0],
         single = '火殺/龍魂♦/' + first;
     await frame.locator('#hand [data-card="' + first + '"]').click();
@@ -341,6 +338,15 @@ async function fireSlashAtFullHealth(frame, double) {
             game.view.events.some((e) => e.kind === 'damage' && e.nature === '火' && e.amount === 1)
         );
         console.log('OL 龍魂 at full health, single diamond in multiplayer and two diamonds in solo');
+        await a.goto(base + '/sanguosha?solo=1');
+        await a.click('[data-hero="董卓"]');
+        await a.click('[data-role="忠臣"]');
+        assert.equal(await a.$eval('#heroHealth', (el) => el.textContent), '體力 8');
+        await a.click('[data-role="主公"]');
+        assert.equal(await a.$eval('#heroHealth', (el) => el.textContent), '體力 9（主公 +1）');
+        await a.click('#confirmDraft');
+        await a.waitForSelector('#self .seat');
+        assert.equal(await a.$$eval('#self .jade:not(.spent)', (gems) => gems.length), 9);
         assert.deepEqual(errors, []);
     } finally {
         if (browser) await browser.close();

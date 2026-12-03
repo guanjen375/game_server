@@ -40,8 +40,8 @@ test('all humans choose before any BOT, including a human behind a BOT, with con
     assert.throws(() => draft(2, '反賊', '劉備'));
     ({ views } = draft(2, '主公', '張飛'));
     assert.equal(views[2].active, 2);
-    assert.equal(views[2].players[2].max, 4);
     for (const view of [views[0], views[2]]) {
+        assert.deepEqual([view.players[2].hp, view.players[2].max], [5, 5]);
         assert.deepEqual(
             view.players.map((p) => p.role),
             ['忠臣', '反賊', '主公', '反賊']
@@ -51,6 +51,21 @@ test('all humans choose before any BOT, including a human behind a BOT, with con
     assert.equal(views[2].players[2].hand.length, 6);
     assert.equal(new Set(views[2].players.map((p) => p.hero)).size, 4);
     assert.deepEqual(views[0].options, []);
+});
+
+test('a BOT lord gains one starting and maximum HP and recordings retain the rule they started with', () => {
+    const g = new Match(seats(['human', 'bot', 'bot', 'bot']), 7);
+    assert.ok(g.move(0, { role: '忠臣', hero: '劉備' }));
+    assert.ok(g.players[g.lord].ai);
+    const record = g.record();
+    assert.equal(record.rulesVersion, 3);
+    const old = Match.replay({ ...record, rulesVersion: 2 });
+    for (const [match, bonus] of [[g, 1], [Match.replay(record), 1], [old, 0]]) {
+        for (const p of match.view(0).players) {
+            const hp = D.heroes[p.hero].hp + (p.role === '主公' ? bonus : 0);
+            assert.deepEqual([p.hp, p.max], [hp, hp], p.hero + ' · ' + p.role);
+        }
+    }
 });
 
 test('all four seats see both camps from the opening turn and bots recognize their allies', () => {
@@ -506,7 +521,7 @@ test('OL 龍魂 offers a single card of each suit at full health, at one health 
     });
     const p = g.players[0],
         cards = [...p.hand, p.equip.武器];
-    for (const hp of [2, 1, 0]) {
+    for (const hp of [p.max, 2, 1, 0]) {
         p.hp = hp;
         for (const [i, as] of ['桃', '火殺', '閃', '無懈可擊'].entries()) {
             const forms = g.responseOptions(p, as).filter((f) => f.dragonCount);
@@ -550,7 +565,6 @@ test('two hearts restore two health for an ordinary 桃 and while rescuing anoth
     const own = collateralTable({ heroes: ['神趙雲', '周瑜', '呂蒙', '甘寧'], hands: [['麒麟弓', '赤兔']] });
     const p = own.players[0],
         [a, b] = p.hand;
-    p.max = 3;
     p.hp = 1;
     own.driver = own.playPhase(p);
     own.resume();

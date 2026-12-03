@@ -109,7 +109,7 @@
             roleBadge(p.role) +
             '<span class="life" aria-hidden="true">' +
             Array.from(
-                { length: Math.min(p.max, 8) },
+                { length: p.max },
                 (_, i) => '<i class="jade' + (i < p.hp ? '' : ' spent') + '"></i>'
             ).join('') +
             '</span>' +
@@ -512,11 +512,12 @@
                 )
                 .join('');
             const h = D.heroes[this.hero];
+            const hp = h && S.startingHp(h, this.role, v.rulesVersion);
             $('draftPortrait').className = 'large-portrait' + (h ? ' portrait' : '');
             $('draftPortrait').style = h ? F.heroArt(h) : '';
             $('heroOrigin').textContent = h ? packOf(h.name) + ' · ' + h.faction : '';
             $('heroName').textContent = h?.name || '等候選將';
-            $('heroHealth').textContent = h ? '體力 ' + h.hp : '';
+            $('heroHealth').textContent = h ? '體力 ' + hp + (hp > h.hp ? '（主公 +1）' : '') : '';
             $('heroDetail').innerHTML = h ? skillList(h.skills) : '';
             $('confirmDraft').disabled = !mine || !h || !this.role || this.pending;
         }
@@ -785,14 +786,11 @@
                     ...v,
                     active: 0,
                     winner: '主忠',
-                    players: names.map((hero, i) => ({
-                        ...v.players[i],
-                        role: D.roles[i],
-                        hero,
-                        hp: D.heroes[hero].hp,
-                        max: D.heroes[hero].hp,
-                        faction: D.heroes[hero].faction
-                    }))
+                    players: names.map((hero, i) => {
+                        const h = D.heroes[hero], role = D.roles[i];
+                        const hp = S.startingHp(h, role, v.rulesVersion);
+                        return { ...v.players[i], role, hero, hp, max: hp, faction: h.faction };
+                    })
                 };
                 $('battle').hidden = false;
                 $('draft').hidden = true;
