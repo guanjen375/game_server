@@ -41,6 +41,17 @@
 #generals .ol-group:not(:first-child) {
     margin-top: 0.65rem;
 }
+.ol-bot-badge {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    padding: 1px 4px;
+    border: 1px solid #bdb58d;
+    border-radius: 3px;
+    background: #253a30;
+    color: #fff2c8;
+    font: 700 11px/1.35 system-ui, sans-serif;
+}
 .hero-tile.ol-favorite::after {
     content: '★';
     position: absolute;
@@ -66,16 +77,104 @@
 #rosterPages button:disabled {
     opacity: 0.45;
 }
-#favoriteHero {
-    display: block;
+.draft-head-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+}
+.hero-tag-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
     margin-top: 0.4rem;
+}
+#favoriteHero,
+#toggleBotHero {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 0;
     padding: 0.3rem 0.65rem;
     color: #5f482a;
-    font-size: 0.9rem;
+    font-size: 0.88rem;
 }
-#favoriteHero[aria-pressed='true'] {
+#favoriteHero[aria-pressed='true'],
+#toggleBotHero[aria-pressed='true'] {
     background: #eed9a5;
     border-color: #906b2a;
+    font-weight: 650;
+}
+#botPoolDialog {
+    max-width: min(680px, 95vw);
+    width: 100%;
+}
+.bot-pool-summary {
+    margin: 0 0 0.6rem;
+    font-size: 0.9rem;
+    color: #4d4230;
+}
+.bot-pool-tabs {
+    margin-bottom: 0.35rem;
+}
+.bot-pool-search {
+    padding: 0.4rem 0 0.55rem;
+}
+.bot-pool-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.65rem;
+}
+.bot-pool-actions button {
+    font-size: 0.82rem;
+    padding: 0.3rem 0.6rem;
+}
+.bot-pool-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 0.45rem;
+    max-height: 46dvh;
+    overflow: auto;
+    padding: 2px;
+}
+.bot-pool-item {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.32rem 0.45rem;
+    border-radius: 6px;
+    border: 1px solid #b5a689;
+    background: #f5eedc;
+    color: #3a3020;
+    text-align: left;
+    font-size: 0.82rem;
+}
+.bot-pool-item[aria-pressed='true'] {
+    background: #e9d6a3;
+    border-color: #8f6b29;
+    font-weight: 700;
+}
+.bot-pool-item .mini-art {
+    width: 30px;
+    height: 30px;
+    border-radius: 4px;
+    flex: none;
+    border: 1px solid #8a7856;
+}
+.bot-pool-item .meta {
+    min-width: 0;
+    flex: 1;
+    line-height: 1.2;
+}
+.bot-pool-item .meta strong {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.bot-pool-item .meta small {
+    color: #6b5c43;
+    font-size: 0.72rem;
 }
 #olField {
     position: relative;

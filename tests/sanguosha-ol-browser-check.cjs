@@ -6,6 +6,7 @@ const os = require('node:os'),
     path = require('node:path');
 const { createInterface } = require('node:readline');
 const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
+const { defaultBotHeroes } = require('../games/assets/sanguosha-ol-draft.js');
 const root = path.resolve(__dirname, '..');
 const temp = () => mkdtemp(path.join(os.tmpdir(), 'sanguosha-ol-check-'));
 const visibleIds = (frame) => frame.$$eval('#generals [data-id]', (tiles) => tiles.map((t) => +t.dataset.id));
@@ -45,7 +46,24 @@ async function checkPicker(page, base) {
     await page.goto(base + '/sanguosha-ol?solo=1');
     await page.waitForSelector('#generals [data-id]');
     const starters = await visibleIds(page);
-    assert.equal(starters.length, 8);
+    assert.deepEqual(starters.slice(0, 8), [1, 5, 15, 17, 8, 12, 22, 23]);
+    assert.equal(await contents(page, '#count'), '共 27 位');
+    assert.deepEqual(await page.$$eval('#generals .ol-group', (els) => els.map((e) => e.textContent)), ['入門武將', 'BOT 允許武將']);
+    await page.click('#botHeroes');
+    const first = await visibleIds(page);
+    await page.click('#nextPage');
+    assert.deepEqual([...first, ...await visibleIds(page)], defaultBotHeroes);
+    await search(page, '龙魂');
+    assert.deepEqual(await visibleIds(page), []);
+    await page.click('#allHeroes');
+    await page.click('#toggleBotHero');
+    assert.ok(await page.$('[data-id="207"] .ol-bot-badge'));
+    await page.click('#botHeroes');
+    await search(page, '龍魂');
+    assert.deepEqual(await visibleIds(page), [207]);
+    await page.click('#toggleBotHero');
+    assert.deepEqual(await visibleIds(page), []);
+    await page.click('#usualHeroes');
     await page.click('[data-role="反賊"]');
     const client = await page.createCDPSession();
     await page.focus('#search');
@@ -64,11 +82,11 @@ async function checkPicker(page, base) {
     assert.ok(await page.$('#noHeroes:not([hidden])'));
     assert.ok(await page.$('#confirmDraft:disabled'));
     await search(page, '');
-    assert.deepEqual(await visibleIds(page), [207]);
+    assert.deepEqual(await visibleIds(page), [207, ...defaultBotHeroes].slice(0, 24));
     assert.ok(await page.$('#usualHeroes[aria-pressed="true"]'));
     await page.reload();
     await page.waitForSelector('#favoriteHero[aria-pressed="true"]');
-    assert.deepEqual(await visibleIds(page), [207]);
+    assert.deepEqual(await visibleIds(page), [207, ...defaultBotHeroes].slice(0, 24));
     await page.click('#favoriteHero');
     assert.deepEqual(await visibleIds(page), starters);
     await search(page, '龙魂');
@@ -138,10 +156,11 @@ async function checkRoster(page, base) {
     );
     await page.goto(base + '/sanguosha-ol?solo=1');
     await page.waitForSelector('#generals [data-id]');
-    assert.deepEqual(await visibleIds(page), [207, 224]);
+    assert.deepEqual(await visibleIds(page), [207, 224, ...defaultBotHeroes].slice(0, 24));
     assert.deepEqual(await page.$$eval('.ol-group', (els) => els.map((el) => el.textContent)), [
         '我的最愛',
-        '最近出陣'
+        '最近出陣',
+        'BOT 允許武將'
     ]);
     console.log('591 editions initialize with their actual skills, printed health and concealed health');
 }
@@ -276,6 +295,7 @@ async function checkRoom(a, b, base) {
     await a.select('#humanCount', '2');
     await Promise.all([a.waitForNavigation(), a.click('#createRoom button')]);
     await b.goto(a.url());
+    await b.evaluate(() => localStorage.setItem('sanguosha-ol-bot-pool', '[634]'));
     await b.waitForSelector('#joinRoom:enabled');
     await b.click('#joinRoom');
     await a.waitForSelector('#startRoom:enabled');
@@ -283,9 +303,30 @@ async function checkRoom(a, b, base) {
     const frames = await Promise.all(
         [a, b].map(async (pg) => (await pg.waitForSelector('#roomTableFrame.ready')).contentFrame())
     );
-    const [host, guest] = frames;
-    assert.deepEqual(await visibleIds(host), [207, 224]);
-    assert.equal((await visibleIds(guest)).length, 8);
+    let host = frames[0];
+    const guest = frames[1];
+    assert.deepEqual(await visibleIds(host), [207, 224, ...defaultBotHeroes].slice(0, 24));
+    assert.equal(await contents(guest, '#botHeroes'), 'BOT 允許武將（27）');
+    assert.equal(await guest.$eval('#toggleBotHero', (el) => el.hidden), true);
+    await host.click('[data-id="207"]');
+    await host.click('#toggleBotHero');
+    await guest.waitForFunction(() => document.querySelector('#botHeroes').textContent.includes('28'));
+    await guest.click('#botHeroes');
+    await search(guest, '龙魂');
+    assert.deepEqual(await visibleIds(guest), [207]);
+    assert.ok(await guest.$('[data-id="207"] .ol-bot-badge'));
+    assert.equal(await guest.evaluate(() => localStorage.getItem('sanguosha-ol-bot-pool')), '[634]');
+    const savedPool = await host.evaluate(() => {
+        const saved = localStorage.getItem('sanguosha-ol-bot-pool');
+        localStorage.setItem('sanguosha-ol-bot-pool', '[634]');
+        return saved;
+    });
+    await a.reload();
+    host = await (await a.waitForSelector('#roomTableFrame.ready')).contentFrame();
+    assert.equal(await contents(host, '#botHeroes'), 'BOT 允許武將（28）');
+    assert.ok(await host.$('[data-id="207"] .ol-bot-badge'));
+    await host.evaluate((saved) => localStorage.setItem('sanguosha-ol-bot-pool', saved), savedPool);
+    await guest.click('#usualHeroes');
     await search(guest, '神甘寧');
     assert.ok(await guest.$('#confirmDraft:disabled'));
     await draft(host, '神甘寧', '主公', '吳');

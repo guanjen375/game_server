@@ -275,3 +275,42 @@ test('a fault while recording never reaches the game', () => {
     p.recorder.end();
     assert.equal(p.requests.length, 1, 'and the next round is recorded as usual');
 });
+
+test('undoing a settled round reopens the same record id and overwrites with a higher seq', async () => {
+    const p = page('gongzhu');
+    const game = { finished: true, tricks: [['S7', 'S9', 'S12', 'SA']], result: { south: -100 } };
+    p.recorder.begin(() => game);
+    p.recorder.end();
+    assert.equal(p.requests.length, 1);
+    const id = p.requests[0].record.id;
+    assert.deepEqual([p.requests[0].record.seq, p.requests[0].record.status], [1, 'finished']);
+    p.requests[0].answer(200);
+    await settle();
+
+    // Player clicks undo right on the settlement screen: reopen the same round id, overwrite as unfinished.
+    game.finished = false;
+    game.tricks = [];
+    game.result = null;
+    p.recorder.reopen();
+    assert.equal(p.requests.length, 2);
+    assert.deepEqual(
+        [p.requests[1].record.id, p.requests[1].record.seq, p.requests[1].record.status, p.requests[1].record.result],
+        [id, 2, 'unfinished', null]
+    );
+    p.requests[1].answer(200);
+    await settle();
+
+    // Player plays a different final card and finishes the round: seq 3 overwrites seq 2 under the same id.
+    game.finished = true;
+    game.tricks = [['S7', 'S9', 'S2', 'SA']];
+    game.result = { south: 0 };
+    p.recorder.end();
+    assert.equal(p.requests.length, 3);
+    assert.deepEqual(
+        [p.requests[2].record.id, p.requests[2].record.seq, p.requests[2].record.status, p.requests[2].record.result],
+        [id, 3, 'finished', { south: 0 }]
+    );
+    p.requests[2].answer(200);
+    await settle();
+    assert.deepEqual(p.waiting(), []);
+});

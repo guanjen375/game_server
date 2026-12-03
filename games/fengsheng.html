@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hant" data-game="fengsheng">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="theme-color" content="#182028" />
+        <title>風聲｜五人暗身分諜戰</title>
+        <link rel="stylesheet" href="assets/palette.css" />
+        <link rel="stylesheet" href="assets/tables.css" />
+        <link rel="stylesheet" href="assets/fengsheng.css" />
+        <script src="assets/interface.js" defer></script>
+        <script src="assets/fengsheng-data.js" defer></script>
+        <script src="assets/fengsheng.js" defer></script>
+        <script src="assets/fengsheng-table.js" defer></script>
+    </head>
+    <body>
+        <header class="table-header">
+            <div class="table-identity">
+                <span class="table-emblem" data-game-mark aria-hidden="true">密</span>
+                <div>
+                    <h1>風聲</h1>
+                    <p id="statusLine" class="table-round">五人暗身分局</p>
+                </div>
+            </div>
+            <nav class="table-tools" aria-label="牌桌工具">
+                <button id="undoBtn" class="table-tool" type="button" data-solo-only disabled>
+                    <i class="ui-icon i-arrow-counterclockwise" aria-hidden="true"></i>悔牌
+                </button>
+                <button id="rulesBtn" class="table-tool" type="button">
+                    <i class="ui-icon i-journal-text" aria-hidden="true"></i>規則
+                </button>
+                <details class="table-menu">
+                    <summary class="table-tool" aria-label="牌桌選單">
+                        <i class="ui-icon i-three-dots" aria-hidden="true"></i>選單
+                    </summary>
+                    <div class="menu-panel">
+                        <button id="logBtn" class="table-tool" type="button">電報戰報</button>
+                        <button id="newBtn" class="table-tool" type="button">開新局</button>
+                    </div>
+                </details>
+            </nav>
+        </header>
+        <main>
+            <section id="draft" class="draft-shell" aria-label="選擇陣營與特工">
+                <div class="draft-head">
+                    <div>
+                        <h2>情報點將臺</h2>
+                        <p id="draftStatus" aria-live="polite"></p>
+                    </div>
+                    <ul id="draftSeats" class="draft-seats" aria-label="各座位狀態" aria-live="polite"></ul>
+                </div>
+                <div class="draft-grid">
+                    <section class="roster">
+                        <div class="roster-heading">
+                            <h3>特工檔案（經典黑名單 16 員）</h3>
+                        </div>
+                        <div id="filters" class="filters" aria-label="特工類型"></div>
+                        <div id="generals" class="generals"></div>
+                    </section>
+                    <section class="enlist">
+                        <h3>你的秘密身分（兩紅兩藍一醬油）</h3>
+                        <div id="roles" class="roles"></div>
+                        <p id="roleGoal"></p>
+                        <div class="hero-panel">
+                            <div id="draftPortrait" class="large-portrait"></div>
+                            <div>
+                                <small id="heroOrigin"></small>
+                                <h3 id="heroName"></h3>
+                                <span id="heroMeta"></span>
+                            </div>
+                        </div>
+                        <div id="heroDetail" class="skill-list"></div>
+                        <button id="confirmDraft" type="button" class="gold primary">確認潛入</button>
+                    </section>
+                </div>
+            </section>
+            <section id="battle" hidden aria-label="風聲情報桌">
+                <div id="field" class="field">
+                    <div class="table-meta">
+                        <span id="round"></span>
+                        <div id="phaseStrip" class="phase-strip" aria-label="回合階段"></div>
+                        <span id="deck"></span>
+                    </div>
+                    <div id="rivals" class="rivals"></div>
+                    <div class="desk-zone">
+                        <div id="transitPanel" class="transit-panel" hidden aria-live="polite"></div>
+                        <div id="center" class="card-lane" aria-label="桌面情報與行動軌"></div>
+                    </div>
+                    <div class="decision-bar">
+                        <div class="decision-line">
+                            <div><span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong></div>
+                            <button id="inspectBtn" type="button" class="quiet">特工檔案</button>
+                        </div>
+                        <div id="actions" class="actions"></div>
+                    </div>
+                    <div class="player-zone">
+                        <div class="hand-shelf">
+                            <div class="hand-heading">
+                                <h2>我的手牌 <small id="handCount"></small></h2>
+                                <span id="myRole"></span>
+                                <div id="handNav" role="group" aria-label="瀏覽手牌" hidden>
+                                    <button id="prevHand" type="button" aria-label="上一張手牌" aria-controls="hand">‹</button>
+                                    <button id="nextHand" type="button" aria-label="下一張手牌" aria-controls="hand">›</button>
+                                </div>
+                            </div>
+                            <div id="hand" class="hand" aria-label="我的手牌"></div>
+                        </div>
+                        <div id="self" class="self-seat-slot"></div>
+                    </div>
+                    <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+                </div>
+                <div class="command">
+                    <div class="action-feed">
+                        <div id="currentUse" hidden><span>目前行動</span><strong id="useText"></strong></div>
+                        <div class="current-action">
+                            <span>最新電訊</span><strong id="notice" aria-live="polite"></strong
+                            ><small id="actionInterval" hidden></small>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+        <dialog id="rulesDialog">
+            <div class="modal-head">
+                <h2>規則與設定</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body">
+                <h3>五人暗身分與勝利條件（兩紅、兩藍、一醬油）</h3>
+                <p>
+                    每桌五人，開局隨機暗發 <strong>2 張潛伏戰線（紅方）</strong>、<strong>2 張軍情處（藍方）</strong>與
+                    <strong>1 張打醬油（獨立陣營）</strong>。所有人的身分牌皆對他人保密，僅在本人視角可見，並於角色陣亡或牌局結算時翻開公開；每位玩家仍可自行挑選要扮演的特工角色。
+                </p>
+                <p>
+                    任一<strong>潛伏戰線</strong>成員面前集齊 <strong>3 張紅情報</strong>，紅方兩人共同獲勝；任一<strong>軍情處</strong>成員集齊
+                    <strong>3 張藍情報</strong>，藍方兩人共同獲勝；抽到<strong>打醬油</strong>者沒有隊友，只要達成所選特工角色牌上的<strong>「機密任務」</strong>即獨自獲勝。任何角色面前累積
+                    <strong>3 張黑情報（假情報）</strong>即暴露陣亡並亮出身分。
+                </p>
+                <h3>一卡兩用與傳遞規則</h3>
+                <p>
+                    經典牌組共 81 張（密電 32、直達 32、文本 17；紅 25、藍 25、黑 31）。每張牌有兩種用法。當作情報時，看牌頂的<strong>情報顏色和傳遞方式</strong>。當作功能牌時，看插畫下方的<strong>功能名稱、使用時機與效果</strong>。
+                </p>
+                <p>
+                    <strong>密電</strong>面朝下逆時針傳遞；<strong>文本</strong>面朝上公開逆時針傳遞；<strong>直達</strong>面朝下指定一人接收。無人收下或直達被拒時，退回發報者本人強制接收。受【鎖定】者情報到面前時必須收下；受【調虎離山】者本回合跳過傳遞（鎖定優先於調虎離山）。
+                </p>
+                <div data-table-settings>
+                    <h3>牌桌設定</h3>
+                    <label class="setting"
+                        >動作最短顯示時間
+                        <select id="actionGap">
+                            <option value="0.5">0.5 秒</option>
+                            <option value="1" selected>1 秒</option>
+                            <option value="2">2 秒</option>
+                            <option value="3">3 秒</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
+        </dialog>
+        <dialog id="detailDialog">
+            <div class="modal-head">
+                <h2 id="detailTitle">特工檔案</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="detail" class="modal-body"></div>
+        </dialog>
+        <dialog id="logDialog">
+            <div class="modal-head">
+                <h2>電報戰報</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="history" class="modal-body"></div>
+        </dialog>
+        <dialog id="scoreDialog">
+            <div class="modal-head">
+                <h2>情報結算</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div id="scores" class="modal-body"></div>
+            <div class="modal-foot">
+                <button id="undoScoreBtn" class="quiet" type="button" data-solo-only hidden>悔牌</button
+                ><button data-close class="quiet">回看牌桌</button
+                ><button id="nextBtn" class="gold" data-next-round>再戰一局</button>
+            </div>
+        </dialog>
+        <dialog id="newDialog">
+            <div class="modal-head">
+                <h2>重新派遣特工</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body"><p>本局會存為未完成，五個座位重新暗發身分並挑選特工。</p></div>
+            <div class="modal-foot">
+                <button data-close class="quiet">留在牌桌</button><button id="restart" class="gold">開新局</button>
+            </div>
+        </dialog>
+    </body>
+</html>

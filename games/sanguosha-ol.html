@@ -31,7 +31,8 @@
                 <details class="table-menu">
                     <summary class="table-tool" aria-label="牌桌選單">選單</summary>
                     <div class="menu-panel">
-                        <button class="table-tool" id="logBtn">戰報</button
+                        <button class="table-tool" id="botPoolMenuBtn" type="button">BOT 允許武將</button
+                        ><button class="table-tool" id="logBtn">戰報</button
                         ><button class="table-tool" id="newBtn">重新點將</button>
                     </div>
                 </details>
@@ -44,12 +45,16 @@
                         <h2>點將臺</h2>
                         <p id="draftStatus" aria-live="polite"></p>
                     </div>
-                    <ul id="draftSeats" class="draft-seats"></ul>
+                    <div class="draft-head-right">
+                        <button type="button" class="quiet" id="botPoolBtn">管理 BOT 名單</button>
+                        <ul id="draftSeats" class="draft-seats"></ul>
+                    </div>
                 </div>
                 <div class="draft-grid">
                     <section class="roster">
                         <div class="filters ol-collections" role="group" aria-label="武將清單">
                             <button type="button" id="usualHeroes" aria-pressed="true">常用武將</button>
+                            <button type="button" id="botHeroes" aria-pressed="false">BOT 允許武將</button>
                             <button type="button" id="allHeroes" aria-pressed="false">全部武將</button>
                         </div>
                         <div class="ol-search">
@@ -89,9 +94,14 @@
                                 <small id="origin"></small>
                                 <h3 id="heroName"></h3>
                                 <span id="heroHealth"></span>
-                                <button type="button" id="favoriteHero" class="quiet" aria-pressed="false">
-                                    ☆ 加入最愛
-                                </button>
+                                <div class="hero-tag-actions">
+                                    <button type="button" id="favoriteHero" class="quiet" aria-pressed="false">
+                                        ☆ 加入最愛
+                                    </button>
+                                    <button type="button" id="toggleBotHero" class="quiet" aria-pressed="false">
+                                        + 允許 BOT 使用
+                                    </button>
+                                </div>
                             </div>
                         </div>
                         <label id="godFaction" class="setting" hidden
@@ -209,6 +219,44 @@
                 <button data-close aria-label="關閉">×</button>
             </div>
             <div id="detailText" class="modal-body"></div>
+        </dialog>
+        <dialog id="botPoolDialog" aria-labelledby="botPoolTitle">
+            <div class="modal-head">
+                <h2 id="botPoolTitle">BOT 允許武將</h2>
+                <button data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body">
+                <p id="botPoolSummary" class="bot-pool-summary"></p>
+                <div class="filters bot-pool-tabs" role="group" aria-label="BOT 武將檢視模式">
+                    <button type="button" id="botViewAllowed" aria-pressed="true">已允許武將</button>
+                    <button type="button" id="botViewAll" aria-pressed="false">全部武將（點選新增）</button>
+                </div>
+                <div class="ol-search bot-pool-search">
+                    <input
+                        id="botPoolSearch"
+                        type="search"
+                        placeholder="搜尋要新增或移除的武將／技能"
+                        aria-label="搜尋 BOT 武將或技能"
+                        enterkeyhint="search"
+                        autocomplete="off"
+                        autocapitalize="none"
+                        spellcheck="false"
+                    />
+                    <select id="botPoolPack" aria-label="BOT 武將包">
+                        <option value="">全部武將包</option>
+                    </select>
+                </div>
+                <div class="bot-pool-actions">
+                    <button type="button" class="quiet" id="botAddFiltered">+ 加入目前篩選</button>
+                    <button type="button" class="quiet" id="botRemoveFiltered">− 移除目前篩選</button>
+                    <button type="button" class="quiet" id="botResetDefault">重設為標準武將（27 位）</button>
+                    <button type="button" class="quiet" id="botAllowAll">允許全部 591 將</button>
+                </div>
+                <div id="botPoolList" class="bot-pool-grid" aria-label="BOT 武將清單"></div>
+            </div>
+            <div class="modal-foot">
+                <button type="button" class="gold" data-close>完成</button>
+            </div>
         </dialog>
         <dialog id="restart">
             <div class="modal-head"><h2>重新點將</h2></div>

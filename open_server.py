@@ -128,6 +128,11 @@ CATALOG = {
         "desc": "591 個身分局武將版本。與真人或 BOT 選將，四人明陣營對戰。",
         "aliases": [],
     },
+    "fengsheng": {
+        "name": "風聲", "category": "卡牌", "icon": "密", "seats": 5,
+        "desc": "五人暗身分諜戰（兩紅兩藍一醬油）。自選特工、傳遞密電，達成陣營或機密任務獲勝。",
+        "aliases": ["風聲", "风声"],
+    },
     "splendor": {
         "name": "璀璨寶石", "category": "卡牌", "icon": "◆", "seats": "2–4",
         "desc": "收集寶石、投資工坊，爭取貴族來訪與最高聲望。",
@@ -185,7 +190,7 @@ window.GameRecorder = (function () {
     var API = '/api/records/', GAME = '__GAME__', BUILD = '__BUILD__';
     var PREFIX = 'game_record:';    // 還沒送到伺服器的紀錄放在 localStorage 的 game_record:<遊戲>:<編號>
     var RETRY_MS = 60000;
-    var session = token(8), current = null, memory = {}, failed = {}, beaconed = {}, busy = false, timer = null;
+    var session = token(8), current = null, ended = null, memory = {}, failed = {}, beaconed = {}, busy = false, timer = null;
 
     function token(length) {
         var chars = 'abcdefghijklmnopqrstuvwxyz0123456789', text = '';
@@ -321,6 +326,7 @@ window.GameRecorder = (function () {
         // 新的一局開始。snapshot() 回傳這一局目前的紀錄；還沒有值得記的內容時回傳 null
         begin: quiet(function (snapshot) {
             var started = clock();
+            ended = null;
             current = {
                 id: started.slice(0, 19).replace(/[-:]/g, '').replace('T', '-') + '-' + token(6),
                 started: started, seq: 0, saved: '', snapshot: snapshot
@@ -328,8 +334,19 @@ window.GameRecorder = (function () {
         }),
         // 這一局結束，或還沒打完就要換掉：記下最後的樣子，之後不再更新這一局
         end: quiet(function () {
-            try { save(); } finally { current = null; }
+            if (current) {
+                try { save(); } finally { ended = current; current = null; }
+            }
             send();
+        }),
+        // 結算後悔牌回到這一局：沿用同一個編號並以較大的 seq 蓋過剛才結算的那一份
+        reopen: quiet(function () {
+            if (!current && ended) {
+                current = ended;
+                ended = null;
+                save();
+                send();
+            }
         })
     };
 })();

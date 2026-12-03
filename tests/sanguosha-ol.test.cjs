@@ -1,7 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Draft, heroes, byId } = require('../games/assets/sanguosha-ol-draft.js');
+const { Draft, heroes, byId, defaultBotHeroes } = require('../games/assets/sanguosha-ol-draft.js');
+const classicData = require('../games/assets/sanguosha-data.js');
 const { index } = require('../games/assets/sanguosha-ol-search.js');
 const editions = require('../vendor/noname/editions.json');
 const text = require('../vendor/noname/skills.json');
@@ -57,4 +58,22 @@ test('humans draft before bots, draft picks are private and the roles are public
     assert.deepEqual(d.seats.map((p) => p.role).sort(), ['主公', '忠臣', '反賊', '反賊'].sort());
     assert.equal(new Set(d.seats.map((p) => p.id)).size, 4);
     assert.equal(d.seats[0].faction, '吳');
+    assert.ok(defaultBotHeroes.includes(d.seats[1].id) && defaultBotHeroes.includes(d.seats[3].id));
+});
+
+test('BOT allowed pool defaults to the non-OL Standard generals and accepts player additions', () => {
+    const nonOlStandardNames = classicData.generals
+        .filter((g) => g.pack === '標準')
+        .map((g) => g.name)
+        .sort();
+    const defaultNames = defaultBotHeroes.map((id) => byId.get(id).name).sort();
+    assert.equal(defaultBotHeroes.length, 27);
+    assert.deepEqual(defaultNames, nonOlStandardNames);
+
+    // Custom BOT pool passed via seat 0's draft confirmation
+    const custom = [207, 634, 492];
+    const d = new Draft(['human', 'bot', 'bot', 'bot']);
+    assert.equal(d.choose(0, { id: 1, role: '主公', botPool: custom }), true);
+    const botIds = d.seats.slice(1).map((p) => p.id).sort((a, b) => a - b);
+    assert.deepEqual(botIds, [207, 492, 634]);
 });

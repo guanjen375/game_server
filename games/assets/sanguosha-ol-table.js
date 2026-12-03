@@ -1,6 +1,6 @@
 (() => {
     'use strict';
-    const { Draft, heroes, byId, factions } = window.OlDraft;
+    const { Draft, heroes, byId, factions, defaultBotHeroes } = window.OlDraft;
     const F = window.SanguoshaFx,
         D = window.SanguoshaData;
     const $ = (id) => document.getElementById(id);
@@ -24,7 +24,8 @@
     const seatName = (p, i) => (p.bot ? 'BOT ' : '玩家 ') + (i + 1);
     const searchHeroes = window.SanguoshaHeroSearch.index(heroes);
     const favoritesKey = 'sanguosha-ol-favorites',
-        recentKey = 'sanguosha-ol-recent';
+        recentKey = 'sanguosha-ol-recent',
+        botPoolKey = 'sanguosha-ol-bot-pool';
     const pageSize = 24,
         recentLimit = 8;
     // First-time players see a few standard generals from all four factions.
@@ -37,6 +38,18 @@
             return [];
         }
     }
+    function loadBotPool() {
+        try {
+            const raw = localStorage.getItem(botPoolKey);
+            if (raw === null) return defaultBotHeroes.slice();
+            const ids = JSON.parse(raw);
+            if (Array.isArray(ids)) {
+                const valid = [...new Set(ids.map(Number).filter((id) => byId.has(id)))];
+                if (valid.length) return valid;
+            }
+        } catch {}
+        return defaultBotHeroes.slice();
+    }
     function saveIds(key, ids) {
         try {
             localStorage.setItem(key, JSON.stringify(ids));
@@ -45,7 +58,53 @@
         }
     }
     let favorites = loadIds(favoritesKey),
-        recent = loadIds(recentKey).slice(0, recentLimit);
+        recent = loadIds(recentKey).slice(0, recentLimit),
+        botPool = loadBotPool(),
+        botPoolView = 'allowed',
+        botPoolQuery = '',
+        publishingBotPool = false;
+    function rosterBotPool() {
+        if (room && view?.draft && (seat !== 0 || view.actor !== 0)) return view.botPool ?? defaultBotHeroes;
+        return botPool;
+    }
+    async function publishBotPool() {
+        if (!room || seat !== 0 || !view?.draft || view.actor !== 0 || busy || publishingBotPool) return;
+        publishingBotPool = true;
+        try {
+            let requested;
+            do {
+                requested = botPool;
+                const current = view.botPool;
+                if (!current || (current.length === requested.length && current.every((id) => requested.includes(id)))) break;
+                renderHero();
+                await room.move({ type: 'botPool', ids: requested });
+            } while (requested !== botPool && view?.draft && view.actor === 0);
+        } finally {
+            publishingBotPool = false;
+            if (view?.draft) renderHero();
+        }
+    }
+    function setBotPool(nextIds) {
+        const valid = [...new Set(nextIds.map(Number).filter((id) => byId.has(id)))];
+        botPool = valid.length ? valid : defaultBotHeroes.slice();
+        saveIds(botPoolKey, botPool);
+        draft?.setBotPool(botPool);
+        updateBotPoolControls();
+        renderRoster();
+        if ($('botPoolDialog')?.open) renderBotPoolDialog();
+        publishBotPool();
+    }
+    function updateBotPoolControls() {
+        const canEdit = !room || (seat === 0 && (!view?.draft || view.actor === 0));
+        if ($('botPoolBtn')) {
+            $('botPoolBtn').hidden = !canEdit;
+        }
+        if ($('botPoolMenuBtn')) {
+            $('botPoolMenuBtn').hidden = !canEdit;
+            $('botPoolMenuBtn').textContent = 'BOT 允許武將（' + botPool.length + '）';
+        }
+        if ($('toggleBotHero')) $('toggleBotHero').hidden = !canEdit;
+    }
     function rememberHero(id) {
         recent = [id, ...recent.filter((other) => other !== id)].slice(0, recentLimit);
         saveIds(recentKey, recent);
@@ -149,7 +208,8 @@
     function localStart() {
         if (draft) window.GameRecorder?.end();
         reset();
-        draft = new Draft(['human', 'bot', 'bot', 'bot']);
+        draft = new Draft(['human', 'bot', 'bot', 'bot'], botPool);
+        updateBotPoolControls();
         round++;
         window.GameRecorder?.begin(() => ({
             game: 'sanguosha-ol',
@@ -171,6 +231,7 @@
     }
     function renderDraft(v) {
         view = v;
+        updateBotPoolControls();
         const myTurn = v.actor === seat;
         $('draftStatus').textContent = myTurn
             ? '選擇身分和武將後確認出陣。'
@@ -192,21 +253,28 @@
     }
     function renderRoster() {
         if (!view?.draft) return;
-        const pack = $('pack').value,
-            all = collection === 'all' || !!query.trim() || !!pack;
-        $('usualHeroes').setAttribute('aria-pressed', !all);
+        const pack = $('pack').value;
+        const botOnly = collection === 'bot';
+        const all = !botOnly && (collection === 'all' || !!query.trim() || !!pack);
+        const allowed = new Set(rosterBotPool());
+        $('usualHeroes').setAttribute('aria-pressed', !all && !botOnly);
+        $('botHeroes').setAttribute('aria-pressed', botOnly);
+        $('botHeroes').textContent = 'BOT 允許武將（' + allowed.size + '）';
         $('allHeroes').setAttribute('aria-pressed', all);
+        const searchLabel = botOnly ? '搜尋 BOT 允許武將或技能' : '搜尋全部武將或技能';
+        $('search').placeholder = searchLabel;
+        $('search').setAttribute('aria-label', searchLabel);
 
         let groups;
-        if (all) {
-            groups = [['', searchHeroes(query, pack).map((h) => h.id)]];
-        } else if (favorites.length || recent.length) {
-            groups = [
-                ['我的最愛', favorites],
-                ['最近出陣', recent.filter((id) => !favorites.includes(id))]
-            ];
+        if (all || botOnly) {
+            const matches = searchHeroes(query, pack);
+            groups = [['', matches.filter((h) => !botOnly || allowed.has(h.id)).map((h) => h.id)]];
         } else {
-            groups = [['入門武將', starters]];
+            groups = favorites.length || recent.length
+                ? [['我的最愛', favorites], ['最近出陣', recent.filter((id) => !favorites.includes(id))]]
+                : [['入門武將', starters]];
+            const shown = new Set(groups.flatMap(([, ids]) => ids));
+            groups.push(['BOT 允許武將', [...allowed].filter((id) => !shown.has(id))]);
         }
         const list = groups.flatMap(([heading, ids]) => ids.map((id) => ({ heading, id })));
         const pages = Math.max(1, Math.ceil(list.length / pageSize));
@@ -234,10 +302,18 @@
             b.dataset.hero = hero.name;
             b.disabled = !canPreview(id);
             b.setAttribute('aria-pressed', pick === id);
+            const labels = [hero.name];
+            if (allowed.has(id)) {
+                const badge = node('span', 'BOT', 'ol-bot-badge');
+                badge.title = 'BOT 允許武將';
+                b.append(badge);
+                labels.push(badge.title);
+            }
             if (favorites.includes(id)) {
                 b.classList.add('ol-favorite');
-                b.setAttribute('aria-label', hero.name + '，最愛武將');
+                labels.push('最愛武將');
             }
+            b.setAttribute('aria-label', labels.join('，'));
             const pic = node('span', null, 'portrait');
             artwork(pic, hero);
             b.append(pic, node('strong', hero.name));
@@ -263,7 +339,7 @@
         const h = byId.get(pick);
         const myTurn = view.actor === seat;
         for (const b of $('roles').children) b.setAttribute('aria-pressed', b.dataset.role === role);
-        $('confirmDraft').disabled = busy || !myTurn || !view.heroes.includes(pick);
+        $('confirmDraft').disabled = busy || publishingBotPool || !myTurn || !view.heroes.includes(pick);
         $('heroPanel').hidden = !h;
         $('godFaction').hidden = h?.faction !== '神';
         if (!h) {
@@ -282,6 +358,12 @@
         $('favoriteHero').setAttribute('aria-pressed', favorite);
         $('favoriteHero').setAttribute('aria-label', h.name + '的最愛標記');
         $('favoriteHero').title = favorite ? '從最愛移除' : '加入最愛';
+        const botAllowed = rosterBotPool().includes(pick);
+        if ($('toggleBotHero')) {
+            $('toggleBotHero').textContent = botAllowed ? '✓ 已允許 BOT 使用' : '+ 允許 BOT 使用';
+            $('toggleBotHero').setAttribute('aria-pressed', botAllowed);
+            $('toggleBotHero').title = botAllowed ? '從 BOT 允許武將移除' : '加入 BOT 允許武將';
+        }
         $('faction').disabled = !myTurn;
         showSkills(
             $('skills'),
@@ -830,7 +912,55 @@
         $('next').hidden = !v.over || seat !== 0;
         if ($('history').open) history();
     }
-    for (const p of new Set(heroes.map((h) => h.pack))) $('pack').add(new Option(p, p));
+    for (const p of new Set(heroes.map((h) => h.pack))) {
+        $('pack').add(new Option(p, p));
+        $('botPoolPack')?.add(new Option(p, p));
+    }
+    function filteredBotCandidates() {
+        const pack = $('botPoolPack')?.value || '';
+        const matched = searchHeroes(botPoolQuery, pack);
+        if (botPoolView === 'allowed') {
+            const allowedSet = new Set(botPool);
+            return matched.filter((h) => allowedSet.has(h.id));
+        }
+        return matched;
+    }
+    function renderBotPoolDialog() {
+        const allowedSet = new Set(botPool);
+        const list = filteredBotCandidates();
+        $('botPoolSummary').textContent =
+            '目前已允許 BOT 使用 ' +
+            botPool.length +
+            ' 位武將。可選人數不足時，由標準包補位。';
+        const showAll = botPoolView === 'all';
+        $('botViewAllowed').setAttribute('aria-pressed', !showAll);
+        $('botViewAll').setAttribute('aria-pressed', showAll);
+        const frag = document.createDocumentFragment();
+        for (const h of list) {
+            const on = allowedSet.has(h.id);
+            const item = node('button', null, 'bot-pool-item');
+            item.type = 'button';
+            item.dataset.botId = h.id;
+            item.setAttribute('aria-pressed', on);
+            const pic = node('span', null, 'mini-art');
+            artwork(pic, h);
+            const meta = node('span', null, 'meta');
+            meta.append(
+                node('strong', (on ? '✓ ' : '+ ') + h.name),
+                node('small', h.pack + ' · ' + h.faction)
+            );
+            item.append(pic, meta);
+            frag.append(item);
+        }
+        if (!list.length) {
+            frag.append(node('p', '沒有符合條件的武將。', 'bot-pool-summary'));
+        }
+        $('botPoolList').replaceChildren(frag);
+    }
+    function openBotPoolDialog() {
+        renderBotPoolDialog();
+        $('botPoolDialog').showModal();
+    }
     function showPage(number = 0) {
         page = number;
         renderRoster();
@@ -844,6 +974,12 @@
     $('pack').onchange = () => showPage();
     $('usualHeroes').onclick = () => {
         collection = 'usual';
+        $('search').value = query = '';
+        $('pack').value = '';
+        showPage();
+    };
+    $('botHeroes').onclick = () => {
+        collection = 'bot';
         $('search').value = query = '';
         $('pack').value = '';
         showPage();
@@ -868,10 +1004,88 @@
         saveIds(favoritesKey, favorites);
         renderRoster();
     };
+    if ($('toggleBotHero')) {
+        $('toggleBotHero').onclick = () => {
+            if (!byId.has(pick)) return;
+            const next = botPool.includes(pick)
+                ? botPool.filter((id) => id !== pick)
+                : [...botPool, pick];
+            if (!next.length) return;
+            setBotPool(next);
+        };
+    }
+    if ($('botPoolBtn')) $('botPoolBtn').onclick = openBotPoolDialog;
+    if ($('botPoolMenuBtn')) $('botPoolMenuBtn').onclick = () => {
+        document.querySelector('.table-menu')?.removeAttribute('open');
+        openBotPoolDialog();
+    };
+    if ($('botPoolSearch')) {
+        window.SanguoshaHeroSearch.onCommit($('botPoolSearch'), (val) => {
+            botPoolQuery = val;
+            renderBotPoolDialog();
+        });
+    }
+    if ($('botPoolPack')) $('botPoolPack').onchange = renderBotPoolDialog;
+    if ($('botViewAllowed')) {
+        $('botViewAllowed').onclick = () => {
+            botPoolView = 'allowed';
+            $('botPoolSearch').value = botPoolQuery = '';
+            $('botPoolPack').value = '';
+            renderBotPoolDialog();
+        };
+    }
+    if ($('botViewAll')) {
+        $('botViewAll').onclick = () => {
+            botPoolView = 'all';
+            renderBotPoolDialog();
+        };
+    }
+    if ($('botPoolList')) {
+        $('botPoolList').onclick = (e) => {
+            const b = e.target.closest('[data-bot-id]');
+            if (!b) return;
+            const id = Number(b.dataset.botId);
+            const next = botPool.includes(id) ? botPool.filter((x) => x !== id) : [...botPool, id];
+            if (!next.length) return;
+            setBotPool(next);
+        };
+    }
+    if ($('botAddFiltered')) {
+        $('botAddFiltered').onclick = () => {
+            const ids = filteredBotCandidates().map((h) => h.id);
+            if (ids.length) setBotPool([...botPool, ...ids]);
+        };
+    }
+    if ($('botRemoveFiltered')) {
+        $('botRemoveFiltered').onclick = () => {
+            const removeSet = new Set(filteredBotCandidates().map((h) => h.id));
+            const next = botPool.filter((id) => !removeSet.has(id));
+            if (next.length) setBotPool(next);
+        };
+    }
+    if ($('botResetDefault')) {
+        $('botResetDefault').onclick = () => setBotPool(defaultBotHeroes.slice());
+    }
+    if ($('botAllowAll')) {
+        $('botAllowAll').onclick = () => setBotPool(heroes.map((h) => h.id));
+    }
     window.addEventListener('storage', (event) => {
-        if (event.key !== null && event.key !== favoritesKey && event.key !== recentKey) return;
-        favorites = loadIds(favoritesKey);
-        recent = loadIds(recentKey).slice(0, recentLimit);
+        if (
+            event.key !== null &&
+            event.key !== favoritesKey &&
+            event.key !== recentKey &&
+            event.key !== botPoolKey
+        )
+            return;
+        if (!event.key || event.key === favoritesKey) favorites = loadIds(favoritesKey);
+        if (!event.key || event.key === recentKey) recent = loadIds(recentKey).slice(0, recentLimit);
+        if (!event.key || event.key === botPoolKey) {
+            botPool = loadBotPool();
+            draft?.setBotPool(botPool);
+            updateBotPoolControls();
+            if ($('botPoolDialog').open) renderBotPoolDialog();
+            publishBotPool();
+        }
         renderRoster();
     });
     $('roles').onclick = (event) => {
@@ -881,7 +1095,13 @@
         renderHero();
     };
     for (const name of factions) $('faction').add(new Option(name, name));
-    $('confirmDraft').onclick = () => submit({ id: pick, role, faction: $('faction').value });
+    $('confirmDraft').onclick = () =>
+        submit({
+            id: pick,
+            role,
+            faction: $('faction').value,
+            ...(seat === 0 ? { botPool } : {})
+        });
     $('next').onclick = () => (room ? room.next() : localStart());
     $('boardToggle').onclick = () => {
         boardOpen = !boardOpen;
@@ -957,14 +1177,22 @@
                 if (newRound) {
                     reset();
                     round = v.round;
+                    if (who === 0 && v.draft && v.actor === 0) {
+                        botPool = v.botPoolConfigured ? v.botPool.slice() : loadBotPool();
+                    }
                 }
                 seat = who;
                 if (pendingPick !== null && v.players[seat]?.id === pendingPick) {
                     rememberHero(pendingPick);
                     pendingPick = null;
                 }
-                if (v.draft) renderDraft(v);
-                else renderBattle(v, newRound);
+                if (v.draft) {
+                    renderDraft(v);
+                    if (newRound) publishBotPool();
+                } else {
+                    renderBattle(v, newRound);
+                    updateBotPoolControls();
+                }
             }
         });
     else localStart();

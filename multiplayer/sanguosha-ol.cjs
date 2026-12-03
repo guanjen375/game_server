@@ -6,6 +6,7 @@ module.exports = function olTable(kinds, origin) {
     let draft,
         browser,
         views,
+        botPoolConfigured,
         round = 0,
         serial = 0;
     async function start() {
@@ -13,6 +14,7 @@ module.exports = function olTable(kinds, origin) {
         browser = null;
         round++;
         draft = new Draft(kinds);
+        botPoolConfigured = false;
         return publish();
     }
     async function publish() {
@@ -23,6 +25,7 @@ module.exports = function olTable(kinds, origin) {
         for (const [i, v] of views.entries())
             if (v) {
                 v.native = true;
+                if (v.draft) v.botPoolConfigured = botPoolConfigured;
                 v.round = round;
                 v.turn = v.actor >= 0 ? [v.actor] : [];
                 v.decision = v.actor === i || (v.over && i === 0) ? round + ':' + serial : null;
@@ -60,8 +63,13 @@ module.exports = function olTable(kinds, origin) {
                     const accepted = await browser.act(move, v);
                     check(accepted || !(await browser.isCurrent(v)));
                 }
+            } else if (move.type === 'botPool') {
+                check(seat === 0 && Array.isArray(move.ids));
+                draft.setBotPool(move.ids);
+                botPoolConfigured = true;
             } else {
                 check(draft.choose(seat, move));
+                if (seat === 0) botPoolConfigured = true;
                 if (draft.actor() < 0) {
                     browser = new Browser();
                     try {
