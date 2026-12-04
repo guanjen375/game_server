@@ -8,8 +8,36 @@ const { createInterface } = require('node:readline');
 const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
 const root = path.resolve(__dirname, '..');
 
+async function checkViewport(frame, selectors) {
+    const problems = await frame.evaluate((selectors) => {
+        const issues = [];
+        const root = document.scrollingElement;
+        window.scrollTo(0, root.scrollHeight);
+        if (root.scrollHeight > root.clientHeight || root.scrollWidth > root.clientWidth || window.scrollY) {
+            issues.push('document ' + root.scrollWidth + '×' + root.scrollHeight);
+        }
+        for (const selector of selectors) {
+            const elements = document.querySelectorAll(selector);
+            if (!elements.length) issues.push('missing ' + selector);
+            for (const el of elements) {
+                const r = el.getBoundingClientRect();
+                const hit = (y) => el.contains(document.elementFromPoint(r.left + r.width / 2, y));
+                if (!r.width || !r.height || r.top < 0 || r.left < 0 || r.bottom > innerHeight + 1 ||
+                    r.right > innerWidth + 1 || !hit(r.top + r.height / 2) ||
+                    (el.matches('button') && (!hit(r.top + 3) || !hit(r.bottom - 3)))) {
+                    issues.push('obscured ' + selector + ' ' + el.textContent.trim().slice(0, 28));
+                }
+            }
+        }
+        return issues.map((issue) => innerWidth + '×' + innerHeight + ': ' + issue);
+    }, selectors);
+    assert.deepEqual(problems, []);
+}
+
 async function draft(frame, hero) {
     await frame.waitForSelector('[data-hero="' + hero + '"]:enabled');
+    await frame.$eval('#generals [data-hero]:last-child', (el) => el.scrollIntoView({ block: 'nearest' }));
+    await checkViewport(frame, ['#confirmDraft', '#generals [data-hero]:last-child']);
     await frame.click('[data-hero="' + hero + '"]');
     await frame.click('#confirmDraft');
 }
@@ -187,7 +215,8 @@ async function checkDirectSendAndSwap(page) {
         clearTimeout(game.botTimer);
         const labels = ['accept', 'reject'].map((key) =>
             document.querySelector('#actions [data-choice="' + key + '"]').textContent);
-        const hidden = !!document.querySelector('#transitPanel .cipher-back');
+        const hidden = !!document.querySelector('#transitPanel .cipher-back') &&
+            document.getElementById('deskStatus').textContent === '收件人 禮服蒙面人 · 顏色未知';
         const pending = document.querySelector('#transitPanel').innerText;
         if (!g.move(2, { key: 'poyi/' + g.players[2].hand[0] })) throw Error('missing decrypt');
         game.refresh(g.view(2), true);
@@ -276,7 +305,7 @@ async function checkRecipientPreview(page) {
         g.players[1].intel = previous.slice(0, 2);
         g.players[2].intel = previous.slice(2, 3);
         g.players[2].hand = [reverse];
-        g.players[3].hand = [lure, intercept];
+        g.players[3].hand = [lure, intercept, ...g.cards.filter((c) => c.name === '試探' && c.color === '紅').slice(0, 4).map((c) => c.id)];
         g.prompt.options = g.buildPlayOptions(g.players[0]);
         g.move(0, { key: 'send/' + intel });
         game.reset();
@@ -294,6 +323,22 @@ async function checkRecipientPreview(page) {
         game.refresh(game.match.view(3), true);
         clearTimeout(game.botTimer);
     });
+    const originalViewport = page.viewport();
+    for (const [width, height, collapsed] of [
+        [1366, 650, false], [1280, 600, false], [1024, 576, false], [390, 844, false],
+        [360, 640, true], [844, 390, true], [667, 375, true], [320, 568, true]
+    ]) {
+        await page.setViewport({ ...originalViewport, width, height });
+        await page.waitForFunction((collapsed) => document.getElementById('deskZone').hasAttribute('popover') === collapsed, {}, collapsed);
+        await checkViewport(page, ['.seat', '#hand [data-card]', '#actions button', collapsed ? '#deskSummary' : '#transitPanel [data-field="recipient"]']);
+        if (collapsed) {
+            assert.match(await page.$eval('#deskSummary', (el) => el.textContent), /黑玫瑰 · 黑情報/);
+            await page.click('#deskSummary');
+            await checkViewport(page, ['#deskZone:popover-open .desk-close', '#transitPanel [data-field="count"]']);
+            await page.click('.desk-close');
+        }
+    }
+    await page.setViewport(originalViewport);
     for (const [card, target, count] of [
         [cards.intercept, '你（六姐）', '你：黑 0 → 1'], [cards.lure, '老金', '老金：黑 1 → 2']
     ]) {
@@ -525,7 +570,7 @@ async function checkCardFaces(frame, columns) {
                         face.querySelector('.fs-delivery-badge').textContent !== c.delivery ||
                         face.querySelector('.fs-card-title').textContent !== c.name || effect.textContent !== c.shortRule ||
                         getComputedStyle(face.querySelector('.fs-art')).backgroundImage === 'none') problems.push('wrong face ' + c.id);
-                    if (box.left < 0 || box.right > innerWidth || (i % columns && bounds[i - 1].right > box.left) ||
+                    if (box.top < 0 || box.bottom > innerHeight + 1 || box.left < 0 || box.right > innerWidth || (i % columns && bounds[i - 1].right > box.left) ||
                         parseFloat(getComputedStyle(effect).fontSize) < 15 || effect.clientHeight < effect.scrollHeight ||
                         effect.clientWidth < effect.scrollWidth ||
                         effect.getBoundingClientRect().bottom > face.querySelector('.fs-card-foot').getBoundingClientRect().top + 1) {
@@ -581,6 +626,7 @@ async function checkCardFaces(frame, columns) {
         browser = await puppeteer.launch({
             headless: true,
             executablePath: process.env.GAME_CHROME,
+            ignoreDefaultArgs: ['--hide-scrollbars'],
             args: ['--no-sandbox', '--disable-dev-shm-usage']
         });
         const [a, b] = await Promise.all(
@@ -621,7 +667,10 @@ async function checkCardFaces(frame, columns) {
         assert.ok(!(await b.$eval('#draft', (el) => el.textContent)).includes('打醬油'));
         assert.equal(await b.$$eval('#draftSeats li', (els) => els.length), 6);
         await checkPredictions(b);
+        const portrait = b.viewport();
+        await b.setViewport({ ...portrait, width: 320, height: 568 });
         await draft(b, '老鬼');
+        await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
         // Rivals show the viewer's opening odds. The viewer sees their own dealt role.
@@ -638,6 +687,12 @@ async function checkCardFaces(frame, columns) {
         // Click first playable hand card -> verify action buttons & cancel button appear
         await b.click('#hand .sg-handcard:not(.inactive)');
         await b.waitForSelector('#actions [data-clear]');
+        assert.equal(await b.$eval('#inspectBtn', (el) => el.textContent), '選牌詳情');
+        const selected = await b.$eval('#hand [aria-pressed=true]', (el) => el.dataset.card);
+        await b.click('#inspectBtn');
+        await checkViewport(b, ['#detailDialog[open] .fs-card-timing', '#detailDialog[open] .fs-card-sub']);
+        await b.click('#detailDialog [data-close]');
+        assert.equal(await b.$eval('#hand [aria-pressed=true]', (el) => el.dataset.card), selected);
         const sendBtn = await b.$('#actions button.confirm');
         assert.ok(sendBtn, 'transmit intel button shown');
         await sendBtn.click();
@@ -666,6 +721,8 @@ async function checkCardFaces(frame, columns) {
         const [host, guest] = await Promise.all(
             [a, b].map(async (p) => (await p.waitForSelector('#roomTableFrame.ready')).contentFrame())
         );
+        await checkViewport(a, ['#roomTableFrame']);
+        await checkViewport(b, ['#roomTableFrame']);
 
         await draft(host, '黑玫瑰');
         await guest.waitForFunction(
@@ -675,6 +732,7 @@ async function checkCardFaces(frame, columns) {
 
         for (const frame of [host, guest]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 6);
+            await checkViewport(frame, ['.seat', '#hand [data-card]']);
             const rivalBadges = await frame.$$eval('#rivals .seat .identity', (els) => els.map((e) => e.textContent));
             const myBadge = await frame.$eval('#self .seat .identity', (el) => el.textContent);
             assert.deepEqual(rivalBadges, Array(5).fill(myBadge === '潛伏戰線' ? '偏藍 60%' : '偏紅 60%'));

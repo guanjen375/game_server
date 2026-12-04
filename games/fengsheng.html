@@ -61,18 +61,20 @@
                         <div id="generals" class="generals"></div>
                     </section>
                     <section class="enlist">
-                        <h3 id="roleHeading">你的秘密身分（三紅三藍）</h3>
-                        <div id="roles" class="roles"></div>
-                        <p id="roleGoal"></p>
-                        <div class="hero-panel">
-                            <div id="draftPortrait" class="large-portrait"></div>
-                            <div>
-                                <small id="heroOrigin"></small>
-                                <h3 id="heroName"></h3>
-                                <span id="heroMeta"></span>
+                        <div class="draft-details">
+                            <h3 id="roleHeading">你的秘密身分（三紅三藍）</h3>
+                            <div id="roles" class="roles"></div>
+                            <p id="roleGoal"></p>
+                            <div class="hero-panel">
+                                <div id="draftPortrait" class="large-portrait"></div>
+                                <div>
+                                    <small id="heroOrigin"></small>
+                                    <h3 id="heroName"></h3>
+                                    <span id="heroMeta"></span>
+                                </div>
                             </div>
+                            <div id="heroDetail" class="skill-list"></div>
                         </div>
-                        <div id="heroDetail" class="skill-list"></div>
                         <button id="confirmDraft" type="button" class="gold primary">確認潛入</button>
                     </section>
                 </div>
@@ -82,42 +84,46 @@
                     <div class="table-meta">
                         <span id="round"></span>
                         <div id="phaseStrip" class="phase-strip" aria-label="回合階段"></div>
+                        <button id="deskSummary" class="quiet" type="button" popovertarget="deskZone">
+                            <span id="deskStatus"></span><span class="desk-more">詳情</span>
+                        </button>
                         <span id="deck"></span>
                     </div>
-                    <div id="rivals" class="rivals"></div>
-                    <div class="desk-zone">
-                        <div id="transitPanel" class="transit-panel" role="region" aria-label="當前情報" hidden aria-live="polite"></div>
-                        <div id="center" class="card-lane" aria-label="桌面情報與行動軌"></div>
+                    <div class="seat-grid">
+                        <div id="rivals"></div>
+                        <div id="self"></div>
                     </div>
-                    <div class="decision-bar">
-                        <span id="eventProgress" aria-hidden="true"></span>
-                        <div class="decision-line">
-                            <div><span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong></div>
-                            <button id="inspectBtn" type="button" class="quiet">特工檔案</button>
+                    <div class="play-zone">
+                        <div id="deskZone" class="desk-zone">
+                            <button class="desk-close quiet" type="button" popovertarget="deskZone" popovertargetaction="hide">關閉情報</button>
+                            <div id="transitPanel" class="transit-panel" role="region" aria-label="當前情報" hidden aria-live="polite"></div>
+                            <div id="center" class="card-lane" aria-label="桌面情報與行動軌"></div>
                         </div>
-                        <div id="responseOrder" hidden aria-live="polite"></div>
-                        <div id="actions" class="actions"></div>
+                        <div class="decision-bar">
+                            <span id="eventProgress" aria-hidden="true"></span>
+                            <div class="decision-line">
+                                <span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong>
+                            </div>
+                            <div id="responseOrder" hidden aria-live="polite"></div>
+                            <div id="actions" class="actions"></div>
+                            <div class="action-feed">
+                                <div id="currentUse" hidden><span>目前行動</span><strong id="useText"></strong></div>
+                                <div class="current-action">
+                                    <span>最新電訊</span><strong id="notice"></strong>
+                                    <small id="actionInterval" hidden></small>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     <div class="player-zone">
-                        <div class="hand-shelf">
-                            <div class="hand-heading">
-                                <h2>我的手牌 <small id="handCount"></small></h2>
-                                <span id="myRole"></span>
-                            </div>
-                            <div id="hand" class="hand" aria-label="我的手牌"></div>
+                        <div class="hand-heading">
+                            <h2>我的手牌 <small id="handCount"></small></h2>
+                            <span id="myRole"></span>
+                            <button id="inspectBtn" type="button" class="quiet" aria-haspopup="dialog">特工檔案</button>
                         </div>
-                        <div id="self" class="self-seat-slot"></div>
+                        <div id="hand" class="hand" aria-label="我的手牌"></div>
                     </div>
                     <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
-                </div>
-                <div class="command">
-                    <div class="action-feed">
-                        <div id="currentUse" hidden><span>目前行動</span><strong id="useText"></strong></div>
-                        <div class="current-action">
-                            <span>最新電訊</span><strong id="notice"></strong
-                            ><small id="actionInterval" hidden></small>
-                        </div>
-                    </div>
                 </div>
             </section>
         </main>

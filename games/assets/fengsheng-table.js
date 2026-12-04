@@ -259,17 +259,17 @@
             (wanted === '紅' && p.counts.紅 >= 2 ? ' is-near' : '') +
             '">紅 ' +
             p.counts.紅 +
-            '/3</i>' +
+            '<span>/3</span></i>' +
             '<i class="intel-pill blue' +
             (wanted === '藍' && p.counts.藍 >= 2 ? ' is-near' : '') +
             '">藍 ' +
             p.counts.藍 +
-            '/3</i>' +
+            '<span>/3</span></i>' +
             '<i class="intel-pill black' +
             (p.counts.黑 >= 2 ? ' is-near' : '') +
             '">黑 ' +
             p.counts.黑 +
-            '/3</i>' +
+            '<span>/3</span></i>' +
             '</span>' +
             (locked || lured
                 ? '<span class="seat-flags">' +
@@ -624,7 +624,9 @@
                 banner.remove();
             } else if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response' || e.kind === 'swap') {
                 const fromEl = seatEl(e.seat);
-                const toEl = e.target != null ? seatEl(e.target) : $('center').parentElement;
+                const desk = $('deskZone');
+                const deskTarget = desk.getClientRects().length ? desk : $('deskSummary');
+                const toEl = e.target != null ? seatEl(e.target) : deskTarget;
                 if (!fromEl || !toEl) return;
                 const fBox = $('field').getBoundingClientRect(),
                     a = fromEl.getBoundingClientRect(),
@@ -908,9 +910,13 @@
             if (!tr || (!modern && v.over)) {
                 box.hidden = true;
                 box.replaceChildren();
+                $('deskStatus').textContent = '桌面行動';
                 return;
             }
             box.hidden = false;
+            const color = this.cards[tr.cardId]?.color || tr.publicColor;
+            $('deskStatus').textContent = (option ? '預覽 · ' : '') + (tr.received ? '已收件 ' : '收件人 ') +
+                v.players[tr.holder].hero + ' · ' + (D.colorLabel(color) || D.unknownColor);
             const cEl = cardNode(this.cards[tr.cardId], { compact: true, inspect: true, delivery: tr.delivery });
             if (modern) {
                 box.replaceChildren(this.intelDetails(tr, option), cEl);
@@ -1066,6 +1072,7 @@
                 actor = v.players[v.turn[0]];
             const directOpt = this.directSelectedOption();
             $('phaseTag').textContent = this.running ? '播放中' : v.phase;
+            $('inspectBtn').textContent = this.selected != null ? '選牌詳情' : '特工檔案';
             const selectedUses =
                 this.selected != null ? v.options.filter((o) => o.card === this.selected) : [];
             let selectedGuide = '';
@@ -1279,7 +1286,14 @@
         }
 
         bind() {
-            $('center').parentElement.onclick = (e) => {
+            const desk = $('deskZone');
+            if ('showPopover' in desk) {
+                const shortTable = window.matchMedia('(max-width: 670px) and (max-height: 700px), (max-height: 480px)');
+                const fitDesk = () => desk.toggleAttribute('popover', shortTable.matches);
+                fitDesk();
+                shortTable.addEventListener('change', fitDesk);
+            }
+            desk.onclick = (e) => {
                 const b = e.target.closest('[data-inspect-card]');
                 if (b) this.inspectCard(Number(b.dataset.inspectCard));
             };
@@ -1347,7 +1361,7 @@
             };
             $('rivals').onclick = clickSeat;
             $('self').onclick = clickSeat;
-            $('inspectBtn').onclick = () => this.detail(this.seat);
+            $('inspectBtn').onclick = () => this.selected != null ? this.inspectCard(this.selected) : this.detail(this.seat);
             $('actions').onclick = (e) => {
                 const b = e.target.closest('button');
                 if (!b) return;
