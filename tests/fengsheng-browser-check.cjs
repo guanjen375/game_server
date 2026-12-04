@@ -26,6 +26,48 @@ async function checkRivals(frame, columns) {
     assert.deepEqual(layout, { visible: true, columns, count: 5 });
 }
 
+async function checkPredictions(frame) {
+    await frame.click('.table-tools > #predictionBtn');
+    const cells = '#predictionRows td';
+    const percentages = await frame.$$eval(cells, (els) => els.map((el) => el.textContent));
+    assert.equal(percentages.length, 10);
+    assert.ok(percentages.every((s) => s.endsWith('%')));
+    await frame.click('#rawPredictions');
+    const result = await frame.evaluate(() => {
+        const view = game.view, seat = game.seat;
+        const others = view.players.filter((p) => p.i !== seat);
+        const probs = game.match ? game.match.roleProbs(game.match.players[seat]) : view.rolePredictions.at(-1).probs;
+        const dialog = document.getElementById('predictionDialog');
+        const rect = document.getElementById('predictionBtn').getBoundingClientRect();
+        return {
+            shown: [...dialog.querySelectorAll('td')].map((el) => el.textContent),
+            expected: others.flatMap((p) => [String(probs[p.i].潛伏戰線), String(probs[p.i].軍情處)]),
+            labels: [...dialog.querySelectorAll('.prediction-seat')].map((el) => el.textContent),
+            expectedLabels: others.map((p) => (p.i + 1) + ' 號 · ' + (p.hero || p.name)),
+            status: [...dialog.querySelectorAll('.prediction-status')].map((el) => el.textContent),
+            expectedStatus: others.map((p) => {
+                if (p.role) return '已公開・' + p.camp;
+                const { 潛伏戰線: red, 軍情處: blue } = probs[p.i];
+                if (!red || !blue) return '推算確定・' + (red ? '紅方' : '藍方');
+                if (Math.abs(red - blue) < 1e-10) return '紅藍各半';
+                return red > blue ? '偏紅' : '偏藍';
+            }),
+            own: document.getElementById('predictionPerspective').textContent.includes(view.players[seat].role),
+            fits: rect.top < 100 && rect.right <= innerWidth && rect.right > innerWidth / 2 &&
+                dialog.scrollWidth <= dialog.clientWidth
+        };
+    });
+    assert.deepEqual(result.shown, result.expected);
+    assert.deepEqual(result.labels, result.expectedLabels);
+    assert.deepEqual(result.status, result.expectedStatus);
+    assert.ok(result.own && result.fits);
+    await frame.click('#rawPredictions');
+    await Promise.all([
+        frame.evaluate(() => new Promise((resolve) => document.getElementById('predictionDialog').addEventListener('close', () => resolve(), { once: true }))),
+        frame.click('#predictionDialog [data-close]')
+    ]);
+}
+
 async function checkUndo(page) {
     const result = await page.evaluate(() => {
         game.undo();
@@ -52,7 +94,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 6, players: 6, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 7, players: 6, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -106,41 +148,166 @@ async function checkResponseOrder(page) {
     assert.match(result.showing, /刀鋒的【識破】 → 小馬哥的【截獲】/);
 }
 
-async function checkLockedSendAndSwap(page) {
-    const { lock, swap } = await page.evaluate(() => {
-        const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
+async function checkDirectSendAndSwap(page) {
+    const { direct, swap, earlier, color, newColor } = await page.evaluate(() => {
+        const lineup = ['刀鋒', '黑玫瑰', '禮服蒙面人', '六姐', '小馬哥', '閃靈'];
         const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
         lineup.forEach((hero, i) => g.move(i, { hero }));
         g.players.forEach((p) => { p.hand = []; });
-        const lock = g.cards.find((c) => c.locksOnSend && c.color === '紅').id;
-        const swap = g.cards.find((c) => c.name === '調包' && c.color === '藍').id;
-        g.players[0].hand = [lock, swap];
+        const color = FengshengData.campColors[g.players[2].role];
+        const direct = g.cards.find((c) => c.name === '直達情報' && c.color === color).id;
+        const swap = g.cards.find((c) => c.name === '調包' && c.color !== color && c.color !== '黑').id;
+        const earlier = g.cards.filter((c) => c.color === color && c.id !== direct).slice(0, 2).map((c) => c.id);
+        g.players[2].intel = earlier.slice();
+        g.players[0].hand = [direct, swap];
+        g.players[2].hand = [g.cards.find((c) => c.name === '破譯' && !earlier.includes(c.id)).id];
+        g.players[3].hand = [g.cards.find((c) => c.name === '調包' && c.color === '藍' && c.id !== swap && !earlier.includes(c.id)).id];
         g.prompt.options = g.buildPlayOptions(g.players[0]);
         game.reset();
         game.match = g;
         game.seat = 0;
         game.refresh(g.view(0), true);
-        return { lock, swap };
+        return { direct, swap, earlier, color, newColor: g.cards[swap].color };
     });
-    await page.click('#hand [data-card="' + lock + '"]');
-    assert.match(await page.$eval('#decision', (e) => e.textContent), /必須收下/);
+    await page.click('#rulesBtn');
+    const rules = await page.$eval('#rulesDialog', (el) => el.innerText);
+    assert.match(rules, /選收或拒/);
+    assert.match(rules, /一整圈都略過/);
+    assert.doesNotMatch(rules, /鎖定|識破|強制收下/);
+    await page.click('#rulesDialog [data-close]');
+    await page.click('#hand [data-card="' + direct + '"]');
+    assert.match(await page.$eval('#decision', (e) => e.textContent), /他可以收下或拒收/);
+    assert.ok((await page.$eval('.seat.target[data-seat="2"] .seat-status', (e) => e.textContent)).includes('若收下：' + color + ' 2 → 3'));
     await page.click('.seat.target[data-seat="2"]');
-    await page.waitForFunction(() => !game.running && game.match.prompt.seat === 0);
+    const receiving = await page.evaluate(() => {
+        const g = game.match;
+        game.clearPlayback();
+        game.seat = 2;
+        game.refresh(g.view(2), true);
+        clearTimeout(game.botTimer);
+        const labels = ['accept', 'reject'].map((key) =>
+            document.querySelector('#actions [data-choice="' + key + '"]').textContent);
+        const hidden = !!document.querySelector('#transitPanel .cipher-back');
+        const pending = document.querySelector('#transitPanel').innerText;
+        if (!g.move(2, { key: 'poyi/' + g.players[2].hand[0] })) throw Error('missing decrypt');
+        game.refresh(g.view(2), true);
+        const known = document.querySelector('#transitPanel').innerText;
+        if (!g.move(2, { key: 'accept' })) throw Error('missing voluntary receipt');
+        const v = g.view(3), blindSwap = g.players[3].hand[0];
+        game.seat = 3;
+        game.refresh(v, true);
+        clearTimeout(game.botTimer);
+        const handSelector = '#hand [data-card="' + blindSwap + '"]';
+        document.querySelector(handSelector).click();
+        const blindPreview = document.querySelector('#transitPanel [data-field="intel"]').textContent;
+        // Rejoin a room whose worker already created this prompt with the old caption.
+        const oldEffect = '換入你的藍情報，仍由禮服蒙面人待收';
+        const options = v.options.map((o) => o.card === blindSwap ?
+            { ...o, preview: undefined, label: '【調包】' + oldEffect, effect: oldEffect } : o);
+        game.syncRoom({ ...v, round: 1, options }, 3);
+        clearTimeout(game.botTimer);
+        const blindButton = document.querySelector('#actions [data-choice="swap/' + blindSwap + '"]').textContent;
+        const blindFace = document.querySelector(handSelector + ' .fs-card-sub').textContent;
+        if (!g.move(3, { key: 'pass' })) throw Error('missing swap decision');
+        game.seat = 0;
+        game.refresh(g.view(0), true);
+        return { labels, hidden, pending, known, blindPreview, blindButton, blindFace, won: !!g.winner, intel: g.players[2].intel.slice() };
+    });
+    assert.deepEqual(receiving.labels, ['收下（進入爭奪）', '拒收，收件人從禮服蒙面人改為刀鋒（發報者）']);
+    assert.ok(receiving.hidden);
+    assert.match(receiving.pending, /若拒收，收件人改為刀鋒（發報者）/);
+    assert.match(receiving.pending, /顏色未知/);
+    assert.doesNotMatch(receiving.pending, /收下後的張數/);
+    assert.ok(receiving.known.includes('你：' + color + ' 2 → 3（' + color + '方獲勝）'));
+    assert.equal(receiving.blindPreview, '訊息未知 → 藍情報（真情報）');
+    assert.equal(receiving.blindFace, '原情報：訊息未知 → 換入你的藍情報，仍由禮服蒙面人待收');
+    assert.equal(receiving.blindButton, '【調包】' + receiving.blindFace);
+    assert.ok(!receiving.won);
+    assert.deepEqual(receiving.intel, earlier);
     assert.equal(await page.$eval('#phaseStrip [aria-current]', (e) => e.textContent), '爭奪');
     assert.ok(await page.$eval('#responseOrder', (e) => e.hidden));
     await page.click('#hand [data-card="' + swap + '"]');
+    const original = color + '情報（真情報）【直達情報】';
+    const effect = '原情報：' + original + ' → 換入你的' + newColor + '情報，仍由禮服蒙面人待收';
+    assert.equal(await page.$eval('#actions [data-choice="swap/' + swap + '"]', (el) => el.textContent), '【調包】' + effect);
+    assert.equal(await page.$eval('#hand [data-card="' + swap + '"] .fs-card-sub', (el) => el.textContent), effect);
+    const preview = await page.$eval('#transitPanel', (box) => box.innerText);
+    assert.match(preview, /出牌預覽/);
+    assert.ok(preview.includes(original + ' → ' + newColor + '情報（真情報）'));
+    assert.ok(preview.includes('禮服蒙面人：' + newColor + ' 0 → 1'));
     await page.click('#actions [data-choice="swap/' + swap + '"]');
     const result = await page.evaluate(() => ({
         received: game.match.players[2].intel,
         swapped: game.match.events.find((e) => e.kind === 'swap'),
-        cap: document.querySelector('#handCount').textContent,
-        simple: !document.querySelector('#simpleCardRules').hidden && document.querySelector('#cardOrderRules').hidden
+        won: !!game.match.winner,
+        cap: document.querySelector('#handCount').textContent
     }));
-    assert.deepEqual(result.received, [swap]);
-    assert.equal(result.swapped.discarded, lock);
+    assert.deepEqual(result.received, [...earlier, swap]);
+    assert.ok(!result.won);
+    assert.equal(result.swapped.discarded, direct);
     assert.equal(result.swapped.card, undefined);
     assert.match(result.cap, /0 \/ 6 張/);
-    assert.equal(result.simple, true);
+    const changed = await page.evaluate(() => {
+        const g = game.match;
+        game.clearPlayback();
+        game.seat = 4;
+        game.refresh(g.view(4), true);
+        clearTimeout(game.botTimer);
+        const history = game.view.rolePredictions;
+        const id = g.events.find((e) => e.kind === 'intel' && e.card === g.players[2].intel.at(-1)).id;
+        return history.some((frame) => frame.id === id) && game.view.players[0].role == null;
+    });
+    assert.ok(changed, 'the swap changes the private forecast even though the swapper has not been probed');
+    await checkPredictions(page);
+}
+
+async function checkRecipientPreview(page) {
+    const cards = await page.evaluate(() => {
+        const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
+        const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
+        lineup.forEach((hero, i) => g.move(i, { hero }));
+        g.players.forEach((p) => { p.hand = []; });
+        const intel = g.cards.find((c) => c.delivery === '文本' && c.color === '黑').id;
+        const lure = g.cards.find((c) => c.name === '調虎離山' && c.color === '紅').id;
+        const intercept = g.cards.find((c) => c.name === '截獲' && c.color === '藍').id;
+        const previous = g.cards.filter((c) => c.color === '黑' && c.id !== intel).map((c) => c.id);
+        g.players[0].hand = [intel];
+        g.players[1].intel = previous.slice(0, 2);
+        g.players[2].intel = previous.slice(2, 3);
+        g.players[3].hand = [lure, intercept];
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
+        g.move(0, { key: 'send/' + intel });
+        game.reset();
+        game.match = g;
+        game.seat = 1;
+        game.refresh(g.view(1), true);
+        clearTimeout(game.botTimer);
+        return { lure, intercept };
+    });
+    const read = (key) => page.$eval('#transitPanel [data-field="' + key + '"]', (el) => el.textContent);
+    assert.equal(await read('count'), '你：黑 2 → 3（陣亡）');
+    await page.evaluate(() => {
+        if (!game.match.move(1, { key: 'accept' })) throw Error('expected receipt choice');
+        game.seat = 3;
+        game.refresh(game.match.view(3), true);
+        clearTimeout(game.botTimer);
+    });
+    for (const [card, target, count] of [
+        [cards.intercept, '你（六姐）', '你：黑 0 → 1'], [cards.lure, '老金', '老金：黑 1 → 2']
+    ]) {
+        await page.click('#hand [data-card="' + card + '"]');
+        assert.equal(await read('recipient'), '黑玫瑰 → ' + target);
+        assert.equal(await read('intel'), '黑情報（假情報）');
+        assert.equal(await read('count'), count);
+    }
+    await page.evaluate((id) => {
+        if (!game.match.move(3, { key: 'lure/' + id + '/1' })) throw Error('expected redirected receipt');
+        game.refresh(game.match.view(3), true);
+        clearTimeout(game.botTimer);
+    }, cards.lure);
+    assert.equal(await read('recipient'), '黑玫瑰 → 老金');
+    assert.equal(await read('count'), '老金：黑 1 → 2');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
 async function checkDurations(page, majorSeconds) {
@@ -156,6 +323,8 @@ async function checkDurations(page, majorSeconds) {
 
 async function checkRoomPlayback(frame) {
     await frame.waitForFunction(() => game.boardReady && !game.running);
+    await frame.click('#predictionBtn');
+    await frame.click('#rawPredictions');
     const samples = await frame.evaluate(async () => {
         const v = game.view;
         const sender = v.players[v.active];
@@ -163,20 +332,46 @@ async function checkRoomPlayback(frame) {
         const events = [
             { kind: 'turn', seat: sender.i, text: sender.hero + '的回合開始' },
             { kind: 'transmit', seat: sender.i, target: holder.i, text: sender.hero + '發出密電', delivery: '密電', faceUp: false, card: null },
-            { kind: 'reject', seat: holder.i, text: holder.hero + '拒收情報，繼續傳往下一家' }
+            { kind: 'reject', seat: holder.i, text: holder.hero + '拒收情報，繼續傳往下一家' },
+            { kind: 'probe', seat: sender.i, text: sender.hero + '不符【潛伏戰線】試探條件，確認為軍情處' }
         ].map((e, i) => ({ ...e, id: game.lastId + i + 1, turnNo: v.turnNo + 1 }));
+        const model = new Fengsheng.Match(v.players.map((p) => ({ name: p.name, ai: false })), 53);
+        model.players[game.seat].role = v.players[game.seat].role;
+        model.publicClues[sender.i].confirmed = '軍情處';
+        const afterProbe = { id: events[3].id, probs: model.roleProbs(model.players[game.seat]) };
         // A second room update arrives while the first event is still on screen.
         game.syncRoom({ ...v, events: v.events.concat(events[0]) }, game.seat);
         const transit = { sender: sender.i, holder: (holder.i + 1) % v.players.length, dir: 1, delivery: '密電', faceUp: false, cardId: null };
-        game.syncRoom({ ...v, events: v.events.concat(events), transit }, game.seat);
+        const intelHistory = [
+            ...v.intelHistory, { id: events[0].id, transit: null },
+            { id: events[1].id, transit: { ...transit, holder: holder.i } },
+            { id: events[2].id, transit: { ...transit, previousHolder: holder.i } }
+        ];
+        const publicSeatHistory = v.publicSeatHistory.map((history, i) => i === sender.i ?
+            [...history, { ...history.at(-1), role: '軍情處', id: events[3].id }] : history);
+        const players = v.players.map((p) => p.i === sender.i ? { ...p, role: '軍情處', camp: '藍方' } : p);
+        game.syncRoom({ ...v, players, publicSeatHistory, events: v.events.concat(events), rolePredictions: [...v.rolePredictions, afterProbe],
+            roleProbs: undefined, intelHistory, transit }, game.seat);
         const shown = [];
         while (game.running) {
             const index = game.presentedId - events[0].id;
             if (index === shown.length) {
                 const e = events[index];
+                const probs = index === 3 ? afterProbe.probs : v.rolePredictions.at(-1).probs;
+                const expected = v.players.filter((p) => p.i !== game.seat).flatMap((p) => [probs[p.i].潛伏戰線, probs[p.i].軍情處]);
+                const panel = document.getElementById('transitPanel');
+                const recipient = panel.querySelector('[data-field="recipient"]')?.textContent;
+                const status = [...document.querySelectorAll('#predictionRows th')].find((th) =>
+                    th.querySelector('.prediction-seat').textContent.startsWith((sender.i + 1) + ' 號')).querySelector('.prediction-status').textContent;
                 shown.push({
                     at: performance.now(),
+                    roleMatches: document.querySelector('.seat[data-seat="' + sender.i + '"] .identity').textContent === (index === 3 ? '軍情處' : '未知身分') &&
+                        (index === 3 ? status === '已公開・藍方' : status.startsWith('偏')),
+                    predictionsMatch: [...document.querySelectorAll('#predictionRows td')].every((cell, n) => cell.textContent === String(expected[n])),
                     readable: document.getElementById('decision').textContent === e.text,
+                    intelMatches: index === 0 ? panel.hidden : !panel.hidden && panel.querySelector('[data-field="intel"]').textContent === '顏色未知' &&
+                        !panel.querySelector('[data-field="count"]') && recipient.includes(holder.hero) &&
+                        (index === 1 ? !recipient.includes('→') : recipient.includes('→') && recipient.includes(v.players[transit.holder].hero)),
                     controlsHidden: !document.querySelector('#actions button'),
                     cardHidden: e.kind !== 'transmit' ||
                         !!document.querySelector('#center .lane-item:first-child .cipher-back')?.getClientRects().length
@@ -187,10 +382,11 @@ async function checkRoomPlayback(frame) {
         const end = performance.now();
         return shown.map((s, i) => ({ ...s, ms: (shown[i + 1]?.at ?? end) - s.at }));
     });
-    assert.equal(samples.length, 3);
-    for (const [i, ms] of [500, 4000, 2000].entries()) {
+    await frame.click('#predictionDialog [data-close]');
+    assert.equal(samples.length, 4);
+    for (const [i, ms] of [500, 4000, 2000, 2000].entries()) {
         const s = samples[i];
-        assert.ok(s.readable && s.controlsHidden && s.cardHidden, JSON.stringify(s));
+        assert.ok(s.readable && s.controlsHidden && s.cardHidden && s.predictionsMatch && s.intelMatches && s.roleMatches, JSON.stringify(s));
         assert.ok(s.ms >= ms - 60 && s.ms < ms + 1200, 'expected ' + ms + ' ms, saw ' + s.ms);
     }
     assert.equal(await frame.$eval('#transitPanel', (box) => !box.hidden), true);
@@ -322,6 +518,7 @@ async function checkCardFaces(frame, columns) {
         assert.ok(['潛伏戰線', '軍情處'].includes(myDealtRole));
         assert.ok(!(await b.$eval('#draft', (el) => el.textContent)).includes('打醬油'));
         assert.equal(await b.$$eval('#draftSeats li', (els) => els.length), 6);
+        await checkPredictions(b);
         await draft(b, '老鬼');
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
@@ -333,6 +530,7 @@ async function checkCardFaces(frame, columns) {
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
         await checkRivals(b, 2);
+        await checkPredictions(b);
         await checkCardFaces(b, 3);
 
         // Click first playable hand card -> verify action buttons & cancel button appear
@@ -348,7 +546,8 @@ async function checkCardFaces(frame, columns) {
             e.kind === 'transmit' && game.presentedId === e.id && document.getElementById('decision').textContent === e.text
         ));
         await checkUndo(b);
-        await checkLockedSendAndSwap(b);
+        await checkDirectSendAndSwap(b);
+        await checkRecipientPreview(b);
         await checkResponseOrder(b);
         console.log('Solo 6-player mobile layout, hidden identities and intel transmission verified');
 
@@ -382,6 +581,8 @@ async function checkCardFaces(frame, columns) {
         assert.ok(await guest.evaluate(() => game.view.players.every((p) => !p.ai || p.hero !== '黑玫瑰')));
         await checkRivals(host, 5);
         await checkRivals(guest, 2);
+        await checkPredictions(host);
+        await checkPredictions(guest);
         await checkCardFaces(host, 6);
         await b.bringToFront();
         assert.equal(await guest.$eval('#majorActionSeconds', (e) => e.value), '4');

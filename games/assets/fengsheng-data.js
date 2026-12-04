@@ -53,20 +53,41 @@
         燒毀: '佈局或回應時',
         識破: '功能牌宣告時'
     };
-    const actionDescriptions = {
+    const lockedDescriptions = {
         ...chainDescriptions,
         鎖定: '用本牌直達一人，他必須收下。【截獲】可改收件人，【調包】可換情報。',
         調包: '用本牌蓋著換掉待收情報，原牌公開棄掉。每份情報限換一次。',
         截獲: '將他人發出的待收情報移到自己面前，改由你強制收下。'
     };
-    const actionTimings = {
+    const lockedTimings = {
         ...chainTimings,
         鎖定: '當作情報傳出時',
         調包: '有人宣告收件後',
         燒毀: '佈局或爭奪時'
     };
-    delete actionDescriptions.識破;
-    delete actionTimings.識破;
+    delete lockedDescriptions.識破;
+    delete lockedTimings.識破;
+    const actionDescriptions = {
+        ...lockedDescriptions,
+        直達情報: '蓋著交給一人。對方若拒收，就改由你待收。',
+        調虎離山: '本回合傳遞繞過原收件人，改由下一人待收。直達改回發報者。不能指定自己或發報者。',
+        截獲: '別人發出的情報改由你待收。爭奪結束才進入情報區。',
+        退回: '密電或文本改往反方向傳，收件人改為該方向的下一人。',
+        調包: '用這張牌蓋著換掉待收情報，仍由原收件人待收。舊牌公開棄置，每份情報限換一次。',
+        破譯: '只有你能查看暗牌。看完再決定收下或拒收。',
+        燒毀: '將一名角色面前的一張黑情報移到棄牌堆。',
+        真偽莫辨: '按存活人數翻牌洗勻。從你起逆時針分配，每人獲得一張情報。'
+    };
+    const actionTimings = {
+        ...lockedTimings,
+        直達情報: '傳情報時',
+        退回: '密電或文本到面前時',
+        調虎離山: '爭奪時',
+        截獲: '爭奪時',
+        調包: '爭奪時'
+    };
+    delete actionDescriptions.鎖定;
+    delete actionTimings.鎖定;
 
     const deliveryMeta = {
         密電: { short: '暗傳 · 逆時針', desc: '面朝下逆時針輪流傳遞' },
@@ -185,19 +206,23 @@
         Object.keys(probeKinds).map((probe) => ({ name: '試探', delivery: '密電', color, probe }))
     );
     const sixSeatDeck = standardCards.concat(probes);
-    const currentDeck = sixSeatDeck.map((c) => {
-        if (c.name === '識破') return { ...c, name: '調包' };
-        if (c.name === '鎖定') return { ...c, locksOnSend: true };
-        return c;
-    });
-    const cards = printDeck(currentDeck, actionTimings, actionDescriptions);
+    const swapDeck = sixSeatDeck.map((c) => c.name === '識破' ? { ...c, name: '調包' } : c);
+    const lockedCards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, locksOnSend: true } : c), lockedTimings, lockedDescriptions);
+    const cards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, name: '直達情報' } : c), actionTimings, actionDescriptions);
+    for (const c of cards) {
+        if (!c.probe) continue;
+        const spec = probeKinds[c.probe];
+        c.shortRule = '試探一人的陣營。若是' + spec.targetRole + '，由他' +
+            (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌') + '。';
+    }
     const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
     const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
     const fiveSeatCards = printDeck(rawDeck, previousTimings, previousDescriptions);
     function cardsForVersion(version) {
         if (version < 3) return fiveSeatCards;
         if (version === 3) return previousCards;
-        return version === 4 ? chainCards : cards;
+        if (version === 4) return chainCards;
+        return version < 7 ? lockedCards : cards;
     }
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
@@ -269,7 +294,7 @@
         老金: '發動【棄卒保帥】後存活且面前紅藍情報達 2 張以上，或集齊紅、藍情報各 2 張。'
     };
 
-    const agents = agentRows.map(([name, pack, gender, stealth, skillNames], i) => ({
+    const previousAgents = agentRows.map(([name, pack, gender, stealth, skillNames], i) => ({
         name,
         pack,
         gender,
@@ -278,9 +303,11 @@
         skills: skillNames,
         i
     }));
+    const agents = previousAgents.map((a) => a.name === '職業殺手' ? { ...a, skills: ['連擊'] } : a);
+    const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
-    const skills = {
+    const lockedSkills = {
         ...previousSkills,
         亮劍: '可將手中的【試探】或【退回】當作鎖定直達情報傳出。收件人必收。',
         預謀: '可將手中的【調包】當作鎖定直達情報傳出。收件人必收。',
@@ -288,7 +315,26 @@
         攻守兼備: '傳出鎖定直達情報或結算自己的【調虎離山】後，可摸兩張牌，再將一張手牌放回牌庫頂。',
         棄卒保帥: '潛伏技。你傳出的情報被他人【調包】時，可亮出角色，摸五張牌（最多補到六張），再將兩張手牌放回牌庫頂。'
     };
+    const skills = {
+        ...lockedSkills,
+        亮劍: '你可把【試探】或【退回】當直達情報傳給一人，由對方選擇收下或拒收。',
+        換日: '每回合限一次。你可把黑色密電或黑色文本改用直達。所有人都知道是黑情報，收件人可拒收。',
+        就計: '潛伏技。成為【試探】的目標時，可亮出角色牌並摸兩張牌。',
+        攻守兼備: '自己的【調虎離山】生效後，可摸兩張牌，再將一張手牌放回牌庫頂。'
+    };
+    delete skills.預謀;
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
+    const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : '顏色未知';
+    function originalIntelText(visibleCard, publicColor) {
+        if (visibleCard) return intelNature(visibleCard.color) + '【' + (visibleCard.probeTitle || visibleCard.name) + '】';
+        return publicColor ? intelNature(publicColor) : '訊息未知';
+    }
+    function swapEffect(visibleCard, publicColor, replacementColor, recipient) {
+        return '原情報：' + originalIntelText(visibleCard, publicColor) + ' → 換入你的' +
+            colorLabel(replacementColor) + '，仍由' + recipient + '待收';
+    }
+    const intelCountChange = (name, count) => name + '：' + count.color + ' ' + count.before + ' → ' + count.after +
+        (count.consequence ? '（' + count.consequence + '）' : '');
 
     const exported = {
         handLimit: 6,
@@ -304,14 +350,19 @@
         cardsForVersion,
         agents,
         heroes: byName,
+        heroesForVersion: (version) => version < 7 ? previousHeroes : byName,
         skills,
-        skillsForVersion: (version) => version < 5 ? previousSkills : skills,
+        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
             secretMissions
         },
-        colorLabel
+        colorLabel,
+        intelNature,
+        originalIntelText,
+        swapEffect,
+        intelCountChange
     };
     if (typeof module === 'object') module.exports = exported;
     else window.FengshengData = exported;

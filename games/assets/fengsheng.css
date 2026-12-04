@@ -67,6 +67,7 @@ button:disabled {
     background: #1e2731;
     color: #f5e6c5;
 }
+.table-header .table-tools { margin-inline-start: auto; }
 .table-menu[open] {
     z-index: 12;
 }
@@ -518,7 +519,7 @@ button:disabled {
 }
 .seat.active, .seat.responding { border-color: #8cbba3; }
 .seat.target { outline: 2px solid #f8cd72; outline-offset: 1px; }
-.seat.target .seat-status { color: #2c2011; background: #ead1a0; }
+.seat.target .seat-status { color: #2c2011; background: #ead1a0; font-size: 13px; }
 .seat.dead .seat-avatar { filter: grayscale(1); }
 .seal {
     position: absolute;
@@ -576,7 +577,8 @@ button:disabled {
     background: #c9bda4 url('fengsheng-cards.webp') var(--art-pos) / 300% 300% no-repeat;
     border-bottom: 1px solid #b2a486;
 }
-.fs-card[data-action='鎖定'] { --art-pos: 0% 0%; }
+.fs-card[data-action='鎖定'],
+.fs-card[data-action='直達情報'] { --art-pos: 0% 0%; }
 .fs-card[data-action='調虎離山'] { --art-pos: 50% 0%; }
 .fs-card[data-action='截獲'] { --art-pos: 100% 0%; }
 .fs-card[data-action='破譯'] { --art-pos: 0% 50%; }
@@ -628,7 +630,17 @@ button:disabled {
 .transit-info { display: grid; gap: 3px; }
 .transit-info strong { color: #ffdf9e; font: 700 17px var(--serif); }
 .transit-info small { color: #e2d8c4; font-size: 13px; }
-.transit-panel:not([hidden]) + .card-lane { display: none; }
+.transit-panel:not([hidden]):not(.with-action) + .card-lane { display: none; }
+.transit-panel:has(.intel-facts) { width: min(100%, 650px); justify-content: space-between; padding: 8px 12px; }
+.transit-panel:has(.intel-facts) > .compact-card { flex: 0 1 106px; }
+.transit-info:has(.intel-facts) { flex: 1; min-width: 0; gap: 6px; }
+.intel-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; align-items: baseline; margin: 0; }
+.intel-facts dt { color: #d9cbb0; font-size: 14px; }
+.intel-facts dd { margin: 0; color: #fff6df; font-weight: 700; line-height: 1.4; }
+.intel-facts [data-field="recipient"] { font-size: 18px; }
+.intel-facts [data-intel-color="紅"] { color: #ffb3aa; }
+.intel-facts [data-intel-color="藍"] { color: #abdaff; }
+.intel-facts .third-intel { width: fit-content; border-inline-start: 3px solid #ffd07b; padding-inline-start: 6px; color: #ffda96; }
 .card-lane {
     display: flex;
     justify-content: safe center;
@@ -639,7 +651,7 @@ button:disabled {
     padding: 3px;
     scrollbar-width: thin;
 }
-.lane-item { flex: none; }
+.lane-item { flex: none; max-width: 145px; }
 .lane-item.is-past { opacity: .82; }
 .lane-stamp {
     display: flex;
@@ -889,6 +901,24 @@ dialog::backdrop {
     overflow: auto;
     line-height: 1.55;
 }
+#predictionPerspective { margin: 0 0 12px; color: var(--muted-ink); }
+.prediction-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+.prediction-table :is(th, td) {
+    padding: 8px 4px;
+    border-bottom: 1px solid #d4c6ab;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+.prediction-table th:first-child { text-align: left; }
+.prediction-status { display: block; color: var(--muted-ink); font-size: 0.85em; font-weight: 500; }
+.prediction-table thead th:nth-child(2) { color: var(--red-camp); }
+.prediction-table thead th:nth-child(3) { color: var(--blue-camp); }
+.prediction-precision { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .setting {
     display: flex;
     justify-content: space-between;
@@ -969,6 +999,9 @@ dialog::backdrop {
     .desk-zone { min-height: 0; padding: 2px 5px 7px; }
     .desk-zone:has(.transit-panel[hidden]):has(.card-lane:empty) { display: none; }
     .transit-panel { width: 100%; gap: 8px; }
+    .transit-panel:has(.intel-facts) { padding: 7px 8px; }
+    .transit-panel:has(.intel-facts) > .compact-card { flex-basis: 78px; min-width: 0; }
+    .intel-facts { gap: 3px 6px; }
     .hand { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .hand .fs-card-head { padding: 4px; }
     .hand .fs-color-name, .hand .fs-delivery-badge { font-size: 15px; }
