@@ -129,8 +129,8 @@ CATALOG = {
         "aliases": [],
     },
     "fengsheng": {
-        "name": "風聲", "category": "卡牌", "icon": "密", "seats": 5,
-        "desc": "五人暗身分諜戰（兩紅兩藍一醬油）。自選特工、傳遞密電，達成陣營或機密任務獲勝。",
+        "name": "風聲", "category": "卡牌", "icon": "密", "seats": 6,
+        "desc": "六人暗身分諜戰（三紅三藍）。自選特工，集滿三張己方情報或令對方全員陣亡。",
         "aliases": ["風聲", "风声"],
     },
     "splendor": {

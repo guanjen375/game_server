@@ -13,7 +13,7 @@ from pathlib import Path
 CAPACITIES = {
     "banqi": (2,), "xiangqi": (2,), "reversi": (2,),
     "mahjong": (4,), "mahjong-me": (4,), "gongzhu": (4,), "bigtwo": (4,),
-    "paipaizhan": (4,), "sanguosha": (4,), "sanguosha-ol": (4,), "fengsheng": (5,), "splendor": (2, 3, 4),
+    "paipaizhan": (4,), "sanguosha": (4,), "sanguosha-ol": (4,), "fengsheng": (6,), "splendor": (2, 3, 4),
 }
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_RE = re.compile(r"[A-Z2-9]{6}")

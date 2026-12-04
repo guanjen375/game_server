@@ -14,12 +14,6 @@
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'intel', 'burn']);
     const draftPacks = ['全部', '公開特工', '潛伏特工'];
-    const goals = {
-        潛伏戰線: '紅方陣營（2 人 · 隊友身分保密）：任一紅方成員集齊 3 張紅情報即共同獲勝。',
-        軍情處: '藍方陣營（2 人 · 隊友身分保密）：任一藍方成員集齊 3 張藍情報即共同獲勝。',
-        打醬油: '獨立陣營（1 人 · 無隊友）：達成你所選特工角色上的【機密任務】即獨自獲勝！'
-    };
-
     function agentArt(h) {
         if (!h) return '';
         const x = ((h.i % 4) * 100) / 3;
@@ -67,8 +61,8 @@
         );
     }
 
-    function cardNode(id, { delivery, compact = false, status = '', inspect = false } = {}) {
-        const c = id == null ? null : D.cards[id];
+    function cardNode(c, { delivery, compact = false, status = '', inspect = false } = {}) {
+        const id = c?.id;
         const interactive = c && (status || inspect);
         const el = document.createElement(interactive ? 'button' : 'span');
         el.className = compact ? 'fs-card compact-card' : 'fs-card';
@@ -263,7 +257,7 @@
             this.reset();
             this.seat = 0;
             this.match = new F.Match(
-                Array.from({ length: 5 }, (_, i) => ({ ai: i > 0, name: i ? 'BOT ' + (i + 1) : '玩家 1' })),
+                Array.from({ length: D.roles.length }, (_, i) => ({ ai: i > 0, name: i ? 'BOT ' + (i + 1) : '玩家 1' })),
                 seed
             );
             window.GameRecorder?.begin(() => this.match.record());
@@ -282,6 +276,25 @@
 
         refresh(v, rejoining = false) {
             this.view = v;
+            const legacy = (v.rulesVersion ?? 1) < 3;
+            if (this.legacy !== legacy) {
+                this.legacy = legacy;
+                this.cards = legacy ? D.legacy.cards : D.cards;
+                this.tableTitle = (legacy ? '五人' : '六人') + '暗身分局';
+                document.title = '風聲｜' + this.tableTitle;
+                $('roleHeading').textContent = '你的秘密身分（' + (legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
+                $('setupRules').textContent = legacy
+                    ? '五人各自暗發身分，兩名潛伏戰線、兩名軍情處與一名打醬油。'
+                    : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
+                $('winRules').textContent = legacy
+                    ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
+                    : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
+                const count = (field, value) => this.cards.filter((c) => c[field] === value).length;
+                const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
+                const colors = ['紅', '藍', '黑'].map((c) => c + ' ' + count('color', c)).join('、');
+                $('deckRules').textContent = '全副 ' + this.cards.length + ' 張（' + deliveries + '，' + colors +
+                    '），其中有 ' + count('name', '試探') + ' 張【試探】。';
+            }
             this.pending = false;
             this.selected = null;
             if ($('detailDialog').open && this.detailSeat != null) this.detail(this.detailSeat);
@@ -500,7 +513,7 @@
                 const fBox = $('field').getBoundingClientRect(),
                     a = fromEl.getBoundingClientRect(),
                     b = toEl.getBoundingClientRect();
-                const flyer = cardNode(e.kind === 'transmit' && !e.faceUp ? null : e.card, { compact: true, delivery: e.delivery });
+                const flyer = cardNode(e.kind === 'transmit' && !e.faceUp ? null : this.cards[e.card], { compact: true, delivery: e.delivery });
                 flyer.style.position = 'absolute';
                 flyer.style.left = a.left - fBox.left + a.width * 0.25 + 'px';
                 flyer.style.top = a.top - fBox.top + a.height * 0.2 + 'px';
@@ -570,8 +583,8 @@
                 $('useText').textContent = e.text;
             }
             $('round').textContent = e.turnNo ? '第 ' + e.turnNo + ' 回合' : '開局';
-            if (e.kind === 'turn') $('statusLine').textContent = '五人暗身分局 · ' + this.view.players[e.seat].hero + '回合';
-            if (e.kind === 'deal') $('statusLine').textContent = '五人暗身分局';
+            if (e.kind === 'turn') $('statusLine').textContent = this.tableTitle + ' · ' + this.view.players[e.seat].hero + '回合';
+            if (e.kind === 'deal') $('statusLine').textContent = this.tableTitle;
             if ($('logDialog').open) {
                 const history = $('history');
                 history.querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -593,7 +606,7 @@
                 const wrap = document.createElement('div');
                 wrap.className = 'lane-item' + (idx ? ' is-past' : '');
                 const visibleCard = e.kind === 'transmit' && !e.faceUp ? null : e.card;
-                const card = cardNode(visibleCard, { compact: true, inspect: true, delivery: e.delivery });
+                const card = cardNode(this.cards[visibleCard], { compact: true, inspect: true, delivery: e.delivery });
                 const stamp = document.createElement('span');
                 stamp.className = 'lane-stamp';
                 const who = document.createElement('b');
@@ -620,7 +633,7 @@
                 humans = v.players.filter((p) => !p.ai).length;
             $('draft').hidden = false;
             $('battle').hidden = true;
-            $('statusLine').textContent = '五人暗身分局 · 挑選特工';
+            $('statusLine').textContent = this.tableTitle + ' · 挑選特工';
             $('draftSeats').innerHTML = v.players
                 .map((p) => {
                     const fallback = p.ready ? '已選角 · 暗置' : p.ai ? 'BOT · 暗置' : '待選角 · 暗置';
@@ -655,8 +668,9 @@
                 '"><span>本局暗發給你的身分（僅你可見）：</span>' +
                 roleBadge(me.role) +
                 '</div>';
-            $('roleGoal').textContent =
-                goals[me.role] || '兩名潛伏戰線（紅）、兩名軍情處（藍）與一名打醬油暗中交鋒。';
+            $('roleGoal').textContent = me.role === '打醬油'
+                ? '達成所選特工的機密任務即可獨自獲勝。'
+                : '你是' + me.camp + '。任一存活隊員集齊 3 張' + D.campColors[me.role] + '情報，或敵對勢力全員陣亡，即可獲勝。';
             $('filters').innerHTML = draftPacks
                 .map(
                     (k) =>
@@ -698,7 +712,7 @@
                     ? '開局蓋伏潛伏，發動潛伏技時翻開亮出'
                     : '開局公開亮出，技能隨時生效'
                 : '';
-            $('heroDetail').innerHTML = h ? skillList(h.skills, h.secretMission, me.role === '打醬油') : '';
+            $('heroDetail').innerHTML = h ? skillList(h.skills, this.legacy && D.legacy.secretMissions[h.name], me.role === '打醬油') : '';
             $('confirmDraft').disabled = !mine || !h || this.pending;
         }
 
@@ -738,7 +752,7 @@
             const sender = v.players[tr.sender],
                 holder = v.players[tr.holder];
             box.hidden = false;
-            const cEl = cardNode(tr.cardId, { compact: true, inspect: true, delivery: tr.delivery });
+            const cEl = cardNode(this.cards[tr.cardId], { compact: true, inspect: true, delivery: tr.delivery });
             const info = document.createElement('div');
             info.className = 'transit-info';
             const title = document.createElement('strong');
@@ -771,8 +785,8 @@
             this.renderTransit();
             if (!this.running && !this.items.length) {
                 $('statusLine').textContent = v.winner
-                    ? '五人暗身分局 · ' + v.winner + '獲勝'
-                    : '五人暗身分局 · ' + (v.players[v.active]?.hero || '') + '回合';
+                    ? this.tableTitle + ' · ' + v.winner + '獲勝'
+                    : this.tableTitle + ' · ' + (v.players[v.active]?.hero || '') + '回合';
                 $('round').textContent = v.turnNo ? '第 ' + v.turnNo + ' 回合' : '開局';
             }
             renderPhases(v.over ? '' : v.phase);
@@ -794,7 +808,7 @@
                     let status = uses.length ? '可選擇' : '查看牌面';
                     if (canSend) status = canAction ? '可發動功能／傳情報' : '可傳情報';
                     else if (canAction) status = '可發動功能';
-                    const b = cardNode(id, { status });
+                    const b = cardNode(this.cards[id], { status });
                     b.setAttribute('aria-pressed', String(this.selected === id));
                     if (!uses.length) b.classList.add('inactive');
                     return b;
@@ -817,8 +831,8 @@
             const selectedGuide =
                 this.selected != null && selectedUses.length
                     ? directOpt
-                        ? '已選' + F.cardSummary(this.selected) + ' → 點選上方發亮的角色直接送出'
-                        : '已選' + F.cardSummary(this.selected) + ' → 請選擇「發動功能」或「傳出情報」'
+                        ? '已選' + F.cardSummary(this.selected, this.cards) + ' → 點選上方發亮的角色直接送出'
+                        : '已選' + F.cardSummary(this.selected, this.cards) + ' → 請選擇「發動功能」或「傳出情報」'
                     : '';
             if (!this.running) {
                 $('decision').textContent = v.winner
@@ -874,7 +888,7 @@
             $('detailTitle').textContent = h.name + ' · ' + roleText;
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery';
-            for (const cid of p.intel) gallery.append(cardNode(cid));
+            for (const cid of p.intel) gallery.append(cardNode(this.cards[cid]));
             $('detail').innerHTML =
                 '<div class="hero-panel">' +
                 '<div class="large-portrait agent-portrait" style="' +
@@ -898,7 +912,7 @@
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(h.skills, h.secretMission, p.i === this.seat && p.role === '打醬油') +
+                skillList(h.skills, p.secretMission, p.i === this.seat && p.role === '打醬油') +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +
@@ -981,10 +995,10 @@
 
         inspectCard(id) {
             this.detailSeat = null;
-            $('detailTitle').textContent = F.cardSummary(id);
+            $('detailTitle').textContent = F.cardSummary(id, this.cards);
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery card-inspection';
-            gallery.append(cardNode(id));
+            gallery.append(cardNode(this.cards[id]));
             $('detail').replaceChildren(gallery);
             this.open('detailDialog');
         }

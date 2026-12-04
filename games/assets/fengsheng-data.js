@@ -1,4 +1,4 @@
-// Classic 81-card deck and 16 agents for five-player hidden-identity The Message (風聲 · 兩紅兩藍一醬油).
+// Six-player 風聲. The original five-seat deck is kept in printed order for recorded games.
 (() => {
     'use strict';
     const camps = {
@@ -11,7 +11,7 @@
         軍情處: '藍',
         打醬油: null
     };
-    const roles = ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'];
+    const roles = ['潛伏戰線', '潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '軍情處'];
     const phases = ['摸牌', '佈局', '傳遞', '接收', '結算'];
 
     const actionDescriptions = {
@@ -124,7 +124,8 @@
     addCards('真偽莫辨', '文本', '藍', 1);
     addCards('真偽莫辨', '文本', '黑', 1);
 
-    // 試探 ×18（密電：6紅、6藍、6黑）
+    const standardCards = rawDeck.slice();
+    // Five-seat recordings refer to these 18 probes by their original numeric IDs.
     addCards('試探', '密電', '紅', 2, 'redDraw');
     addCards('試探', '密電', '紅', 2, 'blueDiscard');
     addCards('試探', '密電', '紅', 2, 'redDiscard');
@@ -136,7 +137,7 @@
     addCards('試探', '密電', '黑', 2, 'redDiscard');
     addCards('試探', '密電', '黑', 2, 'blueDiscard');
 
-    const cards = rawDeck.map((c, id) => ({
+    const printCard = (c, id) => ({
         id,
         name: c.name,
         delivery: c.delivery,
@@ -148,7 +149,11 @@
         probeTone: c.probe ? probeKinds[c.probe].tone : null,
         timing: actionTimings[c.name] || '',
         shortRule: c.probe ? probeKinds[c.probe].summary : actionDescriptions[c.name]
-    }));
+    });
+    const probes = ['紅', '藍', '黑'].flatMap((color) =>
+        Object.keys(probeKinds).map((probe) => ({ name: '試探', delivery: '密電', color, probe }))
+    );
+    const cards = standardCards.concat(probes).map(printCard);
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
@@ -226,7 +231,6 @@
         female: gender === '女',
         stealth,
         skills: skillNames,
-        secretMission: secretMissions[name],
         i
     }));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
@@ -246,7 +250,11 @@
         agents,
         heroes: byName,
         skills,
-        secretMissions,
+        legacy: {
+            cards: rawDeck.map(printCard),
+            roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
+            secretMissions
+        },
         colorLabel
     };
     if (typeof module === 'object') module.exports = exported;

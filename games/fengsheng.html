@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#182028" />
-        <title>風聲｜五人暗身分諜戰</title>
+        <title>風聲｜六人暗身分諜戰</title>
         <link rel="stylesheet" href="assets/palette.css" />
         <link rel="stylesheet" href="assets/tables.css" />
         <link rel="stylesheet" href="assets/fengsheng.css" />
@@ -19,7 +19,7 @@
                 <span class="table-emblem" data-game-mark aria-hidden="true">密</span>
                 <div>
                     <h1>風聲</h1>
-                    <p id="statusLine" class="table-round">五人暗身分局</p>
+                    <p id="statusLine" class="table-round">六人暗身分局</p>
                 </div>
             </div>
             <nav class="table-tools" aria-label="牌桌工具">
@@ -58,7 +58,7 @@
                         <div id="generals" class="generals"></div>
                     </section>
                     <section class="enlist">
-                        <h3>你的秘密身分（兩紅兩藍一醬油）</h3>
+                        <h3 id="roleHeading">你的秘密身分（三紅三藍）</h3>
                         <div id="roles" class="roles"></div>
                         <p id="roleGoal"></p>
                         <div class="hero-panel">
@@ -127,19 +127,12 @@
                 <button data-close aria-label="關閉">×</button>
             </div>
             <div class="modal-body">
-                <h3>五人暗身分與勝利條件（兩紅、兩藍、一醬油）</h3>
-                <p>
-                    每桌五人，開局隨機暗發 <strong>2 張潛伏戰線（紅方）</strong>、<strong>2 張軍情處（藍方）</strong>與
-                    <strong>1 張打醬油（獨立陣營）</strong>。所有人的身分牌皆對他人保密，僅在本人視角可見，並於角色陣亡或牌局結算時翻開公開；每位玩家仍可自行挑選要扮演的特工角色。
-                </p>
-                <p>
-                    任一<strong>潛伏戰線</strong>成員面前集齊 <strong>3 張紅情報</strong>，紅方兩人共同獲勝；任一<strong>軍情處</strong>成員集齊
-                    <strong>3 張藍情報</strong>，藍方兩人共同獲勝；抽到<strong>打醬油</strong>者沒有隊友，只要達成所選特工角色牌上的<strong>「機密任務」</strong>即獨自獲勝。任何角色面前累積
-                    <strong>3 張黑情報（假情報）</strong>即暴露陣亡並亮出身分。
-                </p>
+                <h3>暗身分與勝利條件</h3>
+                <p><span id="setupRules"></span>身分暗發後，玩家各自挑選特工。</p>
+                <p><span id="winRules"></span>角色累積 3 張黑情報即暴露陣亡，並公開身分。</p>
                 <h3>一卡兩用與傳遞規則</h3>
                 <p>
-                    經典牌組共 81 張（密電 32、直達 32、文本 17；紅 25、藍 25、黑 31）。每張牌有兩種用法。當作情報時，看牌頂的<strong>情報顏色和傳遞方式</strong>。當作功能牌時，看插畫下方的<strong>功能名稱、使用時機與效果</strong>。
+                    <span id="deckRules"></span>每張牌有兩種用法。當作情報時，看牌頂的<strong>情報顏色和傳遞方式</strong>。當作功能牌時，看插畫下方的<strong>功能名稱、使用時機與效果</strong>。
                 </p>
                 <p>
                     <strong>密電</strong>面朝下逆時針傳遞；<strong>文本</strong>面朝上公開逆時針傳遞；<strong>直達</strong>面朝下指定一人接收。無人收下或直達被拒時，退回發報者本人強制接收。受【鎖定】者情報到面前時必須收下；受【調虎離山】者本回合跳過傳遞（鎖定優先於調虎離山）。
@@ -188,7 +181,7 @@
                 <h2>重新派遣特工</h2>
                 <button data-close aria-label="關閉">×</button>
             </div>
-            <div class="modal-body"><p>本局會存為未完成，五個座位重新暗發身分並挑選特工。</p></div>
+            <div class="modal-body"><p>本局會存為未完成，所有座位重新暗發身分並挑選特工。</p></div>
             <div class="modal-foot">
                 <button data-close class="quiet">留在牌桌</button><button id="restart" class="gold">開新局</button>
             </div>

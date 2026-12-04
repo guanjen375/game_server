@@ -14,6 +14,48 @@ async function draft(frame, hero) {
     await frame.click('#confirmDraft');
 }
 
+async function checkRivals(frame, columns) {
+    const layout = await frame.$$eval('#rivals .seat', (els) => {
+        const rects = els.map((el) => el.getBoundingClientRect());
+        return {
+            visible: rects.every((r) => r.width >= 100 && r.height > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight),
+            columns: new Set(rects.map((r) => Math.round(r.left))).size,
+            count: rects.length
+        };
+    });
+    assert.deepEqual(layout, { visible: true, columns, count: 5 });
+}
+
+async function checkUndo(page) {
+    const result = await page.evaluate(() => {
+        game.undo();
+        const six = game.match;
+        const current = { version: six.rulesVersion, players: six.players.length, turn: six.prompt.seat, sends: six.events.filter((e) => e.kind === 'transmit').length };
+        const old = new Fengsheng.Match(Array.from({ length: 5 }, (_, i) => ({ name: 'P' + i, ai: i > 0 })), 2, 2);
+        old.move(0, { hero: '職業殺手' });
+        const record = old.record();
+        game.match = Fengsheng.Match.replay(record);
+        game.undoStack = [];
+        game.refresh(game.match.view(0), true);
+        // ID 80 only exists in this edition. Its face and move must survive a real undo.
+        const face = document.querySelector('#hand [data-card="80"]');
+        const card = face?.querySelector('.fs-card-sub')?.textContent;
+        game.choose({ key: 'send/80' });
+        game.undo();
+        return {
+            current, card, legacy: JSON.stringify(game.match.record()) === JSON.stringify(record),
+            restored: game.match.cardSummary(80), oldSeats: document.querySelectorAll('.seat').length,
+            deck: document.getElementById('deckRules').textContent
+        };
+    });
+    assert.deepEqual(result.current, { version: 3, players: 6, turn: 0, sends: 0 });
+    assert.equal(result.legacy, true);
+    assert.equal(result.oldSeats, 5);
+    assert.match(result.deck, /81 張/);
+    assert.match(result.card, /軍情處.*棄/);
+    assert.match(result.restored, /試探 · 盤查軍情/);
+}
+
 async function checkDurations(page, majorSeconds) {
     for (const [ms, kinds] of [
         [500, ['turn', 'draw', 'MustAccept', 'deal', 'shuffle']],
@@ -169,7 +211,7 @@ async function checkCardFaces(frame) {
         await a.goto(base + '/');
         await a.waitForSelector('a.game-card[href="/fengsheng"] img[src="/assets/fengsheng.webp"]');
 
-        // 2. Solo 5-player mode + mobile layout + hidden identities + direct card-play flow
+        // 2. Solo 6-player mode + mobile layout + hidden identities + direct card-play flow
         await b.goto(base + '/fengsheng?solo=1');
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
@@ -184,19 +226,22 @@ async function checkCardFaces(frame) {
         await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');
         await b.evaluate(() => game.start(5));
-        // Secret role is already shown on draft screen while other 4 seats are hidden!
+        // Secret role is already shown on draft screen while other 5 seats are hidden!
         const myDealtRole = await b.$eval('#roles .identity', (el) => el.textContent);
-        assert.ok(['潛伏戰線', '軍情處', '打醬油'].includes(myDealtRole));
+        assert.ok(['潛伏戰線', '軍情處'].includes(myDealtRole));
+        assert.ok(!(await b.$eval('#draft', (el) => el.textContent)).includes('打醬油'));
+        assert.equal(await b.$$eval('#draftSeats li', (els) => els.length), 6);
         await draft(b, '老鬼');
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        // 4 rivals show 未知身分, self shows own secret role!
+        // 5 rivals show 未知身分, self shows own secret role!
         assert.deepEqual(
             await b.$$eval('#rivals .seat .identity', (els) => els.map((e) => e.textContent)),
-            ['未知身分', '未知身分', '未知身分', '未知身分']
+            Array(5).fill('未知身分')
         );
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
+        await checkRivals(b, 2);
         await checkCardFaces(b);
         await b.click('#nextHand');
         await b.waitForFunction(() => document.querySelector('#hand').scrollLeft > 10);
@@ -215,9 +260,10 @@ async function checkCardFaces(frame) {
         await b.waitForFunction(() => game.view.events.some((e) =>
             e.kind === 'transmit' && game.presentedId === e.id && document.getElementById('decision').textContent === e.text
         ));
-        console.log('Solo 5-player mobile layout, hidden identities and intel transmission verified');
+        await checkUndo(b);
+        console.log('Solo 6-player mobile layout, hidden identities and intel transmission verified');
 
-        // 3. Five-seat room (2 humans + 3 BOTs) with hidden identities and free character choice
+        // 3. Six-seat room (2 humans + 4 BOTs) with hidden identities and free character choice
         await a.goto(base + '/fengsheng');
         await a.select('#humanCount', '2');
         await Promise.all([a.waitForNavigation(), a.click('#createRoom button')]);
@@ -230,19 +276,23 @@ async function checkCardFaces(frame) {
             [a, b].map(async (p) => (await p.waitForSelector('#roomTableFrame.ready')).contentFrame())
         );
 
-        await draft(host, '大美女');
+        await draft(host, '黑玫瑰');
         await guest.waitForFunction(
             () => document.querySelector('[data-draft-seat="0"] .identity')?.textContent === '已選角 · 暗置'
         );
         await draft(guest, '禮服蒙面人');
 
         for (const frame of [host, guest]) {
-            await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 5);
+            await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 6);
             const rivalBadges = await frame.$$eval('#rivals .seat .identity', (els) => els.map((e) => e.textContent));
-            assert.deepEqual(rivalBadges, ['未知身分', '未知身分', '未知身分', '未知身分']);
+            assert.deepEqual(rivalBadges, Array(5).fill('未知身分'));
             const myBadge = await frame.$eval('#self .seat .identity', (el) => el.textContent);
-            assert.ok(['潛伏戰線', '軍情處', '打醬油'].includes(myBadge));
+            assert.ok(['潛伏戰線', '軍情處'].includes(myBadge));
         }
+        assert.equal(await host.evaluate(() => game.view.players.find((p) => p.hero === '黑玫瑰').i), 0);
+        assert.ok(await guest.evaluate(() => game.view.players.every((p) => !p.ai || p.hero !== '黑玫瑰')));
+        await checkRivals(host, 5);
+        await checkRivals(guest, 2);
         await checkCardFaces(host);
         await b.bringToFront();
         assert.equal(await guest.$eval('#majorActionSeconds', (e) => e.value), '4');
@@ -251,7 +301,7 @@ async function checkCardFaces(frame) {
         await guest.select('#majorActionSeconds', '5');
         await checkDurations(guest, 5);
         await guest.click('#rulesDialog [data-close]');
-        console.log('Multiplayer 5-player hidden-identity room draft verified');
+        console.log('Multiplayer 6-player hidden-identity room draft verified');
         assert.deepEqual(errors, []);
     } finally {
         if (browser) await browser.close();

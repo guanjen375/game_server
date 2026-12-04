@@ -418,7 +418,8 @@ button:disabled {
 /* Seats */
 .rivals {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 235px));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 235px);
     justify-content: center;
     gap: clamp(6px, 1.2vw, 18px);
     padding: 12px clamp(8px, 2vw, 28px);
@@ -961,6 +962,7 @@ dialog::backdrop {
 }
 
 @media (max-width: 820px) {
+    .rivals { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .draft-grid {
         grid-template-columns: 1fr;
     }
@@ -971,7 +973,7 @@ dialog::backdrop {
     .self-seat-slot .seat-status { grid-column: auto; align-self: center; }
 }
 @media (max-width: 670px) {
-    .rivals { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px; gap: 6px; }
+    .rivals { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px; gap: 6px; }
     .seat { grid-template-columns: clamp(32px, 9vw, 52px) minmax(0,1fr); }
     .seat-main { padding: 4px; gap: 3px; }
     .intel-meters { gap: 2px; }
