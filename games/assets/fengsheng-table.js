@@ -418,7 +418,7 @@
             if ($('scoreDialog')?.open) $('scoreDialog').close();
             if ($('detailDialog')?.open) $('detailDialog').close();
             const seats = this.match.players.map(({ name, ai }) => ({ name, ai }));
-            const next = new F.Match(seats, this.match.seed);
+            const next = new F.Match(seats, this.match.seed, this.match.rulesVersion);
             for (const a of this.match.actions.slice(0, targetLen)) next.move(a.seat, a);
             this.match = next;
             if (wasOver) window.GameRecorder?.reopen?.();

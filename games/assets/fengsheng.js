@@ -3,6 +3,12 @@
     'use strict';
     const D = typeof module === 'object' ? require('./fengsheng-data.js') : window.FengshengData;
     const { cards, heroes, agents, roles, camps, campColors, probeKinds, secretMissions, colorLabel } = D;
+    const colors = ['紅', '藍', '黑'];
+    const campRoles = ['潛伏戰線', '軍情處'];
+    const factions = [...campRoles, '打醬油'];
+    const meanValue = (weights, values) => weights.reduce((sum, w, i) => sum + w * values[i], 0);
+    // Outside a close decision, predict the same choice the holder would make.
+    const takeChance = (margin) => Math.min(1, Math.max(0, 0.5 + margin / 3));
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const cardSummary = (id) => {
@@ -11,9 +17,10 @@
     };
 
     class Match {
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 2) {
             if (seats.length !== 5) throw Error('風聲須五個座位');
             this.seed = seed >>> 0;
+            this.rulesVersion = rulesVersion;
             this.rng = this.seed || 1;
             const dealtRoles = this.shuffle(roles.slice());
             this.players = seats.map((s, i) => ({
@@ -36,15 +43,13 @@
             this.publicClues = seats.map(() => ({
                 confirmed: null,
                 excluded: new Set(),
-                tookColor: { 紅: 0, 藍: 0, 黑: 0 },
-                deniedColor: { 紅: 0, 藍: 0 },
-                rejectedOpen: { 紅: 0, 藍: 0 },
+                receiptEvidence: { 潛伏戰線: 0, 軍情處: 0, 打醬油: 0 },
                 hostile: new Array(5).fill(0),
                 helpful: new Array(5).fill(0),
                 sentColorTo: seats.map(() => ({ 紅: 0, 藍: 0 }))
             }));
             this._inferCacheKey = '';
-            this._inferCache = [null, null, null, null, null];
+            this._inferCache = new Map();
             this.pile = this.shuffle(cards.map((c) => c.id));
             this.discard = [];
             this.events = [];
@@ -204,15 +209,17 @@
             const cacheKey = this.sequence + ':' + aliveMask + ':' + (this.winner || '');
             if (this._inferCacheKey !== cacheKey) {
                 this._inferCacheKey = cacheKey;
-                this._inferCache = [null, null, null, null, null];
+                this._inferCache.clear();
             }
-            if (this._inferCache[viewer.i]) return this._inferCache[viewer.i];
+            const perspective = viewer.i + viewer.role;
+            if (this._inferCache.has(perspective)) return this._inferCache.get(perspective);
 
             const basePool = { 潛伏戰線: 2, 軍情處: 2, 打醬油: 1 };
             const fixed = new Array(n).fill(null);
             for (let i = 0; i < n; i++) {
                 const q = this.players[i];
-                if (i === viewer.i || !q.alive || this.winner) fixed[i] = q.role;
+                if (i === viewer.i) fixed[i] = viewer.role;
+                else if (!q.alive || this.winner) fixed[i] = q.role;
                 else if (this.publicClues[i]?.confirmed) fixed[i] = this.publicClues[i].confirmed;
                 if (fixed[i] && basePool[fixed[i]] > 0) basePool[fixed[i]]--;
             }
@@ -265,27 +272,7 @@
                     const pi = this.players[i];
                     const cl = this.publicClues[i];
                     if (!cl) continue;
-                    const myCol = campColors[ri];
-                    for (const col of ['紅', '藍']) {
-                        const took = cl.tookColor?.[col] || 0;
-                        const rej = cl.rejectedOpen?.[col] || 0;
-                        const den = cl.deniedColor?.[col] || 0;
-                        if (myCol === col) {
-                            logW += 1.6 * took - 1.5 * rej - 0.2 * den;
-                        } else if (ri === '打醬油') {
-                            if (this.heroCollectsColorAsBystander(pi.hero, col)) {
-                                logW += 0.85 * took - 0.55 * rej + 0.35 * den;
-                            } else {
-                                logW += -0.25 * took + 0.2 * rej + 0.45 * den;
-                            }
-                        } else {
-                            logW += -0.95 * took + 0.35 * rej + 0.45 * den;
-                        }
-                    }
-                    const redI = this.intelCount(pi, '紅');
-                    const blueI = this.intelCount(pi, '藍');
-                    if (redI >= 2 && blueI === 0 && ri === '潛伏戰線') logW += 0.65;
-                    if (blueI >= 2 && redI === 0 && ri === '軍情處') logW += 0.65;
+                    logW += cl.receiptEvidence[ri];
 
                     for (let j = 0; j < n; j++) {
                         if (i === j) continue;
@@ -315,14 +302,15 @@
                         }
                     }
                 }
-                if (logW > 12) logW = 12;
-                if (logW < -12) logW = -12;
-                const w = Math.exp(logW);
-                weighted.push({ roles: R, weight: w });
-                sumW += w;
+                weighted.push({ roles: R, weight: logW });
             }
 
             const probs = Array.from({ length: n }, () => ({ 潛伏戰線: 0, 軍情處: 0, 打醬油: 0 }));
+            const peak = Math.max(...weighted.map((item) => item.weight));
+            for (const item of weighted) {
+                item.weight = Math.exp(item.weight - peak);
+                sumW += item.weight;
+            }
             if (sumW > 0) {
                 for (const item of weighted) {
                     item.weight /= sumW;
@@ -332,7 +320,7 @@
                 }
             }
             const res = { probs, weighted };
-            this._inferCache[viewer.i] = res;
+            this._inferCache.set(perspective, res);
             return res;
         }
 
@@ -522,7 +510,7 @@
                 b = this.intelCount(p, '黑'),
                 tot = p.intel.length;
             if (color === '黑' && b >= 2) {
-                if (p.hero === '老鬼' && p.hand.filter((id) => cards[id].color === '紅').length >= 3) return 28;
+                if (p.hero === '老鬼' && p.hand?.filter((id) => cards[id].color === '紅').length >= 3) return 28;
                 return -42;
             }
             const nr = r + (color === '紅' ? 1 : 0),
@@ -592,8 +580,7 @@
                 const heroBonus = this.hasSkill(p, '英雄') ? 4.5 : 0;
                 return (b === 0 ? -8.5 : -15) + heroBonus;
             }
-            const oppCnt = this.intelCount(p, color);
-            return oppCnt === 0 ? 3.6 : 1.8;
+            return 0;
         }
 
         handKeepValue(p, cardId, forAction = false) {
@@ -723,42 +710,32 @@
             return score;
         }
 
-        recipientOutcomeValue(sender, q, color) {
-            if (q.i === sender.i) return this.selfIntelValue(sender, color);
-            const pr = this.roleProbs(sender)[q.i];
-            const pAlly = this.allyProb(sender, q);
+        recipientOutcomeValue(viewer, q, color, sender) {
+            if (q.i === viewer.i) {
+                const value = this.selfIntelValue(viewer, color);
+                if (sender && sender.i !== viewer.i && color === '黑' && this.intelCount(viewer, '黑') === 0 &&
+                    (this.hasSkill(viewer, '英雄本色') || this.hasSkill(viewer, '陽謀'))) return value + 6.5;
+                return value;
+            }
+            const pr = this.roleProbs(viewer)[q.i];
             if (color === '黑') {
-                if (pr.打醬油 >= 0.15 && this.bystanderWouldWinWith(q, '黑')) {
-                    return -32 * pr.打醬油;
+                const danger = this.intelCount(q, '黑');
+                if (this.allyProb(viewer, q) >= 0.72) {
+                    return danger >= 2 ? -40 : (danger ? -15 : -8.5) + (this.hasSkill(q, '英雄') ? 4.5 : 0);
                 }
-                return this.attackTargetScore(sender, q, { lethalBonus: true });
+                const attack = this.attackTargetScore(viewer, q);
+                return this.bystanderWouldWinWith(q, color) ? attack * (1 - pr.打醬油) - 30 * pr.打醬油 : attack;
             }
-            if (pr.打醬油 >= 0.12 && this.bystanderWouldWinWith(q, color)) {
-                if (pr.打醬油 >= 0.35) return -34;
+            const camp = color === '紅' ? '潛伏戰線' : '軍情處';
+            const count = this.intelCount(q, color);
+            const progress = this.doesCampWinBeatViewer(viewer, q, camp)
+                ? -(count >= 2 ? 36 : count ? 12 : 3)
+                : count >= 2 ? 28 : 13.5 + count * 4.5;
+            let value = pr[camp] * progress;
+            if (pr.打醬油 && this.heroCollectsColorAsBystander(q.hero, color)) {
+                value -= pr.打醬油 * (this.bystanderWouldWinWith(q, color) ? 32 : 4);
             }
-            const campOfCol = color === '紅' ? '潛伏戰線' : '軍情處';
-            const qColCnt = this.intelCount(q, color);
-            let val = 0;
-            if (!this.doesCampWinBeatViewer(sender, q, campOfCol)) {
-                const pPartner = sender.role === '打醬油' ? pr[campOfCol] : pAlly;
-                if (qColCnt >= 2) val += pPartner * 22;
-                else val += pPartner * (9.5 + qColCnt * 5.0);
-                const oppCamp = campOfCol === '潛伏戰線' ? '軍情處' : '潛伏戰線';
-                val += pr[oppCamp] * 0.4;
-            } else {
-                if (qColCnt >= 2 && pr[campOfCol] > 0.04) return -38;
-                val -= pr[campOfCol] * (6.0 + qColCnt * 4.5);
-                val += pAlly * 1.2;
-            }
-            if (pr.打醬油 > 0 && this.heroCollectsColorAsBystander(q.hero, color)) {
-                const bysPen = this.bystanderWouldWinWith(q, color)
-                    ? 30
-                    : this.bystanderDangerScore(q) >= 12
-                      ? 14
-                      : 3.5;
-                val -= pr.打醬油 * bysPen;
-            }
-            return val;
+            return value;
         }
 
         lockTargetScore(p, q, remainingHand) {
@@ -780,7 +757,7 @@
             // Plan B: Escort lock on teammate / co-winner to guarantee delivery & immunize against 調虎離山
             const pAlly = this.allyProb(p, q);
             const prQ = this.roleProbs(p)[q.i];
-            if (pAlly >= 0.6 && this.intelCount(q, '黑') < 2 && (prQ.打醬油 || 0) * this.bystanderDangerScore(q) < 6) {
+            if (pAlly >= 0.6 && (prQ.打醬油 || 0) * this.bystanderDangerScore(q) < 6) {
                 for (const col of ['紅', '藍']) {
                     const campOfCol = col === '紅' ? '潛伏戰線' : '軍情處';
                     if (this.doesCampWinBeatViewer(p, q, campOfCol)) continue;
@@ -804,40 +781,36 @@
             return best;
         }
 
+        probeEffectValue(viewer, actor, target, spec, anticipateReveal = false) {
+            const helps = !this.doesCampWinBeatViewer(viewer, target, spec.targetRole);
+            const ally = this.allyProb(viewer, target);
+            const steal = this.hasSkill(actor, '拷問') && target.hand.length
+                ? 3.5 * (this.allyProb(viewer, actor) - ally)
+                : 0;
+            if (this.hasSkill(target, '城府') && (!target.concealed || anticipateReveal)) {
+                return (2 * ally - 1) * 3.5 + steal;
+            }
+
+            const hit = this.roleProbs(viewer)[target.i][spec.targetRole];
+            const count = this.intelCount(target, campColors[spec.targetRole]);
+            const discard = target.hand.length ? 4.5 + (target.hand.length <= 2 ? 2 : 0) + count : 0;
+            const material = spec.effect === 'draw' ? 4 : -discard;
+            let value = hit * (helps ? material : -material);
+            if (!this.publicClues[target.i].confirmed) {
+                value += hit * (helps ? -(5.5 + count) : 2.5);
+            }
+            return value + steal;
+        }
+
         probeTargetScore(p, q, spec) {
             if (!q || !q.alive || q.i === p.i) return -30;
-            const pr = this.roleProbs(p)[q.i];
-            const pHit = pr[spec.targetRole] || 0;
-            const alreadyConfirmed = !!this.publicClues[q.i]?.confirmed || pHit > 0.999;
-            const alreadyExcluded = !!this.publicClues[q.i]?.excluded.has(spec.targetRole) || pHit < 0.001;
-            const jiujiPen = q.concealed && this.hasSkill(q, '就計') ? -1.6 : 0;
-            const kaowenBonus = this.hasSkill(p, '拷問') && q.hand.length > 0 && this.allyProb(p, q) < 0.35 ? 2.8 : 0;
-
-            if (alreadyExcluded) {
-                return kaowenBonus > 0 ? 4.5 + kaowenBonus + jiujiPen : -8;
-            }
-            if (alreadyConfirmed) {
-                const pAlly = this.allyProb(p, q);
-                if (spec.effect === 'draw') {
-                    return pAlly >= 0.7 ? 7.8 + kaowenBonus : -9;
-                }
-                if (q.hand.length === 0) return -6;
-                return pAlly <= 0.25
-                    ? 7.5 + (q.hand.length <= 2 ? 1.5 : 0) + this.playerWinDanger(p, q) * 0.2 + kaowenBonus + jiujiPen
-                    : -9;
-            }
-
-            // Genuinely uncertain seat for spec.targetRole: high info gain!
-            const infoGain = 4 * pHit * (1 - pHit); // peaks at 1.0 when pHit = 0.5
-            const targetIsMyCamp = p.role !== '打醬油' && spec.targetRole === p.role;
-            let score = 7.4 + infoGain * 2.2 + kaowenBonus + jiujiPen;
-            if (spec.effect === 'draw') {
-                score += targetIsMyCamp ? 1.8 : -1.2 - this.playerWinDanger(p, q) * 0.15;
-            } else {
-                if (q.hand.length === 0) score -= 1.2;
-                score += targetIsMyCamp ? (q.hand.length >= 3 ? 0.2 : -1.0) : 1.6 + this.playerWinDanger(p, q) * 0.15;
-            }
-            return score;
+            const hit = this.roleProbs(p)[q.i][spec.targetRole];
+            const hasFollowUp = p.hand.some((id) => cards[id].name === '鎖定');
+            const progress = this.intelCount(q, campColors[spec.targetRole]);
+            const uncertainty = this.hasSkill(q, '城府') ? 0 : 4 * hit * (1 - hit);
+            const info = uncertainty * (2.8 + (hasFollowUp ? 1.5 : 0) + Math.min(2, progress) * 1.8);
+            const freeDraw = q.concealed && this.hasSkill(q, '就計') ? 2 * (2 * this.allyProb(p, q) - 1) : 0;
+            return this.probeEffectValue(p, p, q, spec, true) + info + freeDraw;
         }
 
         burnTargetScore(actor, q) {
@@ -855,130 +828,190 @@
             return -14;
         }
 
-        directSendTargetScore(p, q, cardId) {
-            if (!q || !q.alive || q.i === p.i) return -35;
-            const c = cards[cardId];
-            const col = c.color;
-            const keepPen = this.handKeepValue(p, cardId, false) * 0.45;
-            const locked = this.lockedSeats.has(q.i);
-
-            if (col === '黑') {
-                if (this.allyProb(p, q) >= 0.6) return -28;
-                if (locked) {
-                    return 9.2 + this.attackTargetScore(p, q, { lethalBonus: true }) - keepPen;
+        // Start after the deciding seat. A direct refusal and the end of either ring both lead to the sender.
+        routeAfter(sender, holder, delivery, dir = 1, visited = new Set()) {
+            const route = [];
+            if (delivery !== '直達') {
+                for (const q of this.orderFrom(holder.i, dir).slice(1)) {
+                    if (q.i === sender.i) break;
+                    if (!visited.has(q.i) && !this.luredSeats.has(q.i)) route.push(q);
                 }
-                const selfVal = this.selfIntelValue(p, '黑');
-                if (selfVal <= -30) return -32;
-                const qBlack = this.intelCount(q, '黑');
-                const suyiRisk = q.concealed && this.hasSkill(q, '速譯') ? 0.85 : 0;
-                const pAccept = suyiRisk ? 0.05 : qBlack >= 2 ? 0.08 : qBlack === 1 ? 0.22 : 0.35;
-                const hitVal = this.attackTargetScore(p, q, { lethalBonus: true });
-                return pAccept * hitVal + (1 - pAccept) * selfVal - keepPen;
             }
-
-            const targetVal = this.recipientOutcomeValue(p, q, col);
-            if (locked) return targetVal - keepPen;
-            if (targetVal <= -30) return -32;
-            const selfVal = this.selfIntelValue(p, col);
-            const pAlly = this.allyProb(p, q);
-            const qBlack = this.intelCount(q, '黑');
-            const pAccept =
-                pAlly >= 0.6 && qBlack < 2 ? 0.72 : qBlack >= 2 ? 0.12 : qBlack === 1 ? 0.24 : 0.34;
-            return pAccept * targetVal + (1 - pAccept) * selfVal - keepPen;
+            route.push(sender);
+            return route;
         }
 
-        ringSendScore(p, cardId) {
-            const c = cards[cardId];
-            const col = c.color;
-            const faceUp = c.delivery === '文本';
-            const keepPen = this.handKeepValue(p, cardId, false) * 0.45;
-            const probs = this.roleProbs(p);
-            const ring = this.orderFrom(p.i, 1).filter((q) => q.i !== p.i && !this.luredSeats.has(q.i));
+        transitRoute(tr) {
+            const holder = this.players[tr.holder];
+            if (tr.forced || tr.holder === tr.sender) return [holder];
+            return [holder, ...this.routeAfter(this.players[tr.sender], holder, tr.delivery, tr.dir, tr.visited)];
+        }
 
-            let reach = 1.0;
-            let ev = 0;
-            for (const q of ring) {
-                if (reach < 0.01) break;
-                let pTake = 0;
-                if (this.lockedSeats.has(q.i)) {
-                    pTake = 1.0;
-                } else if (faceUp) {
-                    if (col === '黑') {
-                        pTake = q.hero === '致命香水' && this.intelCount(q, '黑') === 0 ? 0.25 : 0.02;
-                    } else {
-                        const campOfCol = col === '紅' ? '潛伏戰線' : '軍情處';
-                        const pWants =
-                            probs[q.i][campOfCol] +
-                            probs[q.i].打醬油 * (this.heroCollectsColorAsBystander(q.hero, col) ? 0.75 : 0.15);
-                        const someoneThreatens = this.alivePlayers().some(
-                            (x) => x.i !== q.i && this.intelCount(x, col) >= 2
-                        );
-                        const pDeny = (1 - probs[q.i][campOfCol]) * (someoneThreatens ? 0.85 : 0.35);
-                        pTake = Math.min(0.95, pWants * 0.92 + pDeny);
+        // Project another seat with its public board and a possible role. Its hand stays private.
+        assumedPlayer(q, role) {
+            const { i, hero, alive, intel, female, usedQizu } = q;
+            return { i, role, hero, alive, intel, female, usedQizu };
+        }
+
+        hiddenColorWeights(viewer, sender, delivery, locked, directTarget) {
+            const pr = this.roleProbs(viewer)[sender.i];
+            // An unlocked sender also has to survive a return. Its colors and public progress matter
+            // even before it reaches two intel. A lock changes the likely payload of that send.
+            const weights = campRoles.map((role) =>
+                1 + pr[role] * (1.8 + 1.5 * this.intelCount(sender, campColors[role]))
+            );
+            let black = delivery === '直達' ? 0.9 : 1.05;
+            if (locked) {
+                const escort = this.jointProb(viewer, (r) => r[sender.i] === r[locked.i] && r[locked.i] !== '打醬油');
+                black += 7 * (1 - escort);
+            } else {
+                black /= 1 + 0.55 * this.intelCount(sender, '黑');
+                const danger = delivery === '直達' && directTarget ? this.intelCount(directTarget, '黑') : 0;
+                if (danger) {
+                    for (const [i, role] of campRoles.entries()) {
+                        const rival = this.jointProb(viewer, (r) => r[sender.i] === role && r[directTarget.i] !== role);
+                        // One black makes a tempting address for a return. Two also make a black send lethal.
+                        if (danger === 1) weights[i] += 1.8 * rival;
+                        else black += 1.4 * rival;
                     }
-                } else {
-                    const qb = this.intelCount(q, '黑');
-                    pTake = qb >= 2 ? 0.08 : qb === 1 ? 0.24 : 0.4;
                 }
-                ev += reach * pTake * this.recipientOutcomeValue(p, q, col);
-                reach *= 1 - pTake;
             }
-            if (reach > 0) {
-                ev += reach * this.selfIntelValue(p, col);
-            }
-            return ev - keepPen;
+            weights.push(black);
+            const total = weights[0] + weights[1] + black;
+            return weights.map((w) => w / total);
         }
 
-        evaluateActionForResponder(viewer, actor, cardId, actionLabel, target) {
-            const c = cards[cardId];
-            // Positive = original action is GOOD for viewer; Negative = original action HURTS viewer.
-            if (c?.name === '試探' || actionLabel.startsWith('試探')) {
-                const spec = probeKinds[c?.probe] || probeKinds.redDiscard;
-                if (!target) return 0.5;
-                if (target.i === viewer.i) {
-                    if (viewer.role !== spec.targetRole) return 0.6;
-                    if (spec.effect === 'draw') return 2.8;
-                    if (viewer.role === '打醬油') return 0.5;
-                    return viewer.hand.length <= 2 ? -2.2 : -1.2;
+        routeValues(viewer, sender, outcomes, extraSteps = 0) {
+            const values = [0, 0, 0];
+            for (const [index, { player, chance }] of outcomes.entries()) {
+                // Every additional pass opens another intervention window, including the return to sender.
+                const discount = 0.9 ** (outcomes.length - 1 - index + extraSteps);
+                for (let i = 0; i < colors.length; i++) {
+                    if (!chance[i]) continue;
+                    const value = this.recipientOutcomeValue(viewer, player, colors[i], sender);
+                    values[i] += discount * chance[i] * value;
                 }
-                const prT = this.roleProbs(viewer)[target.i];
-                const pHit = prT[spec.targetRole] || 0;
-                const pAllyT = this.allyProb(viewer, target);
-                if (spec.effect === 'draw') {
-                    return pHit * (pAllyT >= 0.5 ? 2.5 : -1.6) + 0.4;
-                }
-                return pHit * (pAllyT >= 0.5 ? -2.2 : 2.0) + 0.5;
             }
+            return values;
+        }
 
+        receiptPolicy(holder, sender, delivery, outcomes, locked) {
+            const intrinsic = colors.map((color) => this.recipientOutcomeValue(holder, holder, color, sender));
+            const pass = this.routeValues(holder, sender, outcomes, 1);
+            const own = campColors[holder.role];
+            // Passing an off-color card lets us observe the remaining decisions. There is little
+            // to learn when it would go straight to a compulsory recipient.
+            const passOpportunity = outcomes.length > 1 ? 3.5 : 0.6;
+            const take = intrinsic.map((v, i) => own && i < 2 && colors[i] !== own ? v - passOpportunity : v);
+            const prior = this.hiddenColorWeights(holder, sender, delivery, locked, holder);
+            const blindTake = meanValue(prior, take);
+            const blindPass = meanValue(prior, pass);
+            const inspect = meanValue(prior, take.map((v, i) => Math.max(v, pass[i])));
+            return { take, pass, blindTake, blindPass, inspect };
+        }
+
+        // Work backwards from the first compulsory receipt. A blind seat uses one decision for all
+        // colors. A seat that can see the card makes the same color-specific comparison as holderDecide.
+        routeOutcomes(viewer, sender, delivery, route, knownTo = []) {
+            let end = route.findIndex((q) => this.lockedSeats.has(q.i));
+            const locked = route[end];
+            if (end < 0) end = route.length - 1;
+            const outcomes = [{ player: route[end], chance: [1, 1, 1] }];
+            const beliefs = this.roleProbs(viewer);
+            for (let j = end - 1; j >= 0; j--) {
+                const q = route[j];
+                const chance = [0, 0, 0];
+                const visible = delivery === '文本' || knownTo.includes(q.i) || (q.concealed && this.hasSkill(q, '速譯'));
+                for (const role of factions) {
+                    const prob = beliefs[q.i][role];
+                    if (!prob) continue;
+                    const seat = q.i === viewer.i ? viewer : this.assumedPlayer(q, role);
+                    const policy = this.receiptPolicy(seat, sender, delivery, outcomes, locked);
+                    const blind = takeChance(policy.blindTake - policy.blindPass);
+                    // Other hands are unknown. Estimate access to one of the six 破譯 from hand size.
+                    let inspect = visible ? 1 : 0;
+                    if (!visible && policy.inspect > Math.max(policy.blindTake, policy.blindPass) + 1.5) {
+                        inspect = q.i === viewer.i && viewer.hand
+                            ? Number(viewer.hand.some((id) => cards[id].name === '破譯'))
+                            : 1 - (1 - 6 / cards.length) ** q.hand.length;
+                    }
+                    for (let i = 0; i < colors.length; i++) {
+                        const informed = takeChance(policy.take[i] - policy.pass[i]);
+                        chance[i] += prob * (inspect * informed + (1 - inspect) * blind);
+                    }
+                }
+                for (const later of outcomes) {
+                    for (let i = 0; i < colors.length; i++) later.chance[i] *= 1 - chance[i];
+                }
+                outcomes.push({ player: q, chance });
+            }
+            return outcomes;
+        }
+
+        sendScore(p, cardId, route, cache) {
+            const c = cards[cardId];
+            const key = c.delivery + route[0].i;
+            let values = cache?.get(key);
+            if (!values) {
+                values = this.routeValues(p, p, this.routeOutcomes(p, p, c.delivery, route));
+                cache?.set(key, values);
+            }
+            return values[colors.indexOf(c.color)] - this.handKeepValue(p, cardId) * 0.45;
+        }
+
+        directSendTargetScore(p, q, cardId, cache) {
+            if (!q || !q.alive || q.i === p.i) return -35;
+            return this.sendScore(p, cardId, [q, p], cache);
+        }
+
+        ringSendScore(p, cardId, cache) {
+            return this.sendScore(p, cardId, this.routeAfter(p, p, cards[cardId].delivery), cache);
+        }
+
+        transitActionValue(viewer, actor, actionLabel) {
+            const tr = this.transit;
+            const sender = this.players[tr.sender];
+            const holder = this.players[tr.holder];
+            const route = this.transitRoute(tr);
+            const original = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, route, tr.knownTo));
+            let after;
+            if (actionLabel === '截獲') {
+                after = colors.map((col) => this.recipientOutcomeValue(viewer, actor, col, sender));
+            } else {
+                const reverse = actionLabel === '退回';
+                const rest = this.routeAfter(sender, holder, tr.delivery, reverse ? -tr.dir : tr.dir, reverse ? undefined : tr.visited);
+                after = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, rest, tr.knownTo), 1);
+            }
+            const change = after.map((v, i) => v - original[i]);
+            if (tr.faceUp || tr.knownTo.includes(viewer.i)) return change[colors.indexOf(cards[tr.cardId].color)];
+            const locked = route.find((q) => this.lockedSeats.has(q.i));
+            return meanValue(this.hiddenColorWeights(viewer, sender, tr.delivery, locked, this.players[tr.directTarget]), change);
+        }
+
+        evaluateActionForResponder(viewer, actor, cardId, actionLabel, target, responseId) {
+            // Positive values favor resolving the original action, including on a counter-counter.
+            if (actionLabel.startsWith('試探')) {
+                return target ? this.probeEffectValue(viewer, actor, target, probeKinds[cards[cardId].probe]) : 0;
+            }
             if (actionLabel === '鎖定') {
                 if (!target) return 0;
-                const tBlack = this.intelCount(target, '黑');
-                if (target.i === viewer.i) {
-                    const pActorAlly = this.allyProb(viewer, actor);
-                    if (pActorAlly >= 0.7 && tBlack < 2) return 4.5;
-                    if (tBlack >= 2) return -15.0;
-                    if (tBlack === 1) return -7.5;
-                    return this.hasSkill(viewer, '英雄') ? -2.2 : -4.6;
+                if (viewer.i === actor.i) {
+                    const followUp = actor.hand.filter((id) => id !== responseId);
+                    return Math.max(0, this.lockTargetScore(actor, target, followUp) - 1);
                 }
-                const pAllyT = this.allyProb(viewer, target);
-                if (pAllyT >= 0.55) {
-                    if (tBlack >= 2) return -14.0 * pAllyT;
-                    if (tBlack === 1) return -7.2 * pAllyT;
-                    return -4.2 * pAllyT;
+                // A declared lock signals either black intel or an escort. Only the sender
+                // knows its follow-up hand. Others can use the joint public role evidence.
+                let escort = 0;
+                let value = 0;
+                for (const role of campRoles) {
+                    const same = this.jointProb(viewer, (r) => r[actor.i] === role && r[target.i] === role);
+                    const count = this.intelCount(target, campColors[role]);
+                    escort += same;
+                    value += same * (this.doesCampWinBeatViewer(viewer, target, role) ? -1 : 1) *
+                        (count >= 2 ? 24 : 6 + count * 4);
                 }
-                // Target is likely an enemy or unknown: check if actor might be escorting target for a 3rd-intel win!
-                for (const col of ['紅', '藍']) {
-                    const campOfCol = col === '紅' ? '潛伏戰線' : '軍情處';
-                    if (this.doesCampWinBeatViewer(viewer, target, campOfCol) && this.intelCount(target, col) >= 2) {
-                        const pSameEnemy = this.jointProb(
-                            viewer,
-                            (R) => R[actor.i] === campOfCol && R[target.i] === campOfCol
-                        );
-                        if (pSameEnemy >= 0.2) return -12.5 * Math.min(1, pSameEnemy * 2);
-                    }
-                }
-                // Otherwise actor is probably locking an enemy to feed them Black -> good or neutral for viewer!
-                return (0.5 - pAllyT) * 3.5;
+                value += (1 - escort) * 0.85 * this.recipientOutcomeValue(viewer, target, '黑');
+                return actor.hand.length ? value : value * 0.35;
             }
 
             if (actionLabel === '燒毀') {
@@ -994,58 +1027,8 @@
                 return -1.5;
             }
 
-            if (actionLabel === '調虎離山') {
-                const tr = this.transit;
-                if (!tr || !target) return 0;
-                const knows = tr.faceUp || tr.sender === viewer.i || tr.knownTo.includes(viewer.i);
-                const col = knows ? cards[tr.cardId].color : null;
-                if (col && col !== '黑') {
-                    const outForTarget = this.recipientOutcomeValue(viewer, target, col);
-                    return -outForTarget * 0.5;
-                }
-                if (col === '黑') {
-                    const pAllyT = this.allyProb(viewer, target);
-                    return pAllyT >= 0.6 && !tr.faceUp ? 5.0 : -1.2;
-                }
-                if (target.i === viewer.i || this.allyProb(viewer, target) >= 0.65) {
-                    const pSenderAlly = this.allyProb(viewer, this.players[tr.sender]);
-                    if (pSenderAlly >= 0.65) return -5.8;
-                }
-                const senderP = this.players[tr.sender];
-                if (tr.delivery === '直達' && senderP && this.playerWinDanger(viewer, senderP) >= 10) {
-                    return -8.0;
-                }
-                return -1.0;
-            }
-
-            if (actionLabel === '截獲') {
-                const tr = this.transit;
-                if (!tr) return -2;
-                const knows = tr.faceUp || tr.sender === viewer.i || tr.knownTo.includes(viewer.i);
-                const col = knows ? cards[tr.cardId].color : null;
-                if (col) {
-                    return this.recipientOutcomeValue(viewer, actor, col) * 0.85;
-                }
-                const dangerActor = this.playerWinDanger(viewer, actor);
-                const pAllyActor = this.allyProb(viewer, actor);
-                if (pAllyActor >= 0.65) return 4.5;
-                if (dangerActor >= 10) return -11.5;
-                return -3.2;
-            }
-
-            if (actionLabel === '退回') {
-                const tr = this.transit;
-                if (!tr) return -1.5;
-                const senderP = this.players[tr.sender];
-                const knows = tr.faceUp || tr.sender === viewer.i || tr.knownTo.includes(viewer.i);
-                const col = knows ? cards[tr.cardId].color : null;
-                if (col === '黑' && tr.sender === viewer.i) {
-                    return this.intelCount(viewer, '黑') >= 2 ? -14.0 : -6.5;
-                }
-                if (senderP && this.playerWinDanger(viewer, senderP) >= 10 && col !== '黑') {
-                    return -9.5;
-                }
-                return -1.8;
+            if (['調虎離山', '截獲', '退回'].includes(actionLabel)) {
+                return this.transit ? this.transitActionValue(viewer, actor, actionLabel) : 0;
             }
 
             if (actionLabel === '破譯') {
@@ -1297,18 +1280,12 @@
                 for (const responder of this.orderFrom(lastActor.i, 1)) {
                     const shipoIds = responder.hand.filter((id) => cards[id].name === '識破');
                     if (!shipoIds.length) continue;
-                    const originalVal = this.evaluateActionForResponder(
-                        responder,
-                        actor,
-                        cardId,
-                        actionLabel,
-                        target
-                    );
-                    const aiGain = negated ? originalVal : -originalVal;
                     const reserveThreshold =
                         (shipoIds.length <= 1 ? 5.2 : 3.5) +
                         (responder.role === '打醬油' && responder.hero === '怪盜九九' ? 2.5 : 0);
                     const opts = shipoIds.map((id) => {
+                        const value = this.evaluateActionForResponder(responder, actor, cardId, actionLabel, target, id);
+                        const aiGain = negated ? value : -value;
                         const keepPen = this.handKeepValue(responder, id, true) - 2.0;
                         return choice('shipo/' + id, '識破 · ' + cardSummary(id), aiGain - Math.max(0, keepPen), {
                             card: id
@@ -1430,52 +1407,16 @@
             this.transit = null;
             const c = cards[cardId];
 
-            // Record public behavioral clues before mutating board intel counts
-            if (trSnap) {
-                if (c.color === '紅' || c.color === '藍') {
-                    const someoneHadTwo = this.alivePlayers().some(
-                        (q) => q.i !== recipient.i && this.intelCount(q, c.color) >= 2
-                    );
-                    for (const rj of trSnap.rejectedAfterKnown || []) {
-                        if (!this.alivePlayers().some((q) => q.i !== rj && this.intelCount(q, c.color) >= 2)) {
-                            this.publicClues[rj].rejectedOpen[c.color] += 1.25;
-                        }
-                    }
-                    if (trSnap.voluntaryAccept && trSnap.wasFaceUpOrDecrypted) {
-                        if (someoneHadTwo) {
-                            this.publicClues[recipient.i].deniedColor[c.color] += 0.85;
-                            this.publicClues[recipient.i].tookColor[c.color] += 0.35;
-                        } else {
-                            this.publicClues[recipient.i].tookColor[c.color] += 1.5;
-                        }
-                    } else if (trSnap.intercepted && recipient.i !== sender?.i && trSnap.faceUp) {
-                        const prevH = trSnap.prevHolder != null ? this.players[trSnap.prevHolder] : null;
-                        if (prevH && this.intelCount(prevH, c.color) >= 2) {
-                            this.publicClues[recipient.i].deniedColor[c.color] += 1.2;
-                            if (prevH.i !== recipient.i) this.publicClues[recipient.i].hostile[prevH.i] += 1.0;
-                        } else {
-                            this.publicClues[recipient.i].tookColor[c.color] += 1.6;
-                        }
-                    }
-                }
-                if (
-                    trSnap.voluntaryAccept &&
-                    !trSnap.wasFaceUpOrDecrypted &&
-                    sender &&
-                    sender.i !== recipient.i &&
-                    this.intelCount(sender, '紅') < 2 &&
-                    this.intelCount(sender, '藍') < 2
-                ) {
-                    this.publicClues[recipient.i].helpful[sender.i] += 0.35;
-                }
+            // The card is public at settlement. Only now can everyone interpret earlier informed choices.
+            for (const { seat, evidence } of trSnap?.receiptClues || []) {
+                for (const role of factions) this.publicClues[seat].receiptEvidence[role] += evidence[role];
             }
-            if (sender && sender.i !== recipient.i) {
+            if (sender && sender.i !== recipient.i && !trSnap?.intercepted) {
+                const locked = this.lockedSeats.has(recipient.i);
                 if (c.color === '黑') {
-                    if (!trSnap || this.lockedSeats.has(recipient.i) || trSnap.delivery === '直達') {
-                        this.publicClues[sender.i].hostile[recipient.i] += 1.25;
-                    }
-                } else if (this.lockedSeats.has(recipient.i) || trSnap?.delivery === '直達') {
-                    this.publicClues[sender.i].sentColorTo[recipient.i][c.color] += 1.0;
+                    if (!trSnap || locked || trSnap.delivery === '直達') this.publicClues[sender.i].hostile[recipient.i] += 1.25;
+                } else if (locked || trSnap?.delivery === '直達') {
+                    this.publicClues[sender.i].sentColorTo[recipient.i][c.color] += locked ? 1 : 0.3;
                 }
             }
 
@@ -1968,6 +1909,7 @@
         *resolveProbe(actor, cardId, target) {
             const c = cards[cardId];
             const spec = probeKinds[c.probe] || probeKinds.redDiscard;
+            actor.usedTurn.試探 = (actor.usedTurn.試探 || 0) + 1;
             this.discardHandCard(actor, cardId);
             this.event('card', actor, actor.hero + '對' + target.hero + '打出【' + spec.title + '】', {
                 card: cardId,
@@ -2110,112 +2052,25 @@
         *transitIntervene() {
             const tr = this.transit;
             if (!tr || this.winner) return 'none';
-            const sender = this.players[tr.sender];
             for (const responder of this.orderFrom(tr.holder, 1)) {
                 if (!responder.alive || this.winner) continue;
                 const opts = [];
                 const holderP = this.players[tr.holder];
-                const knownCol =
-                    tr.faceUp || tr.sender === responder.i || tr.knownTo.includes(responder.i)
-                        ? cards[tr.cardId].color
-                        : null;
-
-                // 截獲 (only when responder !== sender and responder !== current forced intercept owner)
-                if (responder.i !== tr.sender && !(tr.holder === responder.i && tr.intercepted)) {
-                    for (const id of responder.hand.filter((cid) => cards[cid].name === '截獲')) {
-                        let s = -4;
-                        if (responder.i === tr.holder) {
-                            // Already in front of responder: never waste 截獲 when holderDecide can accept for free!
-                            s = -20;
-                        } else if (knownCol) {
-                            const myVal = this.selfIntelValue(responder, knownCol);
-                            const holderImpact = holderP ? this.recipientOutcomeValue(responder, holderP, knownCol) : 0;
-                            s = myVal - Math.min(0, holderImpact) * 0.45 - this.handKeepValue(responder, id, true) - 2.2;
-                            if (
-                                knownCol === '黑' &&
-                                holderP &&
-                                (this.lockedSeats.has(holderP.i) || tr.forced) &&
-                                this.allyProb(responder, holderP) >= 0.72 &&
-                                this.intelCount(holderP, '黑') >= 2 &&
-                                this.intelCount(responder, '黑') < 2
-                            ) {
-                                s = Math.max(s, 10.5);
-                            }
-                        } else if (holderP && this.intelCount(responder, '黑') < 2) {
-                            const holderDanger = this.playerWinDanger(responder, holderP);
-                            const holderMust = this.lockedSeats.has(holderP.i) || holderP.i === sender.i || tr.forced;
-                            const pSameEnemy = this.jointProb(
-                                responder,
-                                (R) => R[sender.i] === R[holderP.i] && R[holderP.i] !== '打醬油'
-                            );
-                            if (holderDanger >= 11 && (holderMust || pSameEnemy >= 0.3)) {
-                                s = 9.8 - this.handKeepValue(responder, id, true) * 0.5;
-                            } else if (
-                                holderMust &&
-                                this.allyProb(responder, holderP) >= 0.75 &&
-                                this.intelCount(holderP, '黑') >= 2 &&
-                                this.allyProb(responder, sender) <= 0.25
-                            ) {
-                                s = 10.0 - this.handKeepValue(responder, id, true) * 0.5;
-                            }
-                        }
-                        opts.push(choice('intercept/' + id, '截獲 · ' + cardSummary(id), s, { card: id }));
+                const intercepts = responder.hand.filter((id) => cards[id].name === '截獲');
+                if (intercepts.length && responder.i !== tr.sender && !(tr.holder === responder.i && tr.intercepted)) {
+                    const gain = responder.i === tr.holder ? 0 : this.transitActionValue(responder, responder, '截獲');
+                    for (const id of intercepts) {
+                        opts.push(choice('intercept/' + id, '截獲 · ' + cardSummary(id),
+                            gain - this.handKeepValue(responder, id, true) - 1, { card: id }));
                     }
                 }
 
-                // 調虎離山 (can skip current holder if holder !== sender and !locked and !tr.forced)
-                if (
-                    holderP?.alive &&
-                    tr.holder !== tr.sender &&
-                    !this.lockedSeats.has(tr.holder) &&
-                    !tr.forced
-                ) {
-                    for (const id of responder.hand.filter((cid) => cards[cid].name === '調虎離山')) {
-                        let s = -4;
-                        if (responder.i === tr.holder) {
-                            // Unlocked holder can reject for free in holderDecide without spending 調虎離山!
-                            s = -20;
-                        } else if (knownCol) {
-                            if (knownCol !== '黑') {
-                                const holderOut = this.recipientOutcomeValue(responder, holderP, knownCol);
-                                if (tr.delivery === '直達') {
-                                    const senderOut = this.recipientOutcomeValue(responder, sender, knownCol);
-                                    s = senderOut * 0.75 - holderOut * 0.85 - this.handKeepValue(responder, id, true) - 2.0;
-                                } else {
-                                    const nxtAfter =
-                                        this.nextSeat(
-                                            holderP.i,
-                                            tr.dir,
-                                            (q) => q.i === sender.i || !this.luredSeats.has(q.i)
-                                        ) || sender;
-                                    const nxtOut = this.recipientOutcomeValue(responder, nxtAfter, knownCol);
-                                    s = nxtOut * 0.55 - holderOut * 0.85 - this.handKeepValue(responder, id, true) - 1.8;
-                                }
-                            } else if (
-                                !tr.faceUp &&
-                                this.allyProb(responder, holderP) >= 0.68 &&
-                                !tr.knownTo.includes(holderP.i) &&
-                                this.intelCount(holderP, '黑') >= 1
-                            ) {
-                                s = 8.0 - this.handKeepValue(responder, id, true);
-                            }
-                        } else {
-                            const holderDanger = this.playerWinDanger(responder, holderP);
-                            if (
-                                holderDanger >= 11 &&
-                                (tr.delivery !== '直達' || this.playerWinDanger(responder, sender) < 9)
-                            ) {
-                                s = 8.8 - this.handKeepValue(responder, id, true) * 0.6;
-                            }
-                        }
-                        opts.push(
-                            choice(
-                                'lure/' + id + '/' + tr.holder,
-                                '調虎離山跳過' + holderP.hero + ' · ' + cardSummary(id),
-                                s,
-                                { card: id, target: tr.holder }
-                            )
-                        );
+                const lures = responder.hand.filter((id) => cards[id].name === '調虎離山');
+                if (lures.length && holderP.alive && tr.holder !== tr.sender && !this.lockedSeats.has(tr.holder) && !tr.forced) {
+                    const gain = responder.i === tr.holder ? 0 : this.transitActionValue(responder, responder, '調虎離山');
+                    for (const id of lures) {
+                        opts.push(choice('lure/' + id + '/' + tr.holder, '調虎離山跳過' + holderP.hero + ' · ' + cardSummary(id),
+                            gain - this.handKeepValue(responder, id, true) - 1, { card: id, target: tr.holder }));
                     }
                 }
 
@@ -2276,7 +2131,7 @@
                         as: '截獲'
                     });
                     if (!(yield* this.askNullify(responder, cid, '截獲', null))) {
-                        tr.prevHolder = tr.holder;
+                        this.recordReceiptClue(tr, responder, this.transitRoute(tr), true, true);
                         tr.holder = responder.i;
                         tr.forced = true;
                         tr.intercepted = true;
@@ -2311,20 +2166,19 @@
                 initialHolder = nextP ? nextP.i : sender.i;
                 if (initialHolder === sender.i) forced = true;
             }
+            const visited = new Set();
             this.transit = {
                 cardId,
                 sender: sender.i,
+                directTarget,
                 holder: initialHolder,
-                prevHolder: null,
+                visited,
                 dir,
                 delivery,
                 faceUp,
                 forced,
                 intercepted: false,
-                voluntaryAccept: false,
-                wasFaceUpOrDecrypted: faceUp,
-                decryptedBy: [],
-                rejectedAfterKnown: [],
+                receiptClues: [],
                 knownTo: [sender.i]
             };
             this.phase = '傳遞';
@@ -2344,7 +2198,6 @@
                 }
             );
 
-            const visited = new Set();
             let steps = 0;
             while (this.transit && !this.winner && steps++ < 20) {
                 const tr = this.transit;
@@ -2394,8 +2247,6 @@
                 const decided = yield* this.holderDecide(holder, sender, visited);
                 if (this.winner || !this.transit) return true;
                 if (decided === 'accepted') {
-                    tr.voluntaryAccept = true;
-                    tr.wasFaceUpOrDecrypted = tr.faceUp || tr.decryptedBy.includes(holder.i);
                     yield* this.receiveIntel(holder, cardId, sender);
                     return true;
                 }
@@ -2418,9 +2269,6 @@
                     continue;
                 }
                 // rejected
-                if (tr.faceUp || tr.decryptedBy.includes(holder.i)) {
-                    if (!tr.rejectedAfterKnown.includes(holder.i)) tr.rejectedAfterKnown.push(holder.i);
-                }
                 if (tr.delivery === '直達') {
                     this.event('reject', holder, holder.hero + '拒收直達情報，退回給' + sender.hero);
                     tr.holder = sender.i;
@@ -2449,205 +2297,64 @@
             return true;
         }
 
+        recordReceiptClue(tr, q, alternative, took, intercept = false) {
+            if (this.publicClues[q.i].confirmed || (!tr.faceUp && !tr.knownTo.includes(q.i))) return;
+            const sender = this.players[tr.sender];
+            const color = colors.indexOf(cards[tr.cardId].color);
+            const evidence = {};
+            for (const role of factions) {
+                // Could this role reasonably have made the observed choice, given the alternative?
+                // A take that both camps would make to block a win gives them equal likelihood.
+                const model = this.assumedPlayer(q, role);
+                const outcomes = this.routeOutcomes(model, sender, tr.delivery, alternative, tr.knownTo);
+                const policy = this.receiptPolicy(model, sender, tr.delivery, outcomes);
+                const margin = intercept
+                    ? this.recipientOutcomeValue(model, model, colors[color], sender) - policy.pass[color] - 5
+                    : policy.take[color] - policy.pass[color];
+                const chance = 0.15 + 0.7 * takeChance(margin);
+                evidence[role] = 0.75 * Math.log(took ? chance : 1 - chance);
+            }
+            tr.receiptClues.push({ seat: q.i, evidence });
+        }
+
         *holderDecide(holder, sender, visited = new Set()) {
             const tr = this.transit;
             while (this.transit === tr && holder.alive && !this.winner) {
                 const knows = tr.faceUp || tr.knownTo.includes(holder.i);
-                const trueColor = cards[tr.cardId].color;
+                const trueColor = knows ? cards[tr.cardId].color : null;
+                const route = this.routeAfter(sender, holder, tr.delivery, tr.dir, visited);
+                const outcomes = this.routeOutcomes(holder, sender, tr.delivery, route, tr.knownTo);
+                const locked = route.find((q) => this.lockedSeats.has(q.i));
+                const policy = this.receiptPolicy(holder, sender, tr.delivery, outcomes, locked);
+                const color = colors.indexOf(trueColor);
+                const acceptScore = knows ? policy.take[color] : policy.blindTake;
+                const rejectScore = knows ? policy.pass[color] : policy.blindPass;
                 const opts = [];
-                const holderBlack = this.intelCount(holder, '黑');
-                const myCol = this.ownColor(holder);
-                const fwdNxt =
-                    tr.delivery === '直達'
-                        ? sender
-                        : this.nextSeat(
-                              holder.i,
-                              tr.dir,
-                              (q) => q.i === sender.i || (!this.luredSeats.has(q.i) && !visited.has(q.i))
-                          ) || sender;
 
-                // AI score for accepting vs rejecting
-                let acceptScore = 0;
-                let rejectScore = 4.8;
-                if (knows) {
-                    acceptScore = this.selfIntelValue(holder, trueColor);
-                    if (tr.delivery === '直達') {
-                        rejectScore = this.recipientOutcomeValue(holder, sender, trueColor);
-                    } else if (trueColor === '黑') {
-                        const savingLockedAlly =
-                            fwdNxt.i !== holder.i &&
-                            this.lockedSeats.has(fwdNxt.i) &&
-                            this.allyProb(holder, fwdNxt) >= 0.72 &&
-                            this.intelCount(fwdNxt, '黑') >= 2 &&
-                            holderBlack < 2;
-                        rejectScore = savingLockedAlly ? -16 : 9.5;
-                    } else {
-                        const campOfCol = trueColor === '紅' ? '潛伏戰線' : '軍情處';
-                        const passWinsForAlly =
-                            fwdNxt.i !== holder.i &&
-                            !this.doesCampWinBeatViewer(holder, fwdNxt, campOfCol) &&
-                            this.roleProbs(holder)[fwdNxt.i][campOfCol] >= 0.75 &&
-                            this.intelCount(fwdNxt, trueColor) >= 2 &&
-                            (tr.faceUp || this.lockedSeats.has(fwdNxt.i));
-                        if (passWinsForAlly) {
-                            rejectScore = 24;
-                        } else {
-                            // Check remaining path back to sender for any enemy at 2 of trueColor!
-                            const remSeats = [];
-                            let cur = holder.i;
-                            const seen = new Set(visited);
-                            seen.add(holder.i);
-                            for (let step = 0; step < 5; step++) {
-                                const nx =
-                                    this.nextSeat(
-                                        cur,
-                                        tr.dir,
-                                        (q) => q.i === sender.i || (!this.luredSeats.has(q.i) && !seen.has(q.i))
-                                    ) || sender;
-                                remSeats.push(nx);
-                                if (nx.i === sender.i || this.lockedSeats.has(nx.i)) break;
-                                seen.add(nx.i);
-                                cur = nx.i;
-                            }
-                            const enemyWinsIfPassed = remSeats.some(
-                                (q) =>
-                                    this.doesCampWinBeatViewer(holder, q, campOfCol) &&
-                                    this.intelCount(q, trueColor) >= 2 &&
-                                    this.roleProbs(holder)[q.i][campOfCol] > 0.08
-                            );
-                            if (enemyWinsIfPassed) {
-                                rejectScore = -24;
-                            } else if (this.doesCampWinBeatViewer(holder, sender, campOfCol) && (tr.faceUp || fwdNxt.i === sender.i)) {
-                                // Denying enemy color when open or right before returning to sender
-                                rejectScore = 2.2;
-                            } else {
-                                rejectScore = 4.2;
-                            }
-                        }
-                    }
-                } else {
-                    const pSenderAlly = this.allyProb(holder, sender);
-                    const senderBlack = this.intelCount(sender, '黑');
-                    const senderDanger = this.playerWinDanger(holder, sender);
-                    const lockedDownstream = [...this.lockedSeats].find((si) => si !== holder.i && si !== sender.i);
-
-                    if (lockedDownstream != null) {
-                        const lockedP = this.players[lockedDownstream];
-                        if (
-                            lockedP &&
-                            this.allyProb(holder, lockedP) >= 0.72 &&
-                            this.intelCount(lockedP, '黑') >= 2 &&
-                            holderBlack < 2 &&
-                            pSenderAlly <= 0.25
-                        ) {
-                            acceptScore = 9.2;
-                        } else {
-                            // Let torpedo hit the locked downstream seat!
-                            acceptScore = -8;
-                        }
-                    } else {
-                        let pBlack = 0.3;
-                        if (pSenderAlly >= 0.58) pBlack = 0.12;
-                        else if (senderDanger >= 11) pBlack = 0.2;
-                        else if (senderBlack >= 2) pBlack = 0.08;
-                        else if (tr.delivery === '直達') pBlack = 0.42;
-
-                        const pMy = (1 - pBlack) * (pSenderAlly >= 0.58 ? 0.8 : 0.48);
-                        const pOther = 1 - pBlack - pMy;
-                        const colA = myCol && myCol !== '黑' ? myCol : '紅';
-                        const colB = colA === '紅' ? '藍' : '紅';
-
-                        acceptScore =
-                            pMy * this.selfIntelValue(holder, colA) +
-                            pOther * this.selfIntelValue(holder, colB) +
-                            pBlack * this.selfIntelValue(holder, '黑');
-
-                        if (holderBlack < 2) {
-                            if (senderDanger >= 11) {
-                                acceptScore += tr.delivery === '直達' || fwdNxt.i === sender.i ? 11.5 : 7.5;
-                            } else if (
-                                tr.delivery !== '直達' &&
-                                fwdNxt.i === sender.i &&
-                                holderBlack === 0 &&
-                                pSenderAlly <= 0.22
-                            ) {
-                                acceptScore += 2.8;
-                            }
-                            if (
-                                holderBlack === 0 &&
-                                sender.i !== holder.i &&
-                                (this.hasSkill(holder, '英雄本色') || this.hasSkill(holder, '陽謀'))
-                            ) {
-                                acceptScore += pBlack * 6.5;
-                            }
-                        }
-                    }
-                }
-
-                // Optional 破譯 or 譯電員【速譯】 when unknown
                 if (!knows) {
                     if (holder.concealed && this.hasSkill(holder, '速譯')) {
-                        opts.push(choice('suyi', '發動【速譯】（亮出摸 1 張並檢視情報）', Math.max(12.5, acceptScore + 3.0)));
+                        opts.push(choice('suyi', '發動【速譯】（亮出摸 1 張並檢視情報）', policy.inspect + 3));
                     }
-                    const pSenderAlly = this.allyProb(holder, sender);
-                    const senderDanger = this.playerWinDanger(holder, sender);
-                    const maxTableDanger = Math.max(
-                        senderDanger,
-                        ...this.alivePlayers().map((q) => this.playerWinDanger(holder, q))
-                    );
-                    const myNearWin = myCol && myCol !== '黑' && this.intelCount(holder, myCol) >= 2 ? 3.2 : 0;
-                    const urgency =
-                        myNearWin +
-                        (maxTableDanger >= 11 ? 3.2 : 0) +
-                        (tr.delivery === '直達' ? 1.2 : 0) +
-                        (holderBlack === 1 ? 1.0 : 0);
-                    const verifyBeforeBlindTake =
-                        acceptScore > rejectScore && (pSenderAlly < 0.8 || holderBlack >= 1 || senderDanger >= 8)
-                            ? acceptScore + 2.2
-                            : 0;
                     for (const pid of holder.hand.filter((id) => cards[id].name === '破譯')) {
-                        const score =
-                            Math.max(8.4 + urgency, verifyBeforeBlindTake) -
-                            this.handKeepValue(holder, pid, true) * 0.65;
-                        opts.push(choice('poyi/' + pid, '破譯檢視 · ' + cardSummary(pid), score, { card: pid }));
+                        opts.push(choice('poyi/' + pid, '破譯檢視 · ' + cardSummary(pid),
+                            policy.inspect - 1 - this.handKeepValue(holder, pid, true) * 0.5, { card: pid }));
                     }
                 }
+                opts.push(choice('accept', knows ? '收下情報（已知：' + colorLabel(trueColor) + '）' : '收下情報', acceptScore));
+                opts.push(choice('reject', tr.delivery === '直達' ? '拒收（退回' + sender.hero + '）' : '拒收（傳給下一家）', rejectScore));
 
-                opts.push(
-                    choice(
-                        'accept',
-                        knows ? '收下情報（已知：' + colorLabel(trueColor) + '）' : '收下情報',
-                        acceptScore
-                    )
-                );
-                opts.push(
-                    choice(
-                        'reject',
-                        tr.delivery === '直達' ? '拒收（退回' + sender.hero + '）' : '拒收（傳給下一家）',
-                        rejectScore
-                    )
-                );
-
-                if (!this.lockedSeats.has(holder.i)) {
-                    const revNxt =
-                        tr.delivery === '直達'
-                            ? sender
-                            : this.nextSeat(holder.i, -tr.dir, (q) => q.i === sender.i || !this.luredSeats.has(q.i)) || sender;
-                    for (const rid of holder.hand.filter((id) => cards[id].name === '退回')) {
-                        let rScore = -6;
-                        if (tr.delivery === '直達') {
-                            // Free reject already returns 直達 to sender!
-                            rScore = -18;
-                        } else if (knows) {
-                            const revOut = this.recipientOutcomeValue(holder, revNxt, trueColor);
-                            const fwdOut = this.recipientOutcomeValue(holder, fwdNxt, trueColor);
-                            if (trueColor === '黑' && !tr.faceUp && revNxt.i === sender.i && this.allyProb(holder, sender) <= 0.25) {
-                                rScore = 10.5 - this.handKeepValue(holder, rid, true);
-                            } else if (revOut - fwdOut >= 8) {
-                                rScore = Math.max(acceptScore, rejectScore) + 1.5 - this.handKeepValue(holder, rid, true);
-                            }
-                        }
-                        opts.push(choice('tuihui/' + rid, '退回反傳 · ' + cardSummary(rid), rScore, { card: rid }));
+                const returns = holder.hand.filter((id) => cards[id].name === '退回');
+                if (returns.length && !this.lockedSeats.has(holder.i)) {
+                    let reverseScore = rejectScore;
+                    if (tr.delivery !== '直達') {
+                        const reverse = this.routeAfter(sender, holder, tr.delivery, -tr.dir);
+                        const outcomes = this.routeOutcomes(holder, sender, tr.delivery, reverse, tr.knownTo);
+                        const values = this.routeValues(holder, sender, outcomes, 1);
+                        reverseScore = knows ? values[color] : meanValue(this.hiddenColorWeights(holder, sender, tr.delivery, locked), values);
+                    }
+                    for (const rid of returns) {
+                        opts.push(choice('tuihui/' + rid, '退回反傳 · ' + cardSummary(rid),
+                            reverseScore - 2 - this.handKeepValue(holder, rid, true), { card: rid }));
                     }
                 }
 
@@ -2655,13 +2362,15 @@
                     ? '情報傳至你面前（你已知為【' + colorLabel(trueColor) + '】），請選擇接收或拒收'
                     : sender.hero + '傳來【' + tr.delivery + '情報】，請選擇接收、拒收或破譯';
                 const ans = yield* this.ask(holder, hint, opts);
-                if (!ans || ans === 'reject') return 'rejected';
-                if (ans === 'accept') return 'accepted';
+                if (ans === 'reject' || ans === 'accept') {
+                    if (knows) this.recordReceiptClue(tr, holder, route, ans === 'accept');
+                    return ans === 'accept' ? 'accepted' : 'rejected';
+                }
+                if (!ans) return 'rejected';
                 if (ans === 'suyi') {
                     this.revealHero(holder, '速譯');
                     this.draw(holder, 1);
                     if (!tr.knownTo.includes(holder.i)) tr.knownTo.push(holder.i);
-                    if (!tr.decryptedBy.includes(holder.i)) tr.decryptedBy.push(holder.i);
                     this.event('skill', holder, holder.hero + '以【速譯】檢視了面前情報', { skill: '速譯' });
                     continue;
                 }
@@ -2674,7 +2383,6 @@
                     });
                     if (!(yield* this.askNullify(holder, pid, '破譯', null))) {
                         if (!tr.knownTo.includes(holder.i)) tr.knownTo.push(holder.i);
-                        if (!tr.decryptedBy.includes(holder.i)) tr.decryptedBy.push(holder.i);
                         this.event('decrypt', holder, holder.hero + '成功破譯並檢視了面前情報');
                         for (const dy of this.orderFrom(holder.i, 1)) {
                             if (dy.alive && !dy.concealed && this.hasSkill(dy, '洞悉')) {
@@ -2717,15 +2425,16 @@
 
             // Precompute raw send value of every hand card so layout actions account for send opportunity cost!
             const rawSendById = new Map();
+            const sendRoutes = new Map();
             let bestRawSend = -Infinity;
             for (const id of p.hand) {
                 const c = cards[id];
                 const raw =
                     c.delivery === '直達'
                         ? others.length
-                            ? Math.max(...others.map((q) => this.directSendTargetScore(p, q, id)))
+                            ? Math.max(...others.map((q) => this.directSendTargetScore(p, q, id, sendRoutes)))
                             : -10
-                        : this.ringSendScore(p, id);
+                        : this.ringSendScore(p, id, sendRoutes);
                 rawSendById.set(id, raw);
                 if (raw > bestRawSend) bestRawSend = raw;
             }
@@ -2769,11 +2478,10 @@
                 if (c.name === '試探' && others.length) {
                     const spec = probeKinds[c.probe] || probeKinds.redDiscard;
                     const bestProbe = Math.max(...others.map((q) => this.probeTargetScore(p, q, spec)));
+                    // Allow for the compulsory send and the next response window.
+                    const reserve = 0.6 + Math.max(0, 4 - remaining.length) * 1.8;
                     const probeScore =
-                        bestProbe -
-                        oppLoss * 0.85 -
-                        this.handKeepValue(p, id, true) * 0.55 -
-                        (remaining.length === 0 ? 4.5 : 0);
+                        bestProbe - oppLoss * 0.85 - this.handKeepValue(p, id, true) - reserve - (p.usedTurn.試探 || 0) * 1.5;
                     opts.push(
                         choice('use/試探/' + id, '功能 · ' + spec.title, probeScore, {
                             card: id,
@@ -2877,7 +2585,7 @@
                 const bestRose = Math.max(...others.map((q) => this.attackTargetScore(p, q, { lethalBonus: true })));
                 const roseScore =
                     blackCount >= 1 && bestRose >= 6.0
-                        ? 4.8 + bestRose + Math.min(blackCount, 2) * 1.8
+                        ? 4.8 + bestRose + Math.min(blackCount, this.rulesVersion >= 2 ? 3 : 2) * 1.8
                         : 2.0;
                 opts.push(
                     choice('skill/血染玫瑰', '技能 · 亮出【血染玫瑰】', roseScore, {
@@ -3097,18 +2805,22 @@
                         const top = this.takeFromPile();
                         if (top != null) {
                             const isBlack = cards[top].color === '黑';
+                            const returnJudgment = this.rulesVersion >= 2;
                             this.event(
                                 'skill',
                                 p,
-                                p.hero + '對' + target.hero + '發動【血染玫瑰】，翻出【' + colorLabel(cards[top].color) + '·' + cards[top].name + '】！',
+                                p.hero + '對' + target.hero + '發動【血染玫瑰】，翻出【' + colorLabel(cards[top].color) + '·' +
+                                    cards[top].name + (returnJudgment ? '】，判定後放回牌庫頂' : '】！'),
                                 { skill: '血染玫瑰', card: top, target: target.i, targets: [target.i] }
                             );
-                            if (isBlack) {
+                            if (returnJudgment) {
+                                this.pile.push(top);
+                            } else if (isBlack) {
                                 yield* this.receiveIntel(target, top, p);
                             } else {
                                 this.discard.push(top);
                             }
-                            const limit = isBlack ? 2 : 1;
+                            const limit = isBlack ? (returnJudgment ? 3 : 2) : 1;
                             for (let k = 0; k < limit && target.alive && !this.winner; k++) {
                                 const bHand = p.hand.filter((id) => cards[id].color === '黑');
                                 if (!bHand.length) break;
@@ -3123,7 +2835,7 @@
                                 bOpts.push(choice('done', '結束置入', 0));
                                 const bPick = yield* this.ask(
                                     p,
-                                    '【血染玫瑰】可將手牌中的黑情報置入' + target.hero + '面前',
+                                    '【血染玫瑰】可再從手牌置入至多 ' + (limit - k) + ' 張黑情報到' + target.hero + '面前',
                                     bOpts
                                 );
                                 if (!bPick || bPick === 'done') break;
@@ -3360,7 +3072,7 @@
                 name: record.players[i].name,
                 ai: record.players[i].ai
             }));
-            const match = new Match(seats, record.seed);
+            const match = new Match(seats, record.seed, record.rulesVersion ?? 1);
             for (const move of record.actions) {
                 if (!match.move(move.seat, move)) {
                     throw Error('無法重播第 ' + (match.actions.length + 1) + ' 個動作');
@@ -3371,6 +3083,7 @@
 
         record() {
             return {
+                ...(this.rulesVersion >= 2 ? { rulesVersion: this.rulesVersion } : {}),
                 finished: !!this.winner,
                 seed: this.seed,
                 winner: this.winner,
