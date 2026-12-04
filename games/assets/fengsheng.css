@@ -474,6 +474,7 @@ button:disabled {
     font-size: 11px;
     line-height: 1.4;
 }
+.seat-top .identity { max-width: 100%; white-space: normal; }
 .stealth-pill {
     color: #eed39a;
 }
@@ -641,6 +642,17 @@ button:disabled {
 .intel-facts [data-intel-color="紅"] { color: #ffb3aa; }
 .intel-facts [data-intel-color="藍"] { color: #abdaff; }
 .intel-facts .third-intel { width: fit-content; border-inline-start: 3px solid #ffd07b; padding-inline-start: 6px; color: #ffda96; }
+.intel-trail {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    padding: 5px 0 0 1.6em;
+    border-top: 1px solid #665e50;
+    color: #e2d8c4;
+    font-size: 13px;
+    line-height: 1.45;
+}
+.intel-trail b { color: #ffdf9e; }
 .card-lane {
     display: flex;
     justify-content: safe center;

@@ -49,7 +49,7 @@
         調虎離山: '他人宣告收件時',
         退回: '表態收件前',
         截獲: '他人宣告收件時',
-        破譯: '暗牌表態收件前',
+        破譯: '暗牌到你面前，決定收下或拒收前',
         燒毀: '佈局或回應時',
         識破: '功能牌宣告時'
     };
@@ -324,20 +324,36 @@
     };
     delete skills.預謀;
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
-    const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : '顏色未知';
+    const unknownColor = '顏色未知';
+    const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
     function originalIntelText(visibleCard, publicColor) {
         if (visibleCard) return intelNature(visibleCard.color) + '【' + (visibleCard.probeTitle || visibleCard.name) + '】';
-        return publicColor ? intelNature(publicColor) : '訊息未知';
+        return intelNature(publicColor);
     }
     function swapEffect(visibleCard, publicColor, replacementColor, recipient) {
         return '原情報：' + originalIntelText(visibleCard, publicColor) + ' → 換入你的' +
             colorLabel(replacementColor) + '，仍由' + recipient + '待收';
+    }
+    function contestRestriction(action, tr, seat, holderLocked) {
+        if (action === '調包' && tr.swappedBy != null) return '這份情報已被調包過';
+        if (action === '截獲') {
+            if (tr.sender === seat) return '不能截獲自己發出的情報';
+            if (tr.holder === seat) return '你已是收件人';
+        }
+        if (action === '調虎離山') {
+            if (tr.holder === seat) return '不能跳過自己';
+            if (tr.holder === tr.sender) return '不能跳過發報者';
+            if (holderLocked) return '不能跳過被鎖定的收件人';
+        }
+        return '';
     }
     const intelCountChange = (name, count) => name + '：' + count.color + ' ' + count.before + ' → ' + count.after +
         (count.consequence ? '（' + count.consequence + '）' : '');
 
     const exported = {
         handLimit: 6,
+        unknownColor,
+        contestRestriction,
         camps,
         campColors,
         roles,

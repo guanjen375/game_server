@@ -104,11 +104,10 @@
             return cardSummary(id, this.cards);
         }
 
-        cardEffectChoice(key, legacyLabel, score, detail, effect, showHandColor = false) {
+        cardEffectChoice(key, legacyLabel, score, detail, effect) {
             if (this.rulesVersion < 7) return choice(key, legacyLabel, score, detail);
             const card = this.cards[detail.card];
-            const cost = showHandColor ? ' · ' + card.color + '色手牌' : '';
-            return choice(key, '【' + card.name + '】' + effect + cost, score, { ...detail, effect });
+            return choice(key, '【' + card.name + '】' + effect, score, { ...detail, effect });
         }
 
         random() {
@@ -227,13 +226,12 @@
             if (kind === 'card' || kind === 'transmit') this.currentUseId = id;
             const intelUpdate = transitEvents.has(kind) || (kind === 'skill' && detail.skill === '速譯') ||
                 (this.transit && (kind === 'burn' || detail.nextRecipient != null));
-            if (this.rulesVersion >= 7 && this.transit && intelUpdate && kind !== 'swap') {
+            if (this.rulesVersion >= 7 && kind === 'transmit' && this.transit) {
                 const tr = this.transit;
                 const color = this.transitColor(tr, null);
-                text = text.replace(/[。！]$/u, '') + '。當前情報 · ' + (color ? intelNature(color) : '顏色未公開') + '。';
                 if (color) {
-                    const holder = this.players[detail.nextRecipient ?? tr.nextRecipient ?? tr.holder];
-                    text += '若收下，' + intelCountChange(holder.hero, this.receiptCount(holder, color, null)) + '。';
+                    const holder = this.players[tr.holder];
+                    text += '。若收下' + intelNature(color) + '，' + intelCountChange(holder.hero, this.receiptCount(holder, color, null)) + '。';
                 }
             } else if (detail.placing) {
                 const holder = this.players[detail.target], color = this.cards[detail.card].color;
@@ -1685,18 +1683,19 @@
             }
             for (const id of p.hand) {
                 const label = this.cards[id].name;
+                if (receiving && D.contestRestriction(label, transit, p.i, this.lockedSeats.has(holder.i))) continue;
                 if (label === '識破' && last.cardId != null) {
                     const value = this.counterScore(p, prior.actor, prior.cardId, prior.label, prior.target, id, countered);
                     options.push(choice('shipo/' + id, '識破' + this.responseName(last), value - (copies[label] === 1 ? 5.2 : 3.5), { card: id }));
-                } else if (label === '調包' && receiving && transit.swappedBy == null) {
+                } else if (label === '調包' && receiving) {
                     const color = this.cards[id].color;
                     const effect = D.swapEffect(this.visibleTransitCard(transit, p.i), transit.publicColor, color, holder.hero);
                     options.push(this.cardEffectChoice('swap/' + id, '調包，換入' + colorLabel(color), this.swapValue(p, transit, id), { card: id }, effect));
-                } else if (label === '截獲' && receiving && p !== holder && p.i !== transit.sender) {
+                } else if (label === '截獲' && receiving) {
                     const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true);
                     options.push(this.cardEffectChoice('intercept/' + id, '截獲' + holder.hero + '面前的情報', value - 4.5,
                         { card: id, ...(this.rulesVersion >= 7 ? { nextRecipient: p.i } : {}) }, recipientChange(holder, p, this.players[transit.sender])));
-                } else if (label === '調虎離山' && receiving && p !== holder && holder.i !== transit.sender && !this.lockedSeats.has(holder.i)) {
+                } else if (label === '調虎離山' && receiving) {
                     const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true);
                     const sender = this.players[transit.sender];
                     const next = this.routeAfter(sender, holder, transit.delivery, transit.dir, transit.visited)[0];
@@ -1715,9 +1714,11 @@
                     }
                 }
             }
-            for (const opt of options) {
-                const card = this.cards[opt.card];
-                if (copies[card.name] > 1 && !(this.rulesVersion >= 7 && card.name === '調包')) opt.label += ' · ' + card.color + '色手牌';
+            if (this.rulesVersion < 7) {
+                for (const opt of options) {
+                    const card = this.cards[opt.card];
+                    if (copies[card.name] > 1) opt.label = '用' + card.color + '色手牌 · ' + opt.label;
+                }
             }
             return options;
         }
@@ -2824,7 +2825,7 @@
             }
             const holder = this.players[tr.holder];
             const discarded = this.cards[old];
-            const effect = '原情報：' + D.originalIntelText(discarded) + '（牌面' + discarded.delivery + '，公開棄置） → 換入暗牌（顏色未公開），仍由' + holder.hero + '待收';
+            const effect = '原情報：' + D.originalIntelText(discarded) + '（牌面' + discarded.delivery + '，公開棄置） → 換入暗牌（' + D.unknownColor + '），仍由' + holder.hero + '待收';
             const text = this.rulesVersion >= 7 ? p.hero + '使用【調包】。' + effect + '。' :
                 p.hero + '用【調包】換掉' + holder.hero + '面前的情報，原牌' + this.cardSummary(old) + '公開棄置，新牌蓋著待收';
             this.event('swap', p, text, { discarded: old, target: holder.i, as: '調包', ...(this.rulesVersion >= 7 ? { effect } : {}) });
@@ -2843,8 +2844,9 @@
                     const opts = this.responseOptions(p, [receipt], tr);
                     if (!opts.length) continue;
                     opts.push(choice('pass', '略過', 0));
+                    const color = this.transitColor(tr, p.i);
                     const prompt = this.rulesVersion >= 7 ?
-                        holder.hero + '待收' + (this.transitColor(tr, p.i) ? intelNature(this.transitColor(tr, p.i)) : '一張顏色未知的情報') +
+                        holder.hero + '待收' + (color ? intelNature(color) : '暗牌（' + D.unknownColor + '）') +
                         '。你可以出一張牌或略過。一圈都略過後才正式收件。' :
                         '情報待' + holder.hero + '收下。你可以出一張牌，效果立即生效，或略過。';
                     const key = yield* this.ask(p, prompt, opts);
@@ -3092,7 +3094,7 @@
                     for (const pid of holder.hand.filter((id) => this.cards[id].name === '破譯')) {
                         opts.push(this.cardEffectChoice('poyi/' + pid, '破譯檢視 · ' + this.cardSummary(pid),
                             policy.inspect - 1 - this.handKeepValue(holder, pid, true) * 0.5, { card: pid },
-                            '私下看牌，再決定收下或拒收', true));
+                            '私下看牌，再決定收下或拒收'));
                     }
                 }
                 if (this.rulesVersion >= 7) {
@@ -3119,13 +3121,13 @@
                     for (const rid of returns) {
                         opts.push(this.cardEffectChoice('tuihui/' + rid, '退回反傳 · ' + this.cardSummary(rid),
                             reverseScore - 2 - this.handKeepValue(holder, rid, true),
-                            { card: rid, ...(this.rulesVersion >= 7 ? { nextRecipient } : {}) }, effect, returns.length > 1));
+                            { card: rid, ...(this.rulesVersion >= 7 ? { nextRecipient } : {}) }, effect));
                     }
                 }
 
                 const hint = this.rulesVersion >= 7 ?
                     sender.hero + '傳來' + tr.delivery + '。' + (tr.publicColor ? '【換日】已公開顏色。' : '') +
-                        '當前情報 · ' + intelNature(trueColor) + '。' +
+                        intelNature(trueColor) + '。' +
                         '你可以收下或拒收。選擇收下後，等一圈都略過才放進情報區。' :
                     knows ? '情報傳至你面前（你已知為【' + colorLabel(trueColor) + '】），請選擇接收或拒收'
                         : sender.hero + '傳來【' + tr.delivery + '情報】，請選擇接收、拒收或破譯';

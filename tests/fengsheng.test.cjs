@@ -433,9 +433,10 @@ test('調包 replaces intel once, clears earlier knowledge, keeps its sender and
     g.pile = g.pile.filter((id) => !used.has(id));
     startPlay(g, 'send/' + original);
     assert.ok(g.move(0, { key: '1' }));
+    assert.equal(g.view(1).options.find((o) => o.card === decrypt).label, '【破譯】私下看牌，再決定收下或拒收');
     assert.ok(g.move(1, { key: 'poyi/' + decrypt }));
     const snapshot = (seat, kind) => g.view(seat).intelHistory.find((entry) => entry.id === g.events.find((e) => e.kind === kind).id).transit;
-    assert.match(g.events.find((e) => e.kind === 'decrypt').text, /顏色未公開/);
+    assert.doesNotMatch(g.events.find((e) => e.kind === 'decrypt').text, /當前情報|紅|藍|黑情報/);
     assert.equal(snapshot(1, 'transmit').count, undefined);
     assert.equal(snapshot(1, 'decrypt').count.color, '紅');
     assert.equal(snapshot(2, 'decrypt').count, undefined);
@@ -445,7 +446,7 @@ test('調包 replaces intel once, clears earlier knowledge, keeps its sender and
         '【調包】原情報：紅情報（真情報）【燒毀】 → 換入你的藍情報，仍由黑玫瑰待收');
     assert.ok(g.move(1, { key: 'pass' }));
     const { label, preview } = g.view(2).options.find((opt) => opt.card === swap);
-    assert.equal(label, '【調包】原情報：訊息未知 → 換入你的藍情報，仍由黑玫瑰待收');
+    assert.equal(label, '【調包】原情報：顏色未知 → 換入你的藍情報，仍由黑玫瑰待收');
     assert.equal(preview.previousColor, null);
     assert.deepEqual(preview.count, { color: '藍', before: 0, after: 1, consequence: '' });
     assert.ok(g.move(2, { key: 'swap/' + swap }));

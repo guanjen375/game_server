@@ -15,6 +15,87 @@
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const draftPacks = ['全部', '公開特工', '潛伏特工'];
     const predictionPercent = new Intl.NumberFormat('zh-TW', { style: 'percent', maximumFractionDigits: 2 });
+    const immediateResults = { 截獲: 'intercept', 調虎離山: 'lure', 退回: 'redirect', 破譯: 'decrypt' };
+
+    // Keep the played card for its animation and the resolution ID for the viewer's updated intel and predictions.
+    function reportEvents(events) {
+        const rows = [];
+        for (const e of events) {
+            const play = rows.at(-1);
+            // 攻守兼備 can defer this automatic notice until the next room update.
+            // The resolved card keeps the same report row and playback ID across both updates.
+            if (e.kind === 'MustAccept' && play?.nextRecipient != null && play.nextRecipient === e.seat && play.useId === e.useId) continue;
+            if (play?.kind === 'card' && play.useId === e.useId && immediateResults[play.as] === e.kind) {
+                rows[rows.length - 1] = { ...play, id: e.id, phase: e.phase };
+            } else {
+                // Workers started before this UI update can still send the old repeated intel caption.
+                const text = e.kind === 'transmit' ?
+                    e.text.replace('。當前情報 · 顏色未公開。', '').replace('。當前情報 · ', '。') :
+                    e.text.split('。當前情報 · ')[0].replace('顏色未公開', D.unknownColor);
+                const effect = e.effect?.replace('顏色未公開', D.unknownColor);
+                rows.push(text === e.text && effect === e.effect ? e : { ...e, text, effect });
+            }
+        }
+        return rows;
+    }
+
+    function formatProbability(value, other) {
+        if (value > 0 && value < 0.0001) return '<0.01%';
+        if (other > 0 && other < 0.0001) return '>99.99%';
+        return predictionPercent.format(value);
+    }
+
+    function rolePrediction(row) {
+        if (!row) return;
+        const red = row.潛伏戰線, blue = row.軍情處;
+        if (Math.abs(red - blue) < 1e-10) return { status: '紅藍各半', label: '紅藍各半' };
+        const color = red > blue ? '紅' : '藍';
+        const status = red === 0 || blue === 0 ? '推算確定・' + color + '方' : '偏' + color;
+        return { status, label: status + ' ' + formatProbability(Math.max(red, blue), Math.min(red, blue)) };
+    }
+
+    function unavailableReason(card, v, seat) {
+        if (v.over) return '牌局已結束';
+        if (!v.players[seat].alive) return '你已陣亡';
+        if (card.color !== '黑' && v.options.some((o) => o.placeAt != null)) return '這次技能須選黑色手牌';
+        if (v.options.some((o) => o.key === 'cancel')) return '點選可改選手牌';
+        const tr = v.transit;
+        if (v.rulesVersion >= 7) {
+            const blocked = tr && D.contestRestriction(card.name, tr, seat, v.lockedSeats?.includes(tr.holder));
+            if (blocked) return blocked;
+            switch (card.name) {
+                case '調包':
+                case '截獲':
+                case '調虎離山':
+                    if (v.phase !== '爭奪') return '進入爭奪後才能' + card.name;
+                    break;
+                case '破譯':
+                    if (tr?.faceUp) return '這張情報的牌面已公開';
+                    if (tr?.holder === seat && tr.cardId != null) return '你已知道這張情報的牌面';
+                    if (v.phase === '爭奪') return '須在決定收件前破譯';
+                    if (tr?.holder !== seat) return '暗牌到你面前時才能破譯';
+                    break;
+                case '退回':
+                    if (tr?.delivery === '直達') return '直達情報不能用【退回】';
+                    if (v.phase === '爭奪') return '須在決定收件前退回';
+                    if (tr?.holder !== seat) return '密電或文本到你面前時才能退回';
+                    break;
+                case '燒毀':
+                    if (!v.players.some((p) => p.alive && p.counts.黑)) return '場上沒有可燒毀的黑情報';
+                    if (v.phase !== '爭奪' && v.phase !== '佈局') return '佈局或爭奪時才能燒毀';
+                    break;
+                case '直達情報':
+                    if (v.phase !== '佈局' || v.active !== seat) return '自己的佈局階段才能傳出';
+                    break;
+                case '試探':
+                case '真偽莫辨':
+                    if (v.phase !== '佈局' || v.active !== seat) return '自己的佈局階段才能發動';
+                    break;
+            }
+        }
+        return v.turn.includes(seat) ? '這張牌不符合目前的選擇' : '等候輪到你出牌';
+    }
+
     function agentArt(h) {
         if (!h) return '';
         const x = ((h.i % 4) * 100) / 3;
@@ -78,8 +159,8 @@
         el.className = compact ? 'fs-card compact-card' : 'fs-card';
         if (!c) {
             el.classList.add('cipher-back');
-            el.setAttribute('aria-label', [delivery, '未公開的情報'].filter(Boolean).join('，'));
-            el.innerHTML = '<b>' + esc(delivery || '情報') + '</b><small>未公開</small>';
+            el.setAttribute('aria-label', [delivery, '牌面朝下'].filter(Boolean).join('，'));
+            el.innerHTML = '<b>' + esc(delivery || '情報') + '</b><small>牌面朝下</small>';
             return el;
         }
 
@@ -116,7 +197,7 @@
         return el;
     }
 
-    function seatHtml(p, v, me, isTarget, receiptCount) {
+    function seatHtml(p, v, me, isTarget, receiptCount, prediction) {
         const h = D.heroes[p.hero];
         const isActive = v.active === p.i && p.alive && !v.over;
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
@@ -159,7 +240,7 @@
             '"></span></span>' +
             '<span class="seat-main">' +
             '<span class="seat-top">' +
-            roleBadge(p.role) +
+            roleBadge(p.role, prediction?.label) +
             '<span class="stealth-pill' +
             (p.concealed ? '' : ' is-open') +
             '">' +
@@ -281,13 +362,13 @@
                 this.roomRound = view.round;
             }
             this.seat = seat;
-            // A running room may still send the old swap caption. Its transit view already masks private cards for this seat.
+            // A running room may already have built its choices with the old captions.
             if (view.rulesVersion >= 7 && view.transit) {
                 const tr = view.transit, cards = D.cardsForVersion(view.rulesVersion);
                 const options = view.options.map((o) => {
-                    if (!o.key.startsWith('swap/')) return o;
-                    const effect = D.swapEffect(cards[tr.cardId], tr.publicColor, cards[o.card].color, view.players[tr.holder].hero);
-                    return { ...o, label: '【調包】' + effect, effect };
+                    const effect = o.key.startsWith('swap/') ?
+                        D.swapEffect(cards[tr.cardId], tr.publicColor, cards[o.card].color, view.players[tr.holder].hero) : o.effect;
+                    return effect ? { ...o, label: '【' + cards[o.card].name + '】' + effect, effect } : o;
                 });
                 view = { ...view, options };
             }
@@ -295,6 +376,7 @@
         }
 
         refresh(v, rejoining = false) {
+            if (v.rulesVersion >= 7) v = { ...v, events: reportEvents(v.events) };
             this.view = v;
             $('predictionBtn').hidden = !v.rolePredictions;
             if (!v.rolePredictions && $('predictionDialog').open) $('predictionDialog').close();
@@ -330,7 +412,6 @@
             }
             this.pending = false;
             this.selected = null;
-            if ($('detailDialog').open && this.detailSeat != null) this.detail(this.detailSeat);
             if (v.phase === '選將') {
                 this.renderDraft();
                 if ($('predictionDialog').open) this.renderPredictions();
@@ -769,6 +850,13 @@
             return this.view?.intelHistory?.findLast((entry) => entry.id <= this.presentedId)?.transit;
         }
 
+        predictionsAtEvent() {
+            const v = this.view;
+            if (!v?.rolePredictions) return;
+            if (this.presentedId >= (v.events.at(-1)?.id || 0) && v.roleProbs) return v.roleProbs;
+            return v.rolePredictions.findLast((entry) => entry.id <= this.presentedId)?.probs;
+        }
+
         seatAtEvent(p) {
             const state = this.view.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId);
             if (!state) return p;
@@ -794,7 +882,9 @@
             const directOpt = !playing ? this.directSelectedOption() : null;
             const targetChoice = (i) => v.options.find((o) => o.key === String(i) && o.target === i);
             const isTarget = (i) => !playing && (targetChoice(i) || directOpt?.directTargets?.includes(i));
-            const renderSeat = (p) => seatHtml(p, v, this.seat, isTarget(p.i), directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount);
+            const probs = this.predictionsAtEvent();
+            const renderSeat = (p) => seatHtml(p, v, this.seat, isTarget(p.i),
+                directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount, rolePrediction(probs?.[p.i]));
             const n = ps.length;
             const rivalOffsets = Array.from({ length: n - 1 }, (_, k) => n - 1 - k);
             $('field').classList.toggle('is-targeting', ps.some((p) => isTarget(p.i)));
@@ -802,6 +892,7 @@
                 .map((off) => renderSeat(ps[(this.seat + off) % n]))
                 .join('');
             $('self').innerHTML = renderSeat(ps[this.seat]);
+            if ($('detailDialog').open && this.detailSeat != null) this.detail(this.detailSeat);
         }
 
         renderTransit() {
@@ -831,7 +922,7 @@
             info.className = 'transit-info';
             const title = document.createElement('strong');
             title.textContent = tr.awaitingReceipt ? (this.rulesVersion >= 5 ? '待收情報 · 爭奪中' : '已宣告收下 · 等待回應') : tr.faceUp ? '公開傳遞中' : '暗中傳遞';
-            if (tr.swappedBy != null) title.textContent += ' · 已調包';
+            if (tr.swappedBy != null) title.textContent += ' · ' + v.players[tr.swappedBy].hero + '已調包';
             if (tr.publicColor) title.textContent += ' · ' + tr.publicColor + '情報';
             if (!tr.faceUp && tr.cardId != null) title.textContent += ' · 你已知牌面';
             const detail = document.createElement('small');
@@ -845,6 +936,37 @@
             box.replaceChildren(cEl, info);
         }
 
+        intelTrail(name) {
+            const { events, intelHistory } = this.view;
+            const start = events.findLastIndex((e) => e.id <= this.presentedId && (e.kind === 'transmit' || e.kind === 'turn'));
+            if (events[start]?.kind !== 'transmit') return;
+            let holder = events[start].target;
+            const trail = document.createElement('ol');
+            trail.className = 'intel-trail';
+            trail.setAttribute('aria-label', '這份情報的變動');
+            for (let i = start + 1; i < events.length && events[i].id <= this.presentedId; i++) {
+                const e = events[i];
+                let change;
+                if (e.kind === 'swap') {
+                    const atSwap = intelHistory?.find((step) => step.id === e.id)?.transit;
+                    const before = this.cards[e.discarded]?.color || atSwap?.previousColor;
+                    const after = this.cards[atSwap?.cardId]?.color || atSwap?.publicColor;
+                    change = (D.colorLabel(before) || D.unknownColor) + ' → ' + (D.colorLabel(after) || D.unknownColor);
+                } else if (e.nextRecipient != null && e.nextRecipient !== holder) {
+                    change = name(holder) + ' → ' + name(e.nextRecipient);
+                    holder = e.nextRecipient;
+                } else {
+                    continue;
+                }
+                const row = document.createElement('li');
+                const who = document.createElement('b');
+                who.textContent = name(e.seat) + (e.kind === 'reject' ? '拒收' : '【' + e.as + '】');
+                row.append(who, ' ' + change);
+                trail.append(row);
+            }
+            return trail.childElementCount ? trail : null;
+        }
+
         intelDetails(tr, preview) {
             const ps = this.view.players;
             const holder = ps[tr.holder];
@@ -853,7 +975,7 @@
             const info = document.createElement('div');
             info.className = 'transit-info';
             const status = document.createElement('small');
-            const state = preview ? (preview.mode === 'send' ? '依牌面傳出時' : '出牌預覽') :
+            const state = preview ? (preview.mode === 'send' ? '依牌面傳出時' : tr.placing ? '技能預覽' : '出牌預覽') :
                 tr.received ? '已正式收件' : tr.placing ? '技能生效' : tr.awaitingReceipt || tr.forced ? '爭奪中' : '等待收件人決定';
             const route = tr.delivery ? ps[tr.sender].hero + '的' + tr.delivery : '直接放入情報區';
             const knowledge = tr.faceUp ? (preview && (preview.mode === 'send' || tr.placing) ? '出牌後公開' : '牌面公開') :
@@ -870,12 +992,13 @@
                 facts.append(dt, dd);
                 return dd;
             };
-            const changed = tr.previousHolder != null && tr.previousHolder !== tr.holder;
+            const trail = tr.delivery && preview?.mode !== 'send' ? this.intelTrail(name) : null;
+            const changed = (preview || !trail) && tr.previousHolder != null && tr.previousHolder !== tr.holder;
             field('收件人', (changed ? name(tr.previousHolder) + ' → ' : '') + name(tr.holder) +
                 (tr.holder === tr.sender && tr.delivery ? '（發報者）' : ''), 'recipient');
             const original = preview?.key.startsWith('swap/') ? this.view.transit : null;
             const before = original ? D.originalIntelText(this.cards[original.cardId], original.publicColor) :
-                tr.previousColor ? D.intelNature(tr.previousColor) : '';
+                !trail && tr.previousColor ? D.intelNature(tr.previousColor) : '';
             const intel = field('情報', (before ? before + ' → ' : '') + D.intelNature(color), 'intel');
             if (color) intel.dataset.intelColor = color;
             if (color && tr.count) {
@@ -884,6 +1007,7 @@
                 if (tr.count.before === 2) count.classList.add('third-intel');
             }
             info.append(status, facts);
+            if (trail) info.append(trail);
             if (tr.nextOnReject != null && !preview) {
                 const next = document.createElement('small');
                 next.textContent = '若拒收，收件人改為' + name(tr.nextOnReject) + (tr.nextOnReject === tr.sender ? '（發報者）' : '') + '。';
@@ -916,12 +1040,13 @@
 
             const hand = $('hand');
             const focused = document.activeElement.closest('#hand [data-card]')?.dataset.card;
+            const playing = this.running || this.items.length > 0;
             hand.replaceChildren(
                 ...(me.hand || []).map((id) => {
-                    const uses = v.options.filter((o) => o.card === id);
+                    const uses = playing ? [] : v.options.filter((o) => o.card === id);
                     const canAction = uses.some((o) => o.mode === 'action');
                     const canSend = uses.some((o) => o.mode === 'send');
-                    let status = uses.length ? '可選擇' : '查看牌面';
+                    let status = uses.length ? '可選擇' : playing ? '戰報播放中' : unavailableReason(this.cards[id], v, this.seat);
                     if (canSend) status = this.cards[id].locksOnSend ? '鎖定直達 · 指定必收' : canAction ? '可發動功能／傳情報' : '可傳情報';
                     else if (canAction) status = '可發動功能';
                     const b = cardNode(this.cards[id], { status, effect: uses.length === 1 ? uses[0].effect : undefined });
@@ -984,7 +1109,9 @@
                 const b = document.createElement('button');
                 b.type = 'button';
                 b.dataset.choice = o.key;
-                b.textContent = o.label;
+                const color = this.cards[o.card]?.color;
+                const distinguish = o.effect && opts.some((other) => other.label === o.label && this.cards[other.card]?.color !== color);
+                b.textContent = (distinguish ? '用' + color + '牌 · ' : '') + o.label;
                 if (o.mode === 'action' || o.skill) b.className = 'action-play';
                 if (o.mode === 'send' || o.key === 'accept' || o.key === 'yes') b.className = 'confirm';
                 frag.append(b);
@@ -1005,7 +1132,8 @@
             const h = this.heroes[p?.hero];
             if (!p || !h) return;
             this.detailSeat = i;
-            const roleText = p.role ? p.role + '（' + p.camp + '）' : '未知身分（暗置）';
+            const roleText = p.role ? p.role + '（' + p.camp + '）' :
+                rolePrediction(this.predictionsAtEvent()?.[i])?.label || '未知身分（暗置）';
             $('detailTitle').textContent = h.name + ' · ' + roleText;
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery';
@@ -1075,25 +1203,15 @@
             const v = this.view;
             if (!v?.rolePredictions) return;
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
-            const probs = (caughtUp && v.roleProbs) || v.rolePredictions.findLast((entry) => entry.id <= this.presentedId)?.probs;
+            const probs = this.predictionsAtEvent();
             if (!probs) return;
             $('predictionPerspective').textContent = '依三紅三藍、你的身分（' + v.players[this.seat].role + '）和目前播到的公開戰報推算。';
             const raw = $('rawPredictions').checked;
-            const format = (value, other) => {
-                if (raw) return String(value);
-                if (value > 0 && value < 0.0001) return '&lt;0.01%';
-                if (other > 0 && other < 0.0001) return '&gt;99.99%';
-                return predictionPercent.format(value);
-            };
+            const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
                 const row = probs[p.i];
                 const publicRole = caughtUp ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
-                const color = row.潛伏戰線 > row.軍情處 ? '紅' : '藍';
-                let status;
-                if (publicRole) status = '已公開・' + D.camps[publicRole];
-                else if (row.潛伏戰線 === 0 || row.軍情處 === 0) status = '推算確定・' + color + '方';
-                else if (Math.abs(row.潛伏戰線 - row.軍情處) < 1e-10) status = '紅藍各半';
-                else status = '偏' + color;
+                const status = publicRole ? '已公開・' + D.camps[publicRole] : rolePrediction(row).status;
                 return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(p.hero || p.name) + '</span>' +
                     '<span class="prediction-status">' + status + '</span></th>' +
                     '<td>' + format(row.潛伏戰線, row.軍情處) + '</td><td>' + format(row.軍情處, row.潛伏戰線) + '</td></tr>';
@@ -1148,9 +1266,15 @@
             $('detailTitle').textContent = F.cardSummary(id, this.cards);
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery card-inspection';
-            const uses = this.view?.options.filter((o) => o.card === id) || [];
+            const playing = this.running || this.items.length > 0;
+            const uses = playing ? [] : this.view.options.filter((o) => o.card === id);
             gallery.append(cardNode(this.cards[id], { effect: uses.length === 1 ? uses[0].effect : undefined }));
             $('detail').replaceChildren(gallery);
+            if (!playing && !uses.length && this.view.players[this.seat].hand?.includes(id)) {
+                const reason = document.createElement('p');
+                reason.textContent = unavailableReason(this.cards[id], this.view, this.seat);
+                $('detail').append(reason);
+            }
             this.open('detailDialog');
         }
 
