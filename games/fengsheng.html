@@ -87,6 +87,7 @@
                         <div id="center" class="card-lane" aria-label="桌面情報與行動軌"></div>
                     </div>
                     <div class="decision-bar">
+                        <span id="eventProgress" aria-hidden="true"></span>
                         <div class="decision-line">
                             <div><span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong></div>
                             <button id="inspectBtn" type="button" class="quiet">特工檔案</button>
@@ -113,7 +114,7 @@
                     <div class="action-feed">
                         <div id="currentUse" hidden><span>目前行動</span><strong id="useText"></strong></div>
                         <div class="current-action">
-                            <span>最新電訊</span><strong id="notice" aria-live="polite"></strong
+                            <span>最新電訊</span><strong id="notice"></strong
                             ><small id="actionInterval" hidden></small>
                         </div>
                     </div>
@@ -145,16 +146,15 @@
                 </p>
                 <div data-table-settings>
                     <h3>牌桌設定</h3>
-                    <label class="setting"
-                        >動作最短顯示時間
-                        <select id="actionGap">
-                            <option value="0.5">0.5 秒</option>
-                            <option value="1" selected>1 秒</option>
-                            <option value="2">2 秒</option>
-                            <option value="3">3 秒</option>
-                        </select>
-                    </label>
                 </div>
+                <label class="setting">
+                    關鍵動作顯示時間
+                    <select id="majorActionSeconds">
+                        <option value="4" selected>4 秒</option>
+                        <option value="5">5 秒</option>
+                    </select>
+                </label>
+                <p>回合開始、摸牌與強制收下顯示 0.5 秒。拒收、試探結果與被【調虎離山】跳過顯示 2 秒。</p>
             </div>
         </dialog>
         <dialog id="detailDialog">

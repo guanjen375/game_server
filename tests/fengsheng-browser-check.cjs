@@ -14,7 +14,62 @@ async function draft(frame, hero) {
     await frame.click('#confirmDraft');
 }
 
+async function checkDurations(page, majorSeconds) {
+    for (const [ms, kinds] of [
+        [500, ['turn', 'draw', 'MustAccept', 'deal', 'shuffle']],
+        [2000, ['reject', 'probe', 'lure', 'lock', 'decrypt', 'intercept', 'zhenwei']],
+        [majorSeconds * 1000, ['card', 'skill', 'reveal', 'conceal', 'transmit', 'intel', 'response', 'burn', 'death', 'victory']]
+    ]) {
+        const durations = await page.evaluate((kinds) => kinds.map((kind) => game.eventDurationMs(kind)), kinds);
+        assert.deepEqual(durations, kinds.map(() => ms));
+    }
+}
+
+async function checkRoomPlayback(frame) {
+    await frame.waitForFunction(() => game.boardReady && !game.running);
+    const samples = await frame.evaluate(async () => {
+        const v = game.view;
+        const sender = v.players[v.active];
+        const holder = v.players[(sender.i + 1) % v.players.length];
+        const events = [
+            { kind: 'turn', seat: sender.i, text: sender.hero + '的回合開始' },
+            { kind: 'transmit', seat: sender.i, target: holder.i, text: sender.hero + '發出密電', delivery: '密電', faceUp: false, card: null },
+            { kind: 'reject', seat: holder.i, text: holder.hero + '拒收情報，繼續傳往下一家' }
+        ].map((e, i) => ({ ...e, id: game.lastId + i + 1, turnNo: v.turnNo + 1 }));
+        // A second room update arrives while the first event is still on screen.
+        game.syncRoom({ ...v, events: v.events.concat(events[0]) }, game.seat);
+        const transit = { sender: sender.i, holder: (holder.i + 1) % v.players.length, dir: 1, delivery: '密電', faceUp: false, cardId: null };
+        game.syncRoom({ ...v, events: v.events.concat(events), transit }, game.seat);
+        const shown = [];
+        while (game.running) {
+            const index = game.presentedId - events[0].id;
+            if (index === shown.length) {
+                const e = events[index];
+                shown.push({
+                    at: performance.now(),
+                    readable: document.getElementById('decision').textContent === e.text,
+                    controlsHidden: !document.querySelector('#actions button'),
+                    cardHidden: e.kind !== 'transmit' ||
+                        !!document.querySelector('#center .lane-item:first-child .cipher-back')?.getClientRects().length
+                });
+            }
+            await new Promise(requestAnimationFrame);
+        }
+        const end = performance.now();
+        return shown.map((s, i) => ({ ...s, ms: (shown[i + 1]?.at ?? end) - s.at }));
+    });
+    assert.equal(samples.length, 3);
+    for (const [i, ms] of [500, 4000, 2000].entries()) {
+        const s = samples[i];
+        assert.ok(s.readable && s.controlsHidden && s.cardHidden, JSON.stringify(s));
+        assert.ok(s.ms >= ms - 60 && s.ms < ms + 1200, 'expected ' + ms + ' ms, saw ' + s.ms);
+    }
+    assert.equal(await frame.$eval('#transitPanel', (box) => !box.hidden), true);
+    console.log('Room playback intervals in milliseconds:', samples.map((s) => Math.round(s.ms)).join(', '));
+}
+
 async function checkCardFaces(frame) {
+    await frame.waitForFunction(() => game.boardReady && !game.running);
     const problems = await frame.evaluate(() => {
         const original = game.view;
         const { cards, colorLabel } = FengshengData;
@@ -116,9 +171,17 @@ async function checkCardFaces(frame) {
 
         // 2. Solo 5-player mode + mobile layout + hidden identities + direct card-play flow
         await b.goto(base + '/fengsheng?solo=1');
+        await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
+        await b.reload();
         await b.click('#rulesBtn');
-        assert.equal(await b.$eval('#actionGap', (e) => e.value), '1');
-        await b.select('#actionGap', '0.5');
+        assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
+        await checkDurations(b, 4);
+        await b.select('#majorActionSeconds', '5');
+        await b.reload();
+        await b.click('#rulesBtn');
+        assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '5');
+        await checkDurations(b, 5);
+        await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');
         await b.evaluate(() => game.start(5));
         // Secret role is already shown on draft screen while other 4 seats are hidden!
@@ -149,7 +212,9 @@ async function checkCardFaces(frame) {
         if ((await b.$$('.seat.target')).length > 0) {
             await b.click('.seat.target');
         }
-        await b.waitForFunction(() => game.view.events.some((e) => e.kind === 'transmit'));
+        await b.waitForFunction(() => game.view.events.some((e) =>
+            e.kind === 'transmit' && game.presentedId === e.id && document.getElementById('decision').textContent === e.text
+        ));
         console.log('Solo 5-player mobile layout, hidden identities and intel transmission verified');
 
         // 3. Five-seat room (2 humans + 3 BOTs) with hidden identities and free character choice
@@ -179,6 +244,13 @@ async function checkCardFaces(frame) {
             assert.ok(['潛伏戰線', '軍情處', '打醬油'].includes(myBadge));
         }
         await checkCardFaces(host);
+        await b.bringToFront();
+        assert.equal(await guest.$eval('#majorActionSeconds', (e) => e.value), '4');
+        await checkRoomPlayback(guest);
+        await guest.click('#rulesBtn');
+        await guest.select('#majorActionSeconds', '5');
+        await checkDurations(guest, 5);
+        await guest.click('#rulesDialog [data-close]');
         console.log('Multiplayer 5-player hidden-identity room draft verified');
         assert.deepEqual(errors, []);
     } finally {

@@ -744,11 +744,24 @@ button:disabled {
     padding: 8px 12px;
 }
 .decision-bar {
+    position: relative;
     display: grid;
     gap: 6px;
     padding: 8px clamp(10px, 1.5vw, 22px);
     border-top: 1px solid #796a4b80;
     background: #24313bed;
+}
+#eventProgress {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    background: #e7c06e;
+    transform: scaleX(0);
+    transform-origin: left;
+    pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    #eventProgress { visibility: hidden; }
 }
 .decision-line {
     display: flex;

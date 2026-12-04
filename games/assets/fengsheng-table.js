@@ -9,7 +9,10 @@
             (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
         );
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    const actionGaps = [0.5, 1, 2, 3];
+    const majorActionSeconds = [4, 5];
+    const briefEvents = new Set(['turn', 'draw', 'MustAccept', 'deal', 'shuffle']);
+    const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei']);
+    const laneEvents = new Set(['card', 'response', 'transmit', 'intel', 'burn']);
     const draftPacks = ['全部', '公開特工', '潛伏特工'];
     const goals = {
         潛伏戰線: '紅方陣營（2 人 · 隊友身分保密）：任一紅方成員集齊 3 張紅情報即共同獲勝。',
@@ -201,16 +204,16 @@
             this.seat = 0;
             this.epoch = 0;
             this.items = [];
-            this.actionGap = 1;
+            this.majorSeconds = 4;
             this.pack = '全部';
             this.pending = false;
             this.detailSeat = null;
             this.online = !!window.RoomTable;
             try {
-                const gap = Number(localStorage.getItem('fengsheng-action-gap'));
-                if (actionGaps.includes(gap)) this.actionGap = gap;
+                const seconds = Number(localStorage.getItem('fengsheng-major-action-seconds'));
+                if (majorActionSeconds.includes(seconds)) this.majorSeconds = seconds;
             } catch {}
-            $('actionGap').value = String(this.actionGap);
+            $('majorActionSeconds').value = String(this.majorSeconds);
             this.bind();
             if (this.online) {
                 $('newBtn').hidden = true;
@@ -220,12 +223,17 @@
             }
         }
 
-        reset() {
+        clearPlayback() {
             this.epoch++;
             clearTimeout(this.botTimer);
             $('fxLayer').replaceChildren();
+            for (const animation of $('eventProgress').getAnimations()) animation.cancel();
             this.items = [];
             this.running = false;
+        }
+
+        reset() {
+            this.clearPlayback();
             this.lastId = 0;
             this.presentedId = 0;
             this.lastShownAt = null;
@@ -292,7 +300,7 @@
                 for (let i = v.events.length - 1; i >= 0 && recent.length < 4; i--) {
                     const ev = v.events[i];
                     if (ev.kind === 'turn') break;
-                    if (['card', 'response', 'intel', 'burn'].includes(ev.kind)) recent.unshift(ev);
+                    if (laneEvents.has(ev.kind)) recent.unshift(ev);
                 }
                 this.lane = recent;
                 this.renderLane();
@@ -407,11 +415,7 @@
             if (this.online || !this.match || !this.undoStack?.length) return;
             const wasOver = this.scored || !!this.match.winner;
             const targetLen = this.undoStack.pop();
-            this.epoch++;
-            clearTimeout(this.botTimer);
-            $('fxLayer').replaceChildren();
-            this.items = [];
-            this.running = false;
+            this.clearPlayback();
             this.pending = false;
             this.selected = null;
             this.scored = false;
@@ -450,7 +454,13 @@
                 if (this.match !== g || !g.prompt || g.prompt.seat === 0) return;
                 g.move(g.prompt.seat, g.bot());
                 this.refresh(g.view(0));
-            }, 240);
+            }, 0);
+        }
+
+        eventDurationMs(kind) {
+            if (briefEvents.has(kind)) return 500;
+            if (resultEvents.has(kind)) return 2000;
+            return this.majorSeconds * 1000;
         }
 
         async animateEvent(e) {
@@ -519,14 +529,15 @@
                 while (this.items.length && this.epoch === token) {
                     const e = this.items.shift();
                     this.present(e);
-                    if (['card', 'response', 'intel', 'burn'].includes(e.kind)) this.pushLane(e);
+                    if (laneEvents.has(e.kind)) this.pushLane(e);
                     if (e.kind === 'turn') {
                         this.lane = [];
                         this.renderLane();
+                        $('currentUse').hidden = true;
                     }
-                    const fast = ['draw', 'MustAccept', 'probe'].includes(e.kind);
-                    const gapMs = (fast ? Math.min(0.45, this.actionGap * 0.6) : this.actionGap) * 1000;
-                    await Promise.all([this.animateEvent(e), wait(gapMs)]);
+                    const duration = this.eventDurationMs(e.kind);
+                    $('eventProgress').animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], duration);
+                    await Promise.all([this.animateEvent(e), wait(duration)]);
                 }
             } finally {
                 if (this.epoch === token) {
@@ -553,11 +564,14 @@
             this.lastShownAt = now;
             this.presentedId = e.id;
             $('notice').textContent = e.text;
+            $('decision').textContent = e.text;
             if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response') {
                 $('currentUse').hidden = false;
                 $('useText').textContent = e.text;
             }
-            if (e.turnNo) $('round').textContent = '第 ' + e.turnNo + ' 回合';
+            $('round').textContent = e.turnNo ? '第 ' + e.turnNo + ' 回合' : '開局';
+            if (e.kind === 'turn') $('statusLine').textContent = '五人暗身分局 · ' + this.view.players[e.seat].hero + '回合';
+            if (e.kind === 'deal') $('statusLine').textContent = '五人暗身分局';
             if ($('logDialog').open) {
                 const history = $('history');
                 history.querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -578,13 +592,15 @@
             const nodes = this.lane.slice().reverse().map((e, idx) => {
                 const wrap = document.createElement('div');
                 wrap.className = 'lane-item' + (idx ? ' is-past' : '');
-                const card = cardNode(e.card, { compact: true, inspect: true });
+                const visibleCard = e.kind === 'transmit' && !e.faceUp ? null : e.card;
+                const card = cardNode(visibleCard, { compact: true, inspect: true, delivery: e.delivery });
                 const stamp = document.createElement('span');
                 stamp.className = 'lane-stamp';
                 const who = document.createElement('b');
                 who.textContent = e.seat != null ? ps[e.seat]?.hero || '' : '';
                 const what = document.createElement('small');
-                if (e.kind === 'intel') what.textContent = '收下情報';
+                if (e.kind === 'transmit') what.textContent = '傳出' + e.delivery;
+                else if (e.kind === 'intel') what.textContent = '收下情報';
                 else if (e.kind === 'burn') what.textContent = '燒毀情報';
                 else if (e.kind === 'response') what.textContent = '打出識破';
                 else if (e.target != null && ps[e.target]) what.textContent = '對' + ps[e.target].hero;
@@ -712,7 +728,8 @@
         renderTransit() {
             const v = this.view;
             const box = $('transitPanel');
-            if (!v?.transit || v.over) {
+            // Room updates can already contain a later holder. Keep the current event's card visible until playback catches up.
+            if (!v?.transit || v.over || this.running || this.items.length) {
                 box.hidden = true;
                 box.replaceChildren();
                 return;
@@ -752,11 +769,12 @@
             const me = v.players[this.seat];
             this.renderSeats();
             this.renderTransit();
-            $('statusLine').textContent =
-                !this.running && v.winner
+            if (!this.running && !this.items.length) {
+                $('statusLine').textContent = v.winner
                     ? '五人暗身分局 · ' + v.winner + '獲勝'
                     : '五人暗身分局 · ' + (v.players[v.active]?.hero || '') + '回合';
-            $('round').textContent = v.turnNo ? '第 ' + v.turnNo + ' 回合' : '開局';
+                $('round').textContent = v.turnNo ? '第 ' + v.turnNo + ' 回合' : '開局';
+            }
             renderPhases(v.over ? '' : v.phase);
             $('deck').textContent = '牌庫 ' + v.deck + '　棄牌 ' + v.discard;
             $('myRole').textContent =
@@ -793,7 +811,7 @@
             const me = v.players[this.seat],
                 actor = v.players[v.turn[0]];
             const directOpt = this.directSelectedOption();
-            $('phaseTag').textContent = this.running ? '結算中' : v.phase;
+            $('phaseTag').textContent = this.running ? '播放中' : v.phase;
             const selectedUses =
                 this.selected != null ? v.options.filter((o) => o.card === this.selected) : [];
             const selectedGuide =
@@ -802,13 +820,12 @@
                         ? '已選' + F.cardSummary(this.selected) + ' → 點選上方發亮的角色直接送出'
                         : '已選' + F.cardSummary(this.selected) + ' → 請選擇「發動功能」或「傳出情報」'
                     : '';
-            $('decision').textContent = this.running
-                ? '電報傳遞結算中…'
-                : v.winner
-                  ? v.winReason
-                  : selectedGuide ||
-                    v.prompt ||
-                    (!me.alive ? '你已暴露陣亡，繼續觀戰隊友。' : '等候 ' + (actor?.hero || '其他特工') + ' 操作…');
+            if (!this.running) {
+                $('decision').textContent = v.winner
+                    ? v.winReason
+                    : selectedGuide || v.prompt ||
+                      (!me.alive ? '你已暴露陣亡，繼續觀戰隊友。' : '等候 ' + (actor?.hero || '其他特工') + ' 操作…');
+            }
 
             const host = $('actions');
             host.replaceChildren();
@@ -1058,12 +1075,12 @@
                 }
             };
             $('logBtn').onclick = () => this.openHistory();
-            $('actionGap').onchange = (e) => {
-                const gap = Number(e.target.value);
-                if (!actionGaps.includes(gap)) return;
-                this.actionGap = gap;
+            $('majorActionSeconds').onchange = (e) => {
+                const seconds = Number(e.target.value);
+                if (!majorActionSeconds.includes(seconds)) return;
+                this.majorSeconds = seconds;
                 try {
-                    localStorage.setItem('fengsheng-action-gap', String(gap));
+                    localStorage.setItem('fengsheng-major-action-seconds', String(seconds));
                 } catch {}
             };
             for (const b of document.querySelectorAll('[data-close]')) {
