@@ -10,9 +10,9 @@
         );
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const majorActionSeconds = [4, 5];
-    const briefEvents = new Set(['turn', 'draw', 'MustAccept', 'deal', 'shuffle']);
-    const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei']);
-    const laneEvents = new Set(['card', 'response', 'transmit', 'intel', 'burn']);
+    const briefEvents = new Set(['turn', 'draw', 'MustAccept', 'acceptIntent', 'deal', 'shuffle']);
+    const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
+    const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const draftPacks = ['全部', '公開特工', '潛伏特工'];
     function agentArt(h) {
         if (!h) return '';
@@ -32,9 +32,9 @@
         );
     }
 
-    function skillList(names, mission = '', highlightMission = false) {
+    function skillList(names, descriptions, mission = '', highlightMission = false) {
         return (
-            names.map((k) => '<p><b>' + esc(k) + '</b>' + esc(D.skills[k] || '') + '</p>').join('') +
+            names.map((k) => '<p><b>' + esc(k) + '</b>' + esc(descriptions[k] || '') + '</p>').join('') +
             (mission
                 ? '<p class="secret-mission' +
                   (highlightMission ? ' is-mine-mission' : '') +
@@ -45,11 +45,12 @@
         );
     }
 
-    function renderPhases(current) {
+    function renderPhases(current, responsePhase, version) {
         const el = $('phaseStrip');
         if (!el) return;
+        const phases = version >= 5 ? [...D.phases.slice(0, 3), '爭奪', ...D.phases.slice(3)] : D.phases;
         el.replaceChildren(
-            ...D.phases.map((p) => {
+            ...phases.flatMap((p) => p === responsePhase ? [p, '回應'] : [p]).map((p) => {
                 const span = document.createElement('span');
                 span.textContent = p;
                 if (p === current) {
@@ -59,6 +60,12 @@
                 return span;
             })
         );
+    }
+
+    function renderResponseOrder(order) {
+        const box = $('responseOrder');
+        box.hidden = !order?.length;
+        box.textContent = order?.length ? '結算順序（先 → 後）　' + order.join(' → ') : '';
     }
 
     function cardNode(c, { delivery, compact = false, status = '', inspect = false } = {}) {
@@ -276,10 +283,15 @@
 
         refresh(v, rejoining = false) {
             this.view = v;
-            const legacy = (v.rulesVersion ?? 1) < 3;
-            if (this.legacy !== legacy) {
+            const version = v.rulesVersion ?? 1;
+            if (this.rulesVersion !== version) {
+                this.rulesVersion = version;
+                const legacy = version < 3;
                 this.legacy = legacy;
-                this.cards = legacy ? D.legacy.cards : D.cards;
+                this.cards = D.cardsForVersion(version);
+                this.skillDescriptions = D.skillsForVersion(version);
+                $('cardOrderRules').hidden = version !== 4;
+                $('simpleCardRules').hidden = version < 5;
                 this.tableTitle = (legacy ? '五人' : '六人') + '暗身分局';
                 document.title = '風聲｜' + this.tableTitle;
                 $('roleHeading').textContent = '你的秘密身分（' + (legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
@@ -506,7 +518,7 @@
                     )
                     .finished.catch(() => {});
                 banner.remove();
-            } else if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response') {
+            } else if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response' || e.kind === 'swap') {
                 const fromEl = seatEl(e.seat);
                 const toEl = e.target != null ? seatEl(e.target) : $('center').parentElement;
                 if (!fromEl || !toEl) return;
@@ -576,9 +588,11 @@
             }
             this.lastShownAt = now;
             this.presentedId = e.id;
+            renderResponseOrder(e.responseOrder);
+            if (e.phase) renderPhases(e.phase, e.responsePhase, this.rulesVersion);
             $('notice').textContent = e.text;
             $('decision').textContent = e.text;
-            if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response') {
+            if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response' || e.kind === 'swap') {
                 $('currentUse').hidden = false;
                 $('useText').textContent = e.text;
             }
@@ -612,10 +626,11 @@
                 const who = document.createElement('b');
                 who.textContent = e.seat != null ? ps[e.seat]?.hero || '' : '';
                 const what = document.createElement('small');
-                if (e.kind === 'transmit') what.textContent = '傳出' + e.delivery;
+                if (e.kind === 'transmit') what.textContent = e.locked ? '鎖定直達' : '傳出' + e.delivery;
+                else if (e.kind === 'swap') what.textContent = '調包換入暗牌';
                 else if (e.kind === 'intel') what.textContent = '收下情報';
                 else if (e.kind === 'burn') what.textContent = '燒毀情報';
-                else if (e.kind === 'response') what.textContent = '打出識破';
+                else if (e.kind === 'response') what.textContent = e.respondsTo ? '回應' + e.respondsTo : '打出識破';
                 else if (e.target != null && ps[e.target]) what.textContent = '對' + ps[e.target].hero;
                 else what.textContent = e.as || '打出功能';
                 stamp.append(who, what);
@@ -712,7 +727,7 @@
                     ? '開局蓋伏潛伏，發動潛伏技時翻開亮出'
                     : '開局公開亮出，技能隨時生效'
                 : '';
-            $('heroDetail').innerHTML = h ? skillList(h.skills, this.legacy && D.legacy.secretMissions[h.name], me.role === '打醬油') : '';
+            $('heroDetail').innerHTML = h ? skillList(h.skills, this.skillDescriptions, this.legacy && D.legacy.secretMissions[h.name], me.role === '打醬油') : '';
             $('confirmDraft').disabled = !mine || !h || this.pending;
         }
 
@@ -756,7 +771,9 @@
             const info = document.createElement('div');
             info.className = 'transit-info';
             const title = document.createElement('strong');
-            title.textContent = tr.faceUp ? '公開傳遞中' : '暗中傳遞' + (tr.cardId == null ? '' : ' · 你已知牌面');
+            title.textContent = tr.awaitingReceipt ? (this.rulesVersion >= 5 ? '待收情報 · 爭奪中' : '已宣告收下 · 等待回應') : tr.faceUp ? '公開傳遞中' : '暗中傳遞';
+            if (tr.swappedBy != null) title.textContent += ' · 已調包';
+            if (!tr.faceUp && tr.cardId != null) title.textContent += ' · 你已知牌面';
             const detail = document.createElement('small');
             detail.textContent =
                 (sender?.hero || '') +
@@ -766,14 +783,6 @@
                 (tr.delivery !== '直達' ? '（' + (tr.dir > 0 ? '逆時針' : '反方向') + '）' : '');
             info.append(title, detail);
             box.replaceChildren(cEl, info);
-        }
-
-        updateHandNav() {
-            const hand = $('hand');
-            const limit = hand.scrollWidth - hand.clientWidth;
-            $('handNav').hidden = limit <= 1;
-            $('prevHand').disabled = hand.scrollLeft <= 1;
-            $('nextHand').disabled = hand.scrollLeft >= limit - 1;
         }
 
         renderBoard() {
@@ -789,14 +798,14 @@
                     : this.tableTitle + ' · ' + (v.players[v.active]?.hero || '') + '回合';
                 $('round').textContent = v.turnNo ? '第 ' + v.turnNo + ' 回合' : '開局';
             }
-            renderPhases(v.over ? '' : v.phase);
+            if (this.rulesVersion < 4 || (!this.running && !this.items.length)) renderPhases(v.over ? '' : v.phase, v.responsePhase, this.rulesVersion);
             $('deck').textContent = '牌庫 ' + v.deck + '　棄牌 ' + v.discard;
             $('myRole').textContent =
                 me.hero +
                 ' · 你的身分：' +
                 (me.role || '未知') +
                 (me.role === '打醬油' && me.secretMission ? '（任務：' + me.secretMission + '）' : '');
-            $('handCount').textContent = me.handCount + ' 張';
+            $('handCount').textContent = me.handCount + (this.rulesVersion >= 5 ? ' / ' + D.handLimit + ' 張' : ' 張');
 
             const hand = $('hand');
             const focused = document.activeElement.closest('#hand [data-card]')?.dataset.card;
@@ -806,7 +815,7 @@
                     const canAction = uses.some((o) => o.mode === 'action');
                     const canSend = uses.some((o) => o.mode === 'send');
                     let status = uses.length ? '可選擇' : '查看牌面';
-                    if (canSend) status = canAction ? '可發動功能／傳情報' : '可傳情報';
+                    if (canSend) status = this.cards[id].locksOnSend ? '鎖定直達 · 指定必收' : canAction ? '可發動功能／傳情報' : '可傳情報';
                     else if (canAction) status = '可發動功能';
                     const b = cardNode(this.cards[id], { status });
                     b.setAttribute('aria-pressed', String(this.selected === id));
@@ -815,7 +824,6 @@
                 })
             );
             if (focused) hand.querySelector('[data-card="' + focused + '"]')?.focus({ preventScroll: true });
-            this.updateHandNav();
             this.renderActions();
         }
 
@@ -828,13 +836,16 @@
             $('phaseTag').textContent = this.running ? '播放中' : v.phase;
             const selectedUses =
                 this.selected != null ? v.options.filter((o) => o.card === this.selected) : [];
-            const selectedGuide =
-                this.selected != null && selectedUses.length
-                    ? directOpt
-                        ? '已選' + F.cardSummary(this.selected, this.cards) + ' → 點選上方發亮的角色直接送出'
-                        : '已選' + F.cardSummary(this.selected, this.cards) + ' → 請選擇「發動功能」或「傳出情報」'
-                    : '';
+            let selectedGuide = '';
+            if (v.phase === '佈局' && !v.responseOrder?.length && selectedUses.length) {
+                let instruction = '選擇下方的出牌方式';
+                if (directOpt) instruction = this.cards[this.selected].locksOnSend ?
+                    '點選發亮的角色，他必須收下這張情報' : '點選發亮的角色直接送出';
+                else if (selectedUses.some((o) => o.key.startsWith('sendLocked/'))) instruction = '可依牌面傳遞，或用技能當作鎖定直達';
+                selectedGuide = '已選' + F.cardSummary(this.selected, this.cards) + ' → ' + instruction;
+            }
             if (!this.running) {
+                if (!this.items.length) renderResponseOrder(v.responseOrder);
                 $('decision').textContent = v.winner
                     ? v.winReason
                     : selectedGuide || v.prompt ||
@@ -912,7 +923,7 @@
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(h.skills, p.secretMission, p.i === this.seat && p.role === '打醬油') +
+                skillList(h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油') +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +
@@ -1004,15 +1015,6 @@
         }
 
         bind() {
-            const hand = $('hand');
-            hand.onscroll = () => this.updateHandNav();
-            new ResizeObserver(() => this.updateHandNav()).observe(hand);
-            for (const [id, direction] of [['prevHand', -1], ['nextHand', 1]]) {
-                $(id).onclick = () => {
-                    const [first, second] = hand.children;
-                    if (second) hand.scrollBy({ left: direction * (second.offsetLeft - first.offsetLeft) });
-                };
-            }
             $('center').parentElement.onclick = (e) => {
                 const b = e.target.closest('[data-inspect-card]');
                 if (b) this.inspectCard(Number(b.dataset.inspectCard));

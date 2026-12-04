@@ -92,6 +92,7 @@
                             <div><span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong></div>
                             <button id="inspectBtn" type="button" class="quiet">特工檔案</button>
                         </div>
+                        <div id="responseOrder" hidden aria-live="polite"></div>
                         <div id="actions" class="actions"></div>
                     </div>
                     <div class="player-zone">
@@ -99,10 +100,6 @@
                             <div class="hand-heading">
                                 <h2>我的手牌 <small id="handCount"></small></h2>
                                 <span id="myRole"></span>
-                                <div id="handNav" role="group" aria-label="瀏覽手牌" hidden>
-                                    <button id="prevHand" type="button" aria-label="上一張手牌" aria-controls="hand">‹</button>
-                                    <button id="nextHand" type="button" aria-label="下一張手牌" aria-controls="hand">›</button>
-                                </div>
                             </div>
                             <div id="hand" class="hand" aria-label="我的手牌"></div>
                         </div>
@@ -130,13 +127,21 @@
                 <h3>暗身分與勝利條件</h3>
                 <p><span id="setupRules"></span>身分暗發後，玩家各自挑選特工。</p>
                 <p><span id="winRules"></span>角色累積 3 張黑情報即暴露陣亡，並公開身分。</p>
-                <h3>一卡兩用與傳遞規則</h3>
+                <h3>牌面與傳遞規則</h3>
                 <p>
-                    <span id="deckRules"></span>每張牌有兩種用法。當作情報時，看牌頂的<strong>情報顏色和傳遞方式</strong>。當作功能牌時，看插畫下方的<strong>功能名稱、使用時機與效果</strong>。
+                    <span id="deckRules"></span>牌頂標示<strong>情報顏色和傳遞方式</strong>。插畫下方說明這張牌的<strong>名稱、使用時機與效果</strong>。
                 </p>
                 <p>
                     <strong>密電</strong>面朝下逆時針傳遞；<strong>文本</strong>面朝上公開逆時針傳遞；<strong>直達</strong>面朝下指定一人接收。無人收下或直達被拒時，退回發報者本人強制接收。受【鎖定】者情報到面前時必須收下；受【調虎離山】者本回合跳過傳遞（鎖定優先於調虎離山）。
                 </p>
+                <p id="cardOrderRules" hidden>
+                    有人宣告收件（含強制收下）後，其他人才能打【截獲】或【調虎離山】。從收件人的下一家按傳遞方向詢問，直達按回合方向。有人出牌，就從出牌者的下一家依座次回應。【識破】只對上一張別人打出的功能牌生效。<strong>大家都略過後，最後打出的牌先結算。</strong>兩張牌搶同一份情報時，先成功移走情報的牌生效。確認最後收件人後才翻開暗牌。
+                </p>
+                <div id="simpleCardRules" hidden>
+                    <p><strong>手牌上限六張。</strong>摸牌只補到六張。手牌已滿的角色無法再取得手牌。</p>
+                    <p>把【鎖定】當作直達情報傳出，指定的人必收，且免疫【調虎離山】。有人宣告收下或必須收下後，從該人起逆時針輪流出一張爭奪牌，打出即生效。全桌略過後，最後的收件人翻開情報。</p>
+                    <p>【截獲】改變收件人。【調包】用這張牌蓋著換掉待收情報，原牌公開棄置，收件人照舊。每份情報只能調包一次。</p>
+                </div>
                 <div data-table-settings>
                     <h3>牌桌設定</h3>
                 </div>

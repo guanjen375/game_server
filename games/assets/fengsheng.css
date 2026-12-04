@@ -584,7 +584,8 @@ button:disabled {
 .fs-card[data-action='試探'] { --art-pos: 100% 50%; }
 .fs-card[data-action='真偽莫辨'] { --art-pos: 0% 100%; }
 .fs-card[data-action='燒毀'] { --art-pos: 50% 100%; }
-.fs-card[data-action='識破'] { --art-pos: 100% 100%; }
+.fs-card[data-action='識破'],
+.fs-card[data-action='調包'] { --art-pos: 100% 100%; }
 .fs-card-body {
     flex: 1;
     display: flex;
@@ -694,33 +695,13 @@ button:disabled {
 .hand-heading h2 { margin: 0; font: 750 18px var(--serif); }
 .hand-heading h2 small { padding-left: 4px; color: #d5c8ac; font: 500 14px system-ui, sans-serif; }
 #myRole { font-size: 13px; color: #ddd0b3; }
-#handNav { display: flex; gap: 3px; }
-#handNav button {
-    width: 36px;
-    min-height: 32px;
-    padding: 0;
-    color: #f7e4ba;
-    background: #24303a;
-    border: 1px solid #88785b;
-    border-radius: 4px;
-    font: 700 22px/1 system-ui, sans-serif;
-}
-#handNav button:disabled { opacity: .45; }
 .hand {
-    display: flex;
-    align-items: stretch;
-    gap: 9px;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: clamp(4px, 0.6vw, 9px);
     padding: 5px 4px 7px;
-    scrollbar-width: thin;
-    scrollbar-color: #9a8b70 #212c34;
-    scroll-snap-type: x proximity;
-    scroll-padding-inline: 4px;
 }
-.hand .fs-card {
-    width: clamp(174px, 15vw, 220px);
-    scroll-snap-align: start;
-}
+.hand .fs-card { width: 100%; }
 .hand .fs-card:not(.inactive):hover { border-color: #e8cc8b; }
 .hand .fs-card.inactive .fs-card-foot { background: #ece5d8; color: #62594b; font-weight: 500; }
 .hand .fs-card[aria-pressed='true'] {
@@ -763,6 +744,13 @@ button:disabled {
 }
 @media (prefers-reduced-motion: reduce) {
     #eventProgress { visibility: hidden; }
+}
+#responseOrder {
+    color: #ffe39e;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    max-height: 4.2em;
+    overflow-y: auto;
 }
 .decision-line {
     display: flex;
@@ -981,7 +969,12 @@ dialog::backdrop {
     .desk-zone { min-height: 0; padding: 2px 5px 7px; }
     .desk-zone:has(.transit-panel[hidden]):has(.card-lane:empty) { display: none; }
     .transit-panel { width: 100%; gap: 8px; }
-    .hand .fs-card { width: clamp(160px, 44vw, 195px); }
+    .hand { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .hand .fs-card-head { padding: 4px; }
+    .hand .fs-color-name, .hand .fs-delivery-badge { font-size: 15px; }
+    .hand .fs-card-body { gap: 2px 4px; padding: 5px; }
+    .hand .fs-card-title { font-size: 17px; }
+    .hand .fs-card-foot { padding-inline: 3px; }
     .phase-strip > span { padding: 2px 4px; }
     .table-meta { column-gap: 4px; }
     .decision-line { align-items: start; }

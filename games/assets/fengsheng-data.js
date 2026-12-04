@@ -14,7 +14,7 @@
     const roles = ['潛伏戰線', '潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '軍情處'];
     const phases = ['摸牌', '佈局', '傳遞', '接收', '結算'];
 
-    const actionDescriptions = {
+    const previousDescriptions = {
         鎖定: '指定一名他人。本回合情報傳到他面前時，他必須收下。',
         調虎離山: '本回合跳過目前收件人。發報者或被鎖定者免疫。',
         退回: '將密電或文本反向傳遞，或將直達退還發報者。被鎖定時無法使用。',
@@ -26,7 +26,7 @@
         試探: '指定一名他人，依牌面條件讓他摸牌或棄牌。'
     };
 
-    const actionTimings = {
+    const previousTimings = {
         鎖定: '佈局階段',
         調虎離山: '情報傳遞時',
         退回: '傳到面前時',
@@ -37,6 +37,36 @@
         真偽莫辨: '發報前',
         試探: '佈局階段'
     };
+
+    const chainDescriptions = {
+        ...previousDescriptions,
+        調虎離山: '跳過目前的待收人，情報繼續傳遞。發報者或被鎖定者免疫。',
+        截獲: '將他人發出的待收情報移到自己面前，改由你強制收下。同時搶同一份情報時，先結算成功的牌生效。',
+        識破: '抵銷上一張由別人打出的功能牌，包括【識破】。'
+    };
+    const chainTimings = {
+        ...previousTimings,
+        調虎離山: '他人宣告收件時',
+        退回: '表態收件前',
+        截獲: '他人宣告收件時',
+        破譯: '暗牌表態收件前',
+        燒毀: '佈局或回應時',
+        識破: '功能牌宣告時'
+    };
+    const actionDescriptions = {
+        ...chainDescriptions,
+        鎖定: '用本牌直達一人，他必須收下。【截獲】可改收件人，【調包】可換情報。',
+        調包: '用本牌蓋著換掉待收情報，原牌公開棄掉。每份情報限換一次。',
+        截獲: '將他人發出的待收情報移到自己面前，改由你強制收下。'
+    };
+    const actionTimings = {
+        ...chainTimings,
+        鎖定: '當作情報傳出時',
+        調包: '有人宣告收件後',
+        燒毀: '佈局或爭奪時'
+    };
+    delete actionDescriptions.識破;
+    delete actionTimings.識破;
 
     const deliveryMeta = {
         密電: { short: '暗傳 · 逆時針', desc: '面朝下逆時針輪流傳遞' },
@@ -137,23 +167,38 @@
     addCards('試探', '密電', '黑', 2, 'redDiscard');
     addCards('試探', '密電', '黑', 2, 'blueDiscard');
 
-    const printCard = (c, id) => ({
+    const printDeck = (deck, timings, descriptions) => deck.map((c, id) => ({
         id,
         name: c.name,
         delivery: c.delivery,
         deliveryShort: deliveryMeta[c.delivery].short,
         color: c.color,
+        ...(c.locksOnSend ? { locksOnSend: true, deliveryShort: '暗傳 · 鎖定必收' } : {}),
         probe: c.probe,
         probeTitle: c.probe ? probeKinds[c.probe].title : null,
         probeBadge: c.probe ? probeKinds[c.probe].badge : null,
         probeTone: c.probe ? probeKinds[c.probe].tone : null,
-        timing: actionTimings[c.name] || '',
-        shortRule: c.probe ? probeKinds[c.probe].summary : actionDescriptions[c.name]
-    });
+        timing: timings[c.name],
+        shortRule: c.probe ? probeKinds[c.probe].summary : descriptions[c.name]
+    }));
     const probes = ['紅', '藍', '黑'].flatMap((color) =>
         Object.keys(probeKinds).map((probe) => ({ name: '試探', delivery: '密電', color, probe }))
     );
-    const cards = standardCards.concat(probes).map(printCard);
+    const sixSeatDeck = standardCards.concat(probes);
+    const currentDeck = sixSeatDeck.map((c) => {
+        if (c.name === '識破') return { ...c, name: '調包' };
+        if (c.name === '鎖定') return { ...c, locksOnSend: true };
+        return c;
+    });
+    const cards = printDeck(currentDeck, actionTimings, actionDescriptions);
+    const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
+    const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
+    const fiveSeatCards = printDeck(rawDeck, previousTimings, previousDescriptions);
+    function cardsForVersion(version) {
+        if (version < 3) return fiveSeatCards;
+        if (version === 3) return previousCards;
+        return version === 4 ? chainCards : cards;
+    }
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
@@ -175,7 +220,7 @@
         ['老金', '潛伏特工', '男', true, ['棄卒保帥']]
     ];
 
-    const skills = {
+    const previousSkills = {
         就計: '潛伏技。當你成為【鎖定】或【試探】的目標時，可亮出角色牌並摸兩張牌。',
         城府: '亮出後生效。當你成為【試探】目標時，可無視陣營限制，改為摸一張牌或略過。',
         遺志: '陣亡時，可將至多兩張手牌直接置入一名存活角色的情報區。',
@@ -235,9 +280,18 @@
     }));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
+    const skills = {
+        ...previousSkills,
+        亮劍: '可將手中的【試探】或【退回】當作鎖定直達情報傳出。收件人必收。',
+        預謀: '可將手中的【調包】當作鎖定直達情報傳出。收件人必收。',
+        換日: '每回合限一次，可將一張黑色手牌當作鎖定直達情報傳出。收件人必收。',
+        攻守兼備: '傳出鎖定直達情報或結算自己的【調虎離山】後，可摸兩張牌，再將一張手牌放回牌庫頂。',
+        棄卒保帥: '潛伏技。你傳出的情報被他人【調包】時，可亮出角色，摸五張牌（最多補到六張），再將兩張手牌放回牌庫頂。'
+    };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
 
     const exported = {
+        handLimit: 6,
         camps,
         campColors,
         roles,
@@ -247,11 +301,13 @@
         deliveryMeta,
         probeKinds,
         cards,
+        cardsForVersion,
         agents,
         heroes: byName,
         skills,
+        skillsForVersion: (version) => version < 5 ? previousSkills : skills,
         legacy: {
-            cards: rawDeck.map(printCard),
+            cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
             secretMissions
         },
