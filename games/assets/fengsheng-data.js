@@ -330,6 +330,9 @@
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
+    const directSendVisibility = (skill) => skill === '換日'
+        ? '【換日】會公開顏色，所有人都知道這是黑情報。'
+        : '發出時只有你知道情報顏色，收件人看不到。';
     function originalIntelText(visibleCard, publicColor) {
         if (visibleCard) return intelNature(visibleCard.color) + '【' + (visibleCard.probeTitle || visibleCard.name) + '】';
         return intelNature(publicColor);
@@ -380,6 +383,7 @@
         },
         colorLabel,
         intelNature,
+        directSendVisibility,
         originalIntelText,
         swapEffect,
         intelCountChange

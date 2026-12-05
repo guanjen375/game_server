@@ -234,7 +234,9 @@ async function checkDirectSendAndSwap(page) {
     assert.doesNotMatch(rules, /鎖定|識破|強制收下/);
     await page.click('#rulesDialog [data-close]');
     await page.click('#hand [data-card="' + direct + '"]');
-    assert.match(await page.$eval('#decision', (e) => e.textContent), /他可以收下或拒收/);
+    const sendingHint = await page.$eval('#decision', (e) => e.textContent);
+    assert.match(sendingHint, /只有你知道情報顏色，收件人看不到/);
+    assert.match(sendingHint, /他可以收下或拒收/);
     assert.ok((await page.$eval('.seat.target[data-seat="2"] .seat-status', (e) => e.textContent)).includes('若收下：' + color + ' 2 → 3'));
     await page.click('.seat.target[data-seat="2"]');
     const receiving = await page.evaluate(() => {

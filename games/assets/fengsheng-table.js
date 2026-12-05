@@ -1082,7 +1082,7 @@
             if (v.phase === '佈局' && !v.responseOrder?.length && selectedUses.length) {
                 let instruction = '選擇下方的出牌方式';
                 if (directOpt) instruction = directOpt.mode === 'send' && this.rulesVersion >= 7 ?
-                    '點選收件人，他可以收下或拒收' : this.cards[this.selected].locksOnSend ?
+                    D.directSendVisibility(directOpt.skill) + '點選收件人，他可以收下或拒收。' : this.cards[this.selected].locksOnSend ?
                         '點選發亮的角色，他必須收下這張情報' : '點選發亮的角色直接送出';
                 else if (selectedUses.some((o) => o.key.startsWith('sendDirect/'))) instruction = '可依牌面傳遞，或用技能改走直達';
                 else if (selectedUses.some((o) => o.key.startsWith('sendLocked/'))) instruction = '可依牌面傳遞，或用技能當作鎖定直達';

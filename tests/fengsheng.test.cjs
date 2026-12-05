@@ -266,7 +266,10 @@ test('every printed 直達 lets either camp refuse for free, even with 退回 in
             sender.hand = [card.id];
             holder.hand = [reverse];
             startPlay(g, 'send/' + card.id);
-            assert.match(g.prompt.text, /拒收退回給你/);
+            const prompt = g.view(sender.i).prompt;
+            assert.match(prompt, /只有你知道情報顏色，收件人看不到/);
+            assert.match(prompt, /拒收退回給你/);
+            assert.equal(g.view(holder.i).prompt, '');
             assert.ok(g.move(0, { key: String(seat) }));
             assert.equal(g.prompt.seat, seat);
             assert.deepEqual(g.view(seat).options.map((o) => [o.key, o.label]), [
@@ -362,6 +365,7 @@ test('亮劍 and 換日 change only the route; their target can refuse and the B
         assert.ok(opts.some((o) => o.key === 'send/' + id));
         assert.ok(!opts.some((o) => o.key === 'sendDirect/' + native || o.key.startsWith('sendLocked/')));
         startPlay(g, 'sendDirect/' + id);
+        assert.match(g.view(sender.i).prompt, skill === '換日' ? /所有人都知道這是黑情報/ : /只有你知道情報顏色，收件人看不到/);
         assert.ok(g.move(0, { key: 'cancel' }));
         assert.equal(sender.usedTurn.換日, undefined);
         assert.ok(g.move(0, { key: 'sendDirect/' + id }));

@@ -3961,7 +3961,8 @@
                         const others = this.alivePlayers().filter((q) => q.i !== p.i);
                         const target = yield* this.chooseTargetFor(
                             p,
-                            this.rulesVersion >= 7 ? '選一人直達傳出' + intelNature(c.color) + '。對方可以收下，也可以拒收退回給你。' :
+                            this.rulesVersion >= 7 ? '選一人直達傳出' + intelNature(c.color) + '。' + D.directSendVisibility(skill) +
+                                '對方可以收下，也可以拒收退回給你。' :
                                 locking ? '【鎖定直達】點選收件人。這張情報到他面前時必收。' : '【直達情報】請點選要將這份情報直達給哪位角色',
                             others,
                             (q) => this.directSendTargetScore(p, q, cid, undefined, skill), this.rulesVersion >= 7 ? c.color : null
