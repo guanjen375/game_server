@@ -2179,12 +2179,85 @@ test('BOT mixes comparable sends throughout the game and keeps decisive winning 
     assert.deepEqual(sampledSends(known, 21), new Set(['send/' + hand[0]]));
     sender.intel = [];
     rival.intel = D.cards.filter((c) => c.color === '黑' && c.name === '燒毀').slice(0, 2).map((c) => c.id);
+    rival.intel.push(findCard((c) => c.color === '藍' && c.name === '退回'));
     known.blindReceipts[1] = Array.from({ length: 8 }, () => ({ sender: 0, delivery: '直達', took: true }));
     assert.deepEqual(sampledSends(known, 21), new Set(['send/' + hand[2]]));
     assert.ok(known.move(0, known.bot()));
     assert.deepEqual(known.bot(), { key: '1' });
     assert.ok(known.move(0, known.bot()));
     assert.equal(known.view(1).transit.cardId, null);
+});
+
+test('a risky black direct address and a red counter to a two-blue return replay through the normal prompts', () => {
+    const seats = botSeats();
+    seats[0].ai = false;
+    for (const version of [9, 10]) {
+        const g = new Match(seats, 1772966936, version);
+        const play = (...keys) => {
+            for (const key of keys) assert.ok(g.move(g.prompt.seat, { key }), key);
+        };
+        assert.ok(g.move(0, { hero: '大美女' }));
+        play('send/49', '1', 'accept', 'pass', 'pass', 'pass', 'pass', 'pass', 'use/真偽莫辨/60', 'yes');
+        const [, sender, blade,,, chief] = g.players;
+        assert.equal(g.intelCount(blade, '藍'), 1);
+        assert.equal(g.intelCount(chief, '藍'), 0);
+        const odds = g.roleProbs(sender);
+        assert.ok(odds[blade.i].軍情處 > 0.64);
+        assert.equal(odds[blade.i].軍情處, odds[chief.i].軍情處);
+        assert.deepEqual(g.bot(), { key: 'send/11' }); // black direct
+        if (version >= 10) {
+            const colors = new Set(), seed = g.seed;
+            for (let i = 1; i <= 128; i++) {
+                g.seed = i;
+                colors.add(g.cards[Number(g.bot().key.split('/')[1])].color);
+            }
+            g.seed = seed;
+            assert.deepEqual(colors, new Set(['黑', '紅']));
+        }
+        play('send/11');
+        assert.equal(g.bot().key, String(version === 9 ? blade.i : chief.i));
+
+        // Continue along the recorded branch: the blue swap advanced 刀鋒 to two.
+        play('2', 'accept', 'pass', 'pass', 'swap/53', 'pass', 'pass', 'pass', 'pass');
+        assert.equal(g.intelCount(blade, '藍'), 2);
+        assert.equal(g.cards[Number(g.bot().key.split('/')[1])].color, '藍');
+        play('send/5', '5', 'reject', 'pass', 'pass', 'pass');
+        assert.equal(g.prompt.seat, 0);
+        assert.equal(g.view(0).transit.cardId, null);
+        assert.ok(g.prompt.options.every((o) => !o.key.startsWith('lure/')));
+        const passed = Match.replay(g.record());
+        assert.ok(passed.move(0, { key: 'pass' }));
+        assert.equal(passed.winner, '軍情處');
+        assert.deepEqual(g.bot(), { key: 'swap/56' });
+        play('swap/56', 'pass', 'pass');
+        assert.equal(g.turnNo, 4);
+        assert.equal(g.winner, null);
+        assert.deepEqual(blade.intel.map((id) => g.cards[id].color), ['藍', '藍', '黑']);
+    }
+});
+
+test('contest forecasts distinguish stopping an original card from moving an already swapped one', () => {
+    const g = tacticalTable([0, 1, 2, 3, 4, 5]);
+    const [sender, rival, ally] = g.players;
+    rival.intel = [findCard((c) => c.color === '藍')];
+    const stop = [{ player: rival, chance: [1, 1, 1] }];
+    const forecast = (canLure, canSwap) =>
+        g.contestedSendValues(sender, stop, '直達', canLure, canSwap, g.sendContestModel(sender), [0, 0, 0]);
+    const empty = forecast(false, false);
+    assert.equal(empty[2], 0); // no one can replace the black
+    const blueSwap = findCard((c) => c.name === '調包' && c.color === '藍');
+    rival.hand = [blueSwap];
+    const unprotected = forecast(false, false);
+    assert.ok(unprotected[2] < empty[2]);
+    rival.hand = [findCard((c) => c.name === '退回')]; // same publicly visible hand size
+    assert.deepEqual(forecast(false, false), unprotected);
+    ally.hand = [blueSwap]; // unknown friendly cards may allow a relocation
+    const covered = forecast(false, false);
+    assert.ok(covered[2] > unprotected[2]);
+    const ownSwap = forecast(false, true);
+    assert.ok(ownSwap[1] > covered[1]);
+    assert.equal(ownSwap[2], covered[2]); // a second swap is prohibited
+    assert.ok(forecast(true, false)[2] > covered[2]);
 });
 
 test('at two black the sender accounts for free refusals on both delivery routes and avoids a lethal return', () => {

@@ -38,7 +38,7 @@
     };
 
     class Match {
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 9) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 10) {
             const rules = rulesVersion < 3 ? D.legacy : D;
             if (seats.length !== rules.roles.length) throw Error('風聲須 ' + rules.roles.length + ' 個座位');
             this.cards = D.cardsForVersion(rulesVersion);
@@ -239,6 +239,7 @@
                 let bestSend = -Infinity;
                 for (const [i, o] of opts.entries()) {
                     if (o.mode !== 'send') continue;
+                    if (this.rulesVersion >= 10 && o.score < bestScore - 8) continue;
                     const color = this.cards[o.card].color;
                     const value = o.score + variations[colors.indexOf(color)] + 0.2 * this.tieHash(i);
                     if (value > bestSend) {
@@ -1372,9 +1373,77 @@
             return outcomes;
         }
 
+        sendContestModel(sender) {
+            const known = new Set(sender.hand.concat(this.players.flatMap((q) => q.intel)));
+            const unseen = this.cards.filter((c) => !known.has(c.id));
+            const rate = (test) => unseen.filter(test).length / (unseen.length || 1);
+            const hands = this.players.filter((q) => q.alive && q !== sender);
+            const assignments = this.inferRoles(sender).weighted.map(({ roles, weight }) => {
+                const sizes = [0, 0];
+                for (const q of hands) sizes[campRoles.indexOf(roles[q.i])] += q.hand.length;
+                return { roles, weight, sizes };
+            });
+            return {
+                assignments, publicRoles: this.roleProbs(null),
+                swap: colors.map((col) => rate((c) => c.name === '調包' && c.color === col)),
+                intercept: rate((c) => c.name === '截獲'),
+                lure: rate((c) => c.name === '調虎離山')
+            };
+        }
+
+        contestedSendValues(sender, outcomes, delivery, canLure, canSwap, model, values) {
+            const own = colors.indexOf(this.ownColor(sender));
+            const next = this.nextSeat(sender.i);
+            const revised = values.slice();
+            for (const { player, chance } of outcomes) {
+                for (let side = 0; side < 2; side++) {
+                    const count = this.intelCount(player, colors[side]);
+                    const friendly = side === own;
+                    if (count < (friendly ? 2 : 1)) continue;
+                    const canMove = player !== sender && !this.lockedSeats.has(player.i);
+                    const moveRate = model.intercept + (canMove ? model.lure : 0);
+                    const stopRate = moveRate + model.swap[1 - side] + model.swap[2];
+                    const ownMove = !friendly && canMove && canLure;
+                    const suspected = 0.25 + 0.75 * model.publicRoles[player.i][campRoles[side]];
+                    const blindRead = suspected * (count >= 2 ? 0.8 : 0.5);
+                    const readsDanger = delivery === '文本' ? suspected : blindRead;
+                    // A second intel can set up a winning return on the collector's next turn.
+                    const stakes = count >= 2 ? 48 : player === next ? 30 : 24;
+                    for (const { roles, weight, sizes } of model.assignments) {
+                        if (roles[player.i] !== campRoles[side]) continue;
+                        const defenders = sizes[1 - side];
+                        // The sender knows the original. Other defenders must recognize
+                        // an unseen threat and have a legal card to change the outcome.
+                        const stop = ownMove || (!friendly && canSwap) ? 1 :
+                            readsDanger * (1 - (1 - stopRate) ** defenders);
+                        if (friendly) {
+                            // A winning third card still has to survive the contest, including a forced return.
+                            const win = (1 - stop) * stakes + stop * 4; // even a stopped win costs a defender a card
+                            revised[own] += chance[own] * weight * (win - campProgressValue(true, 2));
+                            continue;
+                        }
+                        // Blocking costs a card and the other side can answer a relocation.
+                        revised[side] -= chance[side] * weight * stakes * (1 - 0.5 * stop);
+                        const support = 1 - (1 - model.swap[side]) ** sizes[side];
+                        // Once swapped, even an initially face-up card is hidden. A second swap is illegal.
+                        const relocate = ownMove ? 1 : blindRead * (1 - (1 - moveRate) ** defenders);
+                        const changed = weight * stakes * support * (1 - 0.5 * relocate);
+                        revised[own] -= chance[own] * changed;
+                        revised[2] -= chance[2] * changed;
+                    }
+                }
+            }
+            return revised;
+        }
+
         sendScore(p, cardId, route, cache, delivery = this.cards[cardId].delivery, colorIsPublic = false) {
             const c = this.cards[cardId];
-            const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '');
+            const considerContest = this.rulesVersion >= 10;
+            // A card sent as intel cannot also answer the contest from our hand.
+            const canLure = considerContest && p.hand.some((id) => id !== cardId && this.cards[id].name === '調虎離山');
+            const canSwap = considerContest && p.hand.some((id) => id !== cardId && this.cards[id].name === '調包' &&
+                (this.cards[id].color === '黑' || this.cards[id].color === this.ownColor(p)));
+            const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '') + (canLure ? '/移' : '') + (canSwap ? '/換' : '');
             let values = cache?.get(key);
             if (!values) {
                 const knownTo = colorIsPublic ? route.map((q) => q.i) : [];
@@ -1394,6 +1463,11 @@
                     // Even the whole ring can pass. Price that joint outcome separately from typical individual choices.
                     const lethalReturn = this.recipientOutcomeValue(p, p, '黑', p);
                     values[2] = 0.5 * values[2] + 0.5 * lethalReturn;
+                }
+                if (considerContest) {
+                    const model = cache?.get('contest') || this.sendContestModel(p);
+                    cache?.set('contest', model);
+                    values = this.contestedSendValues(p, outcomes, delivery, canLure, canSwap, model, values);
                 }
                 cache?.set(key, values);
             }

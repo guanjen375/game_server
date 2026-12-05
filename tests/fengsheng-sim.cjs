@@ -2,9 +2,9 @@
 // node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
 const { Match } = require('../games/assets/fengsheng.js');
 const { campColors } = require('../games/assets/fengsheng-data.js');
-const [games = 1500, firstSeed = 10001, version = 9] = process.argv.slice(2).map(Number);
-if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || ![7, 8, 9].includes(version)) {
-    throw Error('Expected a positive game count, an integer seed and rules version 7, 8 or 9');
+const [games = 1500, firstSeed = 10001, version = 10] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || ![7, 8, 9, 10].includes(version)) {
+    throw Error('Expected a positive game count, an integer seed and rules version 7 through 10');
 }
 const seats = Array.from({ length: 6 }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 const counts = {};
@@ -53,6 +53,20 @@ class ObservedMatch extends Match {
             }
             if (actor.hand.length >= 3 && !tr.publicColor) {
                 count('sendMix_' + tr.delivery + '_' + relation(actor, this.players[tr.intended]), chosen);
+            }
+            if (tr.delivery === '直達') {
+                const role = actor.role === '潛伏戰線' ? '軍情處' : '潛伏戰線';
+                const rivalColor = campColors[role];
+                const beliefs = this.roleProbs(actor, false);
+                const suspects = this.alivePlayers().filter((q) => q !== actor && beliefs[q.i][role] >= 0.6 - 1e-10);
+                const safer = suspects.filter((q) => !this.intelCount(q, rivalColor));
+                const collectors = suspects.filter((q) => this.intelCount(q, rivalColor) > 0 &&
+                    safer.some((other) => this.intelCount(other, '黑') === this.intelCount(q, '黑')));
+                if (collectors.length) {
+                    const group = 'directAddress_' + chosen;
+                    count(group, 'decisions');
+                    count(group, 'choseCollector', Number(collectors.some((q) => q.i === tr.intended)));
+                }
             }
             const hiddenBlack = color === '黑' && !tr.faceUp && !tr.publicColor;
             if (hiddenBlack) count(group, 'hiddenBlack');
