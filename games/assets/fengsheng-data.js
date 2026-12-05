@@ -210,15 +210,16 @@
     const sixSeatDeck = standardCards.concat(probes);
     const swapDeck = sixSeatDeck.map((c) => c.name === '識破' ? { ...c, name: '調包' } : c);
     const lockedCards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, locksOnSend: true } : c), lockedTimings, lockedDescriptions);
-    const cards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, name: '直達情報' } : c), actionTimings, actionDescriptions);
-    for (const c of cards) {
+    const publicProbeCards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, name: '直達情報' } : c), actionTimings, actionDescriptions);
+    for (const c of publicProbeCards) {
         if (!c.probe) continue;
         const spec = probeKinds[c.probe];
         c.shortRule = '試探一人的陣營。若是' + spec.targetRole + '，由他' +
             (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌') + '。';
     }
+    const cards = publicProbeCards.map((c) => c.probe ? { ...c, shortRule: '私下' + c.shortRule } : c);
     const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
-    const beforeRescueCards = cards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
+    const beforeRescueCards = publicProbeCards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
     const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
     const fiveSeatCards = printDeck(rawDeck, previousTimings, previousDescriptions);
     function cardsForVersion(version) {
@@ -226,6 +227,7 @@
         if (version === 3) return previousCards;
         if (version === 4) return chainCards;
         if (version === 7) return beforeRescueCards;
+        if (version === 8) return publicProbeCards;
         return version < 7 ? lockedCards : cards;
     }
 

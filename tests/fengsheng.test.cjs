@@ -702,8 +702,90 @@ test('a supply probe still confirms a full target without taking a card from the
     assert.ok(g.move(0, { key: String(target.i) }));
     assert.deepEqual(target.hand, [1, 2, 3, 4, 5, 6]);
     assert.deepEqual(g.pile, pile);
-    assert.equal(g.view(0).players[target.i].role, target.role);
-    assert.match(g.events.find((e) => e.kind === 'probe').text, /確認為軍情處.*手牌已滿六張/);
+    assert.equal(g.view(0).players[target.i].probeResult.role, target.role);
+    assert.match(g.view(0).events.find((e) => e.kind === 'probe').text, /確認為軍情處.*手牌已滿六張/);
+    assert.equal(g.view(1).players[target.i].role, null);
+    assert.equal(g.view(1).players[target.i].probeResult, undefined);
+});
+
+test('a functional probe hides its condition and result from every other seat, for either outcome and effect', () => {
+    for (const spec of Object.keys(D.probeKinds)) {
+        for (const targetSeat of [1, 2]) {
+            const g = tacticalTable();
+            const [user] = g.players, target = g.players[targetSeat];
+            const card = findCard((c) => c.probe === spec);
+            user.hand = [card, findCard((c) => c.name === '直達情報')];
+            const spare = findCard((c) => c.name === '退回');
+            target.hand = [spare];
+            const prior = g.roleProbs(g.players[4])[targetSeat];
+            startPlay(g, 'use/試探/' + card);
+            assert.ok(g.move(0, { key: String(targetSeat) }));
+            const hits = D.probeKinds[spec].targetRole === target.role;
+            const draws = D.probeKinds[spec].effect === 'draw';
+            if (hits && !draws) {
+                assert.match(g.view(targetSeat).prompt, /為【試探】棄置/);
+                assert.ok(g.move(targetSeat, { key: String(spare) }));
+            }
+            assert.equal(target.hand.length, hits ? (draws ? 2 : 0) : 1);
+            const played = g.view(0).events.find((e) => e.as === '試探');
+            assert.equal(played.card, card);
+            assert.ok(played.text.includes(D.probeKinds[spec].title));
+            assert.ok(g.view(0).events.find((e) => e.kind === 'probe').text.includes(target.role));
+            assert.equal(g.knownRoleOf(user, target), target.role);
+            assert.equal(g.knownRoleOf(g.assumedPlayer(user, user.role), target), null);
+            assert.equal(g.knownRoleOf(user, target), target.role);
+            assert.equal(g.publicClues[targetSeat].confirmed, null);
+            assert.equal(g.publicClues[targetSeat].excluded.size, 0);
+            assert.deepEqual(g.roleProbs(g.players[4])[targetSeat], prior);
+            for (const seat of [-1, 1, 2, 3, 4, 5]) {
+                const view = g.view(seat);
+                const use = view.events.find((e) => e.as === '試探');
+                assert.equal(use.card, undefined);
+                assert.equal(use.effect, undefined);
+                assert.equal(use.text, user.hero + '對' + target.hero + '使用【試探】');
+                assert.equal(view.events.find((e) => e.kind === 'probe').text, '對' + target.hero + '的【試探】已結算');
+                assert.equal(view.players[targetSeat].probeResult, undefined);
+            }
+        }
+    }
+});
+
+test('城府 can override a private probe and the subsequent 拷問 and 隔牆有耳 still trigger', () => {
+    const g = tacticalTable([], ['六姐', '老鬼', '情報處長', '老金', '刀鋒', '閃靈']);
+    const card = findCard((c) => c.probe === 'blueDraw');
+    g.players[0].hand = [card, 0];
+    g.players[1].hand = [1];
+    startPlay(g, 'use/試探/' + card);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.match(g.prompt.text, /就計/);
+    assert.ok(g.move(1, { key: 'yes' }));
+    assert.match(g.prompt.text, /城府/);
+    assert.ok(g.move(1, { key: 'skip' }));
+    assert.equal(g.knownRoleOf(g.players[0], g.players[1]), null);
+    assert.equal(g.view(0).players[1].probeResult, undefined);
+    assert.match(g.prompt.text, /拷問/);
+    assert.ok(g.move(0, { key: 'yes' }));
+    assert.match(g.prompt.text, /隔牆有耳/);
+});
+
+test('replay restores the probing seat’s private result in v9 and the public reveal in v8', () => {
+    const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
+    for (const version of [8, 9]) {
+        const g = new Match(lineup.map((name) => ({ name, ai: false })), 53, version);
+        lineup.forEach((hero, i) => assert.ok(g.move(i, { hero })));
+        const before = structuredClone(g.record());
+        const card = g.players[0].hand.find((id) => g.cards[id].probe === 'blueDraw');
+        assert.ok(g.move(0, { key: 'use/試探/' + card }));
+        assert.ok(g.move(0, { key: '1' }));
+        assert.ok(g.events.some((e) => e.kind === 'probe'));
+        const replay = Match.replay(g.record());
+        for (const seat of [0, 1, 2, -1]) assert.deepEqual(replay.view(seat), g.view(seat));
+        const observer = replay.view(2);
+        assert.equal(observer.players[1].role, version === 8 ? '潛伏戰線' : null);
+        assert.equal(observer.events.find((e) => e.as === '試探').card, version === 8 ? card : undefined);
+        assert.equal(replay.view(0).players[1].probeResult?.role, version === 9 ? '潛伏戰線' : undefined);
+        assert.equal(Match.replay(before).view(0).players[1].probeResult, undefined);
+    }
 });
 
 test('偷天 cannot remove intel for a full hand and can fill the sixth slot of another hand', () => {
@@ -1035,8 +1117,12 @@ test('each private prediction uses the BOT model at its public event, through a 
         const history = g.view(seat).rolePredictions;
         assert.deepEqual(history.filter((step) => step.id < reveal.id), before[i]);
         assert.deepEqual(history.at(-1).probs, g.roleProbs(g.players[seat]));
-        assert.equal(history.at(-1).id, reveal.id);
-        assert.ok(Math.abs(history.at(-1).probs[1][g.players[1].role] - 1) < 1e-12);
+        if (seat === 0) {
+            assert.equal(history.at(-1).id, reveal.id);
+            assert.ok(Math.abs(history.at(-1).probs[1][g.players[1].role] - 1) < 1e-12);
+        } else {
+            assert.deepEqual(history, before[i]);
+        }
     }
     assert.ok(g.events.every((e) => !('rolePredictions' in e) && !('probs' in e)));
     assert.ok(!('rolePredictions' in g.record()));
@@ -1188,15 +1274,18 @@ test('an informed sender luring a cipher to a teammate at two is a color clue be
 });
 
 test('choosing face-up intel updates the public forecast at send, without counting the same card on receipt', () => {
-    const g = tacticalTable([1]), observer = 3;
-    const open = findCard((c) => c.delivery === '文本' && c.color === '紅');
-    g.players[0].hand = [open, findCard((c) => c.color === '黑')];
-    const before = g.roleProbs(g.players[observer]);
-    startPlay(g, 'send/' + open);
-    const sent = predictionAt(g, 'transmit', observer);
-    assert.ok(sent[0].潛伏戰線 > before[0].潛伏戰線);
-    assert.ok(g.move(1, { key: 'accept' }));
-    assert.deepEqual(predictionAt(g, 'intel', observer), sent);
+    for (const version of [8, 9]) {
+        const g = tacticalTable([1], undefined, version), observer = 3;
+        const open = findCard((c) => c.delivery === '文本' && c.color === '紅');
+        g.players[0].hand = [open, findCard((c) => c.color === '黑')];
+        const before = g.roleProbs(g.players[observer]);
+        startPlay(g, 'send/' + open);
+        const sent = predictionAt(g, 'transmit', observer);
+        assert.notEqual(sent[0].潛伏戰線, before[0].潛伏戰線);
+        if (version === 8) assert.ok(sent[0].潛伏戰線 > before[0].潛伏戰線);
+        assert.ok(g.move(1, { key: 'accept' }));
+        assert.deepEqual(predictionAt(g, 'intel', observer), sent);
+    }
 });
 
 test('a third red intel without victory rules out red, while even a strong guess cannot confirm a target', () => {
@@ -2061,6 +2150,41 @@ test('an unknown sender is treated cautiously; only a publicly settled card upda
     assert.ok(g.move(1, g.bot()));
     assert.ok(g.players[0].intel.includes(black));
     assert.ok(estimatedBlack() > before);
+});
+
+test('BOT mixes comparable sends throughout the game and keeps decisive winning and black attacks', () => {
+    const colors = ['紅', '藍', '黑'];
+    const hand = colors.map((color) => findCard((c) => c.color === color && c.name === '直達情報'));
+    function sampledSends(g, turn) {
+        g.turnNo = turn;
+        g.players[0].hand = hand.slice();
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
+        const selected = new Set();
+        const rng = g.rng;
+        for (let seed = 1; seed <= 128; seed++) {
+            g.seed = seed;
+            const move = g.bot();
+            assert.deepEqual(g.bot(), move);
+            selected.add(move.key);
+        }
+        assert.equal(g.rng, rng);
+        return selected;
+    }
+    const unknown = tacticalTable();
+    for (const turn of [1, 21]) assert.deepEqual(sampledSends(unknown, turn), new Set(hand.map((id) => 'send/' + id)));
+
+    const known = tacticalTable([0, 1, 2, 3, 4, 5]);
+    const [sender, rival] = known.players;
+    sender.intel = D.cards.filter((c) => c.color === '紅' && c.name === '退回').slice(0, 2).map((c) => c.id);
+    assert.deepEqual(sampledSends(known, 21), new Set(['send/' + hand[0]]));
+    sender.intel = [];
+    rival.intel = D.cards.filter((c) => c.color === '黑' && c.name === '燒毀').slice(0, 2).map((c) => c.id);
+    known.blindReceipts[1] = Array.from({ length: 8 }, () => ({ sender: 0, delivery: '直達', took: true }));
+    assert.deepEqual(sampledSends(known, 21), new Set(['send/' + hand[2]]));
+    assert.ok(known.move(0, known.bot()));
+    assert.deepEqual(known.bot(), { key: '1' });
+    assert.ok(known.move(0, known.bot()));
+    assert.equal(known.view(1).transit.cardId, null);
 });
 
 test('at two black the sender accounts for free refusals on both delivery routes and avoids a lethal return', () => {

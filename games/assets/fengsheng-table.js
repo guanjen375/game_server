@@ -45,7 +45,11 @@
         return predictionPercent.format(value);
     }
 
-    function rolePrediction(row) {
+    function rolePrediction(row, probe) {
+        if (probe) {
+            const status = '私查確認・' + D.camps[probe.role];
+            return { status, label: status };
+        }
         if (!row) return;
         const red = row.潛伏戰線, blue = row.軍情處;
         if (Math.abs(red - blue) < 1e-10) return { status: '紅藍各半', label: '紅藍各半' };
@@ -203,7 +207,7 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const wanted = D.campColors[p.role];
+        const wanted = D.campColors[p.role || p.probeResult?.role];
         const statusText = !p.alive || v.over
             ? ''
             : isTarget
@@ -394,6 +398,7 @@
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
                 $('intelVisibilityRules').hidden = version < 7;
+                $('privateProbeRules').hidden = version < 9;
                 $('briefReceiptTiming').textContent = version >= 7 ? '進入爭奪的提示' : '強制收下';
                 this.tableTitle = (legacy ? '五人' : '六人') + '暗身分局';
                 document.title = '風聲｜' + this.tableTitle;
@@ -634,7 +639,7 @@
                 const fBox = $('field').getBoundingClientRect(),
                     a = fromEl.getBoundingClientRect(),
                     b = toEl.getBoundingClientRect();
-                const flyer = cardNode(e.kind === 'transmit' && !e.faceUp ? null : this.cards[e.card], { compact: true, delivery: e.delivery });
+                const flyer = cardNode(e.kind === 'transmit' && !e.faceUp ? null : this.cards[e.card], { compact: true, delivery: e.delivery || e.as });
                 flyer.style.position = 'absolute';
                 flyer.style.left = a.left - fBox.left + a.width * 0.25 + 'px';
                 flyer.style.top = a.top - fBox.top + a.height * 0.2 + 'px';
@@ -734,7 +739,7 @@
                 const wrap = document.createElement('div');
                 wrap.className = 'lane-item' + (idx ? ' is-past' : '');
                 const visibleCard = e.kind === 'transmit' && !e.faceUp ? null : e.card;
-                const card = cardNode(this.cards[visibleCard], { compact: true, inspect: true, delivery: e.delivery });
+                const card = cardNode(this.cards[visibleCard], { compact: true, inspect: true, delivery: e.delivery || e.as });
                 const stamp = document.createElement('span');
                 stamp.className = 'lane-stamp';
                 const who = document.createElement('b');
@@ -864,11 +869,12 @@
 
         seatAtEvent(p) {
             const state = this.view.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId);
-            if (!state) return p;
+            const probeResult = p.probeResult?.id <= this.presentedId ? p.probeResult : undefined;
+            if (!state) return { ...p, probeResult };
             const role = p.i === this.seat ? p.role : state.role;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
-            return { ...p, ...state, role, camp: D.camps[role] || null, counts };
+            return { ...p, ...state, role, probeResult, camp: D.camps[role] || null, counts };
         }
 
         renderSeats() {
@@ -889,7 +895,7 @@
             const isTarget = (i) => !playing && (targetChoice(i) || directOpt?.directTargets?.includes(i));
             const probs = this.predictionsAtEvent();
             const renderSeat = (p) => seatHtml(p, v, this.seat, isTarget(p.i),
-                directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount, rolePrediction(probs?.[p.i]));
+                directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount, rolePrediction(probs?.[p.i], p.probeResult));
             const n = ps.length;
             const rivalOffsets = Array.from({ length: n - 1 }, (_, k) => n - 1 - k);
             $('field').classList.toggle('is-targeting', ps.some((p) => isTarget(p.i)));
@@ -1146,7 +1152,7 @@
             if (!p || !h) return;
             this.detailSeat = i;
             const roleText = p.role ? p.role + '（' + p.camp + '）' :
-                rolePrediction(this.predictionsAtEvent()?.[i])?.label || '未知身分（暗置）';
+                rolePrediction(this.predictionsAtEvent()?.[i], p.probeResult)?.label || '未知身分（暗置）';
             $('detailTitle').textContent = h.name + ' · ' + roleText;
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery';
@@ -1218,13 +1224,15 @@
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
             const probs = this.predictionsAtEvent();
             if (!probs) return;
-            $('predictionPerspective').textContent = '依三紅三藍、你的身分（' + v.players[this.seat].role + '）和目前播到的公開戰報推算。';
+            $('predictionPerspective').textContent = '依三紅三藍、你的身分（' + v.players[this.seat].role + '）' +
+                (this.rulesVersion >= 9 ? '、你的私下試探和目前播到的公開戰報推算。' : '和目前播到的公開戰報推算。');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
                 const row = probs[p.i];
                 const publicRole = caughtUp ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
-                const status = publicRole ? '已公開・' + D.camps[publicRole] : rolePrediction(row).status;
+                const probe = p.probeResult?.id <= this.presentedId ? p.probeResult : undefined;
+                const status = publicRole ? '已公開・' + D.camps[publicRole] : rolePrediction(row, probe).status;
                 return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(p.hero || p.name) + '</span>' +
                     '<span class="prediction-status">' + status + '</span></th>' +
                     '<td>' + format(row.潛伏戰線, row.軍情處) + '</td><td>' + format(row.軍情處, row.潛伏戰線) + '</td></tr>';

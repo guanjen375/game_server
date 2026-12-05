@@ -76,6 +76,7 @@ async function checkPredictions(frame) {
             status: [...dialog.querySelectorAll('.prediction-status')].map((el) => el.textContent),
             expectedStatus: others.map((p) => {
                 if (p.role) return '已公開・' + p.camp;
+                if (p.probeResult) return '私查確認・' + FengshengData.camps[p.probeResult.role];
                 const { 潛伏戰線: red, 軍情處: blue } = probs[p.i];
                 if (!red || !blue) return '推算確定・' + (red ? '紅方' : '藍方');
                 if (Math.abs(red - blue) < 1e-10) return '紅藍各半';
@@ -123,7 +124,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 8, players: 6, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 9, players: 6, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -131,6 +132,57 @@ async function checkUndo(page) {
     assert.match(result.deck, /81 張/);
     assert.match(result.card, /軍情處.*棄/);
     assert.match(result.restored, /試探 · 盤查軍情/);
+}
+
+async function checkPrivateProbe(page) {
+    const card = await page.evaluate(() => {
+        const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
+        const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
+        lineup.forEach((hero, i) => g.move(i, { hero }));
+        for (const p of g.players) p.hand = [];
+        const kind = g.players[1].role === '潛伏戰線' ? 'redDraw' : 'blueDraw';
+        const probe = g.cards.find((c) => c.probe === kind);
+        g.players[0].hand = [probe.id, g.cards.find((c) => c.name === '直達情報').id];
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
+        game.reset();
+        game.match = g;
+        game.seat = 0;
+        game.refresh(g.view(0), true);
+        return probe.id;
+    });
+    await page.click('#hand [data-card="' + card + '"]');
+    await page.click('#actions [data-choice="use/試探/' + card + '"]');
+    assert.match(await page.$eval('#decision', (el) => el.textContent), /只有你看得到試探條件和結果/);
+    await page.click('.seat.target[data-seat="1"]');
+    const result = await page.evaluate(() => {
+        const g = game.match, target = g.players[1];
+        const events = g.events.filter((e) => e.as === '試探' || e.kind === 'probe');
+        const read = () => {
+            game.renderPredictions();
+            const status = [...document.querySelectorAll('#predictionRows tr')].find((r) =>
+                r.querySelector('.prediction-seat').textContent.startsWith('2 號')).querySelector('.prediction-status').textContent;
+            game.openHistory();
+            const log = events.map((e) => document.querySelector('.history-row[data-event-id="' + e.id + '"]').lastChild.textContent);
+            document.getElementById('logDialog').close();
+            return { status, badge: document.querySelector('#rivals [data-seat="1"] .identity').textContent, log };
+        };
+        game.clearPlayback();
+        game.refresh(g.view(0), true);
+        const actor = read();
+        game.presentedId = events[0].id;
+        const earlyMarker = game.seatAtEvent(game.view.players[1]).probeResult;
+        game.renderPredictions();
+        const earlyStatus = document.querySelector('#predictionRows .prediction-status').textContent;
+        game.syncRoom({ ...g.view(2), round: 91 }, 2);
+        clearTimeout(game.botTimer);
+        return { actor, observer: read(), earlyMarker, earlyStatus, camp: target.camp, role: target.role };
+    });
+    assert.equal(result.actor.status, '私查確認・' + result.camp);
+    assert.equal(result.actor.badge, result.actor.status);
+    assert.ok(result.actor.log.every((s) => s.startsWith('【僅你可見】') && s.includes(result.role)));
+    assert.equal(result.earlyMarker, undefined);
+    assert.doesNotMatch(result.earlyStatus + result.observer.status + result.observer.badge, /私查確認|已公開/);
+    assert.deepEqual(result.observer.log, ['刀鋒對黑玫瑰使用【試探】', '對黑玫瑰的【試探】已結算']);
 }
 
 async function checkBurnRescue(page) {
@@ -752,6 +804,7 @@ async function checkCardFaces(frame, columns) {
         await checkDirectSendAndSwap(b);
         await checkRecipientPreview(b);
         await checkInterceptThenSwap(b);
+        await checkPrivateProbe(b);
         await checkBurnRescue(b);
         await checkResponseOrder(b);
         console.log('Solo 6-player mobile layout, hidden identities and intel transmission verified');

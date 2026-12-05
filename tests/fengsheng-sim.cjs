@@ -2,9 +2,9 @@
 // node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
 const { Match } = require('../games/assets/fengsheng.js');
 const { campColors } = require('../games/assets/fengsheng-data.js');
-const [games = 1500, firstSeed = 10001, version = 8] = process.argv.slice(2).map(Number);
-if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || ![7, 8].includes(version)) {
-    throw Error('Expected a positive game count, an integer seed and rules version 7 or 8');
+const [games = 1500, firstSeed = 10001, version = 9] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || ![7, 8, 9].includes(version)) {
+    throw Error('Expected a positive game count, an integer seed and rules version 7, 8 or 9');
 }
 const seats = Array.from({ length: 6 }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 const counts = {};
@@ -36,9 +36,31 @@ class ObservedMatch extends Match {
     event(kind, actor, text, detail = {}) {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
+        if (kind === 'turn') {
+            if (actor.i <= this.lastSeat) this.afterFirstLap = true;
+            this.lastSeat = actor.i;
+        }
         if (kind === 'transmit') {
-            this.sent = { sender: actor, blackCipher: tr.delivery === '密電' && this.cards[tr.cardId].color === '黑',
+            const color = this.cards[tr.cardId].color;
+            const own = campColors[actor.role];
+            const chosen = color === own ? 'own' : color === '黑' ? 'black' : 'rival';
+            const group = this.afterFirstLap ? 'laterSends' : 'firstLapSends';
+            count(group, chosen);
+            const alternatives = actor.hand.map((cid) => this.cards[cid].color).concat(color);
+            if (alternatives.includes('紅') && alternatives.includes('藍')) {
+                count(group, 'bothAvailable');
+                count(group, 'choseOwnWithBoth', Number(color === own));
+            }
+            if (actor.hand.length >= 3 && !tr.publicColor) {
+                count('sendMix_' + tr.delivery + '_' + relation(actor, this.players[tr.intended]), chosen);
+            }
+            const hiddenBlack = color === '黑' && !tr.faceUp && !tr.publicColor;
+            if (hiddenBlack) count(group, 'hiddenBlack');
+            this.sent = { sender: actor, group, hiddenBlack, blackCipher: tr.delivery === '密電' && color === '黑',
                 forecast: this.forecast, first: true, swapped: false };
+        }
+        if (kind === 'intel' && detail.delivery && this.sent.hiddenBlack && !this.sent.swapped && actor.role !== this.sent.sender.role) {
+            count(this.sent.group, 'hiddenBlackReceivedByRival');
         }
         if (kind === 'dying' || kind === 'death') count('rescue', kind);
         if (kind === 'intel' && detail.delivery && this.sent.blackCipher) {
