@@ -124,7 +124,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 10, players: 6, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 11, players: 6, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -132,6 +132,32 @@ async function checkUndo(page) {
     assert.match(result.deck, /81 張/);
     assert.match(result.card, /軍情處.*棄/);
     assert.match(result.restored, /試探 · 盤查軍情/);
+}
+
+async function checkEndTurnDiscard(page) {
+    const hand = await page.evaluate(() => {
+        const seats = Array.from({ length: 6 }, (_, i) => ({ name: 'P' + i, ai: i > 0 }));
+        const g = new Fengsheng.Match(seats, 53);
+        g.move(0, { hero: '刀鋒' });
+        while (g.turnNo === 1 && g.phase !== '棄牌') g.move(g.prompt.seat, g.bot());
+        game.reset();
+        game.match = g;
+        game.seat = 0;
+        game.refresh(g.view(0), true);
+        return g.players[0].hand.slice();
+    });
+    assert.equal(await page.$eval('#phaseStrip [aria-current]', (el) => el.textContent), '棄牌');
+    assert.match(await page.$eval('#decision', (el) => el.textContent), /逐張棄置/);
+    await page.click('#hand [data-card="' + hand[0] + '"]');
+    const confirm = '#actions [data-choice="discard/' + hand[0] + '"]';
+    await checkViewport(page, [confirm, '#actions [data-choice="pass"]']);
+    await page.click(confirm);
+    await page.waitForFunction(() => !game.running && game.view.phase === '棄牌');
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), hand.slice(1));
+    await page.click('#undoBtn');
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), hand);
+    await page.click('#actions [data-choice="pass"]');
+    assert.equal(await page.evaluate(() => game.match.turnNo), 2);
 }
 
 async function checkPrivateProbe(page) {
@@ -527,6 +553,7 @@ async function checkInterceptThenSwap(page) {
         const lureRow = () => game.view.events.findLast((e) => e.as === '調虎離山').id;
         const beforePass = lureRow();
         move(0, 'pass'); // Declining 攻守兼備 resumes the forced return in a separate update.
+        move(0, 'pass'); // Keep the sender's remaining hand at the end of the turn.
         show(0);
         return { choices, single, timing, before, spectator, hidden, reason, inspected, reader, swapper, history,
             sameRow: beforePass === lureRow(), nextTurn: g.turnNo, nextTrail: trail() };
@@ -801,6 +828,7 @@ async function checkCardFaces(frame, columns) {
             e.kind === 'transmit' && game.presentedId === e.id && document.getElementById('decision').textContent === e.text
         ));
         await checkUndo(b);
+        await checkEndTurnDiscard(b);
         await checkDirectSendAndSwap(b);
         await checkRecipientPreview(b);
         await checkInterceptThenSwap(b);

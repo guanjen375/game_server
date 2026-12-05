@@ -38,7 +38,7 @@
     };
 
     class Match {
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 10) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 11) {
             const rules = rulesVersion < 3 ? D.legacy : D;
             if (seats.length !== rules.roles.length) throw Error('風聲須 ' + rules.roles.length + ' 個座位');
             this.cards = D.cardsForVersion(rulesVersion);
@@ -232,7 +232,8 @@
                     }
                 }
             }
-            if (this.rulesVersion >= 9 && pick.mode === 'send') {
+            if (this.rulesVersion >= 9 && pick.mode === 'send' &&
+                (this.rulesVersion < 11 || !this.rivalCollectors(this.players[this.prompt.seat]).length)) {
                 // Sample once per color. Extra copies or a second way to send the same
                 // card must not give that color extra chances. A large tactical lead stands.
                 const variations = colors.map((_, i) => 16 * this.tieHash(100 + i));
@@ -1373,8 +1374,23 @@
             return outcomes;
         }
 
+        rivalCollectors(sender) {
+            const role = campRoles.find((r) => r !== sender.role);
+            const beliefs = this.roleProbs(sender);
+            return this.alivePlayers().filter((q) => q !== sender && this.intelCount(q, campColors[role]) >= 2 && beliefs[q.i][role] > 0);
+        }
+
         sendContestModel(sender) {
             const known = new Set(sender.hand.concat(this.players.flatMap((q) => q.intel)));
+            if (this.rulesVersion >= 11) {
+                // Only face-up discards since the last shuffle are known to be out of play.
+                for (let i = this.events.length - 1; i >= 0; i--) {
+                    const e = this.events[i];
+                    if (e.kind === 'shuffle') break;
+                    if ((e.kind === 'card' || e.kind === 'burn') && e.card != null) known.add(e.card);
+                    if (e.kind === 'swap') known.add(e.discarded);
+                }
+            }
             const unseen = this.cards.filter((c) => !known.has(c.id));
             const rate = (test) => unseen.filter(test).length / (unseen.length || 1);
             const hands = this.players.filter((q) => q.alive && q !== sender);
@@ -1385,13 +1401,58 @@
             });
             return {
                 assignments, publicRoles: this.roleProbs(null),
+                collectors: this.rulesVersion >= 11 ? this.rivalCollectors(sender) : [],
                 swap: colors.map((col) => rate((c) => c.name === '調包' && c.color === col)),
                 intercept: rate((c) => c.name === '截獲'),
                 lure: rate((c) => c.name === '調虎離山')
             };
         }
 
-        contestedSendValues(sender, outcomes, delivery, canLure, canSwap, model, values) {
+        matchPointLoss(rival, outcomes, visible, canLure, canSwap, model) {
+            const loss = [0, 0, 0];
+            const holds = (rate, slots) => 1 - (1 - rate) ** slots;
+            // A collector can gamble on a face-down intercept even without a decrypt.
+            const read = visible ? 1 : 0.65;
+            for (const { roles, weight, sizes } of model.assignments) {
+                const collectors = model.collectors.filter((q) => roles[q.i] === campRoles[rival]);
+                if (!collectors.length) continue;
+                const collectorHands = collectors.reduce((n, q) => n + q.hand.length, 0);
+                const intercept = holds(model.intercept, collectorHands);
+                const winSwap = model.swap[rival];
+                const alliedHands = sizes[1 - rival];
+                const move = model.intercept + model.lure;
+                // A defender can move the intel again. A retained swap can only answer the original.
+                const originalStands = 1 - 0.5 * (canLure || canSwap ? 1 : read * holds(move + model.swap[1 - rival] + model.swap[2], alliedHands));
+                const replacementStands = 1 - 0.5 * (canLure ? 1 : holds(move, alliedHands));
+                let passedCollector = false;
+                let reachedHands = 0;
+                // Walk the actual route from its first seat to its forced return. Every
+                // living collector, including seats off this route, can still intercept.
+                for (let i = outcomes.length - 1; i >= 0; i--) {
+                    const { player, chance } = outcomes[i];
+                    const receiving = collectors.includes(player);
+                    if (receiving) reachedHands += player.hand.length;
+                    const claim = receiving ? 1 : passedCollector ? read : 0;
+                    const original = claim + (1 - claim) * read * intercept;
+                    loss[rival] += weight * chance[rival] * original * originalStands;
+
+                    // An earlier collector with a matching swap can choose to accept.
+                    // Off-route, the camp needs both an intercept in a collector's hand
+                    // and a matching swap in a distinct slot, possibly in a teammate's hand.
+                    const personalSwap = holds(winSwap, reachedHands);
+                    const otherSlots = Math.max(0, sizes[rival] - Math.max(1, reachedHands));
+                    const replacement = receiving ? holds(winSwap, sizes[rival]) :
+                        personalSwap + (1 - personalSwap) * intercept * holds(winSwap, otherSlots);
+                    for (const color of [1 - rival, 2]) {
+                        loss[color] += weight * chance[color] * replacement * replacementStands;
+                    }
+                    passedCollector ||= receiving;
+                }
+            }
+            return loss;
+        }
+
+        contestedSendValues(sender, outcomes, delivery, canLure, canSwap, model, values, colorIsPublic = false) {
             const own = colors.indexOf(this.ownColor(sender));
             const next = this.nextSeat(sender.i);
             const revised = values.slice();
@@ -1400,6 +1461,7 @@
                     const count = this.intelCount(player, colors[side]);
                     const friendly = side === own;
                     if (count < (friendly ? 2 : 1)) continue;
+                    if (this.rulesVersion >= 11 && !friendly && count >= 2) continue; // priced across the whole table below
                     const canMove = player !== sender && !this.lockedSeats.has(player.i);
                     const moveRate = model.intercept + (canMove ? model.lure : 0);
                     const stopRate = moveRate + model.swap[1 - side] + model.swap[2];
@@ -1433,7 +1495,10 @@
                     }
                 }
             }
-            return revised;
+            if (!model.collectors.length) return revised;
+            const loss = this.matchPointLoss(1 - own, outcomes, delivery === '文本' || colorIsPublic, canLure, canSwap, model);
+            // Losing the game outweighs ordinary progress, even on a route that usually lands safely.
+            return revised.map((value, i) => value - 96 * loss[i]);
         }
 
         sendScore(p, cardId, route, cache, delivery = this.cards[cardId].delivery, colorIsPublic = false) {
@@ -1467,7 +1532,7 @@
                 if (considerContest) {
                     const model = cache?.get('contest') || this.sendContestModel(p);
                     cache?.set('contest', model);
-                    values = this.contestedSendValues(p, outcomes, delivery, canLure, canSwap, model, values);
+                    values = this.contestedSendValues(p, outcomes, delivery, canLure, canSwap, model, values, colorIsPublic);
                 }
                 cache?.set(key, values);
             }
@@ -3808,10 +3873,31 @@
                 return choice(String(q.i), q.hero + tag, scorer(q), { target: q.i,
                     ...(sendColor ? { receiptCount: this.receiptCount(q, sendColor, p.i) } : {}) });
             });
-            opts.push(choice('cancel', '取消選牌', -100));
+            // A compulsory send still needs an address when every target risks a loss.
+            opts.push(choice('cancel', '取消選牌', this.rulesVersion >= 11 && sendColor ? -Infinity : -100));
             const ans = yield* this.ask(p, promptText, opts);
             if (!ans || ans === 'cancel') return null;
             return this.players[Number(ans)] || null;
+        }
+
+        *endTurnDiscard(p, nextDraw) {
+            if (!p.alive || this.winner || !p.hand.length) return;
+            this.phase = '棄牌';
+            while (p.hand.length) {
+                const needsRoom = this.handSpace(p) < nextDraw;
+                const options = p.hand.map((id) => {
+                    const card = this.cards[id];
+                    const lastDefense = ['截獲', '調包', '調虎離山', '燒毀'].includes(card.name) &&
+                        !p.hand.some((other) => other !== id && this.cards[other].name === card.name);
+                    const keep = this.handKeepValue(p, id, true) + Number(card.color === this.ownColor(p)) + (lastDefense ? 2.5 : 0);
+                    return choice('discard/' + id, '棄置 ' + this.cardSummary(id), (needsRoom ? 2 : -1) - keep, { card: id, mode: 'discard' });
+                });
+                options.push(choice('pass', '結束回合', 0));
+                const key = yield* this.ask(p, '回合末可逐張棄置手牌。想保留其餘手牌時，點「結束回合」。', options);
+                if (!key || key === 'pass') break;
+                this.discardHandCard(p, Number(key.split('/')[1]));
+                this.event('discard', p, p.hero + '在回合末棄置了 1 張手牌');
+            }
         }
 
         *runTurn(p) {
@@ -4083,13 +4169,14 @@
                     const locking = c.locksOnSend || (this.rulesVersion < 7 && skill);
                     if (c.delivery === '直達' || skill) {
                         const others = this.alivePlayers().filter((q) => q.i !== p.i);
+                        const routes = new Map();
                         const target = yield* this.chooseTargetFor(
                             p,
                             this.rulesVersion >= 7 ? '選一人直達傳出' + intelNature(c.color) + '。' + D.directSendVisibility(skill) +
                                 '對方可以收下，也可以拒收退回給你。' :
                                 locking ? '【鎖定直達】點選收件人。這張情報到他面前時必收。' : '【直達情報】請點選要將這份情報直達給哪位角色',
                             others,
-                            (q) => this.directSendTargetScore(p, q, cid, undefined, skill), this.rulesVersion >= 7 ? c.color : null
+                            (q) => this.directSendTargetScore(p, q, cid, routes, skill), this.rulesVersion >= 7 ? c.color : null
                         );
                         if (!target) continue;
                         yield* this.transmitIntel(p, cid, target.i, skill);
@@ -4100,6 +4187,7 @@
                     }
                 }
             }
+            if (this.rulesVersion >= 11) yield* this.endTurnDiscard(p, drawCount);
         }
 
         *run() {

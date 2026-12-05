@@ -1132,8 +1132,9 @@ dialog::backdrop {
     .table-header { min-height: 40px; padding-block: 1px; }
     .draft-head h2 { font-size: 18px; }
 }
-@media (max-width: 400px) {
-    .phase-strip > span { padding-inline: 2px; }
+@media (max-width: 440px) {
+    .phase-strip { gap: 0; font-size: 12px; }
+    .phase-strip > span { padding-inline: 1px; }
 }
 .play-zone:has(> .desk-zone[popover]) { display: flex; flex-direction: column; }
 .play-zone:has(> .desk-zone[popover]) > .decision-bar { flex: 1; }

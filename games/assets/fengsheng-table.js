@@ -10,7 +10,7 @@
         );
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const majorActionSeconds = [4, 5];
-    const briefEvents = new Set(['turn', 'draw', 'MustAccept', 'acceptIntent', 'deal', 'shuffle']);
+    const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle']);
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const draftPacks = ['全部', '公開特工', '潛伏特工'];
@@ -136,6 +136,7 @@
         if (!el) return;
         const phases = version >= 7 ? ['摸牌', '佈局', '傳遞', '爭奪', '結算'] :
             version >= 5 ? [...D.phases.slice(0, 3), '爭奪', ...D.phases.slice(3)] : D.phases;
+        if (version >= 11) phases.push('棄牌');
         if (version >= 7 && current === '接收') current = '結算';
         el.replaceChildren(
             ...phases.flatMap((p) => p === responsePhase ? [p, '回應'] : [p]).map((p) => {
@@ -394,6 +395,7 @@
                 this.skillDescriptions = D.skillsForVersion(version);
                 $('cardOrderRules').hidden = version !== 4;
                 $('simpleCardRules').hidden = version < 5;
+                $('endDiscardRules').hidden = version < 11;
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
@@ -1064,6 +1066,7 @@
                     let status = uses.length ? '可選擇' : playing ? '戰報播放中' : unavailableReason(this.cards[id], v, this.seat);
                     if (canSend) status = this.cards[id].locksOnSend ? '鎖定直達 · 指定必收' : canAction ? '可發動功能／傳情報' : '可傳情報';
                     else if (canAction) status = '可發動功能';
+                    else if (uses.some((o) => o.mode === 'discard')) status = '可棄置';
                     const b = cardNode(this.cards[id], { status, effect: uses.length === 1 ? uses[0].effect : undefined });
                     b.setAttribute('aria-pressed', String(this.selected === id));
                     if (!uses.length) b.classList.add('inactive');
@@ -1115,6 +1118,8 @@
             let opts = v.options;
             if (this.selected != null && selectedUses.length) {
                 opts = opts.filter((o) => o.card === this.selected || o.key === 'pass');
+            } else if (v.phase === '棄牌') {
+                opts = opts.filter((o) => o.card == null);
             } else if (v.phase === '佈局' && opts.some((o) => o.mode === 'send')) {
                 // Keep only character active skills in the bar until a hand card is clicked
                 opts = opts.filter((o) => o.card == null || !(me.hand || []).includes(o.card));

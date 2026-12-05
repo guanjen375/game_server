@@ -19,9 +19,9 @@ function findCard(predicate, used = new Set(), cards = D.cards) {
 const chainCard = (predicate, used) => findCard(predicate, used, D.cardsForVersion(4));
 const chainTable = (revealed) => tacticalTable(revealed, undefined, 4);
 
-function tacticalTable(revealed = [], lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'], version) {
+function tacticalTable(revealed = [], lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'], version, roles = tacticalRoles) {
     const g = new Match(lineup.map((name) => ({ name, ai: false })), 53, version);
-    tacticalRoles.forEach((role, i) => {
+    roles.forEach((role, i) => {
         g.players[i].role = role;
         g.players[i].camp = D.camps[role];
         if (revealed.includes(i)) g.publicClues[i].confirmed = role;
@@ -642,6 +642,65 @@ test('hands stop at six during draws and transfers, without touching undrawn or 
     old.players[0].hand = [0, 1, 2, 3, 4, 5];
     old.pile = [10, 11];
     assert.deepEqual(old.draw(old.players[0], 2), [11, 10]);
+});
+
+test('only the active player can discard zero to all hand cards after receipt; partial discards replay', () => {
+    const seats = botSeats();
+    seats[0].ai = false;
+    const g = new Match(seats, 53);
+    assert.ok(g.move(0, { hero: '刀鋒' }));
+    while (g.turnNo === 1 && g.phase !== '棄牌') assert.ok(g.move(g.prompt.seat, g.bot()));
+    assert.equal(g.phase, '棄牌');
+    assert.equal(g.transit, null);
+    assert.ok(g.events.some((e) => e.kind === 'intel'));
+    const hand = g.players[0].hand.slice(), pile = g.pile.slice();
+    assert.ok(hand.length >= 3 && hand.length < D.handLimit);
+    const prefix = structuredClone(g.record());
+    const keepAll = Match.replay(prefix);
+    assert.ok(keepAll.move(0, { key: 'pass' }));
+    assert.deepEqual(keepAll.players[0].hand, hand);
+    assert.equal(keepAll.turnNo, 2);
+    assert.equal(Match.replay({ ...prefix, rulesVersion: 10 }).turnNo, 2);
+
+    const discard = (id) => ({ key: 'discard/' + id });
+    assert.deepEqual(g.view(1).options, []);
+    assert.equal(g.move(1, discard(hand[0])), false);
+    assert.equal(g.move(0, discard(g.players[1].hand[0])), false);
+    assert.ok(g.move(0, discard(hand[0])));
+    assert.equal(g.move(0, discard(hand[0])), false);
+    assert.deepEqual(g.players[0].hand, hand.slice(1));
+    assert.equal(g.discard.at(-1), hand[0]);
+    assert.deepEqual(g.pile, pile);
+    assert.equal(g.phase, '棄牌');
+    const event = g.view(1).events.at(-1);
+    assert.equal(event.kind, 'discard');
+    assert.equal(event.card, undefined);
+    assert.equal(g.view(1).players[0].handCount, hand.length - 1);
+    const partial = Match.replay(g.record());
+    assert.deepEqual(partial.view(0), g.view(0));
+    assert.ok(partial.move(0, { key: 'pass' }));
+    assert.deepEqual(partial.players[0].hand, hand.slice(1));
+    for (const id of hand.slice(1)) assert.ok(g.move(0, discard(id)));
+    assert.equal(g.turnNo, 2);
+    assert.deepEqual(g.players[0].hand, []);
+    assert.deepEqual(g.discard.slice(-hand.length), hand);
+});
+
+test('the BOT makes space for its next draw and keeps its last contest cards', () => {
+    const g = tacticalTable(), p = g.players[0];
+    const used = new Set();
+    const card = (name, color) => findCard((c) => c.name === name && (!color || c.color === color), used);
+    const sent = card('直達情報', '紅'), spare = card('直達情報', '藍');
+    p.hand = [sent, spare, card('直達情報', '紅'), card('截獲'), card('調包'), card('調虎離山')];
+    startPlay(g, 'send/' + sent);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(1, { key: 'accept' }));
+    while (g.phase === '爭奪') assert.ok(g.move(g.prompt.seat, { key: 'pass' }));
+    assert.equal(p.hand.length, 5);
+    assert.deepEqual(g.bot(), { key: 'discard/' + spare });
+    assert.ok(g.move(0, g.bot()));
+    assert.deepEqual(g.bot(), { key: 'pass' });
+    assert.equal(g.handSpace(p), 2);
 });
 
 test('老金 reaches exactly six before returning two when another player swaps a direct intel', () => {
@@ -2082,6 +2141,8 @@ test('only a living three-intel collector or eliminating the entire opposing cam
     startPlay(g, 'send/' + reds[0]);
     assert.ok(g.move(0, { key: '1' }));
     assert.ok(g.move(1, { key: 'accept' }));
+    assert.equal(g.phase, '棄牌');
+    assert.ok(g.move(0, { key: 'pass' }));
     assert.equal(g.turnNo, 101);
     assert.equal(g.winner, null);
     g.players[2].intel = reds;
@@ -2258,6 +2319,94 @@ test('contest forecasts distinguish stopping an original card from moving an alr
     assert.ok(ownSwap[1] > covered[1]);
     assert.equal(ownSwap[2], covered[2]); // a second swap is prohibited
     assert.ok(forecast(true, false)[2] > covered[2]);
+});
+
+test('both camps avoid sending a third rival intel even directly to a teammate when another seat can intercept', () => {
+    for (const rivalColor of ['藍', '紅']) {
+        const roles = rivalColor === '藍' ? tacticalRoles : tacticalRoles.map((role) => role === '軍情處' ? '潛伏戰線' : '軍情處');
+        const g = tacticalTable([0, 1, 2, 3, 4, 5], undefined, undefined, roles);
+        const sender = g.players[0], ally = g.players[2], rival = g.players[4];
+        const used = new Set();
+        const card = (name, color) => findCard((c) => c.name === name && (!color || c.color === color), used);
+        rival.intel = [card('退回', rivalColor), card('退回', rivalColor)];
+        const risky = card('直達情報', rivalColor), safe = card('直達情報', '黑');
+        sender.hand = [risky, safe];
+        const empty = g.directSendTargetScore(sender, ally, risky);
+        const intercept = card('截獲');
+        rival.hand = [intercept, card('直達情報'), card('直達情報')];
+        const threatened = g.directSendTargetScore(sender, ally, risky);
+        assert.ok(threatened < empty);
+        rival.hand[0] = card('退回');
+        assert.equal(g.directSendTargetScore(sender, ally, risky), threatened);
+        rival.hand[0] = intercept;
+        g.prompt.options = g.buildPlayOptions(sender);
+        for (let seed = 1; seed <= 64; seed++) {
+            g.seed = seed;
+            assert.deepEqual(g.bot(), { key: 'send/' + safe });
+        }
+        // Play the unsafe alternative: the named ally actually accepts and the other camp still wins.
+        for (const [seat, key] of [[0, 'send/' + risky], [0, String(ally.i)], [ally.i, 'accept'], [rival.i, 'intercept/' + intercept]]) {
+            assert.ok(g.move(seat, { key }), key);
+        }
+        assert.equal(g.winner, rival.role);
+        assert.equal(g.prompt, null);
+    }
+});
+
+test('a rival at two can take a black direct and swap it; the BOT chooses another address', () => {
+    const g = tacticalTable([0, 1, 2, 3, 4, 5]);
+    const sender = g.players[0], rival = g.players[4], otherRival = g.players[3];
+    const black = findCard((c) => c.name === '直達情報' && c.color === '黑');
+    const swap = findCard((c) => c.name === '調包' && c.color === '藍');
+    rival.intel = D.cards.filter((c) => c.name === '退回' && c.color === '藍').slice(0, 2).map((c) => c.id);
+    sender.hand = [black];
+    rival.hand = [swap];
+    startPlay(g, 'send/' + black);
+    const score = (p) => g.prompt.options.find((o) => o.target === p.i).score;
+    assert.ok(score(otherRival) > score(rival));
+    assert.notEqual(g.bot().key, String(rival.i));
+    assert.ok(g.move(0, { key: String(rival.i) }));
+    assert.ok(g.move(rival.i, { key: 'accept' }));
+    assert.ok(g.move(rival.i, { key: 'swap/' + swap }));
+    assert.equal(g.winner, rival.role);
+});
+
+test('an off-route rival needs its own intercept and a separate matching swap to win with a replacement', () => {
+    const g = tacticalTable([0, 2]);
+    const [sender, rival, ally, helper] = g.players;
+    rival.intel = D.cards.filter((c) => c.name === '退回' && c.color === '藍').slice(0, 2).map((c) => c.id);
+    const stop = [{ player: ally, chance: [1, 1, 1] }];
+    const forecast = (delivery = '直達', canSwap = false) =>
+        g.contestedSendValues(sender, stop, delivery, false, canSwap, g.sendContestModel(sender), [0, 0, 0]);
+    helper.hand = [findCard((c) => c.name === '調包' && c.color === '藍')];
+    assert.deepEqual(forecast(), [0, 0, 0]);
+    rival.hand = helper.hand.splice(0, 1);
+    const single = forecast();
+    assert.ok(single[1] < 0);
+    assert.equal(single[2], 0);
+    assert.ok(forecast('文本')[1] < single[1]);
+    helper.hand = [findCard((c) => c.name === '截獲')];
+    const pair = forecast();
+    assert.ok(pair[2] < 0 && pair[0] < 0);
+    assert.ok(forecast('直達', true)[1] > pair[1]);
+    assert.equal(forecast('直達', true)[2], pair[2]);
+    const hiddenAlly = g.players[5];
+    [rival.role, hiddenAlly.role] = [hiddenAlly.role, rival.role];
+    assert.deepEqual(forecast(), pair);
+});
+
+test('a compulsory send picks a legal recipient even when every address risks an immediate loss', () => {
+    const g = tacticalTable([0, 1, 2, 3, 4, 5]);
+    const [sender, rival] = g.players;
+    for (const p of g.players.slice(2)) p.alive = false;
+    sender.hand = [findCard((c) => c.name === '直達情報' && c.color === '藍')];
+    rival.intel = D.cards.filter((c) => c.name === '退回' && c.color === '藍').slice(0, 2).map((c) => c.id);
+    rival.hand = D.cards.filter((c) => c.name === '直達情報' && c.color !== '藍').slice(0, 6).map((c) => c.id);
+    startPlay(g, 'send/' + sender.hand[0]);
+    assert.deepEqual(g.bot(), { key: String(rival.i) });
+    assert.ok(g.move(sender.i, g.bot()));
+    assert.ok(g.move(rival.i, { key: 'accept' }));
+    assert.equal(g.winner, rival.role);
 });
 
 test('at two black the sender accounts for free refusals on both delivery routes and avoids a lethal return', () => {
