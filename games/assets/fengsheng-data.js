@@ -67,6 +67,7 @@
     };
     delete lockedDescriptions.識破;
     delete lockedTimings.識破;
+    const burnDescription = '將一名角色面前的一張黑情報移到棄牌堆。';
     const actionDescriptions = {
         ...lockedDescriptions,
         直達情報: '蓋著交給一人。對方若拒收，就改由你待收。',
@@ -75,12 +76,13 @@
         退回: '密電或文本改往反方向傳，收件人改為該方向的下一人。',
         調包: '用這張牌蓋著換掉待收情報，仍由原收件人待收。舊牌公開棄置，每份情報限換一次。',
         破譯: '只有你能查看暗牌。看完再決定收下或拒收。',
-        燒毀: '將一名角色面前的一張黑情報移到棄牌堆。',
+        燒毀: burnDescription + '其他人收到第三張黑情報時，也可打出此牌移除該張情報，使其以兩黑存活。',
         真偽莫辨: '按存活人數翻牌洗勻。從你起逆時針分配，每人獲得一張情報。'
     };
     const actionTimings = {
         ...lockedTimings,
         直達情報: '傳情報時',
+        燒毀: '佈局、爭奪或他人瀕死求援時',
         退回: '密電或文本到面前時',
         調虎離山: '爭奪時',
         截獲: '爭奪時',
@@ -216,12 +218,14 @@
             (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌') + '。';
     }
     const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
+    const beforeRescueCards = cards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
     const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
     const fiveSeatCards = printDeck(rawDeck, previousTimings, previousDescriptions);
     function cardsForVersion(version) {
         if (version < 3) return fiveSeatCards;
         if (version === 3) return previousCards;
         if (version === 4) return chainCards;
+        if (version === 7) return beforeRescueCards;
         return version < 7 ? lockedCards : cards;
     }
 

@@ -43,8 +43,9 @@ async function draft(frame, hero) {
 }
 
 async function checkRivals(frame, columns) {
-    const layout = await frame.$$eval('#rivals .seat', (els) => {
-        const rects = els.map((el) => el.getBoundingClientRect());
+    const layout = await frame.$eval('#rivals', (rivals) => {
+        // Room playback can replace the seat nodes between browser calls.
+        const rects = Array.from(rivals.querySelectorAll('.seat'), (el) => el.getBoundingClientRect());
         return {
             visible: rects.every((r) => r.width >= 100 && r.height > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight),
             columns: new Set(rects.map((r) => Math.round(r.left))).size,
@@ -122,7 +123,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 7, players: 6, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 8, players: 6, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -130,6 +131,35 @@ async function checkUndo(page) {
     assert.match(result.deck, /81 張/);
     assert.match(result.card, /軍情處.*棄/);
     assert.match(result.restored, /試探 · 盤查軍情/);
+}
+
+async function checkBurnRescue(page) {
+    const burn = await page.evaluate(() => {
+        const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
+        const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
+        lineup.forEach((hero, i) => g.move(i, { hero }));
+        g.players.forEach((p) => { p.hand = []; });
+        const blacks = g.cards.filter((c) => c.name === '直達情報' && c.color === '黑');
+        const burn = g.cards.find((c) => c.name === '燒毀').id;
+        g.players[0].hand = [blacks[2].id, burn];
+        g.players[1].intel = [blacks[0].id, blacks[1].id];
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
+        for (const [seat, key] of [[0, 'send/' + blacks[2].id], [0, '1'], [1, 'accept'], [0, 'pass']]) {
+            if (!g.move(seat, { key })) throw Error('Expected rescue setup move ' + key);
+        }
+        game.reset();
+        game.match = g;
+        game.seat = 0;
+        game.refresh(g.view(0), true);
+        return burn;
+    });
+    assert.match(await page.$eval('#decision', (el) => el.textContent), /3 張黑情報.*燒毀/);
+    await page.click('#actions [data-choice="rescue/' + burn + '"]');
+    const result = await page.evaluate(() => {
+        const g = game.match, victim = g.players[1];
+        return [victim.alive, g.intelCount(victim, '黑'), g.view(0).players[1].role, g.players[0].hand.length];
+    });
+    assert.deepEqual(result, [true, 2, null, 0]);
 }
 
 async function checkResponseOrder(page) {
@@ -316,7 +346,7 @@ async function checkRecipientPreview(page) {
         return { lure, intercept, reverse };
     });
     const read = (key) => page.$eval('#transitPanel [data-field="' + key + '"]', (el) => el.textContent);
-    assert.equal(await read('count'), '你：黑 2 → 3（陣亡）');
+    assert.equal(await read('count'), '你：黑 2 → 3（瀕死，可用【燒毀】求援）');
     await page.evaluate(() => {
         if (!game.match.move(1, { key: 'accept' })) throw Error('expected receipt choice');
         game.seat = 3;
@@ -706,6 +736,7 @@ async function checkCardFaces(frame, columns) {
         await checkDirectSendAndSwap(b);
         await checkRecipientPreview(b);
         await checkInterceptThenSwap(b);
+        await checkBurnRescue(b);
         await checkResponseOrder(b);
         console.log('Solo 6-player mobile layout, hidden identities and intel transmission verified');
 

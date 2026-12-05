@@ -1,0 +1,134 @@
+'use strict';
+// node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
+const { Match } = require('../games/assets/fengsheng.js');
+const { campColors } = require('../games/assets/fengsheng-data.js');
+const [games = 1500, firstSeed = 10001, version = 8] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || ![7, 8].includes(version)) {
+    throw Error('Expected a positive game count, an integer seed and rules version 7 or 8');
+}
+const seats = Array.from({ length: 6 }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
+const counts = {};
+function count(group, key, amount = 1) {
+    const row = counts[group] ||= {};
+    row[key] = (row[key] || 0) + amount;
+}
+function choice(group, action) {
+    count(group, 'decisions');
+    count(group, action);
+}
+function relation(sender, recipient) {
+    if (sender.i === recipient.i) return 'self';
+    return sender.role === recipient.role ? 'ally' : 'opponent';
+}
+
+// Record the forecast before dispatch. Ground truth below is used only by the
+// observer, after the engine has built its options and selected its move.
+class ObservedMatch extends Match {
+    routeOutcomes(viewer, sender, delivery, ...rest) {
+        const result = super.routeOutcomes(viewer, sender, delivery, ...rest);
+        if (!this.transit && viewer === sender && delivery === '密電') {
+            this.forecast = { self: 0, ally: 0, opponent: 0 };
+            for (const { player, chance } of result) this.forecast[relation(sender, player)] += chance[2];
+        }
+        return result;
+    }
+
+    event(kind, actor, text, detail = {}) {
+        const id = super.event(kind, actor, text, detail);
+        const tr = this.transit;
+        if (kind === 'transmit') {
+            this.sent = { sender: actor, blackCipher: tr.delivery === '密電' && this.cards[tr.cardId].color === '黑',
+                forecast: this.forecast, first: true, swapped: false };
+        }
+        if (kind === 'dying' || kind === 'death') count('rescue', kind);
+        if (kind === 'intel' && detail.delivery && this.sent.blackCipher) {
+            const outcome = relation(this.sent.sender, actor);
+            for (const group of this.sent.swapped ? ['blackCipher'] : ['blackCipher', 'originalBlackCipher']) {
+                count(group, 'delivered');
+                count(group, outcome);
+                for (const [side, chance] of Object.entries(this.sent.forecast)) count(group, 'predicted_' + side, chance);
+            }
+        }
+        if (kind === 'intel' && detail.delivery === '密電' && detail.color !== '黑' && !this.sent.swapped) {
+            const role = detail.color === '紅' ? '潛伏戰線' : '軍情處';
+            const sender = this.sent.sender;
+            for (const viewer of this.alivePlayers()) {
+                if (viewer === sender) continue;
+                const p = this.roleProbs(viewer, false)[sender.i][role];
+                if (p <= 1e-6 || p >= 1 - 1e-6) continue;
+                const actual = Number(sender.role === role);
+                count('roleAfterReveal', 'predictions');
+                count('roleAfterReveal', 'squaredError', (p - actual) ** 2);
+                if (p >= 0.4 && p <= 0.6) {
+                    count('roleMidrange', 'predictions');
+                    count('roleMidrange', 'expected', p);
+                    count('roleMidrange', 'actual', actual);
+                }
+            }
+        }
+        if (kind === 'lure') this.lure = { by: actor.i, from: detail.target, to: detail.nextRecipient };
+        if (kind === 'acceptIntent') this.claim = tr.knownTo.includes(actor.i) && actor.i !== tr.sender ? 'inspected' : null;
+        if (kind === 'intercept') this.claim = 'intercepted';
+        if (kind === 'swap') this.sent.swapped = true;
+        if (['reject', 'redirect', 'acceptIntent', 'lure', 'intercept'].includes(kind)) this.sent.first = false;
+        if (['transmit', 'reject', 'redirect', 'swap', 'intel', 'intercept', 'acceptIntent'].includes(kind)) this.lure = null;
+        if (['transmit', 'reject', 'redirect', 'swap', 'intel', 'lure'].includes(kind)) this.claim = null;
+        return id;
+    }
+
+    observe(key) {
+        const options = this.prompt.options;
+        if (options.some((o) => o.key.startsWith('rescue/'))) choice('rescue', key === 'pass' ? 'passed' : 'saved');
+        const tr = this.transit;
+        if (!tr) return;
+        const p = this.players[this.prompt.seat], sender = this.players[tr.sender], holder = this.players[tr.holder];
+        const color = this.cards[tr.cardId].color, own = campColors[p.role];
+        const known = tr.faceUp || tr.publicColor || tr.knownTo.includes(p.i);
+        if (options.some((o) => o.key === 'accept')) {
+            const action = key.split('/')[0];
+            if (tr.faceUp && color !== '黑' && color !== own) {
+                choice('rivalText', action);
+                if (this.players.some((q) => q.alive && q.role !== p.role && this.intelCount(q, color) === 2)) choice('rivalTextAtTwo', action);
+            }
+            if (!known && tr.swappedBy == null) {
+                const prior = this.hiddenColorWeights(p, sender, tr.delivery, null, holder);
+                const group = 'blind' + tr.delivery;
+                count(group, 'decisions');
+                count(group, 'black', Number(color === '黑'));
+                count(group, 'predictedBlack', prior[2]);
+                count(group, 'senderColor', Number(color === campColors[sender.role]));
+                count(group, 'predictedSenderColor', prior[campColors[sender.role] === '紅' ? 0 : 1]);
+                if (this.sent.first && tr.delivery === '密電' && p.role !== sender.role) choice('firstOpposingCipher', action);
+            }
+            if (this.lure?.to === p.i && !tr.faceUp && !tr.publicColor && tr.swappedBy == null) {
+                if (this.lure.by === sender.i && p.role === sender.role) {
+                    choice('senderLureToAlly', action);
+                    if (color === own && this.intelCount(p, own) === 2) choice('senderLureToWinningAlly', action);
+                }
+                if (this.lure.by === p.i && this.players[this.lure.from].role !== p.role) choice('lureToSelf', action);
+            }
+        }
+        if (!known && this.claim && p !== holder && p.role === holder.role && options.some((o) => o.key.startsWith('swap/'))) {
+            const group = 'swapAfter_' + this.claim;
+            count(group, 'opportunities');
+            if (key.startsWith('swap/')) {
+                count(group, 'swapped');
+                const replacement = this.cards[Number(key.slice(5))].color;
+                count(group, 'sameColor', Number(replacement === color));
+                count(group, 'ownToRival', Number(color === own && replacement !== own && replacement !== '黑'));
+                count(group, 'intoBlack', Number(replacement === '黑'));
+            }
+        }
+    }
+}
+
+for (let seed = firstSeed; seed < firstSeed + games; seed++) {
+    const match = new ObservedMatch(seats, seed, version);
+    while (match.prompt && !match.winner) {
+        const move = match.bot();
+        match.observe(move.key);
+        if (!match.move(match.prompt.seat, move)) throw Error('Invalid BOT move at seed ' + seed);
+    }
+    if (!match.winner) throw Error('Unfinished match at seed ' + seed);
+}
+console.log(JSON.stringify({ version, games, firstSeed, counts }, null, 2));
