@@ -1086,6 +1086,9 @@
                         '點選發亮的角色，他必須收下這張情報' : '點選發亮的角色直接送出';
                 else if (selectedUses.some((o) => o.key.startsWith('sendDirect/'))) instruction = '可依牌面傳遞，或用技能改走直達';
                 else if (selectedUses.some((o) => o.key.startsWith('sendLocked/'))) instruction = '可依牌面傳遞，或用技能當作鎖定直達';
+                if (selectedUses.some((o) => o.mode === 'send' && o.delivery === '密電')) {
+                    instruction = '密電發出時，只有你知道情報顏色，下家看到的是牌背。' + instruction;
+                }
                 selectedGuide = '已選' + F.cardSummary(this.selected, this.cards) + ' → ' + instruction;
             }
             if (!this.running) {

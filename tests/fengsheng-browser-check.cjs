@@ -324,28 +324,42 @@ async function checkDirectSendAndSwap(page) {
 
 async function checkRecipientPreview(page) {
     const cards = await page.evaluate(() => {
-        const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
+        const lineup = ['貝雷帽', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
         const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
         lineup.forEach((hero, i) => g.move(i, { hero }));
         g.players.forEach((p) => { p.hand = []; });
         const intel = g.cards.find((c) => c.delivery === '文本' && c.color === '黑').id;
+        const cipher = g.cards.find((c) => c.name === '試探' && c.color === '黑').id;
         const lure = g.cards.find((c) => c.name === '調虎離山' && c.color === '紅').id;
         const intercept = g.cards.find((c) => c.name === '截獲' && c.color === '藍').id;
         const reverse = g.cards.find((c) => c.name === '退回' && c.color === '紅').id;
-        const previous = g.cards.filter((c) => c.color === '黑' && c.id !== intel).map((c) => c.id);
-        g.players[0].hand = [intel];
+        const previous = g.cards.filter((c) => c.color === '黑' && c.id !== intel && c.id !== cipher).map((c) => c.id);
+        g.players[0].hand = [intel, cipher];
         g.players[1].intel = previous.slice(0, 2);
         g.players[2].intel = previous.slice(2, 3);
         g.players[2].hand = [reverse];
         g.players[3].hand = [lure, intercept, ...g.cards.filter((c) => c.name === '試探' && c.color === '紅').slice(0, 4).map((c) => c.id)];
         g.prompt.options = g.buildPlayOptions(g.players[0]);
-        g.move(0, { key: 'send/' + intel });
         game.reset();
         game.match = g;
+        game.seat = 0;
+        game.refresh(g.view(0), true);
+        return { intel, cipher, lure, intercept, reverse };
+    });
+    const decision = () => page.$eval('#decision', (el) => el.textContent);
+    await page.click('#hand [data-card="' + cards.cipher + '"]');
+    assert.match(await decision(), /密電發出時，只有你知道情報顏色，下家看到的是牌背/);
+    await page.click('#actions [data-choice="sendDirect/' + cards.cipher + '"]');
+    assert.match(await decision(), /【換日】會公開顏色/);
+    await page.click('#actions [data-choice="cancel"]');
+    await page.click('#hand [data-card="' + cards.intel + '"]');
+    assert.doesNotMatch(await decision(), /只有你知道情報顏色/);
+    await page.click('#actions [data-choice="send/' + cards.intel + '"]');
+    await page.evaluate(() => {
+        game.clearPlayback();
         game.seat = 1;
-        game.refresh(g.view(1), true);
+        game.refresh(game.match.view(1), true);
         clearTimeout(game.botTimer);
-        return { lure, intercept, reverse };
     });
     const read = (key) => page.$eval('#transitPanel [data-field="' + key + '"]', (el) => el.textContent);
     assert.equal(await read('count'), '你：黑 2 → 3（瀕死，可用【燒毀】求援）');
@@ -394,7 +408,7 @@ async function checkRecipientPreview(page) {
         game.openHistory();
     }, cards.reverse);
     assert.deepEqual(await page.$$eval('.intel-trail li', (rows) => rows.map((r) => r.textContent)),
-        ['你（六姐）【調虎離山】 黑玫瑰 → 老金', '老金【退回】 老金 → 刀鋒']);
+        ['你（六姐）【調虎離山】 黑玫瑰 → 老金', '老金【退回】 老金 → 貝雷帽']);
     for (const name of ['調虎離山', '退回']) {
         const rows = await page.$$eval('.history-row', (els, name) => els.filter((el) => el.textContent.includes('【' + name + '】')).length, name);
         assert.equal(rows, 1);
