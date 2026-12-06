@@ -4,6 +4,7 @@
     const main = $('main'), panel = $('roomPanel'), table = $('roomTable');
     const {game, code} = main.dataset;
     const sizes = main.dataset.sizes.split(',').map(Number);
+    const minBots = Number(main.dataset.minBots || 0);
     const title = main.querySelector('h1').textContent;
     const error = $('roomError');
     const esc = value => String(value).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -60,11 +61,13 @@
             $('seatPreview').textContent = game === 'criminal-dance' && real > 1 ?
                 '可邀請 ' + (real - 1) + ' 位朋友，開始時未到的座位由 BOT 補上。' :
                 real + ' 位真人、' + bots + ' 位 BOT。' + (real > 1 ? '建房後可分享邀請連結。' : '可直接與 BOT 開局。');
+            if (game === 'fengsheng') $('seatPreview').textContent += '其中兩名 BOT 暗抽為打醬油，不屬於紅藍兩方，不會獲勝，只阻止兩方集滿三張。';
         }
         function choices() {
-            const old = Math.min(capacity(), Number(humans.value) || 1);
+            const maxHumans = capacity() - minBots;
+            const old = Math.min(maxHumans, Number(humans.value) || 1);
             humans.replaceChildren();
-            for (let i = 1; i <= capacity(); i++) humans.add(new Option(i + ' 人', i));
+            for (let i = 1; i <= maxHumans; i++) humans.add(new Option(i + ' 人', i));
             humans.value = String(old);
             preview();
         }
@@ -165,11 +168,13 @@
         const host = r.seat === 0, joined = r.seat !== null, full = !r.seats.includes('open');
         const autoFill = game === 'criminal-dance';
         const filled = r.seats.filter(k => k !== 'open').length;
+        const canOpenBot = r.seats.filter(k => k === 'bot').length > minBots;
         const rows = r.seats.map((kind, i) => {
             const canSet = host && kind !== 'human' && r.phase === 'waiting';
             const detail = kind === 'open' ? '等待玩家加入' : kind === 'bot' ? 'BOT 補位' : i === 0 ? '房主' : '已加入';
             return `<li><span class="seat-index">${i + 1}</span><div><strong>${kind === 'open' ? '空位' : label(kind, i)}${i === r.seat ? '（您）' : ''}</strong><small>${detail}</small></div>
-                ${canSet ? '<button data-slot="' + i + '" data-kind="' + (kind === 'open' ? 'bot' : 'open') + '">' +
+                ${canSet ? '<button data-slot="' + i + '" data-kind="' + (kind === 'open' ? 'bot' : 'open') + '"' +
+                    (kind === 'bot' && !canOpenBot ? ' disabled title="須保留兩個 BOT 座位給打醬油"' : '') + '>' +
                     (kind === 'open' ? '改用 BOT' : '留給玩家') + '</button>' : ''}</li>`;
         }).join('');
         panel.innerHTML = `<div class="roster-head"><h2>房間 <b>${code}</b></h2><span>${filled} / ${r.seats.length} 席</span></div>

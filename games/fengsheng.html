@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#182028" />
-        <title>風聲｜六人暗身分諜戰</title>
+        <title>風聲｜八人暗身分諜戰</title>
         <link rel="stylesheet" href="assets/palette.css" />
         <link rel="stylesheet" href="assets/tables.css" />
         <link rel="stylesheet" href="assets/fengsheng.css" />
@@ -19,7 +19,7 @@
                 <span class="table-emblem" data-game-mark aria-hidden="true">密</span>
                 <div>
                     <h1>風聲</h1>
-                    <p id="statusLine" class="table-round">六人暗身分局</p>
+                    <p id="statusLine" class="table-round">八人暗身分局</p>
                 </div>
             </div>
             <nav class="table-tools" aria-label="牌桌工具">
@@ -44,7 +44,7 @@
             </nav>
         </header>
         <main>
-            <section id="draft" class="draft-shell" aria-label="選擇陣營與特工">
+            <section id="draft" class="draft-shell" aria-label="檢視身分與選擇特工">
                 <div class="draft-head">
                     <div>
                         <h2>情報點將臺</h2>
@@ -62,7 +62,7 @@
                     </section>
                     <section class="enlist">
                         <div class="draft-details">
-                            <h3 id="roleHeading">你的秘密身分（三紅三藍）</h3>
+                            <h3 id="roleHeading">你的秘密身分（三紅、三藍、兩名打醬油）</h3>
                             <div id="roles" class="roles"></div>
                             <p id="roleGoal"></p>
                             <div class="hero-panel">
@@ -187,7 +187,7 @@
             <div class="modal-body">
                 <p id="predictionPerspective"></p>
                 <table class="prediction-table" aria-labelledby="predictionTitle">
-                    <thead><tr><th scope="col">座位</th><th scope="col">潛伏戰線（紅）</th><th scope="col">軍情處（藍）</th></tr></thead>
+                    <thead><tr><th scope="col">座位</th><th scope="col">潛伏戰線（紅）</th><th scope="col">軍情處（藍）</th><th scope="col" id="neutralPrediction">打醬油</th></tr></thead>
                     <tbody id="predictionRows"></tbody>
                 </table>
                 <label class="prediction-precision"><input id="rawPredictions" type="checkbox" />顯示原始機率（0–1）</label>

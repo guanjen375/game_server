@@ -46,11 +46,23 @@
     }
 
     function rolePrediction(row, probe) {
-        if (probe) {
+        if (probe?.role) {
             const status = '私查確認・' + D.camps[probe.role];
             return { status, label: status };
         }
         if (!row) return;
+        if ('打醬油' in row) {
+            const roles = Object.keys(row).sort((a, b) => row[b] - row[a]);
+            const [top, next] = roles;
+            const camp = top === '打醬油' ? top : D.camps[top];
+            const prefix = probe?.excluded?.length ? '私查排除' + probe.excluded.map((r) => D.camps[r]).join('、') + '・' : '';
+            if (Math.abs(row[top] - row[next]) < 1e-10) {
+                const status = prefix + '尚難判定';
+                return { status, label: status };
+            }
+            const status = prefix + (row[next] === 0 ? '推算確定・' + camp : '偏' + (D.campColors[top] || top));
+            return { status, label: status + ' ' + formatProbability(row[top], roles.slice(1).reduce((s, r) => s + row[r], 0)) };
+        }
         const red = row.潛伏戰線, blue = row.軍情處;
         if (Math.abs(red - blue) < 1e-10) return { status: '紅藍各半', label: '紅藍各半' };
         const color = red > blue ? '紅' : '藍';
@@ -406,15 +418,23 @@
                 $('intelVisibilityRules').hidden = version < 7;
                 $('privateProbeRules').hidden = version < 9;
                 $('briefReceiptTiming').textContent = version >= 7 ? '進入爭奪的提示' : '強制收下';
-                this.tableTitle = (legacy ? '五人' : '六人') + '暗身分局';
+                const eight = version >= 15;
+                document.body.classList.toggle('eight-seats', eight);
+                $('neutralPrediction').hidden = !eight;
+                this.tableTitle = (eight ? '八人' : legacy ? '五人' : '六人') + '暗身分局';
                 document.title = '風聲｜' + this.tableTitle;
-                $('roleHeading').textContent = '你的秘密身分（' + (legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
-                $('setupRules').textContent = legacy
+                $('roleHeading').textContent = '你的秘密身分（' + (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
+                $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，1 號先行。暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。' : legacy
                     ? '五人各自暗發身分，兩名潛伏戰線、兩名軍情處與一名打醬油。'
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
-                $('winRules').textContent = legacy
+                $('winRules').textContent = eight
+                    ? '紅、藍任一方有存活成員集滿 3 張己方情報，或對方全員陣亡，該陣營獲勝。打醬油沒有隊友、秘密任務或勝利條件。即使收滿 3 張紅或藍情報，對局仍繼續。他們照常使用角色技能、會因黑情報陣亡，存亡不影響勝負。打醬油不會分到刀鋒。'
+                    : legacy
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
+                $('privateProbeRules').textContent = eight
+                    ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
+                    : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
                 $('deathRules').textContent = version >= 14
                     ? '收到第三張黑情報時，本人可先打出一張【燒毀】自救。若未自救，再從下一家起依序求援。有人打出【燒毀】就移除剛收到的黑情報，否則陣亡並公開身分。'
                     : version >= 12
@@ -795,11 +815,13 @@
                     );
                 })
                 .join('');
-            $('draftStatus').textContent = mine
-                ? '已暗發你的秘密身分，請自行選擇要扮演的特工角色（其他人的身分對彼此保密）。'
+            const draftNotice = this.rulesVersion >= 15 ? '兩名打醬油 BOT 不屬於任何陣營，不會獲勝，只會阻止紅、藍兩方集滿三張情報。' : '';
+            const draftPrompt = mine
+                ? (draftNotice ? '請選擇你的特工。' : '已暗發你的秘密身分，請自行選擇要扮演的特工角色（其他人的身分對彼此保密）。')
                 : me.ready
                   ? '已選 ' + me.hero + '（秘密身分：' + me.role + '）。等候其他玩家選角（' + ready + '/' + humans + '）。'
                   : '等候' + (v.players[v.turn[0]]?.name || '其他玩家') + '先選擇特工角色。';
+            $('draftStatus').textContent = draftNotice + draftPrompt;
 
             const available = v.draft?.heroes || [];
             this.role = me.role;
@@ -815,7 +837,7 @@
                 roleBadge(me.role) +
                 '</div>';
             $('roleGoal').textContent = me.role === '打醬油'
-                ? '達成所選特工的機密任務即可獨自獲勝。'
+                ? (this.legacy ? '達成所選特工的機密任務即可獨自獲勝。' : '留意各座位已收的紅、藍情報，優先攔阻差一張就集滿的座位。')
                 : '你是' + me.camp + '。任一存活隊員集齊 3 張' + D.campColors[me.role] + '情報，或敵對勢力全員陣亡，即可獲勝。';
             $('filters').innerHTML = draftPacks
                 .map(
@@ -880,7 +902,7 @@
 
         seatAtEvent(p) {
             const state = this.view.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId);
-            const probeResult = p.probeResult?.id <= this.presentedId ? p.probeResult : undefined;
+            const probeResult = this.probeAtEvent(p);
             if (!state) return { ...p, probeResult };
             const role = p.i === this.seat ? p.role : state.role;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
@@ -1240,19 +1262,26 @@
             if (!probs) return;
             const privateClues = this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
-            $('predictionPerspective').textContent = '依三紅三藍、你的身分（' + v.players[this.seat].role + '）' + privateClues +
+            $('predictionPerspective').textContent = (this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
                 '和目前播到的公開戰報推算。' + (this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
                 const row = probs[p.i];
+                const roles = Object.keys(row);
                 const publicRole = caughtUp ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
-                const probe = p.probeResult?.id <= this.presentedId ? p.probeResult : undefined;
+                const probe = this.probeAtEvent(p);
                 const status = publicRole ? '已公開・' + D.camps[publicRole] : rolePrediction(row, probe).status;
                 return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(p.hero || p.name) + '</span>' +
                     '<span class="prediction-status">' + status + '</span></th>' +
-                    '<td>' + format(row.潛伏戰線, row.軍情處) + '</td><td>' + format(row.軍情處, row.潛伏戰線) + '</td></tr>';
+                    roles.map((role) => '<td>' + format(row[role], roles.reduce((s, r) => s + (r === role ? 0 : row[r]), 0)) + '</td>').join('') + '</tr>';
             }).join('');
+        }
+
+        probeAtEvent(p) {
+            const result = p.probeResult;
+            if (result?.history) return result.history.findLast((entry) => entry.id <= this.presentedId);
+            return result?.id <= this.presentedId ? result : undefined;
         }
 
         score() {

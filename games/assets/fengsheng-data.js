@@ -1,4 +1,4 @@
-// Six-player 風聲. The original five-seat deck is kept in printed order for recorded games.
+// 風聲 card and character data. Recorded games keep their original printed IDs.
 (() => {
     'use strict';
     const camps = {
@@ -11,7 +11,8 @@
         軍情處: '藍',
         打醬油: null
     };
-    const roles = ['潛伏戰線', '潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '軍情處'];
+    const sixSeatRoles = ['潛伏戰線', '潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '軍情處'];
+    const roles = [...sixSeatRoles, '打醬油', '打醬油'];
     const phases = ['摸牌', '佈局', '傳遞', '接收', '結算'];
 
     const previousDescriptions = {
@@ -259,7 +260,8 @@
             timing: '小馬哥的技能', shortRule: '直接置入的黑情報，可被燒毀。' });
         return id;
     }));
-    const v13IntelFaces = v13Cards.concat(intelFaces.slice(cards.length));
+    const sixSeatFaces = intelFaces.slice(0, blackMarkers[sixSeatRoles.length][0]);
+    const v13IntelFaces = v13Cards.concat(sixSeatFaces.slice(cards.length));
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
@@ -423,6 +425,7 @@
         camps,
         campColors,
         roles,
+        sixSeatRoles,
         phases,
         actionDescriptions,
         actionTimings,
@@ -430,7 +433,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version) => version >= 14 ? intelFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
+        facesForVersion: (version) => version >= 15 ? intelFaces : version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         blackMarkers,
         agents,

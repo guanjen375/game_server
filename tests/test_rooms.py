@@ -80,6 +80,30 @@ class RoomHTTPTest(unittest.TestCase):
         saved, = self.server.data_dir.rglob("*.json")
         self.assertEqual(json.loads(saved.read_text())["status"], "unfinished")
 
+    def test_fengsheng_fills_eight_seats_with_at_least_two_bots(self):
+        for count, humans in [(6, 1), (8, 7), (8, 8)]:
+            self.assertEqual(self.api("", self.host, dict(game="fengsheng", count=count, humans=humans))[0], 400)
+        for humans in range(1, 7):
+            with self.subTest(humans=humans):
+                path = self.create("fengsheng", 8, humans)
+                if humans == 6:
+                    self.assertEqual(self.api(path + "/seat", self.host, {"target": 7, "kind": "open"})[0], 409)
+                    self.assertEqual(self.api(path + "/seat", self.host, {"target": 5, "kind": "bot"})[0], 200)
+                    self.assertEqual(self.api(path + "/seat", self.host, {"target": 7, "kind": "open"})[0], 200)
+                for _ in range(1, humans):
+                    self.assertEqual(self.api(path + "/join", secrets.token_hex(24), {})[0], 200)
+                status, room = self.api(path + "/start", self.host, {})
+                self.assertEqual(status, 200)
+                self.assertEqual(room["phase"], "solo" if humans == 1 else "playing")
+                self.assertEqual((room["seats"].count("human"), room["seats"].count("bot")), (humans, 8 - humans))
+                if humans > 1:
+                    table = room["table"]
+                    self.assertEqual(table["turn"], [0])
+                    self.assertEqual(len(table["players"]), 8)
+                    self.assertIn(table["players"][0]["role"], ("潛伏戰線", "軍情處"))
+                    self.assertTrue(all(p["role"] is None for p in table["players"][1:]))
+                self.assertEqual(self.api(path + "/leave", self.host, {})[0], 200)
+
     def test_criminal_dance_fills_unoccupied_seats_only_when_the_host_starts(self):
         self.assertEqual(self.api("", self.host, dict(game="criminal-dance", count=3, humans=1))[0], 400)
         for humans in range(1, 5):

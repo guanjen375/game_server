@@ -6,8 +6,8 @@ const { Match } = require('../games/assets/fengsheng.js');
 const { startTable } = require('../multiplayer/table.cjs');
 
 const tacticalRoles = ['潛伏戰線', '軍情處', '潛伏戰線', '軍情處', '軍情處', '潛伏戰線'];
-const botSeats = () =>
-    Array.from({ length: 6 }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
+const botSeats = (count = 6) =>
+    Array.from({ length: count }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 
 function findCard(predicate, used = new Set(), cards = D.cards) {
     const c = cards.find((card) => !used.has(card.id) && predicate(card));
@@ -19,7 +19,7 @@ function findCard(predicate, used = new Set(), cards = D.cards) {
 const chainCard = (predicate, used) => findCard(predicate, used, D.cardsForVersion(4));
 const chainTable = (revealed) => tacticalTable(revealed, undefined, 4);
 
-function tacticalTable(revealed = [], lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'], version, roles = tacticalRoles) {
+function tacticalTable(revealed = [], lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'], version = 14, roles = tacticalRoles) {
     const g = new Match(lineup.map((name) => ({ name, ai: false })), 53, version);
     roles.forEach((role, i) => {
         g.players[i].role = role;
@@ -35,6 +35,173 @@ function startPlay(g, key) {
     g.prompt.options = g.buildPlayOptions(g.players[0]);
     assert.ok(g.move(0, { key }));
 }
+
+function eightSeatSolo(seed = 5) {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, seed);
+    assert.ok(g.move(0, { hero: '黑玫瑰' }));
+    return g;
+}
+
+function passOptionalSkills(effect) {
+    for (let step = effect.next(); !step.done; step = effect.next('pass')) {
+        assert.ok(step.value.options.some((o) => o.key === 'pass'), step.value.text);
+    }
+}
+
+test('v15 deals three of each camp and two independent BOTs, with ordinary skills and hidden hands', () => {
+    const neutralSeats = new Set(), humanRoles = new Set();
+    for (let seed = 1; seed <= 12; seed++) {
+        const g = eightSeatSolo(seed);
+        assert.deepEqual(g.players.map((p) => p.role).sort(), D.roles.slice().sort());
+        assert.equal(g.turn, 0);
+        humanRoles.add(g.players[0].role);
+        assert.equal(g.players[0].hand.length, 5);
+        assert.ok(g.players.slice(1).every((p) => p.ai && p.hand.length === 3));
+        assert.equal(new Set(g.players.map((p) => p.hero)).size, 8);
+        const [a, b] = g.players.filter((p) => g.isBlocker(p));
+        for (const p of [a, b]) {
+            neutralSeats.add(p.i);
+            assert.ok(p.ai && p.hero !== '刀鋒' && g.heroes[p.hero].skills.length);
+            assert.equal(g.ownColor(p), null);
+            assert.ok(g.view(p.i).players.every((q) => !('secretMission' in q) &&
+                (q.i === p.i || (q.role === null && !q.hand))));
+        }
+        const odds = g.roleProbs(a);
+        assert.ok(odds[b.i].打醬油 > 0 && odds[b.i].打醬油 < 1);
+        assert.equal(g.allyProb(a, b), 0);
+        const blade = g.players.find((p) => p.hero === '刀鋒');
+        if (blade) assert.equal(odds[blade.i].打醬油, 0);
+        for (const role of g.factions) {
+            assert.ok(Math.abs(odds.reduce((sum, row) => sum + row[role], 0) - g.roleCounts[role]) < 1e-10);
+        }
+    }
+    assert.deepEqual([...humanRoles].sort(), ['潛伏戰線', '軍情處'].sort());
+    assert.ok(neutralSeats.size > 2);
+    const fullRoom = new Match(botSeats(8).map((seat, i) => ({ ...seat, ai: i >= 6 })), 17);
+    const [a, b] = fullRoom.players.slice(6);
+    for (const [viewer, other] of [[a, b], [b, a]]) {
+        assert.equal(fullRoom.knownRoleOf(viewer, other), null);
+        assert.ok(fullRoom.roleProbs(viewer)[other.i].打醬油 < 1);
+        assert.equal(fullRoom.view(viewer.i).players[other.i].role, null);
+    }
+    // Human observers can still deduce the two BOTs' roles from this room's seating.
+    assert.equal(fullRoom.knownRoleOf(fullRoom.players[0], b), '打醬油');
+});
+
+test('v15 private probe misses exclude only the named camp and accumulate in event order', () => {
+    const g = eightSeatSolo(), [actor, target, observer] = g.players;
+    assert.ok(g.isBlocker(target));
+    for (const p of g.players) p.hand = [];
+    for (const probe of ['redDraw', 'blueDraw']) {
+        const id = findCard((c) => c.probe === probe);
+        passOptionalSkills(g.resolveProbe(actor, id, target));
+        assert.equal(g.publicClues[target.i].confirmed, null);
+        assert.equal(g.view(observer.i).players[target.i].probeResult, undefined);
+        const result = g.view(actor.i).players[target.i].probeResult;
+        const row = g.roleProbs(actor)[target.i];
+        assert.equal(result.role, null);
+        assert.equal(row.潛伏戰線, 0);
+        assert.ok(row.打醬油 > 0);
+        if (probe === 'redDraw') {
+            assert.ok(row.軍情處 > 0);
+            assert.equal(g.knownRoleOf(actor, target), null);
+        } else {
+            assert.equal(row.軍情處, 0);
+            assert.deepEqual(result.history.map((h) => h.excluded), [['潛伏戰線'], ['潛伏戰線', '軍情處']]);
+            assert.equal(g.knownRoleOf(actor, target), '打醬油');
+        }
+        const publicRow = g.roleProbs(observer)[target.i];
+        assert.ok(Object.values(publicRow).every((chance) => chance > 0));
+        assert.doesNotMatch(g.view(actor.i).events.at(-1).text, /確認為/);
+    }
+});
+
+test('v15 neither true intel nor a legacy death mission gives an independent a win', () => {
+    for (const camp of ['潛伏戰線', '軍情處']) {
+        const g = eightSeatSolo();
+        const [neutral, survivor] = g.players.filter((p) => g.isBlocker(p));
+        g.assignHero(neutral, '老鬼');
+        for (const p of g.players) p.hand = [];
+        const used = new Set();
+        const take = (color) => findCard((c) => c.color === color, used);
+        for (const color of ['紅', '藍']) {
+            for (let n = 0; n < 3; n++) assert.ok(g.receiveIntel(neutral, take(color)).next().done);
+            assert.equal(g.winner, null);
+        }
+        neutral.hand = [take('紅'), take('紅'), take('紅')];
+        neutral.intel.push(take('黑'), take('黑'));
+        passOptionalSkills(g.receiveIntel(neutral, take('黑')));
+        assert.ok(!neutral.alive && survivor.alive);
+        assert.equal(g.view(0).players[neutral.i].role, '打醬油');
+        assert.equal(g.winner, null);
+        g.players.filter((p) => p.role !== camp && !g.isBlocker(p)).forEach((p) => { p.alive = false; });
+        assert.ok(g.checkVictory());
+        assert.equal(g.winner, camp);
+
+        const intelWin = eightSeatSolo();
+        const collector = intelWin.players.find((p) => p.role === camp);
+        collector.intel = [take(D.campColors[camp]), take(D.campColors[camp]), take(D.campColors[camp])];
+        assert.ok(intelWin.checkVictory());
+        assert.equal(intelWin.winner, camp);
+    }
+});
+
+test('v15 independents take either true color, intercept a winning third and address their own sends away from progress', () => {
+    for (const color of ['紅', '藍']) {
+        const g = eightSeatSolo(), [sender, neutral, collector, safe] = g.players;
+        assert.ok(g.isBlocker(neutral));
+        const used = new Set();
+        const take = (predicate) => findCard(predicate, used);
+        for (const p of g.players) p.hand = [];
+        const open = take((c) => c.color === color && c.delivery === '文本');
+        const direct = take((c) => c.color === color && c.delivery === '直達');
+        const intercept = take((c) => c.name === '截獲');
+        const swap = take((c) => c.name === '調包' && c.color === '黑');
+        neutral.intel = Array.from({ length: 3 }, () => take((c) => c.color === color));
+        neutral.hand = [direct, intercept, swap];
+        collector.intel = [take((c) => c.color === color)];
+        const safeSend = g.directSendTargetScore(neutral, safe, direct);
+        const second = g.directSendTargetScore(neutral, collector, direct);
+        assert.ok(safeSend > second);
+        collector.intel.push(take((c) => c.color === color));
+        assert.ok(second > g.directSendTargetScore(neutral, collector, direct));
+        sender.hand = [open];
+        startPlay(g, 'send/' + open);
+        assert.equal(g.prompt.seat, neutral.i);
+        assert.equal(g.bot().key, 'accept');
+        // Force a refusal so the BOT also has to evaluate an off-turn contest.
+        assert.ok(g.move(neutral.i, { key: 'reject' }));
+        assert.ok(g.move(collector.i, { key: 'accept' }));
+        assert.equal(g.prompt.seat, neutral.i);
+        for (const key of ['intercept/' + intercept, 'swap/' + swap]) {
+            assert.ok(g.prompt.options.find((o) => o.key === key).score > g.prompt.options.find((o) => o.key === 'pass').score);
+        }
+        assert.match(g.bot().key, /^(intercept|swap)\//);
+        assert.ok(g.move(neutral.i, g.bot()));
+        assert.equal(g.intelCount(collector, color), 2);
+        assert.equal(g.winner, null);
+        const observer = g.players[4];
+        assert.equal(g.publicClues[neutral.i].confirmed, null);
+        assert.ok(Object.values(g.roleProbs(observer)[neutral.i]).every((chance) => chance > 0));
+    }
+});
+
+test('v15 replays the same deal, decisions and private predictions through the final result', () => {
+    const g = eightSeatSolo(9);
+    const opening = structuredClone(g.record());
+    while (g.prompt) {
+        assert.ok(g.actions.length < 1000);
+        assert.ok(g.prompt.options.every((o) => !Number.isNaN(o.score)));
+        assert.ok(g.move(g.prompt.seat, g.bot()));
+    }
+    assert.ok(['潛伏戰線', '軍情處'].includes(g.winner));
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    const restored = Match.replay(opening);
+    assert.deepEqual(restored.record(), opening);
+    assert.equal(restored.prompt.seat, 0);
+});
 
 test('75-card deck keeps all standard cards and one copy of every probe condition in each color', () => {
     assert.equal(D.cards.length, 75);
@@ -67,7 +234,8 @@ test('75-card deck keeps all standard cards and one copy of every probe conditio
     }
     assert.deepEqual(byDelivery, { 密電: 26, 直達: 32, 文本: 17 });
     assert.deepEqual(byColor, { 紅: 23, 藍: 23, 黑: 29 });
-    assert.deepEqual(D.roles.slice().sort(), tacticalRoles.slice().sort());
+    assert.deepEqual(D.sixSeatRoles.slice().sort(), tacticalRoles.slice().sort());
+    assert.deepEqual(D.roles.slice().sort(), [...tacticalRoles, '打醬油', '打醬油'].sort());
     assert.equal(D.agents.length, 16);
     for (const a of D.agents) {
         assert.ok(a.skills.length >= 1);
@@ -85,7 +253,7 @@ test('6-player hidden identities: each player sees only their own secret role wh
         { ai: true, name: 'BOT 5' },
         { ai: true, name: 'BOT 6' }
     ];
-    const g = new Match(seats, 42);
+    const g = new Match(seats, 42, 14);
     const allDealtRoles = g.players.map((p) => p.role).sort();
     assert.deepEqual(allDealtRoles, tacticalRoles.slice().sort());
 
@@ -128,7 +296,7 @@ test('6-player hidden identities: each player sees only their own secret role wh
 test('密電 and 直達 hide card identity in transit until decrypted with 破譯 or 速譯', () => {
     const g = new Match(
         Array.from({ length: 6 }, (_, i) => ({ ai: false, name: 'P' + (i + 1) })),
-        7
+        7, 14
     );
     g.move(0, { hero: '刀鋒' });
     g.move(1, { hero: '譯電員' });
@@ -1136,7 +1304,7 @@ test('all 14 BOT-eligible agents play complete seeded six-player matches, both c
     const seenHeroes = new Set();
     const winners = new Set();
     for (let seed = 1; seed <= 45; seed++) {
-        const g = new Match(botSeats(), seed);
+        const g = new Match(botSeats(), seed, 14);
         for (const p of g.players) seenHeroes.add(p.hero);
         let steps = 0;
         while (!g.winner) {
@@ -1164,8 +1332,8 @@ test('all 14 BOT-eligible agents play complete seeded six-player matches, both c
     assert.deepEqual([...winners].sort(), ['潛伏戰線', '軍情處'].sort());
 });
 
-test('multiplayer six-player fengsheng table keeps identities hidden, enforces turns and starts a new round', () => {
-    const table = startTable('fengsheng', ['human', 'bot', 'human', 'bot', 'bot', 'bot']);
+test('eight-seat room keeps both humans in the two camps, enforces turns and starts a new round', () => {
+    const table = startTable('fengsheng', ['human', 'bot', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
     let state = table.start();
     assert.ok(state.views[0].decision);
     assert.equal(state.views[2].decision, null);
@@ -1177,7 +1345,11 @@ test('multiplayer six-player fengsheng table keeps identities hidden, enforces t
         const [prior] = v.rolePredictions;
         const ownRole = v.players[seat].role;
         assert.equal(prior.id, 0);
-        for (const p of v.players) assert.ok(Math.abs(prior.probs[p.i][ownRole] - (p.i === seat ? 1 : 0.4)) < 1e-12);
+        for (const p of v.players) {
+            assert.ok(Math.abs(prior.probs[p.i].打醬油 - (p.ai ? 2 / 6 : 0)) < 1e-12);
+            const own = p.i === seat ? 1 : p.ai ? (4 / 6) * (2 / 5) : 2 / 5;
+            assert.ok(Math.abs(prior.probs[p.i][ownRole] - own) < 1e-12);
+        }
     }
 
     state = table.command({
@@ -1215,7 +1387,7 @@ test('multiplayer six-player fengsheng table keeps identities hidden, enforces t
 test('each private prediction uses the BOT model at its public event, through a probe, replay and undo', () => {
     const seats = botSeats();
     seats[0].ai = seats[2].ai = false;
-    const g = new Match(seats, 53);
+    const g = new Match(seats, 53, 14);
     assert.ok(g.move(0, { hero: '刀鋒' }));
     assert.ok(g.move(2, { hero: '老金' }));
     const prefix = structuredClone(g.record());
@@ -1545,8 +1717,8 @@ test('a randomly dealt black intel provides no evidence that the player using �
 });
 
 test('BOT role inference never peeks at unrevealed roles or hands, and deduces teammates by elimination', () => {
-    const g1 = new Match(botSeats(), 101);
-    const g2 = new Match(botSeats(), 101);
+    const g1 = new Match(botSeats(), 101, 14);
+    const g2 = new Match(botSeats(), 101, 14);
     const active = g1.prompt.seat;
 
     // Swap two other living players' secret roles and secret hand cards (preserving hand counts)
@@ -1626,7 +1798,7 @@ test('v4 BOT saves a marginal opening probe, avoids unlocked self-black sends, a
 test('BOT decrypts unknown ciphers with 破譯 and blocks 2-intel sender from bouncing winning intel back', () => {
     const g = new Match(
         Array.from({ length: 6 }, (_, i) => ({ ai: false, name: 'P' + (i + 1) })),
-        23
+        23, 14
     );
     const explicitRoles = ['軍情處', '軍情處', '潛伏戰線', '軍情處', '潛伏戰線', '潛伏戰線'];
     explicitRoles.forEach((r, i) => {
@@ -2181,7 +2353,7 @@ test('v4 replaying to a pending response restores the order, private views and n
 });
 
 test('replaying an outstanding 調包 restores each private hand, the face-down intel and the next decision', () => {
-    const g = new Match(botSeats(), 1);
+    const g = new Match(botSeats(), 1, 14);
     while (g.prompt && g.transit?.swappedBy == null) assert.ok(g.move(g.prompt.seat, g.bot()));
     assert.ok(g.prompt && g.transit.swappedBy != null);
     const seat = g.prompt.seat, move = g.bot();
@@ -2692,7 +2864,7 @@ test('v4 識破 prices 潛伏老金 drawing five and returning two, but still st
 test('only humans can draft 黑玫瑰 and 六姐 in new games; five-seat replay keeps its original BOT hero', () => {
     for (const humans of [1, 2]) {
         for (const pick of ['黑玫瑰', '六姐', '老槍']) {
-            const g = new Match(botSeats().map((s, i) => ({ ...s, ai: i >= humans })), 23);
+            const g = new Match(botSeats(8).map((s, i) => ({ ...s, ai: i >= humans })), 23);
             for (let i = 0; i < humans; i++) {
                 assert.ok(['黑玫瑰', '六姐'].every((name) => g.view(i).draft.heroes.includes(name)));
                 assert.ok(g.move(i, { hero: i === humans - 1 ? pick : '老鬼' }));
@@ -2710,7 +2882,7 @@ test('only humans can draft 黑玫瑰 and 六姐 in new games; five-seat replay 
 });
 
 test('v12 鬼手 places one hand card without a contest; cancellation, replay and spent state follow the choice', () => {
-    const g = new Match(botSeats().map((p, i) => ({ ...p, ai: i > 0 })), 50);
+    const g = new Match(botSeats().map((p, i) => ({ ...p, ai: i > 0 })), 50, 14);
     assert.ok(g.move(0, { hero: '老鬼' }));
     const target = g.players[1], card = g.players[0].hand[0];
     const before = g.players[0].hand.slice();

@@ -129,8 +129,8 @@ CATALOG = {
         "aliases": [],
     },
     "fengsheng": {
-        "name": "風聲", "category": "卡牌", "icon": "密", "seats": 6,
-        "desc": "六人暗身分諜戰（三紅三藍）。自選特工，集滿三張己方情報或令對方全員陣亡。",
+        "name": "風聲", "category": "卡牌", "icon": "密", "seats": 8,
+        "desc": "三名潛伏戰線、三名軍情處爭奪情報。兩名打醬油 BOT 各自攔阻兩方集滿三張，永不獲勝。",
         "aliases": ["風聲", "风声"],
     },
     "criminal-dance": {
@@ -576,7 +576,8 @@ def game_card(game, modelled=False, favorite=False, favorites_only=False):
         cover = f'<img src="/assets/{art}.webp" alt="" width="680" height="383" loading="lazy" decoding="async">'
     else:
         cover = f'<span class="cover-letter" aria-hidden="true">{html.escape(game["icon"])}</span>'
-    players = (f'<span class="players"><i class="ui-icon i-people" aria-hidden="true"></i>{game["seats"]} 人</span>'
+    seats_label = f'1–{game["seats"] - rooms.MIN_BOTS[slug]} 位真人' if slug in rooms.MIN_BOTS else f'{game.get("seats")} 人'
+    players = (f'<span class="players"><i class="ui-icon i-people" aria-hidden="true"></i>{seats_label}</span>'
                if game.get("seats") else "")
     model = '<span class="model">可以和模型對打</span>' if modelled else ""
     solo = (f'<a class="solo-link" href="/{slug}?solo=1" aria-label="單人遊玩《{name}》">單人遊玩</a>'
@@ -647,7 +648,7 @@ def room_page(game, code=""):
     art = "sanguosha" if slug == "sanguosha-ol" else slug
     editions = '<p><a href="/sanguosha-ol">三國殺 OL · 591 個武將版本</a></p>' if slug == "sanguosha" and not code else ""
     body = f"""<link rel="stylesheet" href="/assets/room.css">
-<main class="shell room-main" id="main" data-game="{slug}" data-code="{code}" data-sizes="{sizes}">
+<main class="shell room-main" id="main" data-game="{slug}" data-code="{code}" data-sizes="{sizes}" data-min-bots="{rooms.MIN_BOTS.get(slug, 0)}">
   <section class="room-card" id="roomCard">
     <div class="room-cover"><img src="/assets/{art}.webp" alt=""></div>
     <div class="room-content"><h1>{html.escape(game["name"])}</h1>

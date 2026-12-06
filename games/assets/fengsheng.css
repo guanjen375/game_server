@@ -962,6 +962,7 @@ dialog::backdrop {
 .prediction-status { display: block; color: var(--muted-ink); font-size: 0.85em; font-weight: 500; }
 .prediction-table thead th:nth-child(2) { color: var(--red-camp); }
 .prediction-table thead th:nth-child(3) { color: var(--blue-camp); }
+.eight-seats .prediction-table th:first-child { width: 37%; }
 .prediction-precision { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .setting {
     display: flex;
@@ -1069,6 +1070,9 @@ dialog::backdrop {
 }
 @media (max-width: 670px) and (orientation: portrait) {
     .draft-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: repeat(2, minmax(0,1fr)); }
+    .eight-seats .draft-seats { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .eight-seats .draft-seats li { flex-direction: column; justify-content: center; gap: 0; padding: 2px 1px; font-size: 12px; }
+    .eight-seats .draft-seats .identity { padding: 0 2px; font-size: 10px; }
     .seat-grid { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .play-zone { display: flex; flex-direction: column; }
     .play-zone > * { flex: 1 1 auto; }
@@ -1124,6 +1128,29 @@ dialog::backdrop {
 @media (max-width: 670px) and (max-height: 740px) and (orientation: portrait) {
     .seat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+@media (min-width: 671px) and (max-width: 1050px) {
+    .eight-seats .seat-grid { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 670px) and (max-height: 740px) and (orientation: portrait) {
+    .eight-seats .seat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-height: 500px) and (max-width: 1050px) and (orientation: landscape) {
+    .eight-seats .seat-grid { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .eight-seats .seat-main {
+        display: grid;
+        grid-template: 'name role' auto 'name intel' auto / minmax(0, 1fr) auto;
+        align-items: center;
+    }
+    .eight-seats .seat-title { grid-area: name; flex-direction: column; align-items: flex-start; }
+    .eight-seats .seat-title strong { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eight-seats .seat-top { grid-area: role; justify-content: flex-end; }
+    .eight-seats .seat-top .identity { max-width: 7em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eight-seats .intel-meters { grid-area: intel; justify-content: flex-end; }
+    .eight-seats .seat-flags { grid-column: 1 / -1; }
+}
+@media (max-width: 670px) and (max-height: 420px) and (orientation: landscape) {
+    .eight-seats .decision-bar:has(#actions:not(:empty)) .decision-line { order: 1; }
+}
 @media (max-width: 374px) and (max-height: 700px) {
     .phase-strip > span:not(.is-phase-active), .hand .fs-art { display: none; }
     .hand .fs-card { grid-template-columns: 0 minmax(0, 1fr); }
@@ -1162,6 +1189,7 @@ dialog::backdrop {
 }
 @media (max-width: 374px) and (max-height: 600px) {
     .draft-grid { grid-template-rows: minmax(0, 1.15fr) minmax(0, .85fr); }
+    .eight-seats .hero-tile { aspect-ratio: 1.15; }
     .generals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .decision-bar:has(#actions:not(:empty)) .decision-line { order: 1; }
 }

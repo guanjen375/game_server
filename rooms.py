@@ -13,9 +13,10 @@ from pathlib import Path
 CAPACITIES = {
     "banqi": (2,), "xiangqi": (2,), "reversi": (2,),
     "mahjong": (4,), "mahjong-me": (4,), "gongzhu": (4,), "bigtwo": (4,),
-    "paipaizhan": (4,), "sanguosha": (4,), "sanguosha-ol": (4,), "fengsheng": (6,), "splendor": (2, 3, 4),
+    "paipaizhan": (4,), "sanguosha": (4,), "sanguosha-ol": (4,), "fengsheng": (8,), "splendor": (2, 3, 4),
     "criminal-dance": (4,),
 }
+MIN_BOTS = {"fengsheng": 2}
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_RE = re.compile(r"[A-Z2-9]{6}")
 TOKEN_RE = re.compile(r"[a-f0-9]{48}")
@@ -243,6 +244,8 @@ class Room:
                 require(type(target) is int and 0 < target < len(self.seats) and kind in ("bot", "open"),
                         400, "座位設定無效。")
                 require(self.seats[target] != "human", 409, "這個座位已經有玩家。")
+                if self.seats[target] == "bot" and kind == "open":
+                    require(self.seats.count("bot") > MIN_BOTS.get(self.game, 0), 409, "風聲須保留兩個 BOT 座位給打醬油。")
                 self.seats[target] = kind
                 self.notify()
             elif action == "bot":
@@ -304,7 +307,7 @@ class Rooms:
 
     def create(self, game, count, humans, token, save_record, bots=None):
         require(isinstance(game, str) and game in CAPACITIES, 400, "這款遊戲無法開多人房。")
-        require(type(count) is int and count in CAPACITIES[game] and type(humans) is int and 1 <= humans <= count,
+        require(type(count) is int and count in CAPACITIES[game] and type(humans) is int and 1 <= humans <= count - MIN_BOTS.get(game, 0),
                 400, "請選擇有效的開局人數。")
         with self.lock:
             # The same tab can retry creation after losing the HTTP response.

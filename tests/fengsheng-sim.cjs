@@ -1,12 +1,12 @@
 'use strict';
 // node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
 const { Match } = require('../games/assets/fengsheng.js');
-const { campColors } = require('../games/assets/fengsheng-data.js');
-const [games = 1500, firstSeed = 10001, version = 14] = process.argv.slice(2).map(Number);
-if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > 14) {
-    throw Error('Expected a positive game count, an integer seed and rules version 7 through 14');
+const { campColors, roles, sixSeatRoles } = require('../games/assets/fengsheng-data.js');
+const [games = 1500, firstSeed = 10001, version = 15] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > 15) {
+    throw Error('Expected a positive game count, an integer seed and rules version 7 through 15');
 }
-const seats = Array.from({ length: 6 }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
+const seats = (version >= 15 ? roles : sixSeatRoles).map((_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 const counts = {};
 function count(group, key, amount = 1) {
     const row = counts[group] ||= {};
@@ -18,6 +18,7 @@ function choice(group, action) {
 }
 function relation(sender, recipient) {
     if (sender.i === recipient.i) return 'self';
+    if (!campColors[sender.role] || !campColors[recipient.role]) return 'independent';
     return sender.role === recipient.role ? 'ally' : 'opponent';
 }
 
@@ -27,7 +28,7 @@ class ObservedMatch extends Match {
     routeOutcomes(viewer, sender, delivery, ...rest) {
         const result = super.routeOutcomes(viewer, sender, delivery, ...rest);
         if (!this.transit && viewer === sender && delivery === '密電') {
-            this.forecast = { self: 0, ally: 0, opponent: 0 };
+            this.forecast = { self: 0, ally: 0, opponent: 0, ...(version >= 15 ? { independent: 0 } : {}) };
             for (const { player, chance } of result) this.forecast[relation(sender, player)] += chance[2];
         }
         return result;
@@ -42,38 +43,40 @@ class ObservedMatch extends Match {
             const beliefs = this.roleProbs(actor, false);
             for (const other of this.alivePlayers()) {
                 const row = beliefs[other.i];
-                if (!row.潛伏戰線 || !row.軍情處) continue;
-                const p = row.潛伏戰線, correct = row[other.role];
+                const possible = Object.entries(row).filter(([, p]) => p > 0);
+                if (possible.length < 2) continue;
+                const correct = row[other.role];
                 count('uncertainRoles', 'predictions');
-                count('uncertainRoles', 'squaredError', (p - Number(other.role === '潛伏戰線')) ** 2);
-                count('uncertainRoles', 'wrong', Number(correct < 0.5));
+                count('uncertainRoles', 'squaredError', possible.reduce((s, [role, p]) => s + (p - Number(role === other.role)) ** 2, 0) / 2);
+                count('uncertainRoles', 'wrong', Number(possible.some(([, p]) => p > correct + 1e-12)));
                 count('uncertainRoles', 'wrongAt99', Number(correct <= 0.01));
             }
         }
         if (kind === 'burn' && actor.i !== detail.target) {
             if (this.cards[detail.card].color === '黑') count('burnBlackFor', relation(actor, this.players[detail.target]));
-            else if (actor.hero === '閃靈') count('sniperTrueIntel', this.cards[detail.card].color === campColors[actor.role] ? 'own' : 'opponent');
+            else if (actor.hero === '閃靈') count('sniperTrueIntel', !campColors[actor.role] ? 'independent' :
+                this.cards[detail.card].color === campColors[actor.role] ? 'own' : 'opponent');
         }
         if (kind === 'swap' && actor.i === detail.target) {
             const old = this.cards[detail.discarded].color, replacement = this.cards[tr.cardId].color;
-            if (old !== '黑' && replacement !== '黑' && old !== replacement)
+            if (campColors[actor.role] && old !== '黑' && replacement !== '黑' && old !== replacement)
                 count('selfSwapBetweenCamps', replacement === campColors[actor.role] ? 'intoOwn' : 'intoOpponent');
         }
         if (kind === 'transmit') {
             const color = this.cards[tr.cardId].color;
             const own = campColors[actor.role];
-            const chosen = color === own ? 'own' : color === '黑' ? 'black' : 'rival';
+            const chosen = color === own ? 'own' : color === '黑' ? 'black' : own ? 'rival' : 'true';
             const group = this.afterFirstLap ? 'laterSends' : 'firstLapSends';
             count(group, chosen);
             const alternatives = actor.hand.map((cid) => this.cards[cid].color).concat(color);
-            if (alternatives.includes('紅') && alternatives.includes('藍')) {
+            if (own && alternatives.includes('紅') && alternatives.includes('藍')) {
                 count(group, 'bothAvailable');
                 count(group, 'choseOwnWithBoth', Number(color === own));
             }
             if (actor.hand.length >= 3 && !tr.publicColor) {
                 count('sendMix_' + tr.delivery + '_' + relation(actor, this.players[tr.intended]), chosen);
             }
-            if (tr.delivery === '直達') {
+            if (own && tr.delivery === '直達') {
                 const role = actor.role === '潛伏戰線' ? '軍情處' : '潛伏戰線';
                 const rivalColor = campColors[role];
                 const beliefs = this.roleProbs(actor, false);
@@ -92,7 +95,7 @@ class ObservedMatch extends Match {
             this.sent = { sender: actor, group, hiddenBlack, blackCipher: tr.delivery === '密電' && color === '黑',
                 forecast: this.forecast, first: true, swapped: false };
         }
-        if (kind === 'intel' && detail.delivery && this.sent.hiddenBlack && !this.sent.swapped && actor.role !== this.sent.sender.role) {
+        if (kind === 'intel' && detail.delivery && this.sent.hiddenBlack && !this.sent.swapped && relation(actor, this.sent.sender) === 'opponent') {
             count(this.sent.group, 'hiddenBlackReceivedByRival');
         }
         if (kind === 'dying' || kind === 'death') count('rescue', kind);
@@ -141,9 +144,9 @@ class ObservedMatch extends Match {
         const known = tr.faceUp || tr.publicColor || tr.knownTo.includes(p.i);
         if (options.some((o) => o.key === 'accept')) {
             const action = key.split('/')[0];
-            if (tr.faceUp && color !== '黑' && color !== own) {
+            if (own && tr.faceUp && color !== '黑' && color !== own) {
                 choice('rivalText', action);
-                if (this.players.some((q) => q.alive && q.role !== p.role && this.intelCount(q, color) === 2)) choice('rivalTextAtTwo', action);
+                if (this.players.some((q) => q.alive && campColors[q.role] === color && this.intelCount(q, color) === 2)) choice('rivalTextAtTwo', action);
             }
             if (!known && tr.swappedBy == null) {
                 const prior = this.hiddenColorWeights(p, sender, tr.delivery, null, holder);
@@ -151,19 +154,21 @@ class ObservedMatch extends Match {
                 count(group, 'decisions');
                 count(group, 'black', Number(color === '黑'));
                 count(group, 'predictedBlack', prior[2]);
-                count(group, 'senderColor', Number(color === campColors[sender.role]));
-                count(group, 'predictedSenderColor', prior[campColors[sender.role] === '紅' ? 0 : 1]);
-                if (this.sent.first && tr.delivery === '密電' && p.role !== sender.role) choice('firstOpposingCipher', action);
+                if (campColors[sender.role]) {
+                    count(group, 'senderColor', Number(color === campColors[sender.role]));
+                    count(group, 'predictedSenderColor', prior[campColors[sender.role] === '紅' ? 0 : 1]);
+                }
+                if (this.sent.first && tr.delivery === '密電' && relation(p, sender) === 'opponent') choice('firstOpposingCipher', action);
             }
             if (this.lure?.to === p.i && !tr.faceUp && !tr.publicColor && tr.swappedBy == null) {
-                if (this.lure.by === sender.i && p.role === sender.role) {
+                if (this.lure.by === sender.i && relation(p, sender) === 'ally') {
                     choice('senderLureToAlly', action);
                     if (color === own && this.intelCount(p, own) === 2) choice('senderLureToWinningAlly', action);
                 }
-                if (this.lure.by === p.i && this.players[this.lure.from].role !== p.role) choice('lureToSelf', action);
+                if (this.lure.by === p.i && relation(p, this.players[this.lure.from]) === 'opponent') choice('lureToSelf', action);
             }
         }
-        if (!known && this.claim && p !== holder && p.role === holder.role && options.some((o) => o.key.startsWith('swap/'))) {
+        if (!known && this.claim && relation(p, holder) === 'ally' && options.some((o) => o.key.startsWith('swap/'))) {
             const group = 'swapAfter_' + this.claim;
             count(group, 'opportunities');
             if (key.startsWith('swap/')) {
