@@ -14,6 +14,7 @@ CAPACITIES = {
     "banqi": (2,), "xiangqi": (2,), "reversi": (2,),
     "mahjong": (4,), "mahjong-me": (4,), "gongzhu": (4,), "bigtwo": (4,),
     "paipaizhan": (4,), "sanguosha": (4,), "sanguosha-ol": (4,), "fengsheng": (6,), "splendor": (2, 3, 4),
+    "criminal-dance": (4,),
 }
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_RE = re.compile(r"[A-Z2-9]{6}")
@@ -256,18 +257,23 @@ class Room:
             elif action == "start":
                 require(seat == 0, 403, "只有房主可以開始。")
                 if self.phase == "waiting":
-                    require("open" not in self.seats, 409, "還有空位，請等待玩家或改由 BOT 補位。")
-                    if self.seats.count("human") == 1:
+                    seats = self.seats
+                    if self.game == "criminal-dance":
+                        seats = ["bot" if kind == "open" else kind for kind in seats]
+                    require("open" not in seats, 409, "還有空位，請等待玩家或改由 BOT 補位。")
+                    if seats.count("human") == 1:
+                        self.seats = seats
                         self.phase = "solo"
                         self.notify()
                     else:
                         table = Table(self.bots)
                         try:
-                            reply = table.command(dict(action="start", game=self.game, seats=self.seats, engineOrigin=self.engine_origin), self.bot_play)
+                            reply = table.command(dict(action="start", game=self.game, seats=seats, engineOrigin=self.engine_origin), self.bot_play)
                         except Exception:
                             table.close()
                             raise
                         self.table = table
+                        self.seats = seats
                         self.phase = "playing"
                         self.begin_record()
                         self.apply_table(reply)

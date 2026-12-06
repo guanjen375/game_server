@@ -46,7 +46,7 @@
     function setup() {
         panel.innerHTML = `<form id="createRoom" class="room-form">
             <label>牌桌人數 ${sizes.length > 1 ? '<select id="tableSize"></select>' : '<strong>' + sizes[0] + ' 人桌</strong>'}</label>
-            <label>真人玩家（含房主）<select id="humanCount"></select></label>
+            <label>${game === 'criminal-dance' ? '預計真人' : '真人玩家'}（含房主）<select id="humanCount"></select></label>
             <p class="room-help" id="seatPreview" aria-live="polite"></p>
             <button class="primary" type="submit">建立房間</button></form>
             <form class="join-by-code" action="/room"><label>已有房號
@@ -57,8 +57,9 @@
         function preview() {
             const real = Number(humans.value), bots = capacity() - real;
             $('createRoom').querySelector('button').textContent = real === 1 ? '開始單人遊戲' : '建立房間';
-            $('seatPreview').textContent = real + ' 位真人、' + bots + ' 位 BOT。' +
-                (real > 1 ? '建房後可分享邀請連結。' : '可直接與 BOT 開局。');
+            $('seatPreview').textContent = game === 'criminal-dance' && real > 1 ?
+                '可邀請 ' + (real - 1) + ' 位朋友，開始時未到的座位由 BOT 補上。' :
+                real + ' 位真人、' + bots + ' 位 BOT。' + (real > 1 ? '建房後可分享邀請連結。' : '可直接與 BOT 開局。');
         }
         function choices() {
             const old = Math.min(capacity(), Number(humans.value) || 1);
@@ -162,6 +163,7 @@
 
     function waiting(r) {
         const host = r.seat === 0, joined = r.seat !== null, full = !r.seats.includes('open');
+        const autoFill = game === 'criminal-dance';
         const filled = r.seats.filter(k => k !== 'open').length;
         const rows = r.seats.map((kind, i) => {
             const canSet = host && kind !== 'human' && r.phase === 'waiting';
@@ -175,9 +177,9 @@
             ${r.botChoices ? '<div id="roomBotSetting"></div>' : ''}
             ${joined ? '<div class="invite"><button id="copyInvite">複製邀請連結</button><input id="inviteLink" aria-label="邀請連結" readonly hidden><small id="copyResult" role="status"></small></div>' : ''}
             <p class="room-help" role="status">${r.phase !== 'waiting' ? '這一桌已經開始。' : host ?
-                (full ? '人數已到齊，可以開始。' : '等待玩家連線，或將空位改由 BOT 補上。') :
+                (full ? '人數已到齊，可以開始。' : autoFill ? '可以繼續等朋友，按「開始遊戲」就會由 BOT 補滿四席。' : '等待玩家連線，或將空位改由 BOT 補上。') :
                 joined ? '已入座，等待房主開始。' : full ? '座位已滿。' : '加入後會取得一個玩家座位。'}</p>
-            <div class="room-actions">${host ? '<button class="primary" id="startRoom"' + (full ? '' : ' disabled') + '>開始遊戲</button>' :
+            <div class="room-actions">${host ? '<button class="primary" id="startRoom"' + (full || autoFill ? '' : ' disabled') + '>開始遊戲</button>' :
                 !joined ? '<button class="primary" id="joinRoom"' + (full || r.phase !== 'waiting' ? ' disabled' : '') + '>加入房間</button>' : ''}
             ${!joined && remembered && remembered !== token ? '<button id="resumeRoom">接回我的座位</button>' : ''}
             ${joined ? '<button id="leaveRoom">' + (host ? '關閉房間' : '離開房間') + '</button>' : ''}</div>`;

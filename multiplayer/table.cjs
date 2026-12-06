@@ -7,6 +7,7 @@ const mahjong = require('./mahjong.cjs');
 const splendor = require('./splendor.cjs');
 const sanguosha = require('./sanguosha.cjs');
 const fengsheng = require('./fengsheng.cjs');
+const criminalDance = require('./criminal-dance.cjs');
 
 function startTable(game, seats) {
     const players = seats.map((kind, i) => ({ai: kind === 'bot', name: (kind === 'bot' ? 'BOT ' : '玩家 ') + (i + 1)}));
@@ -15,6 +16,7 @@ function startTable(game, seats) {
     else if (['mahjong', 'mahjong-me'].includes(game)) table = mahjong(game, players);
     else if (game === 'sanguosha') table = sanguosha(players);
     else if (game === 'fengsheng') table = fengsheng(players);
+    else if (game === 'criminal-dance') table = criminalDance(players);
     else if (game === 'splendor') table = splendor(players);
     else table = cards[game](players);
     let views, serial = 0;

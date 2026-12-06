@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant" data-game="criminal-dance">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#172c36">
+    <title>犯人在跳舞｜四人推理牌桌</title>
+    <link rel="stylesheet" href="assets/palette.css">
+    <link rel="stylesheet" href="assets/tables.css">
+    <link rel="stylesheet" href="assets/criminal-dance.css">
+    <script src="assets/interface.js" defer></script>
+    <script src="assets/criminal-dance.js" defer></script>
+    <script src="assets/criminal-dance-table.js" defer></script>
+</head>
+<body>
+<header class="table-header">
+    <div class="table-identity"><span class="table-emblem" data-game-mark aria-hidden="true">探</span>
+        <div><h1>犯人在跳舞</h1><p class="table-round" id="roundInfo">四人局</p></div></div>
+    <nav class="table-tools" aria-label="牌桌工具">
+        <button type="button" class="table-tool" id="rulesBtn"><i class="ui-icon i-journal-text" aria-hidden="true"></i>規則</button>
+        <details class="table-menu"><summary class="table-tool" aria-label="牌桌選單"><i class="ui-icon i-three-dots" aria-hidden="true"></i>選單</summary>
+            <div class="menu-panel"><button type="button" class="table-tool" id="logBtn"><i class="ui-icon i-card-list" aria-hidden="true"></i>出牌紀錄</button>
+                <button type="button" class="table-tool" id="notesBtn"><i class="ui-icon i-journal-text" aria-hidden="true"></i>我的線索簿</button>
+            </div>
+        </details>
+    </nav>
+</header>
+<main class="case-table">
+    <div class="board">
+        <figure class="scene">
+            <img src="assets/criminal-dance.webp" width="1104" height="621" alt="">
+            <figcaption><span id="sceneLabel">開局</span><h2 id="sceneTitle">第一發現者</h2><p id="sceneDetail">持有第一發現者的玩家先出牌。</p></figcaption>
+        </figure>
+        <section class="roster" aria-labelledby="seatsTitle"><div class="section-head"><h2 id="seatsTitle">桌上四人</h2><small>順時針出牌 ↻</small></div>
+            <ol id="seats"></ol>
+        </section>
+    </div>
+    <section class="case-result" id="resultPanel" aria-labelledby="resultTitle" hidden>
+        <div><h2 id="resultTitle"></h2><p id="resultInfo"></p></div>
+        <ul id="scoreList"></ul>
+        <button type="button" class="primary" id="nextBtn" data-next-round>下一局</button>
+        <p id="waitHost" hidden>等待房主開局。</p>
+    </section>
+    <section class="hand-panel" aria-labelledby="handTitle">
+        <div class="section-head"><div><h2 id="handTitle">我的手牌</h2><p id="prompt" role="status"></p></div>
+            <button type="button" class="paper-button" id="cluesBtn"><i class="ui-icon i-journal-text" aria-hidden="true"></i> 我的線索簿</button></div>
+        <p class="private-clue" id="latestClue" hidden></p>
+        <div class="hand" id="hand" aria-labelledby="handTitle"></div>
+        <div id="actionPanel" data-table-commands="below" aria-live="polite"><p id="cardText"></p><div id="actions"></div></div>
+    </section>
+</main>
+<dialog id="caseDialog" aria-labelledby="dialogTitle">
+    <div class="dialog-head"><h2 id="dialogTitle"></h2><button type="button" class="close-button" aria-label="關閉視窗">關閉</button></div>
+    <div class="modal-body" id="dialogContent"></div>
+</dialog>
+</body>
+</html>

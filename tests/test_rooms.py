@@ -80,6 +80,28 @@ class RoomHTTPTest(unittest.TestCase):
         saved, = self.server.data_dir.rglob("*.json")
         self.assertEqual(json.loads(saved.read_text())["status"], "unfinished")
 
+    def test_criminal_dance_fills_unoccupied_seats_only_when_the_host_starts(self):
+        self.assertEqual(self.api("", self.host, dict(game="criminal-dance", count=3, humans=1))[0], 400)
+        for humans in range(1, 5):
+            with self.subTest(humans=humans):
+                path = self.create("criminal-dance", count=4, humans=4)
+                guests = [secrets.token_hex(24) for _ in range(humans - 1)]
+                for seat, token in enumerate(guests, start=1):
+                    self.assertEqual(self.api(path + "/join", token, {})[1]["seat"], seat)
+                self.assertEqual(self.api(path)[1]["seats"].count("open"), 4 - humans)
+                if guests:
+                    self.assertEqual(self.api(path + "/start", guests[0], {})[0], 403)
+                status, room = self.api(path + "/start", self.host, {})
+                self.assertEqual(status, 200)
+                self.assertEqual(room["seats"], ["human"] * humans + ["bot"] * (4 - humans))
+                self.assertEqual(room["phase"], "solo" if humans == 1 else "playing")
+                self.assertEqual(self.api(path + "/join", secrets.token_hex(24), {})[0], 409)
+                if guests:
+                    self.assertTrue(room["table"]["native"])
+                    self.assertNotIn("table", self.api(path)[1])
+                    self.assertEqual(self.api(path, guests[0])[1]["table"]["seat"], 1)
+                self.api(path + "/leave", self.host, {})
+
     def test_leaving_or_expiring_releases_only_waiting_seats(self):
         path = self.create()
         self.api(path + "/join", self.guest, {})
