@@ -342,13 +342,13 @@ test('a third friendly direct intel wins only after the contest, and a lure retu
     }
 });
 
-test('亮劍 and 換日 change only the route; their target can refuse and the BOT prices the return', () => {
+test('v11 亮劍 and 換日 change only the route; their target can refuse and the BOT prices the return', () => {
     for (const [hero, skill, filter] of [
         ['刀鋒', '亮劍', (c) => c.name === '試探' && c.color === '黑'],
         ['刀鋒', '亮劍', (c) => c.name === '退回' && c.color === '黑'],
         ['貝雷帽', '換日', (c) => c.delivery === '文本' && c.color === '黑']
     ]) {
-        const g = tacticalTable([0, 1, 2, 3, 4, 5]);
+        const g = tacticalTable([0, 1, 2, 3, 4, 5], undefined, 11);
         const sender = g.players[0], holder = g.players[2];
         g.assignHero(sender, hero);
         g.assignHero(holder, '老鬼');
@@ -389,8 +389,8 @@ test('亮劍 and 換日 change only the route; their target can refuse and the B
     }
 });
 
-test('a public black 換日 keeps its face private and a subsequent 調包 conceals the new color', () => {
-    const g = tacticalTable();
+test('v11 a public black 換日 keeps its face private and a subsequent 調包 conceals the new color', () => {
+    const g = tacticalTable([], undefined, 11);
     const sender = g.players[0];
     g.assignHero(sender, '貝雷帽');
     const black = findCard((c) => c.delivery === '文本' && c.color === '黑');
@@ -508,7 +508,7 @@ test('a known third intel uses the current recipient, public role and live rescu
     assert.deepEqual(g.view(1).transit.count, third);
     assert.match(g.events.find((e) => e.kind === 'transmit').text, /黑玫瑰：黑 2 → 3（瀕死，可用【燒毀】求援）/);
     g.assignHero(g.players[5], '禮服蒙面人');
-    assert.match(g.view(1).transit.count.consequence, /救美/);
+    assert.deepEqual(g.view(1).transit.count, third);
     assert.ok(g.move(1, { key: 'accept' }));
     const burned = holder.intel[0];
     assert.ok(g.move(1, { key: 'burn/' + burn + '/1/' + burned }));
@@ -647,7 +647,7 @@ test('hands stop at six during draws and transfers, without touching undrawn or 
 test('only the active player can discard zero to all hand cards after receipt; partial discards replay', () => {
     const seats = botSeats();
     seats[0].ai = false;
-    const g = new Match(seats, 53);
+    const g = new Match(seats, 53, 11);
     assert.ok(g.move(0, { hero: '刀鋒' }));
     while (g.turnNo === 1 && g.phase !== '棄牌') assert.ok(g.move(g.prompt.seat, g.bot()));
     assert.equal(g.phase, '棄牌');
@@ -703,8 +703,8 @@ test('the BOT makes space for its next draw and keeps its last contest cards', (
     assert.equal(g.handSpace(p), 2);
 });
 
-test('老金 reaches exactly six before returning two when another player swaps a direct intel', () => {
-    const g = tacticalTable();
+test('v11 老金 reaches exactly six before returning two when another player swaps a direct intel', () => {
+    const g = tacticalTable([], undefined, 11);
     const sender = g.players[0];
     g.assignHero(sender, '老金');
     const intel = findCard((c) => c.name === '直達情報' && c.color === '紅');
@@ -809,8 +809,8 @@ test('a functional probe hides its condition and result from every other seat, f
     }
 });
 
-test('城府 can override a private probe and the subsequent 拷問 and 隔牆有耳 still trigger', () => {
-    const g = tacticalTable([], ['六姐', '老鬼', '情報處長', '老金', '刀鋒', '閃靈']);
+test('v11 城府 can override a private probe and the subsequent 拷問 and 隔牆有耳 still trigger', () => {
+    const g = tacticalTable([], ['六姐', '老鬼', '情報處長', '老金', '刀鋒', '閃靈'], 11);
     const card = findCard((c) => c.probe === 'blueDraw');
     g.players[0].hand = [card, 0];
     g.players[1].hand = [1];
@@ -854,6 +854,7 @@ test('偷天 cannot remove intel for a full hand and can fill the sixth slot of 
     const black = findCard((c) => c.name === '直達情報' && c.color === '黑');
     const red = findCard((c) => c.color === '紅' && c.name === '破譯');
     sender.hand = [black];
+    g.pile = [20, 21];
     holder.intel = [red];
     g.players[4].hand = [0, 1, 2, 3, 4, 5];
     g.players[5].hand = [7, 8, 9, 10, 11];
@@ -866,6 +867,32 @@ test('偷天 cannot remove intel for a full hand and can fill the sixth slot of 
     assert.ok(g.move(0, { key: red + ':5' }));
     assert.deepEqual(holder.intel, [black]);
     assert.deepEqual(g.players[5].hand, [7, 8, 9, 10, 11, red]);
+    assert.deepEqual(sender.hand, [21, 20]);
+});
+
+test('v12 英雄 and 偷天 both resolve on the last opposing seat’s lethal receipt before scoring', () => {
+    const g = tacticalTable(), [beret, target, ally] = g.players;
+    g.assignHero(beret, '貝雷帽');
+    g.assignHero(target, '禮服蒙面人');
+    const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+    const red = findCard((c) => c.name === '退回' && c.color === '紅');
+    for (const p of g.players) if (p.role === target.role && p !== target) p.alive = false;
+    beret.hand = [black[2]];
+    target.intel = [red, ...black.slice(0, 2)];
+    g.pile = [0, 1, 2, 3];
+    startPlay(g, 'send/' + black[2]);
+    assert.ok(g.move(beret.i, { key: String(target.i) }));
+    assert.ok(g.move(target.i, { key: 'accept' }));
+    assert.equal(target.alive, false);
+    assert.match(g.prompt.text, /英雄/);
+    assert.ok(g.move(target.i, { key: String(ally.i) }));
+    assert.equal(g.winner, null);
+    assert.match(g.prompt.text, /偷天/);
+    assert.ok(g.prompt.options.every((o) => o.target !== target.i));
+    assert.ok(g.move(beret.i, { key: red + ':' + ally.i }));
+    assert.deepEqual(ally.hand, [3, 2, red]);
+    assert.deepEqual(beret.hand, [1, 0]);
+    assert.equal(g.winner, beret.role);
 });
 
 test('the third black offers one burn rescue in seat order before death or revealing the role', () => {
@@ -1078,7 +1105,7 @@ test('unversioned 血染玫瑰 recordings replay the original judgment', () => {
     }
 });
 
-test('all 15 BOT-eligible agents play complete seeded six-player matches, both camps win, and action logs replay identically', () => {
+test('all 14 BOT-eligible agents play complete seeded six-player matches, both camps win, and action logs replay identically', () => {
     const seenHeroes = new Set();
     const winners = new Set();
     for (let seed = 1; seed <= 45; seed++) {
@@ -1092,8 +1119,12 @@ test('all 15 BOT-eligible agents play complete seeded six-player matches, both c
             assert.equal(g.move(g.prompt.seat, g.bot()), true);
             assert.ok(g.players.every((p) => p.hand.length <= D.handLimit), 'hand limit at seed ' + seed + ', step ' + steps);
         }
-        const zones = [...g.pile, ...g.discard, ...g.players.flatMap((p) => [...p.hand, ...p.intel])];
-        assert.deepEqual(zones.sort((a, b) => a - b), g.cards.map((c) => c.id), 'each card ends in one zone at seed ' + seed);
+        const offBoard = [...g.pile, ...g.discard, ...g.players.flatMap((p) => p.hand)];
+        assert.ok(offBoard.every((id) => D.cards[id]), 'only printed cards can enter a hand or pile');
+        const intel = g.players.flatMap((p) => p.intel);
+        assert.equal(new Set(intel).size, intel.length);
+        const zones = offBoard.concat(intel.filter((id) => !g.cards[id].marker).map((id) => g.cards[id].printedId ?? id));
+        assert.deepEqual(zones.sort((a, b) => a - b), D.cards.map((c) => c.id), 'each printed card ends in one zone at seed ' + seed);
         winners.add(g.winner);
         const rec = g.record();
         assert.equal(rec.finished, true);
@@ -1102,7 +1133,7 @@ test('all 15 BOT-eligible agents play complete seeded six-player matches, both c
         assert.equal(replay.winner, g.winner);
         assert.deepEqual(replay.events, g.events);
     }
-    assert.deepEqual([...seenHeroes].sort(), D.agents.map((h) => h.name).filter((h) => h !== '黑玫瑰').sort());
+    assert.deepEqual([...seenHeroes].sort(), D.agents.map((h) => h.name).filter((h) => !['黑玫瑰', '六姐'].includes(h)).sort());
     assert.deepEqual([...winners].sort(), ['潛伏戰線', '軍情處'].sort());
 });
 
@@ -2426,8 +2457,8 @@ test('at two black the sender accounts for free refusals on both delivery routes
     }
 });
 
-test('老槍 avoids a second black as camp leader, and can use 合謀 when short of cards', () => {
-    const g = tacticalTable([0, 1, 2, 3, 4, 5]);
+test('v11 老槍 avoids a second black as camp leader, and can use 合謀 when short of cards', () => {
+    const g = tacticalTable([0, 1, 2, 3, 4, 5], undefined, 11);
     const p = g.players[0];
     g.assignHero(p, '老槍');
     p.concealed = false;
@@ -2501,16 +2532,16 @@ test('v4 識破 prices 潛伏老金 drawing five and returning two, but still st
     assert.match(response(true, '鎖定'), /^shipo\//);
 });
 
-test('only humans can draft 黑玫瑰 in new solo and multiplayer games; five-seat replay keeps its original BOT hero', () => {
+test('only humans can draft 黑玫瑰 and 六姐 in new games; five-seat replay keeps its original BOT hero', () => {
     for (const humans of [1, 2]) {
-        for (const pickRose of [true, false]) {
+        for (const pick of ['黑玫瑰', '六姐', '老槍']) {
             const g = new Match(botSeats().map((s, i) => ({ ...s, ai: i >= humans })), 23);
             for (let i = 0; i < humans; i++) {
-                assert.ok(g.view(i).draft.heroes.includes('黑玫瑰'));
-                assert.ok(g.move(i, { hero: pickRose && i === humans - 1 ? '黑玫瑰' : ['老鬼', '老槍'][i] }));
+                assert.ok(['黑玫瑰', '六姐'].every((name) => g.view(i).draft.heroes.includes(name)));
+                assert.ok(g.move(i, { hero: i === humans - 1 ? pick : '老鬼' }));
             }
-            assert.ok(g.players.filter((p) => p.ai).every((p) => p.hero !== '黑玫瑰'));
-            assert.equal(g.players.some((p) => p.hero === '黑玫瑰'), pickRose);
+            assert.ok(g.players.filter((p) => p.ai).every((p) => !['黑玫瑰', '六姐'].includes(p.hero)));
+            assert.equal(g.players[humans - 1].hero, pick);
             assert.equal(g.turn, 0);
             assert.deepEqual(Match.replay(g.record()).players, g.players);
         }
@@ -2519,4 +2550,385 @@ test('only humans can draft 黑玫瑰 in new solo and multiplayer games; five-se
     const old = new Match(seats, 3, 2);
     assert.deepEqual(old.players.map((p) => p.hero), ['黑玫瑰', '小馬哥', '致命香水', '貝雷帽', '情報處長']);
     assert.deepEqual(Match.replay(old.record()).players, old.players);
+});
+
+test('v12 鬼手 places one hand card without a contest; cancellation, replay and spent state follow the choice', () => {
+    const g = new Match(botSeats().map((p, i) => ({ ...p, ai: i > 0 })), 50);
+    assert.ok(g.move(0, { hero: '老鬼' }));
+    const target = g.players[1], card = g.players[0].hand[0];
+    const before = g.players[0].hand.slice();
+    const move = (key) => assert.ok(g.move(0, { key }));
+    assert.deepEqual(g.view(0).players[0].skills, ['鬼手']);
+    move('skill/鬼手');
+    assert.equal(g.move(0, { key: '0' }), false);
+    move('1');
+    move('cancel');
+    assert.deepEqual(g.players[0].usedOnce, {});
+    assert.deepEqual(g.players[0].hand, before);
+    move('skill/鬼手');
+    move('1');
+    const pending = Match.replay(g.record());
+    assert.deepEqual(pending.view(0).options, g.view(0).options);
+    assert.equal(g.view(0).options.find((o) => o.card === card).preview.holder, target.i);
+    move(String(card));
+    assert.ok(pending.move(0, { key: String(card) }));
+    assert.deepEqual(pending.events, g.events);
+    assert.deepEqual(target.intel, [card]);
+    assert.equal(g.players[0].hand.length, before.length - 1);
+    assert.equal(g.view(1).players[0].usedOnce.鬼手, true);
+    assert.equal(g.events.some((e) => e.kind === 'transmit'), false);
+    assert.equal(g.move(0, { key: 'skill/鬼手' }), false);
+});
+
+test('v12 合謀 is compulsory on each own turn and offers only other living seats', () => {
+    const g = tacticalTable([], ['老槍', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈']);
+    const [gun, target] = g.players;
+    assert.match(g.prompt.text, /合謀/);
+    assert.deepEqual(g.prompt.options.map((o) => o.key), ['1', '2', '3', '4', '5']);
+    target.hand = [0, 1, 2, 3, 4];
+    gun.hand = [18, 19];
+    assert.equal(g.move(0, { key: 'pass' }), false);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.equal(target.hand.length, 6);
+    assert.deepEqual(gun.hand, [18, 19]);
+    assert.deepEqual(gun.intel, []);
+    assert.ok(g.prompt.options.every((o) => o.skill !== '合謀'));
+    g.players[3].alive = false;
+    const next = g.runTurn(gun).next().value;
+    assert.match(next.text, /合謀/);
+    assert.deepEqual(next.options.map((o) => o.key), ['1', '2', '4', '5']);
+});
+
+test('v12 狙擊 burns exactly one chosen intel of any color, and 愛情 keeps its own-turn limit', () => {
+    for (const color of ['紅', '藍', '黑']) {
+        const g = tacticalTable(), [actor, target] = g.players;
+        g.assignHero(actor, '閃靈');
+        actor.hand = [18];
+        const cards = ['紅', '藍', '黑'].map((c) => findCard((card) => card.color === c));
+        target.intel = cards.slice();
+        const id = cards.find((cid) => g.cards[cid].color === color);
+        startPlay(g, 'skill/狙擊');
+        assert.equal(g.move(0, { key: '0' }), false);
+        assert.ok(g.move(0, { key: '1' }));
+        assert.ok(g.move(0, { key: String(id) }));
+        assert.deepEqual(target.intel, cards.filter((cid) => cid !== id));
+        assert.ok(g.discard.includes(id));
+        assert.equal(g.view(1).players[0].usedOnce.狙擊, true);
+        assert.equal(g.move(0, { key: 'skill/狙擊' }), false);
+    }
+    const g = tacticalTable(), beauty = g.players[2];
+    g.assignHero(beauty, '大美女');
+    g.players[1].intel = [findCard((c) => c.color === '黑')];
+    beauty.hand = [18];
+    assert.ok(!g.buildPlayOptions(beauty).some((o) => o.skill === '愛情'));
+    const turn = g.runTurn(beauty);
+    assert.ok(turn.next().value.options.some((o) => o.skill === '愛情'));
+    assert.equal(beauty.hand.length, 4);
+    turn.next('skill/愛情');
+    assert.ok(!turn.next('1').value.options.some((o) => o.skill === '愛情'));
+    assert.equal(g.view(0).players[2].usedOnce.愛情, true);
+});
+
+test('v12 閃靈 can save 狙擊 for the contest on her own turn and cancel before burning', () => {
+    const g = tacticalTable([], ['閃靈', '黑玫瑰', '老金', '六姐', '小馬哥', '刀鋒']);
+    const [sniper, target] = g.players;
+    const send = findCard((c) => c.name === '直達情報' && c.color === '紅');
+    const blue = findCard((c) => c.name === '截獲' && c.color === '藍');
+    sniper.hand = [send];
+    target.intel = [blue];
+    startPlay(g, 'send/' + send);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(1, { key: 'accept' }));
+    assert.equal(g.phase, '爭奪');
+    assert.equal(g.move(1, { key: 'skill/狙擊' }), false);
+    const choose = (key) => assert.ok(g.move(0, { key }));
+    choose('skill/狙擊');
+    choose('1');
+    choose('cancel');
+    assert.deepEqual(target.intel, [blue]);
+    assert.equal(sniper.usedOnce.狙擊, undefined);
+    choose('skill/狙擊');
+    choose('1');
+    choose(String(blue));
+    assert.deepEqual(target.intel, [send]);
+    assert.ok(g.discard.includes(blue));
+    assert.equal(g.view(1).players[0].usedOnce.狙擊, true);
+    assert.ok(g.events.find((e) => e.kind === 'burn').id < g.events.find((e) => e.kind === 'intel').id);
+
+    const otherTurn = tacticalTable();
+    const offTurnSniper = otherTurn.players[5];
+    otherTurn.players[0].hand = [send];
+    otherTurn.players[1].intel = [findCard((c) => c.color === '黑')];
+    offTurnSniper.hand = [findCard((c) => c.name === '燒毀')];
+    startPlay(otherTurn, 'send/' + send);
+    assert.ok(otherTurn.move(0, { key: '1' }));
+    assert.ok(otherTurn.move(1, { key: 'accept' }));
+    assert.equal(otherTurn.prompt.seat, offTurnSniper.i);
+    assert.equal(otherTurn.move(offTurnSniper.i, { key: 'skill/狙擊' }), false);
+});
+
+test('v12 a skill placement preserves 怪盜九九’s 陽謀 without chaining transmission skills', () => {
+    const g = tacticalTable([], ['老鬼', '怪盜九九', '職業殺手', '小馬哥', '貝雷帽', '譯電員']);
+    const [ghost, thief, source] = g.players;
+    const black = findCard((c) => c.name === '直達情報' && c.color === '黑');
+    const spare = findCard((c) => c.name === '破譯' && c.color === '藍');
+    ghost.hand = [black, 0];
+    source.hand = [spare];
+    startPlay(g, 'skill/鬼手');
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(0, { key: String(black) }));
+    assert.match(g.prompt.text, /陽謀/);
+    assert.ok(g.move(thief.i, { key: String(source.i) }));
+    assert.deepEqual(thief.hand, [spare]);
+    assert.deepEqual(thief.intel, [black]);
+    assert.deepEqual(source.hand, []);
+});
+
+test('v12 職業殺手 has one follow-up per transmitted black even with another black in hand', () => {
+    const g = tacticalTable(), [killer, target] = g.players;
+    g.assignHero(killer, '職業殺手');
+    const [first, second, third] = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+    killer.hand = [first, second, third];
+    startPlay(g, 'send/' + first);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(1, { key: 'accept' }));
+    assert.ok(g.move(0, { key: 'lianji/' + second }));
+    assert.equal(g.move(0, { key: 'lianji/' + third }), false);
+    assert.deepEqual(killer.hand, [third]);
+    assert.deepEqual(target.intel, [first, second]);
+    assert.equal(g.events.filter((e) => e.skill === '連擊').length, 1);
+});
+
+test('v12 英雄 offers the survivor a draw, or lets the dead recipient choose a living beneficiary', () => {
+    const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+    for (const dies of [false, true]) {
+        const g = tacticalTable(), [sender, mask, beneficiary] = g.players;
+        g.assignHero(mask, '禮服蒙面人');
+        sender.hand = [black[0], 18];
+        if (dies) mask.intel = black.slice(1, 3);
+        startPlay(g, 'send/' + black[0]);
+        assert.ok(g.move(0, { key: '1' }));
+        assert.ok(g.move(1, { key: 'accept' }));
+        assert.equal(mask.alive, !dies);
+        assert.match(g.prompt.text, /英雄/);
+        assert.equal(g.prompt.seat, mask.i);
+        assert.ok(!g.prompt.options.some((o) => o.target === mask.i));
+        assert.ok(g.move(mask.i, { key: dies ? String(beneficiary.i) : 'yes' }));
+        assert.equal((dies ? beneficiary : mask).hand.length, 2);
+        assert.ok(!g.events.some((e) => e.skill === '救美'));
+    }
+});
+
+test('v12 英雄本色 draws on receipt and can place a free, burnable black intel even in death', () => {
+    for (const fatal of [false, true]) {
+        const g = tacticalTable(), [sender, ma, target] = g.players;
+        g.assignHero(ma, '小馬哥');
+        g.assignHero(g.players[3], '大美女');
+        const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+        g.pile = [30, 0];
+        sender.hand = [black[0], 18];
+        if (fatal) ma.intel = black.slice(1, 3);
+        startPlay(g, 'send/' + black[0]);
+        assert.ok(g.move(0, { key: '1' }));
+        assert.ok(g.move(1, { key: 'accept' }));
+        assert.equal(ma.alive, !fatal);
+        assert.ok(g.events.some((e) => e.kind === 'draw' && e.seat === ma.i && e.count === 1));
+        assert.match(g.prompt.text, /英雄本色/);
+        assert.equal(g.move(ma.i, { key: String(ma.i) }), false);
+        assert.ok(g.move(ma.i, { key: String(target.i) }));
+        const [id] = target.intel;
+        assert.equal(g.cards[id].marker, true);
+        assert.equal(g.intelCount(target, '黑'), 1);
+        assert.deepEqual(ma.hand, fatal ? [] : [0]);
+        assert.deepEqual(g.pile, [30]);
+        g.burnIntel(sender, target, id);
+        assert.deepEqual(target.intel, []);
+        assert.ok(!g.discard.includes(id));
+    }
+});
+
+test('v12 the last 小馬哥 can retaliate after death and the first camp eliminated still loses', () => {
+    const g = tacticalTable(), [sender, ma] = g.players;
+    g.assignHero(sender, '禮服蒙面人');
+    g.assignHero(ma, '小馬哥');
+    for (const p of g.players.slice(2)) p.alive = false;
+    const black = D.cards.filter((c) => c.color === '黑' && c.name === '直達情報').map((c) => c.id);
+    sender.intel = black.slice(0, 2);
+    ma.intel = black.slice(2, 4);
+    sender.hand = [black[4]];
+    g.pile = [0];
+    startPlay(g, 'send/' + black[4]);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(1, { key: 'accept' }));
+    assert.equal(ma.alive, false);
+    assert.equal(g.winner, null);
+    assert.ok(g.move(1, { key: '0' }));
+    assert.equal(sender.alive, false);
+    assert.deepEqual(g.events.filter((e) => e.kind === 'death').map((e) => e.seat), [ma.i, sender.i]);
+    assert.equal(g.winner, sender.role);
+    assert.equal(g.events.filter((e) => e.kind === 'victory').length, 1);
+    assert.equal(g.prompt, null);
+});
+
+test('v12 亮劍 converts only 退回 to the sender’s camp color through refusal, scoring and swap', () => {
+    for (const role of ['潛伏戰線', '軍情處']) {
+        const roles = tacticalRoles.slice();
+        if (role !== roles[0]) [roles[0], roles[1]] = [roles[1], roles[0]];
+        const g = tacticalTable([], undefined, 12, roles), [blade] = g.players;
+        const color = D.campColors[role], ret = findCard((c) => c.name === '退回' && c.color === '黑');
+        const probe = findCard((c) => c.probe);
+        blade.hand = [ret, probe];
+        blade.intel = D.cards.filter((c) => c.color === color && c.name === '直達情報').slice(0, 2).map((c) => c.id);
+        const opts = g.buildPlayOptions(blade);
+        assert.ok(!opts.some((o) => o.key === 'sendDirect/' + probe));
+        assert.match(opts.find((o) => o.key === 'sendDirect/' + ret).label, new RegExp(color + '情報'));
+        startPlay(g, 'sendDirect/' + ret);
+        assert.equal(g.view(0).options.find((o) => o.target === 1).receiptCount.color, color);
+        assert.ok(g.move(0, { key: '1' }));
+        assert.equal(g.view(1).transit.cardId, null);
+        assert.equal(g.view(2).players[0].role, null);
+        assert.equal(g.cards[g.view(0).transit.cardId].color, color);
+        assert.ok(g.move(1, { key: 'reject' }));
+        assert.equal(g.winner, role);
+        assert.equal(g.cards[blade.intel.at(-1)].printedId, ret);
+    }
+    const g = tacticalTable(), [blade, holder, swapper] = g.players;
+    const ret = findCard((c) => c.name === '退回' && c.color === '黑');
+    const swap = findCard((c) => c.name === '調包' && c.color === '藍');
+    blade.hand = [ret, 18];
+    swapper.hand = [swap];
+    startPlay(g, 'sendDirect/' + ret);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(1, { key: 'accept' }));
+    assert.ok(g.move(2, { key: 'swap/' + swap }));
+    assert.deepEqual(holder.intel, [swap]);
+    assert.deepEqual(g.discard, [ret]);
+    assert.equal(g.intelCount(holder, '藍'), 1);
+});
+
+test('v12 速譯 works on open intel, a swapped replacement and a compulsory return without spending a card', () => {
+    const g = tacticalTable(), [sender, reader, swapper] = g.players;
+    g.assignHero(reader, '譯電員');
+    const open = findCard((c) => c.delivery === '文本' && c.color === '紅');
+    const swap = findCard((c) => c.name === '調包' && c.color === '藍');
+    sender.hand = [open, 0];
+    swapper.hand = [swap];
+    g.pile = [3, 2, 1];
+    startPlay(g, 'send/' + open);
+    assert.equal(reader.concealed, false);
+    assert.ok(g.move(reader.i, { key: 'suyi' }));
+    assert.deepEqual(reader.hand, [1]);
+    assert.equal(g.move(reader.i, { key: 'suyi' }), false);
+    assert.ok(g.move(reader.i, { key: 'accept' }));
+    assert.ok(g.move(swapper.i, { key: 'swap/' + swap }));
+    assert.equal(g.view(reader.i).transit.cardId, null);
+    assert.equal(g.move(0, { key: 'suyi' }), false);
+    assert.ok(g.move(reader.i, { key: 'suyi' }));
+    assert.deepEqual(reader.hand, [1, 2]);
+    assert.deepEqual(reader.intel, [swap]);
+    assert.deepEqual(g.view(3).intelHistory.filter((f) => f.id === g.events.findLast((e) => e.skill === '速譯').id)
+        .map((f) => f.transit.cardId), [null]);
+
+    const back = tacticalTable(), [returning] = back.players;
+    back.assignHero(returning, '譯電員');
+    returning.hand = [0, 1];
+    back.pile = [2];
+    startPlay(back, 'send/0');
+    assert.ok(back.move(0, { key: '1' }));
+    assert.ok(back.move(1, { key: 'reject' }));
+    assert.ok(back.move(0, { key: 'suyi' }));
+    assert.deepEqual(returning.hand, [1, 2]);
+    assert.deepEqual(returning.intel, [0]);
+});
+
+test('v12 a private 亮劍 inspection identifies 刀鋒 only to its reader until receipt, and the original hand card can be recovered', () => {
+    const g = tacticalTable(), [blade, reader, observer] = g.players;
+    g.assignHero(reader, '譯電員');
+    const ret = findCard((c) => c.name === '退回' && c.color === '黑');
+    const decrypt = findCard((c) => c.name === '破譯');
+    blade.hand = [ret, 0];
+    reader.hand = [decrypt];
+    g.pile = [1];
+    startPlay(g, 'sendDirect/' + ret);
+    assert.ok(g.move(0, { key: '1' }));
+    assert.equal(g.knownRoleOf(reader, blade), null);
+    assert.ok(g.move(1, { key: 'poyi/' + decrypt }));
+    assert.deepEqual(reader.hand, [1]);
+    assert.equal(g.move(1, { key: 'suyi' }), false);
+    assert.equal(g.knownRoleOf(reader, blade), blade.role);
+    assert.equal(g.knownRoleOf(observer, blade), null);
+    assert.ok(g.move(1, { key: 'accept' }));
+    assert.equal(g.knownRoleOf(observer, blade), blade.role);
+    const [id] = reader.intel;
+    assert.equal(g.cards[id].color, D.campColors[blade.role]);
+    assert.ok(g.moveToHand(observer, reader.intel, id));
+    assert.deepEqual(observer.hand, [ret]);
+    assert.equal(g.cards[ret].color, '黑');
+});
+
+test('v12 攻守兼備 draws three immediately and gives one chosen hand card privately', () => {
+    const g = tacticalTable(), [sender, , perfume, receiver] = g.players;
+    g.assignHero(perfume, '致命香水');
+    const lure = findCard((c) => c.name === '調虎離山');
+    sender.hand = [0, 1];
+    perfume.hand = [lure];
+    g.players[4].hand = [6, 7, 8, 9, 10, 11];
+    g.pile = [5, 4, 3, 2];
+    startPlay(g, 'send/0');
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(1, { key: 'accept' }));
+    assert.ok(g.move(2, { key: 'lure/' + lure + '/1' }));
+    assert.deepEqual(perfume.hand, [2, 3, 4]);
+    assert.ok(g.prompt.options.every((o) => ![2, 4].includes(o.target)));
+    assert.ok(g.move(2, { key: String(receiver.i) }));
+    assert.ok(g.move(2, { key: '3' }));
+    assert.deepEqual(perfume.hand, [2, 4]);
+    assert.deepEqual(receiver.hand, [3]);
+    assert.deepEqual(g.pile, [5]);
+    const transfer = g.view(4).events.findLast((e) => e.skill === '攻守兼備');
+    assert.equal(transfer.target, receiver.i);
+    assert.equal(transfer.card, undefined);
+});
+
+test('v12 棄卒保帥 is optional once on an opponent’s swap, fills to six and gifts exactly three to one seat', () => {
+    const swap = findCard((c) => c.name === '調包');
+    for (const cancelGift of [true, false]) {
+        const g = tacticalTable(), [jin, , swapper, receiver] = g.players;
+        g.assignHero(jin, '老金');
+        jin.hand = [0];
+        g.players[4].hand = [11, 12, 13, 14];
+        swapper.hand = [swap];
+        g.pile = [10, 9, 8, 7, 6, 5];
+        startPlay(g, 'send/0');
+        assert.ok(g.move(0, { key: '1' }));
+        assert.ok(g.move(1, { key: 'accept' }));
+        assert.ok(g.move(2, { key: 'swap/' + swap }));
+        assert.match(g.prompt.text, /可摸 6 張/);
+        assert.ok(g.move(0, { key: 'yes' }));
+        const six = [5, 6, 7, 8, 9, 10];
+        assert.deepEqual(jin.hand, six);
+        assert.ok(g.view(1).players[0].usedOnce.棄卒保帥);
+        assert.ok(!g.prompt.options.some((o) => o.target === 0 || o.target === 4));
+        assert.ok(g.move(0, { key: String(receiver.i) }));
+        assert.ok(g.move(0, { key: '5' }));
+        assert.equal(g.move(0, { key: '5' }), false);
+        assert.ok(g.move(0, { key: '8' }));
+        assert.deepEqual(receiver.hand, []);
+        assert.ok(g.move(0, { key: cancelGift ? 'cancel' : '6' }));
+        assert.deepEqual(receiver.hand, cancelGift ? [] : [5, 8, 6]);
+        assert.deepEqual(jin.hand, cancelGift ? six : [7, 9, 10]);
+        assert.deepEqual(g.pile, []);
+        assert.ok(g.triggerQizu(jin, '調包').next().done);
+    }
+    const g = tacticalTable(), [jin] = g.players;
+    g.assignHero(jin, '老金');
+    jin.hand = [0, swap, 1];
+    startPlay(g, 'send/0');
+    assert.ok(g.move(0, { key: '1' }));
+    assert.ok(g.move(1, { key: 'accept' }));
+    assert.ok(g.move(0, { key: 'swap/' + swap }));
+    assert.equal(jin.usedOnce.棄卒保帥, undefined);
+    assert.deepEqual(g.players[1].intel, [swap]);
+    g.turn = 1;
+    assert.ok(g.triggerQizu(jin, '調包').next().done);
 });

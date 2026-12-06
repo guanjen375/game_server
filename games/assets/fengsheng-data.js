@@ -231,6 +231,27 @@
         return version < 7 ? lockedCards : cards;
     }
 
+    // Skill intel has its own visible face. Only the 75 printed cards enter the deck.
+    const intelFaces = cards.slice();
+    const bladeFaces = new Map();
+    for (const c of cards.filter((card) => card.name === '退回')) {
+        const byColor = {};
+        for (const color of ['紅', '藍']) {
+            const id = intelFaces.length;
+            byColor[color] = id;
+            intelFaces.push({ ...c, id, printedId: c.id, color, delivery: '直達', deliveryShort: '亮劍 · 己方情報',
+                timing: '亮劍直達', shortRule: '由【退回】轉為刀鋒所屬陣營的情報。回到手牌或棄牌堆時恢復原牌。' });
+        }
+        bladeFaces.set(c.id, byColor);
+    }
+    // A seat can hold at most three black intel before death or rescue.
+    const blackMarkers = roles.map(() => Array.from({ length: 3 }, () => {
+        const id = intelFaces.length;
+        intelFaces.push({ id, marker: true, color: '黑', name: '英雄本色', delivery: '置入', deliveryShort: '技能情報',
+            timing: '小馬哥的技能', shortRule: '直接置入的黑情報，可被燒毀。' });
+        return id;
+    }));
+
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
         ['老鬼', '潛伏特工', '女', true, ['就計', '城府', '遺志']],
@@ -309,8 +330,12 @@
         skills: skillNames,
         i
     }));
-    const agents = previousAgents.map((a) => a.name === '職業殺手' ? { ...a, skills: ['連擊'] } : a);
+    const v11Agents = previousAgents.map((a) => a.name === '職業殺手' ? { ...a, skills: ['連擊'] } : a);
+    const revisedSkills = { 老鬼: ['鬼手'], 老槍: ['合謀'], 禮服蒙面人: ['英雄'], 刀鋒: ['亮劍'], 貝雷帽: ['偷天'], 譯電員: ['速譯'] };
+    const agents = v11Agents.map((a) => ({ ...a, skills: revisedSkills[a.name] || a.skills,
+        ...(a.name === '譯電員' ? { stealth: false, pack: '公開特工' } : {}) }));
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
+    const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     const lockedSkills = {
@@ -321,20 +346,35 @@
         攻守兼備: '傳出鎖定直達情報或結算自己的【調虎離山】後，可摸兩張牌，再將一張手牌放回牌庫頂。',
         棄卒保帥: '潛伏技。你傳出的情報被他人【調包】時，可亮出角色，摸五張牌（最多補到六張），再將兩張手牌放回牌庫頂。'
     };
-    const skills = {
+    const v11Skills = {
         ...lockedSkills,
         亮劍: '你可把【試探】或【退回】當直達情報傳給一人，由對方選擇收下或拒收。',
         換日: '每回合限一次。你可把黑色密電或黑色文本改用直達。所有人都知道是黑情報，收件人可拒收。',
         就計: '潛伏技。成為【試探】的目標時，可亮出角色牌並摸兩張牌。',
         攻守兼備: '自己的【調虎離山】生效後，可摸兩張牌，再將一張手牌放回牌庫頂。'
     };
-    delete skills.預謀;
+    delete v11Skills.預謀;
+    const skills = Object.fromEntries(agents.flatMap((a) => a.skills.map((k) => [k, v11Skills[k]])));
+    Object.assign(skills, {
+        鬼手: '限定技。自己的佈局階段，可將一張手牌直接置入一名其他存活角色的情報區。',
+        合謀: '自己的佈局階段開始時，必須指定一名其他存活角色摸兩張牌。',
+        狙擊: '限定技。自己的佈局或情報爭奪階段，可燒毀一名其他存活角色面前的一張情報，顏色不限。',
+        英雄: '每當你獲得黑情報時，可摸兩張牌。若這張黑情報使你陣亡，可改令一名存活角色摸兩張牌。',
+        英雄本色: '當你獲得其他角色傳出的黑情報時，摸一張牌，並可直接置入一張黑情報到一名其他存活角色面前。陣亡時也能發動。',
+        亮劍: '你可把手中的【退回】當作己方顏色的直達情報傳給一人，由對方選擇收下或拒收。',
+        偷天: '當其他角色接收你傳出的黑情報時，可將其面前一張真情報交給任一存活角色作為手牌，並摸兩張牌。',
+        速譯: '每次情報傳到你面前，或在你面前被【調包】時，可免費使用一次【破譯】並摸一張牌。明牌、暗牌和強制收件皆可。',
+        攻守兼備: '自己的【調虎離山】生效後，摸三張牌，可再將一張手牌交給一名其他存活角色。',
+        棄卒保帥: '限定技。自己回合傳出的情報被他人【調包】時，可摸六張牌（手牌最多補到六張），然後可將三張手牌交給同一名其他存活角色。'
+    });
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
-    const directSendVisibility = (skill) => skill === '換日'
-        ? '【換日】會公開顏色，所有人都知道這是黑情報。'
-        : '發出時只有你知道情報顏色，收件人看不到。';
+    function directSendVisibility(skill, version) {
+        if (skill === '換日') return '【換日】會公開顏色，所有人都知道這是黑情報。';
+        if (skill === '亮劍' && version >= 12) return '情報蓋著傳，以你所屬陣營的顏色結算。';
+        return '發出時只有你知道情報顏色，收件人看不到。';
+    }
     function originalIntelText(visibleCard, publicColor) {
         if (visibleCard) return intelNature(visibleCard.color) + '【' + (visibleCard.probeTitle || visibleCard.name) + '】';
         return intelNature(publicColor);
@@ -373,11 +413,14 @@
         probeKinds,
         cards,
         cardsForVersion,
+        facesForVersion: (version) => version >= 12 ? intelFaces : cardsForVersion(version),
+        bladeFace: (id, color) => bladeFaces.get(id)[color],
+        blackMarkers,
         agents,
         heroes: byName,
-        heroesForVersion: (version) => version < 7 ? previousHeroes : byName,
+        heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : byName,
         skills,
-        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : skills,
+        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

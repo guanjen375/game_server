@@ -2,9 +2,9 @@
 // node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
 const { Match } = require('../games/assets/fengsheng.js');
 const { campColors } = require('../games/assets/fengsheng-data.js');
-const [games = 1500, firstSeed = 10001, version = 11] = process.argv.slice(2).map(Number);
-if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || ![7, 8, 9, 10, 11].includes(version)) {
-    throw Error('Expected a positive game count, an integer seed and rules version 7 through 11');
+const [games = 1500, firstSeed = 10001, version = 12] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > 12) {
+    throw Error('Expected a positive game count, an integer seed and rules version 7 through 12');
 }
 const seats = Array.from({ length: 6 }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 const counts = {};

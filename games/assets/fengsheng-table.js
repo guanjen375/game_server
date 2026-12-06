@@ -61,6 +61,7 @@
     function unavailableReason(card, v, seat) {
         if (v.over) return '牌局已結束';
         if (!v.players[seat].alive) return '你已陣亡';
+        if (v.options.some((o) => o.mode === 'gift')) return '已選作贈牌';
         if (card.color !== '黑' && v.options.some((o) => o.placeAt != null)) return '這次技能須選黑色手牌';
         if (v.options.some((o) => o.key === 'cancel')) return '點選可改選手牌';
         const tr = v.transit;
@@ -118,9 +119,9 @@
         );
     }
 
-    function skillList(names, descriptions, mission = '', highlightMission = false) {
+    function skillList(names, descriptions, mission = '', highlightMission = false, used = {}) {
         return (
-            names.map((k) => '<p><b>' + esc(k) + '</b>' + esc(descriptions[k] || '') + '</p>').join('') +
+            names.map((k) => '<p><b>' + esc(k) + (used[k] ? '（已使用）' : '') + '</b>' + esc(descriptions[k] || '') + '</p>').join('') +
             (mission
                 ? '<p class="secret-mission' +
                   (highlightMission ? ' is-mine-mission' : '') +
@@ -208,6 +209,7 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
+        const spent = v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((skill) => p.usedOnce[skill]);
         const wanted = D.campColors[p.role || p.probeResult?.role];
         const statusText = !p.alive || v.over
             ? ''
@@ -247,9 +249,10 @@
             '<span class="seat-top">' +
             roleBadge(p.role, prediction?.label) +
             '<span class="stealth-pill' +
+            (spent ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') +
             '">' +
-            (p.concealed ? '潛伏' : '亮出') +
+            (spent ? esc(spent) + '已使用' : p.concealed ? '潛伏' : '亮出') +
             '</span>' +
             '</span>' +
             '<span class="seat-title"><strong>' +
@@ -369,7 +372,7 @@
             this.seat = seat;
             // A running room may already have built its choices with the old captions.
             if (view.rulesVersion >= 7 && view.transit) {
-                const tr = view.transit, cards = D.cardsForVersion(view.rulesVersion);
+                const tr = view.transit, cards = D.facesForVersion(view.rulesVersion);
                 const options = view.options.map((o) => {
                     const effect = o.key.startsWith('swap/') ?
                         D.swapEffect(cards[tr.cardId], tr.publicColor, cards[o.card].color, view.players[tr.holder].hero) : o.effect;
@@ -390,12 +393,13 @@
                 this.rulesVersion = version;
                 const legacy = version < 3;
                 this.legacy = legacy;
-                this.cards = D.cardsForVersion(version);
+                this.cards = D.facesForVersion(version);
                 this.heroes = D.heroesForVersion(version);
                 this.skillDescriptions = D.skillsForVersion(version);
                 $('cardOrderRules').hidden = version !== 4;
                 $('simpleCardRules').hidden = version < 5;
                 $('endDiscardRules').hidden = version < 11;
+                $('limitedSkillRules').hidden = version < 12;
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
@@ -411,13 +415,16 @@
                 $('winRules').textContent = legacy
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
-                $('deathRules').textContent = version >= 8
+                $('deathRules').textContent = version >= 12
+                    ? '收到第三張黑情報時，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】移除剛收到的黑情報。無人救援才陣亡並公開身分。'
+                    : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'
                     : '角色累積 3 張黑情報即暴露陣亡，並公開身分。';
-                const count = (field, value) => this.cards.filter((c) => c[field] === value).length;
+                const deck = D.cardsForVersion(version);
+                const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
                 const colors = ['紅', '藍', '黑'].map((c) => c + ' ' + count('color', c)).join('、');
-                $('deckRules').textContent = '全副 ' + this.cards.length + ' 張（' + deliveries + '，' + colors +
+                $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。';
             }
             this.pending = false;
@@ -820,7 +827,7 @@
                         '</button>'
                 )
                 .join('');
-            const list = this.pack === '全部' ? D.agents : D.agents.filter((a) => a.pack === this.pack);
+            const list = Object.values(this.heroes).filter((a) => this.pack === '全部' || a.pack === this.pack);
             $('generals').innerHTML = list
                 .map(
                     (a) =>
@@ -846,7 +853,7 @@
             $('heroName').textContent = h?.name || '等候派遣';
             $('heroMeta').textContent = h
                 ? h.stealth
-                    ? '開局蓋伏潛伏，發動潛伏技時翻開亮出'
+                    ? (this.rulesVersion >= 12 ? '開局蓋伏，首次發動角色技能時亮出' : '開局蓋伏潛伏，發動潛伏技時翻開亮出')
                     : '開局公開亮出，技能隨時生效'
                 : '';
             $('heroDetail').innerHTML = h ? skillList(h.skills, this.skillDescriptions, this.legacy && D.legacy.secretMissions[h.name], me.role === '打醬油') : '';
@@ -1091,7 +1098,7 @@
             if (v.phase === '佈局' && !v.responseOrder?.length && selectedUses.length) {
                 let instruction = '選擇下方的出牌方式';
                 if (directOpt) instruction = directOpt.mode === 'send' && this.rulesVersion >= 7 ?
-                    D.directSendVisibility(directOpt.skill) + '點選收件人，他可以收下或拒收。' : this.cards[this.selected].locksOnSend ?
+                    D.directSendVisibility(directOpt.skill, this.rulesVersion) + '點選收件人，他可以收下或拒收。' : this.cards[this.selected].locksOnSend ?
                         '點選發亮的角色，他必須收下這張情報' : '點選發亮的角色直接送出';
                 else if (selectedUses.some((o) => o.key.startsWith('sendDirect/'))) instruction = '可依牌面傳遞，或用技能改走直達';
                 else if (selectedUses.some((o) => o.key.startsWith('sendLocked/'))) instruction = '可依牌面傳遞，或用技能當作鎖定直達';
@@ -1185,7 +1192,7 @@
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油') +
+                skillList(h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p.usedOnce) +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +
@@ -1358,7 +1365,8 @@
                     this.renderBoard();
                 } else if (
                     this.view.turn?.includes(this.seat) &&
-                    this.view.options.some((o) => o.key === 'cancel')
+                    this.view.options.some((o) => o.key === 'cancel') &&
+                    !this.view.options.some((o) => o.mode === 'gift')
                 ) {
                     this.switchHandCard(id);
                 } else {

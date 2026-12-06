@@ -613,6 +613,7 @@ button:disabled {
 .fs-card[data-action='燒毀'] { --art-pos: 50% 100%; }
 .fs-card[data-action='識破'],
 .fs-card[data-action='調包'] { --art-pos: 100% 100%; }
+.fs-card[data-action='英雄本色'] .fs-art { display: none; }
 .fs-card-body {
     flex: 1;
     display: flex;
@@ -1102,7 +1103,7 @@ dialog::backdrop {
 @media (max-width: 670px) and (max-height: 740px), (max-height: 500px) and (orientation: landscape) {
     .seat-grid { gap: 3px; padding: 3px; }
     .seat { grid-template-columns: minmax(0,1fr); }
-    .seat-avatar, .stealth-pill, .intel-pill span { display: none; }
+    .seat-avatar, .stealth-pill:not(.skill-spent), .intel-pill span { display: none; }
     .seat-main { gap: 1px; padding: 2px 3px; }
     .seat-title { gap: 1px 3px; }
     .seat-title strong { font-size: 14px; }

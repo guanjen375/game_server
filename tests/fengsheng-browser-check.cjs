@@ -124,7 +124,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 11, players: 6, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 12, players: 6, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -403,7 +403,7 @@ async function checkDirectSendAndSwap(page) {
 async function checkRecipientPreview(page) {
     const cards = await page.evaluate(() => {
         const lineup = ['貝雷帽', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
-        const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
+        const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53, 11);
         lineup.forEach((hero, i) => g.move(i, { hero }));
         g.players.forEach((p) => { p.hand = []; });
         const intel = g.cards.find((c) => c.delivery === '文本' && c.color === '黑').id;
@@ -493,6 +493,67 @@ async function checkRecipientPreview(page) {
     }
     await page.click('#logDialog [data-close]');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function checkSpentSkill(page) {
+    const card = await page.evaluate(() => {
+        game.start(50);
+        game.choose({ hero: '老鬼' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+        return game.match.players[0].hand.find((id) => game.cards[id].color !== '黑');
+    });
+    await page.click('#actions [data-choice="skill/鬼手"]');
+    await page.click('#rivals [data-seat="1"]');
+    await page.click('#hand [data-card="' + card + '"]');
+    await page.click('#actions [data-choice="' + card + '"]');
+    await page.waitForFunction(() => !game.running && game.items.length === 0);
+    const previous = page.viewport();
+    await page.setViewport({ ...previous, width: 320, height: 568 });
+    await page.waitForSelector('#self .skill-spent', { visible: true });
+    assert.equal(await page.$eval('#self .skill-spent', (e) => e.textContent), '鬼手已使用');
+    await page.click('#inspectBtn');
+    assert.match(await page.$eval('#detail .skill-list', (e) => e.textContent), /鬼手（已使用）/);
+    await page.click('#detailDialog [data-close]');
+    await page.click('#undoBtn');
+    await page.waitForSelector('#actions [data-choice="skill/鬼手"]');
+    assert.equal(await page.$('#self .skill-spent'), null);
+    await page.setViewport(previous);
+}
+
+async function checkJinGift(page) {
+    await page.evaluate(() => {
+        const lineup = ['老金', '黑玫瑰', '貝雷帽', '大美女', '刀鋒', '閃靈'];
+        const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
+        lineup.forEach((hero, i) => g.move(i, { hero }));
+        g.players.forEach((p) => { p.hand = []; });
+        const swap = g.cards.find((c) => c.name === '調包').id;
+        g.players[0].hand = [0];
+        g.players[2].hand = [swap];
+        g.pile = [10, 9, 8, 7, 6, 5];
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
+        for (const [seat, key] of [[0, 'send/0'], [0, '1'], [1, 'accept'], [2, 'swap/' + swap], [0, 'yes']]) {
+            if (!g.move(seat, { key })) throw Error('未能進入棄卒保帥贈牌步驟');
+        }
+        game.reset();
+        game.match = g;
+        game.seat = 0;
+        game.refresh(g.view(0), true);
+    });
+    await page.click('#rivals .seat.target[data-seat="3"]');
+    const select = async (id) => {
+        await page.click('#hand [data-card="' + id + '"]');
+        await page.click('#actions [data-choice="' + id + '"]');
+    };
+    await select(5);
+    assert.equal(await page.$eval('#hand [data-card="5"] .fs-card-foot', (el) => el.textContent), '已選作贈牌');
+    await page.click('#hand [data-card="5"]');
+    assert.match(await page.$eval('#detailDialog[open]', (el) => el.textContent), /已選作贈牌/);
+    await page.click('#detailDialog [data-close]');
+    await select(8);
+    assert.equal(await page.evaluate(() => game.view.players[3].handCount), 0);
+    await select(6);
+    assert.deepEqual(await page.evaluate(() => game.match.players[3].hand), [5, 8, 6]);
 }
 
 async function checkInterceptThenSwap(page) {
@@ -828,6 +889,8 @@ async function checkCardFaces(frame, columns) {
             e.kind === 'transmit' && game.presentedId === e.id && document.getElementById('decision').textContent === e.text
         ));
         await checkUndo(b);
+        await checkSpentSkill(b);
+        await checkJinGift(b);
         await checkEndTurnDiscard(b);
         await checkDirectSendAndSwap(b);
         await checkRecipientPreview(b);
@@ -856,7 +919,7 @@ async function checkCardFaces(frame, columns) {
         await guest.waitForFunction(
             () => document.querySelector('[data-draft-seat="0"] .identity')?.textContent === '已選角 · 暗置'
         );
-        await draft(guest, '禮服蒙面人');
+        await draft(guest, '六姐');
 
         for (const frame of [host, guest]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 6);
@@ -867,7 +930,8 @@ async function checkCardFaces(frame, columns) {
             assert.ok(['潛伏戰線', '軍情處'].includes(myBadge));
         }
         assert.equal(await host.evaluate(() => game.view.players.find((p) => p.hero === '黑玫瑰').i), 0);
-        assert.ok(await guest.evaluate(() => game.view.players.every((p) => !p.ai || p.hero !== '黑玫瑰')));
+        assert.ok(await guest.evaluate(() => game.view.players.some((p) => !p.ai && p.hero === '六姐') &&
+            game.view.players.every((p) => !p.ai || !['黑玫瑰', '六姐'].includes(p.hero))));
         await checkRivals(host, 5);
         await checkRivals(guest, 2);
         await checkPredictions(host);
