@@ -949,6 +949,33 @@ test('the third black offers one burn rescue in seat order before death or revea
     const old = askForRescue(7);
     assert.equal(old.dying.alive, false);
     assert.ok(!old.g.events.some((e) => e.kind === 'dying'));
+
+    const prior = askForRescue(13);
+    assert.equal(prior.g.prompt.seat, 2);
+    assert.equal(prior.g.move(prior.dying.i, { key: 'rescue/' + prior.burns[0] }), false);
+
+    const self = askForRescue(14);
+    assert.equal(self.g.prompt.seat, self.dying.i);
+    assert.match(self.g.prompt.text, /自救/);
+    assert.deepEqual(self.g.view(2).options, []);
+    assert.equal(self.g.bot().key, 'rescue/' + self.burns[0]);
+    assert.ok(self.g.move(self.dying.i, self.g.bot()));
+    assert.ok(self.dying.alive);
+    assert.equal(self.g.intelCount(self.dying, '黑'), 2);
+    assert.ok(!self.dying.intel.includes(self.black));
+    assert.equal(self.g.view(0).players[self.dying.i].role, null);
+    for (const id of [self.black, self.burns[0]]) assert.equal(self.g.discard.filter((cid) => cid === id).length, 1);
+    assert.deepEqual(self.g.players[2].hand, [self.burns[1]]);
+
+    for (const save of [false, true]) {
+        const next = askForRescue(14);
+        assert.ok(next.g.move(next.dying.i, { key: 'pass' }));
+        assert.ok(next.g.move(2, { key: 'pass' }));
+        assert.ok(next.g.move(3, { key: save ? 'rescue/' + next.burns[2] : 'pass' }));
+        if (!save) assert.ok(next.g.move(5, { key: 'pass' }));
+        assert.equal(next.dying.alive, save);
+        assert.equal(next.g.intelCount(next.dying, '黑'), save ? 2 : 3);
+    }
 });
 
 test('death reveals hidden identity, 救美 rescues female, and 打醬油 wins via character secret mission', () => {
@@ -1509,7 +1536,10 @@ test('a randomly dealt black intel provides no evidence that the player using �
     g.pile = g.cards.filter((c) => c.color === '黑' && c.id !== card).slice(0, 6).map((c) => c.id);
     const prior = g.roleProbs(g.players[3]);
     startPlay(g, 'use/真偽莫辨/' + card);
+    assert.match(g.prompt.text, /英雄本色/);
+    assert.ok(g.move(g.prompt.seat, { key: 'pass' }));
     const deals = g.events.filter((e) => e.kind === 'intel');
+    assert.equal(deals.length, 6);
     assert.ok(deals.some((e) => e.seat !== 0 && e.color === '黑'));
     assert.deepEqual(predictionAt(g, 'intel', 3), prior);
 });
@@ -2178,6 +2208,29 @@ test('replaying a pending burn rescue preserves the responder, the third black a
     }
     assert.deepEqual(restored.events, g.events);
     assert.deepEqual(restored.record(), g.record());
+});
+
+test('v14 replay resumes a self-rescue or a receipt skill in the middle of 真偽莫辨', () => {
+    for (const seed of [311, 1]) {
+        const g = new Match(botSeats(), seed, 14);
+        while (g.prompt) {
+            const selfRescue = g.prompt.options.some((o) => o.key.startsWith('rescue/') && o.target === g.prompt.seat);
+            const dealing = g.events.some((e) => e.kind === 'zhenwei' && e.useId === g.currentUseId);
+            if (seed === 311 ? selfRescue : dealing && g.prompt.text.includes('英雄本色')) break;
+            assert.ok(g.move(g.prompt.seat, g.bot()));
+        }
+        assert.ok(g.prompt);
+        const restored = Match.replay(g.record());
+        assert.deepEqual(restored.view(g.prompt.seat), g.view(g.prompt.seat));
+        while (g.prompt) {
+            const seat = g.prompt.seat, move = g.bot();
+            assert.deepEqual(restored.bot(), move);
+            for (const match of [g, restored]) assert.ok(match.move(seat, move));
+        }
+        assert.ok(g.winner);
+        assert.deepEqual(restored.events, g.events);
+        assert.deepEqual(restored.record(), g.record());
+    }
 });
 
 test('打醬油 BOT pursues character secret mission (救美 co-win rescue, 隔牆有耳 intel retention, 致命香水 1st Black)', () => {
@@ -2894,6 +2947,129 @@ test('v13 a 鬼手 placement on 小馬哥 does not count as receiving a transmit
     assert.deepEqual(ma.intel, [card]);
     assert.deepEqual(ma.hand, []);
     assert.ok(!g.events.some((e) => e.skill === '英雄本色'));
+});
+
+test('v14 真偽莫辨 triggers 小馬哥 and 禮服蒙面人 on a black receipt, including self-deals, rescue and death', () => {
+    for (const [version, maSeat, color, third, save] of [
+        [13, 1, '黑', false, false], [14, 0, '黑', false, false], [14, 1, '黑', false, false],
+        [14, 1, '黑', true, true], [14, 1, '黑', true, false], [14, 1, '紅', false, false], [14, 1, '藍', false, false]
+    ]) {
+        const lineup = ['刀鋒', '黑玫瑰', '禮服蒙面人', '大美女', '老金', '閃靈'];
+        lineup[maSeat] = '小馬哥';
+        const g = tacticalTable([], lineup, version);
+        const ma = g.players[maSeat], [caster, , mask, , , target] = g.players;
+        const used = new Set(), use = findCard((c) => c.name === '真偽莫辨', used);
+        caster.hand = [use, findCard((c) => c.name === '直達情報', used)];
+        if (third) ma.intel = [0, 1].map(() => findCard((c) => c.color === '黑', used));
+        const burn = findCard((c) => c.name === '燒毀', used);
+        if (save) ma.hand = [burn];
+        const deals = Array.from({ length: 6 }, () => findCard((c) => c.color === color, used));
+        const draws = Array.from({ length: 3 }, () => findCard((c) => c.name === '直達情報', used));
+        g.pile = [...draws, ...deals];
+        startPlay(g, 'use/真偽莫辨/' + use);
+        if (save) {
+            assert.equal(g.prompt.seat, ma.i);
+            assert.match(g.prompt.text, /自救/);
+            assert.ok(g.move(ma.i, { key: 'rescue/' + burn }));
+        }
+        if (version >= 14 && color === '黑') {
+            assert.equal(ma.alive, !third || save);
+            assert.equal(g.prompt.seat, ma.i);
+            assert.match(g.prompt.text, /英雄本色/);
+            const maDraws = g.events.filter((e) => e.kind === 'draw' && e.seat === ma.i && e.count === 1);
+            assert.equal(maDraws.length, 1);
+            assert.ok(g.move(ma.i, { key: String(target.i) }));
+            assert.ok(g.cards[target.intel[0]].marker);
+        } else {
+            assert.ok(!g.events.some((e) => e.skill === '英雄本色'));
+        }
+        if (color === '黑') {
+            assert.equal(g.prompt.seat, mask.i);
+            assert.match(g.prompt.text, /【英雄】/);
+            assert.ok(g.move(mask.i, { key: 'yes' }));
+            assert.equal(mask.hand.length, 2);
+            assert.ok(mask.hand.every((id) => draws.includes(id)));
+        } else {
+            assert.deepEqual(mask.hand, []);
+        }
+        const dealt = g.events.filter((e) => e.kind === 'intel' && deals.includes(e.card));
+        assert.deepEqual(dealt.map((e) => e.seat), [0, 1, 2, 3, 4, 5]);
+        assert.equal(new Set(dealt.map((e) => e.card)).size, 6);
+    }
+});
+
+test('v14 職業殺手 can use 連擊 once per other survivor dealt black by 真偽莫辨', () => {
+    for (const version of [13, 14]) {
+        const g = tacticalTable([], ['職業殺手', '黑玫瑰', '刀鋒', '大美女', '老金', '閃靈'], version);
+        const [killer, target, dying] = g.players, used = new Set();
+        const use = findCard((c) => c.name === '真偽莫辨', used);
+        const black = () => findCard((c) => c.color === '黑', used);
+        const extra = black(), other = black();
+        killer.hand = [use, extra, other];
+        dying.intel = [black(), black()];
+        g.pile = Array.from({ length: 6 }, black);
+        startPlay(g, 'use/真偽莫辨/' + use);
+        const prompted = [];
+        while (g.prompt?.options.some((o) => o.key.startsWith('lianji/'))) {
+            assert.equal(g.prompt.seat, killer.i);
+            prompted.push(g.events.findLast((e) => e.kind === 'intel').seat);
+            assert.ok(g.move(killer.i, { key: prompted.length === 1 ? 'lianji/' + extra : 'pass' }));
+        }
+        assert.equal(dying.alive, false);
+        assert.deepEqual(prompted, version === 14 ? [1, 3, 4, 5] : []);
+        assert.equal(g.intelCount(target, '黑'), version === 14 ? 2 : 1);
+        assert.equal(g.events.filter((e) => e.skill === '連擊').length, version === 14 ? 1 : 0);
+    }
+});
+
+test('v14 貝雷帽 and 怪盜九九 can use their sender skills on a normal or lethal 真偽莫辨 deal', () => {
+    for (const hero of ['貝雷帽', '怪盜九九']) {
+        for (const lethal of [false, true]) {
+            const g = tacticalTable([], [hero, '黑玫瑰', '刀鋒', '大美女', '老金', '閃靈']);
+            const [actor, target, donor] = g.players, used = new Set();
+            const use = findCard((c) => c.name === '真偽莫辨', used);
+            actor.hand = [use, findCard((c) => c.name === '直達情報', used)];
+            const intel = findCard((c) => c.color === '紅', used);
+            const gift = findCard((c) => c.color === '藍', used);
+            target.intel = [intel];
+            donor.hand = [gift];
+            const black = () => findCard((c) => c.color === '黑', used);
+            if (lethal) target.intel.push(black(), black());
+            const draws = [0, 1].map(() => findCard((c) => c.name === '直達情報', used));
+            g.pile = [...draws, ...Array.from({ length: 6 }, black)];
+            startPlay(g, 'use/真偽莫辨/' + use);
+            assert.equal(g.prompt.seat, actor.i);
+            assert.equal(target.alive, !lethal);
+            if (hero === '貝雷帽') {
+                assert.match(g.prompt.text, /偷天/);
+                assert.ok(g.move(actor.i, { key: intel + ':' + donor.i }));
+                assert.deepEqual(donor.hand, [gift, intel]);
+                assert.ok(draws.every((id) => actor.hand.includes(id)));
+                assert.ok(!target.intel.includes(intel));
+            } else {
+                assert.match(g.prompt.text, /陰謀/);
+                assert.ok(g.move(actor.i, { key: String(donor.i) }));
+                assert.ok(actor.hand.includes(gift));
+                assert.deepEqual(donor.hand, []);
+            }
+            assert.equal(g.events.filter((e) => e.kind === 'intel').length, 6);
+        }
+    }
+});
+
+test('怪盜九九 can use 陽謀 when surviving another player’s 真偽莫辨 black intel', () => {
+    const g = tacticalTable([], ['刀鋒', '怪盜九九', '老金', '大美女', '黑玫瑰', '閃靈']);
+    const [actor, thief, donor] = g.players, used = new Set();
+    const use = findCard((c) => c.name === '真偽莫辨', used);
+    actor.hand = [use, findCard((c) => c.name === '直達情報', used)];
+    const gift = findCard((c) => c.color === '紅', used);
+    donor.hand = [gift];
+    g.pile = Array.from({ length: 6 }, () => findCard((c) => c.color === '黑', used));
+    startPlay(g, 'use/真偽莫辨/' + use);
+    assert.match(g.prompt.text, /陽謀/);
+    assert.ok(g.move(thief.i, { key: String(donor.i) }));
+    assert.deepEqual(thief.hand, [gift]);
+    assert.deepEqual(donor.hand, []);
 });
 
 test('v12 the last 小馬哥 can retaliate after death and the first camp eliminated still loses', () => {

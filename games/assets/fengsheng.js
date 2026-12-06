@@ -32,7 +32,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 13;
+    const currentRulesVersion = 14;
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
@@ -2559,8 +2559,10 @@
 
             recipient.intel.push(cardId);
             const resolved = trSnap?.cardId === cardId ? trSnap : null;
+            // 真偽莫辨 has a sender for receipt skills. Its random targets carry no targeting evidence.
+            const sentIntel = !!resolved || (this.rulesVersion >= 14 && dealtRandomly);
             const fromAnotherPlayer = sender && sender.i !== recipient.i;
-            const fromOtherSend = fromAnotherPlayer && (this.rulesVersion < 12 || !!resolved);
+            const fromOtherSend = fromAnotherPlayer && (this.rulesVersion < 12 || sentIntel);
             const text = this.rulesVersion >= 7 ? recipient.hero + '收下' + intelNature(c.color) + '【' + c.name + '】。' +
                 intelCountChange(recipient.hero, this.receiptCount(recipient, c.color, null, true)) + '。' : recipient.hero +
                     '獲得了' +
@@ -2607,7 +2609,7 @@
                 if (this.rulesVersion >= 8 && this.intelCount(recipient, '黑') >= 3) yield* this.askBurnRescue(recipient, cardId);
             }
 
-            const receivedBlackSend = this.rulesVersion >= 12 && c.color === '黑' && !!resolved &&
+            const receivedBlackSend = this.rulesVersion >= 12 && c.color === '黑' && sentIntel &&
                 (this.rulesVersion >= 13 || fromAnotherPlayer);
             const heroicBlack = receivedBlackSend && this.hasSkill(recipient, '英雄本色');
             if (heroicBlack) {
@@ -2815,14 +2817,18 @@
         }
 
         *askBurnRescue(recipient, blackId) {
-            for (const savior of this.orderFrom(recipient.i, 1).slice(1)) {
+            const rescuers = this.orderFrom(recipient.i, 1).slice(this.rulesVersion >= 14 ? 0 : 1);
+            for (const savior of rescuers) {
                 const burns = savior.hand.filter((id) => this.cards[id].name === '燒毀');
                 if (!burns.length) continue;
                 const value = 35 * (2 * this.allyProb(savior, recipient) - 1);
-                const options = burns.map((id) => choice('rescue/' + id, this.cardSummary(id) + '救援' + recipient.hero,
+                const action = savior === recipient ? '自救' : '救援' + recipient.hero;
+                const options = burns.map((id) => choice('rescue/' + id, this.cardSummary(id) + action,
                     value - this.handKeepValue(savior, id, true), { card: id, target: recipient.i }));
                 options.push(choice('pass', '略過', 0));
-                const key = yield* this.ask(savior, recipient.hero + '有 3 張黑情報。是否打出【燒毀】移除剛收下的黑情報，讓其以 2 黑存活？', options);
+                const prompt = savior === recipient ? '你有 3 張黑情報。是否打出【燒毀】自救，移除剛收下的黑情報？' :
+                    recipient.hero + '有 3 張黑情報。是否打出【燒毀】移除剛收下的黑情報，讓其以 2 黑存活？';
+                const key = yield* this.ask(savior, prompt, options);
                 if (key && key !== 'pass') {
                     const id = Number(key.split('/')[1]);
                     yield* this.useFunctionCard(savior, id, this.resolveBurn(savior, id, recipient, blackId));
@@ -2857,7 +2863,10 @@
                     const skills = this.heroes[victim.hero].skills;
                     if (skills.includes('英雄')) yield* this.grantDraw(victim, '英雄', true);
                     if (receivedBlackSend && skills.includes('英雄本色')) yield* this.placeHeroicBlack(victim);
-                    if (receivedBlackSend && killer !== victim && this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
+                    if (receivedBlackSend && killer !== victim) {
+                        if (this.rulesVersion >= 14 && this.hasSkill(killer, '陰謀')) yield* this.stealRandomHand(killer, '陰謀');
+                        if (this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
+                    }
                 } finally {
                     this.pendingDeathSkills--;
                 }

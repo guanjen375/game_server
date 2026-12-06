@@ -87,7 +87,7 @@
                     break;
                 case '燒毀':
                     if (!v.players.some((p) => p.alive && p.counts.黑)) return '場上沒有可燒毀的黑情報';
-                    if (v.phase !== '爭奪' && v.phase !== '佈局') return v.rulesVersion >= 8 ? '可在佈局、爭奪或他人瀕死求援時使用' : '佈局或爭奪時才能燒毀';
+                    if (v.phase !== '爭奪' && v.phase !== '佈局') return v.rulesVersion >= 8 ? '可在' + card.timing + '使用' : '佈局或爭奪時才能燒毀';
                     break;
                 case '直達情報':
                     if (v.phase !== '佈局' || v.active !== seat) return '自己的佈局階段才能傳出';
@@ -415,7 +415,9 @@
                 $('winRules').textContent = legacy
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
-                $('deathRules').textContent = version >= 12
+                $('deathRules').textContent = version >= 14
+                    ? '收到第三張黑情報時，本人可先打出一張【燒毀】自救。若未自救，再從下一家起依序求援。有人打出【燒毀】就移除剛收到的黑情報，否則陣亡並公開身分。'
+                    : version >= 12
                     ? '收到第三張黑情報時，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】移除剛收到的黑情報。無人救援才陣亡並公開身分。'
                     : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'

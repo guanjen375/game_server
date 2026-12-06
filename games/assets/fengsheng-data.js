@@ -68,7 +68,7 @@
     delete lockedDescriptions.識破;
     delete lockedTimings.識破;
     const burnDescription = '將一名角色面前的一張黑情報移到棄牌堆。';
-    const actionDescriptions = {
+    const v13Descriptions = {
         ...lockedDescriptions,
         直達情報: '蓋著交給一人。對方若拒收，就改由你待收。',
         調虎離山: '本回合傳遞繞過原收件人，改由下一人待收。直達改回發報者。不能指定自己或發報者。',
@@ -79,7 +79,7 @@
         燒毀: burnDescription + '其他人收到第三張黑情報時，也可打出此牌移除該張情報，使其以兩黑存活。',
         真偽莫辨: '按存活人數翻牌洗勻。從你起逆時針分配，每人獲得一張情報。'
     };
-    const actionTimings = {
+    const v13Timings = {
         ...lockedTimings,
         直達情報: '傳情報時',
         燒毀: '佈局、爭奪或他人瀕死求援時',
@@ -88,8 +88,14 @@
         截獲: '爭奪時',
         調包: '爭奪時'
     };
-    delete actionDescriptions.鎖定;
-    delete actionTimings.鎖定;
+    delete v13Descriptions.鎖定;
+    delete v13Timings.鎖定;
+    const actionDescriptions = {
+        ...v13Descriptions,
+        燒毀: burnDescription + '自己或他人收到第三張黑情報時，也可打出此牌移除剛收到的黑情報。',
+        真偽莫辨: '按存活人數翻牌洗勻。從你起逆時針每人收一張情報。結算角色技能時，這些情報視為由你傳出。'
+    };
+    const actionTimings = { ...v13Timings, 燒毀: '佈局、爭奪或瀕死求援時' };
 
     const deliveryMeta = {
         密電: { short: '暗傳 · 逆時針', desc: '面朝下逆時針輪流傳遞' },
@@ -210,14 +216,15 @@
     const sixSeatDeck = standardCards.concat(probes);
     const swapDeck = sixSeatDeck.map((c) => c.name === '識破' ? { ...c, name: '調包' } : c);
     const lockedCards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, locksOnSend: true } : c), lockedTimings, lockedDescriptions);
-    const publicProbeCards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, name: '直達情報' } : c), actionTimings, actionDescriptions);
+    const publicProbeCards = printDeck(swapDeck.map((c) => c.name === '鎖定' ? { ...c, name: '直達情報' } : c), v13Timings, v13Descriptions);
     for (const c of publicProbeCards) {
         if (!c.probe) continue;
         const spec = probeKinds[c.probe];
         c.shortRule = '試探一人的陣營。若是' + spec.targetRole + '，由他' +
             (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌') + '。';
     }
-    const cards = publicProbeCards.map((c) => c.probe ? { ...c, shortRule: '私下' + c.shortRule } : c);
+    const v13Cards = publicProbeCards.map((c) => c.probe ? { ...c, shortRule: '私下' + c.shortRule } : c);
+    const cards = v13Cards.map((c) => c.probe ? c : { ...c, timing: actionTimings[c.name], shortRule: actionDescriptions[c.name] });
     const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
     const beforeRescueCards = publicProbeCards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
     const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
@@ -228,7 +235,8 @@
         if (version === 4) return chainCards;
         if (version === 7) return beforeRescueCards;
         if (version === 8) return publicProbeCards;
-        return version < 7 ? lockedCards : cards;
+        if (version < 7) return lockedCards;
+        return version < 14 ? v13Cards : cards;
     }
 
     // Skill intel has its own visible face. Only the 75 printed cards enter the deck.
@@ -251,6 +259,7 @@
             timing: '小馬哥的技能', shortRule: '直接置入的黑情報，可被燒毀。' });
         return id;
     }));
+    const v13IntelFaces = v13Cards.concat(intelFaces.slice(cards.length));
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
@@ -367,9 +376,13 @@
         攻守兼備: '自己的【調虎離山】生效後，摸三張牌，可再將一張手牌交給一名其他存活角色。',
         棄卒保帥: '限定技。自己回合傳出的情報被他人【調包】時，可摸六張牌（手牌最多補到六張），然後可將三張手牌交給同一名其他存活角色。'
     });
-    const skills = {
+    const v13Skills = {
         ...v12Skills,
         英雄本色: '收下任何角色（包含自己）傳出的黑情報時，摸一張牌，並可直接將一張黑情報置入一名其他存活角色的情報區。陣亡時也能發動。'
+    };
+    const skills = {
+        ...v13Skills,
+        英雄本色: '收下任何角色（包含自己）傳出的黑情報，或從【真偽莫辨】分到黑情報時，摸一張牌，並可直接將一張黑情報置入一名其他存活角色的情報區。陣亡時也能發動。'
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -417,14 +430,15 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version) => version >= 12 ? intelFaces : cardsForVersion(version),
+        facesForVersion: (version) => version >= 14 ? intelFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         blackMarkers,
         agents,
         heroes: byName,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : byName,
         skills,
-        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills : version === 12 ? v12Skills : skills,
+        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
+            version === 12 ? v12Skills : version === 13 ? v13Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

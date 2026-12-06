@@ -124,7 +124,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 13, players: 6, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 14, players: 6, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -211,8 +211,8 @@ async function checkPrivateProbe(page) {
     assert.deepEqual(result.observer.log, ['刀鋒對黑玫瑰使用【試探】', '對黑玫瑰的【試探】已結算']);
 }
 
-async function checkBurnRescue(page) {
-    const burn = await page.evaluate(() => {
+async function checkBurnRescue(page, selfRescue = false) {
+    const burn = await page.evaluate((selfRescue) => {
         const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
         const g = new Fengsheng.Match(lineup.map((name) => ({ name, ai: false })), 53);
         lineup.forEach((hero, i) => g.move(i, { hero }));
@@ -220,9 +220,9 @@ async function checkBurnRescue(page) {
         const blacks = g.cards.filter((c) => c.name === '直達情報' && c.color === '黑');
         const burn = g.cards.find((c) => c.name === '燒毀').id;
         g.players[0].hand = [blacks[2].id, burn];
-        g.players[1].intel = [blacks[0].id, blacks[1].id];
+        g.players[selfRescue ? 0 : 1].intel = [blacks[0].id, blacks[1].id];
         g.prompt.options = g.buildPlayOptions(g.players[0]);
-        for (const [seat, key] of [[0, 'send/' + blacks[2].id], [0, '1'], [1, 'accept'], [0, 'pass']]) {
+        for (const [seat, key] of [[0, 'send/' + blacks[2].id], [0, '1'], [1, selfRescue ? 'reject' : 'accept'], [0, 'pass']]) {
             if (!g.move(seat, { key })) throw Error('Expected rescue setup move ' + key);
         }
         game.reset();
@@ -230,13 +230,15 @@ async function checkBurnRescue(page) {
         game.seat = 0;
         game.refresh(g.view(0), true);
         return burn;
-    });
-    assert.match(await page.$eval('#decision', (el) => el.textContent), /3 張黑情報.*燒毀/);
+    }, selfRescue);
+    const decision = await page.$eval('#decision', (el) => el.textContent);
+    assert.match(decision, /3 張黑情報.*燒毀/);
+    if (selfRescue) assert.match(decision, /自救/);
     await page.click('#actions [data-choice="rescue/' + burn + '"]');
-    const result = await page.evaluate(() => {
-        const g = game.match, victim = g.players[1];
-        return [victim.alive, g.intelCount(victim, '黑'), g.view(0).players[1].role, g.players[0].hand.length];
-    });
+    const result = await page.evaluate((selfRescue) => {
+        const g = game.match, victim = g.players[selfRescue ? 0 : 1];
+        return [victim.alive, g.intelCount(victim, '黑'), g.view(2).players[victim.i].role, g.players[0].hand.length];
+    }, selfRescue);
     assert.deepEqual(result, [true, 2, null, 0]);
 }
 
@@ -897,6 +899,7 @@ async function checkCardFaces(frame, columns) {
         await checkInterceptThenSwap(b);
         await checkPrivateProbe(b);
         await checkBurnRescue(b);
+        await checkBurnRescue(b, true);
         await checkResponseOrder(b);
         console.log('Solo 6-player mobile layout, hidden identities and intel transmission verified');
 
