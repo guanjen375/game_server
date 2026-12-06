@@ -1236,8 +1236,10 @@
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
             const probs = this.predictionsAtEvent();
             if (!probs) return;
-            $('predictionPerspective').textContent = '依三紅三藍、你的身分（' + v.players[this.seat].role + '）' +
-                (this.rulesVersion >= 9 ? '、你的私下試探和目前播到的公開戰報推算。' : '和目前播到的公開戰報推算。');
+            const privateClues = this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
+                this.rulesVersion >= 9 ? '、你的私下試探' : '';
+            $('predictionPerspective').textContent = '依三紅三藍、你的身分（' + v.players[this.seat].role + '）' + privateClues +
+                '和目前播到的公開戰報推算。' + (this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {

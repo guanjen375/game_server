@@ -1236,6 +1236,64 @@ function predictionAt(g, kind, seat) {
     return g.view(seat).rolePredictions.findLast((step) => step.id <= event.id).probs;
 }
 
+test('v13 a black burn and 調度 give weak evidence, including when several seats repeat the same read', () => {
+    const g = tacticalTable([0], ['情報處長', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈']);
+    const [actor, target, , observer] = g.players;
+    const odds = (p) => p / (1 - p);
+    const before = odds(g.roleProbs(observer)[target.i].潛伏戰線);
+    const actorRead = g.roleProbs(actor);
+    const used = new Set();
+    const burn = findCard((c) => c.name === '燒毀', used);
+    const gift = findCard((c) => c.name === '直達情報', used);
+    actor.hand = [burn, gift, findCard((c) => c.name === '直達情報', used)];
+    target.intel = [findCard((c) => c.color === '黑', used)];
+    startPlay(g, 'use/燒毀/' + burn);
+    assert.ok(g.move(actor.i, { key: String(target.i) }));
+    const afterBurn = odds(predictionAt(g, 'burn', observer.i)[target.i].潛伏戰線);
+    assert.ok(afterBurn / before > 1.4 && afterBurn / before < 1.7);
+    startPlay(g, 'skill/調度');
+    assert.ok(g.move(actor.i, { key: String(target.i) }));
+    assert.ok(g.move(actor.i, { key: String(gift) }));
+    const afterGift = odds(predictionAt(g, 'skill', observer.i)[target.i].潛伏戰線);
+    assert.ok(afterGift / afterBurn > 1.1 && afterGift / afterBurn < 1.3);
+    assert.deepEqual(g.roleProbs(actor), actorRead);
+
+    for (const group of [[0, 1, 2], [3, 4, 5]]) {
+        for (const i of group) for (const j of group) if (i !== j) g.publicClues[i].helpful[j] += 50;
+    }
+    const inferred = g.inferRoles(observer, false);
+    const weights = inferred.weighted.map((entry) => entry.weight);
+    assert.ok(Math.max(...weights) > Math.min(...weights));
+    assert.ok(Math.max(...weights) / Math.min(...weights) <= 4 + 1e-10);
+    g.publicClues[actor.i].helpful[observer.i] += 50;
+    assert.deepEqual(g.roleProbs(observer, false), inferred.probs);
+});
+
+test('v13 a colored 狙擊 points to the sniper’s camp regardless of who held the card', () => {
+    for (const [color, expected] of [['紅', '軍情處'], ['藍', '潛伏戰線'], ['黑', null]]) {
+        const g = tacticalTable([], ['閃靈', '黑玫瑰', '老金', '六姐', '小馬哥', '刀鋒']);
+        const [sniper, target] = g.players;
+        sniper.hand = [0, 1];
+        const card = findCard((c) => c.color === color && c.id > 1);
+        target.intel = [card];
+        startPlay(g, 'skill/狙擊');
+        assert.ok(g.move(sniper.i, { key: String(target.i) }));
+        assert.ok(g.move(sniper.i, { key: 'cancel' }));
+        assert.ok(Math.abs(g.roleProbs(null)[sniper.i].潛伏戰線 - 0.5) < 1e-10);
+        startPlay(g, 'skill/狙擊');
+        assert.ok(g.move(sniper.i, { key: String(target.i) }));
+        assert.ok(g.move(sniper.i, { key: String(card) }));
+        const publicRead = g.roleProbs(null)[sniper.i];
+        if (expected) {
+            assert.ok(publicRead[expected] > 0.9 && publicRead[expected] < 1);
+            assert.ok(predictionAt(g, 'burn', target.i)[sniper.i][expected] > 0.9);
+            assert.equal(g.knownRoleOf(target, sniper), null);
+        } else {
+            assert.ok(Math.abs(publicRead.潛伏戰線 - 0.5) < 1e-10);
+        }
+    }
+});
+
 test('a returned direct send updates predictions about its chosen address only when the original is revealed', () => {
     function send(color) {
         const g = tacticalTable([0]);
@@ -1290,6 +1348,51 @@ test('a swapped card identifies tendencies of the swapper and original holder, e
     const knownHolder = swap('黑', true, 1);
     assert.ok(predictionAt(knownHolder, 'intel', 3)[2].潛伏戰線 > predictionAt(knownHolder, 'swap', 3)[2].潛伏戰線 + 0.05);
     assert.equal(knownHolder.view(3).players[2].role, null);
+});
+
+test('v13 a self-swap reveals its direction to a private reader before the other seats learn it', () => {
+    function swap(oldColor, newColor, delivery) {
+        const g = tacticalTable([], ['刀鋒', '黑玫瑰', '老金', '六姐', '譯電員', '閃靈']);
+        const [sender, swapper, , observer, reader, last] = g.players;
+        const used = new Set();
+        const old = findCard((c) => c.delivery === delivery && c.color === oldColor, used);
+        const replacement = findCard((c) => c.name === '調包' && c.color === newColor, used);
+        const intercept = findCard((c) => c.name === '截獲', used);
+        sender.hand = [old];
+        swapper.hand = [replacement];
+        reader.hand = [intercept];
+        last.hand = [findCard((c) => c.name === '截獲', used)];
+        g.pile = [findCard((c) => c.name === '直達情報', used)];
+        startPlay(g, 'send/' + old);
+        assert.ok(g.move(swapper.i, { key: 'accept' }));
+        const prior = g.roleProbs(observer)[swapper.i];
+        assert.ok(g.move(swapper.i, { key: 'swap/' + replacement }));
+        assert.ok(g.move(reader.i, { key: 'intercept/' + intercept }));
+        const hidden = g.roleProbs(observer);
+        const beforeRead = g.roleProbs(reader);
+        assert.ok(g.move(reader.i, { key: 'suyi' }));
+        const read = g.roleProbs(reader);
+        assert.deepEqual(g.roleProbs(g.assumedPlayer(reader, reader.role)), beforeRead);
+        assert.deepEqual(g.roleProbs(observer), hidden);
+        assert.deepEqual(predictionAt(g, 'skill', reader.i), read);
+        assert.ok(g.move(last.i, { key: 'pass' }));
+        assert.ok(reader.intel.includes(replacement));
+        const revealed = predictionAt(g, 'intel', observer.i);
+        const camp = newColor === '藍' ? '軍情處' : '潛伏戰線';
+        const odds = (row) => row[camp] / (1 - row[camp]);
+        assert.equal(g.knownRoleOf(observer, swapper), null);
+        assert.ok(Math.abs(read[swapper.i][camp] - g.roleProbs(reader)[swapper.i][camp]) < 1e-10);
+        return { hidden, read: read[swapper.i], factor: odds(revealed[swapper.i]) / odds(prior) };
+    }
+    for (const [old, replacement] of [['紅', '藍'], ['藍', '紅']]) {
+        const deliberate = swap(old, replacement, '文本');
+        const same = swap(old, old, '文本');
+        assert.deepEqual(deliberate.hidden, same.hidden);
+        assert.notDeepEqual(deliberate.read, same.read);
+        assert.ok(deliberate.factor > 15 && deliberate.factor < 25);
+        const blind = swap(old, replacement, '密電');
+        assert.ok(blind.factor > 7 && blind.factor < deliberate.factor);
+    }
 });
 
 test('an inspected receipt is evidence about the current card even for a confirmed teammate', () => {
@@ -1380,7 +1483,7 @@ test('choosing face-up intel updates the public forecast at send, without counti
 
 test('a third red intel without victory rules out red, while even a strong guess cannot confirm a target', () => {
     const g = tacticalTable(), [sender, holder, observer] = g.players;
-    g.publicClues[holder.i].receiptEvidence.軍情處 += 9;
+    g.publicClues[holder.i].roleEvidence.軍情處 += 9;
     g._inferCacheKey = '';
     assert.ok(g.roleProbs(observer)[holder.i].軍情處 > 0.999);
     assert.equal(g.knownRoleOf(observer, holder), null);
@@ -1393,6 +1496,7 @@ test('a third red intel without victory rules out red, while even a strong guess
     assert.ok(g.move(1, { key: 'accept' }));
     assert.equal(g.winner, null);
     assert.equal(g.roleProbs(observer)[holder.i].潛伏戰線, 0);
+    assert.equal(predictionAt(g, 'intel', observer.i)[holder.i].潛伏戰線, 0);
     assert.equal(g.view(observer.i).players[holder.i].role, null);
     g.removeIntelCard(holder, third, true);
     assert.equal(g.knownRoleOf(observer, holder), '軍情處');
@@ -2745,6 +2849,51 @@ test('v12 英雄本色 draws on receipt and can place a free, burnable black int
         assert.deepEqual(target.intel, []);
         assert.ok(!g.discard.includes(id));
     }
+});
+
+test('v13 英雄本色 also triggers once on 小馬哥’s own returned black intel, even when lethal', () => {
+    const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+    for (const version of [12, 13]) {
+        assert.equal(D.skillsForVersion(version).英雄本色.includes('包含自己'), version === 13);
+        for (const lethal of [false, true]) {
+            const g = tacticalTable([], ['小馬哥', '黑玫瑰', '老金', '六姐', '刀鋒', '閃靈'], version);
+            const [ma, target] = g.players;
+            assert.equal(g.blackReceiptValue(ma, ma, ma) === g.blackReceiptValue(ma, ma, target), version === 13);
+            ma.hand = [black[0], 18];
+            g.pile = [30, 0];
+            if (lethal) ma.intel = black.slice(1, 3);
+            startPlay(g, 'send/' + black[0]);
+            const sent = g.sequence;
+            assert.ok(g.move(ma.i, { key: String(target.i) }));
+            assert.ok(g.move(target.i, { key: 'reject' }));
+            const draws = g.events.filter((e) => e.id > sent && e.kind === 'draw' && e.seat === ma.i);
+            assert.deepEqual(draws.map((e) => e.count), version === 13 ? [1] : []);
+            assert.equal(ma.alive, !lethal);
+            if (version === 12) {
+                assert.ok(!g.events.some((e) => e.skill === '英雄本色'));
+                continue;
+            }
+            assert.match(g.prompt.text, /英雄本色/);
+            assert.equal(g.move(ma.i, { key: String(ma.i) }), false);
+            assert.ok(g.move(ma.i, { key: String(target.i) }));
+            assert.equal(g.intelCount(target, '黑'), 1);
+            assert.ok(g.cards[target.intel[0]].marker);
+            assert.deepEqual(ma.hand, lethal ? [] : [18, 0]);
+        }
+    }
+});
+
+test('v13 a 鬼手 placement on 小馬哥 does not count as receiving a transmitted card', () => {
+    const g = tacticalTable([], ['老鬼', '小馬哥', '老金', '六姐', '刀鋒', '閃靈']);
+    const [ghost, ma] = g.players;
+    const card = findCard((c) => c.color === '黑');
+    ghost.hand = [card, 18];
+    startPlay(g, 'skill/鬼手');
+    assert.ok(g.move(ghost.i, { key: String(ma.i) }));
+    assert.ok(g.move(ghost.i, { key: String(card) }));
+    assert.deepEqual(ma.intel, [card]);
+    assert.deepEqual(ma.hand, []);
+    assert.ok(!g.events.some((e) => e.skill === '英雄本色'));
 });
 
 test('v12 the last 小馬哥 can retaliate after death and the first camp eliminated still loses', () => {

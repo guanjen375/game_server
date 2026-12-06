@@ -354,8 +354,8 @@
         攻守兼備: '自己的【調虎離山】生效後，可摸兩張牌，再將一張手牌放回牌庫頂。'
     };
     delete v11Skills.預謀;
-    const skills = Object.fromEntries(agents.flatMap((a) => a.skills.map((k) => [k, v11Skills[k]])));
-    Object.assign(skills, {
+    const v12Skills = Object.fromEntries(agents.flatMap((a) => a.skills.map((k) => [k, v11Skills[k]])));
+    Object.assign(v12Skills, {
         鬼手: '限定技。自己的佈局階段，可將一張手牌直接置入一名其他存活角色的情報區。',
         合謀: '自己的佈局階段開始時，必須指定一名其他存活角色摸兩張牌。',
         狙擊: '限定技。自己的佈局或情報爭奪階段，可燒毀一名其他存活角色面前的一張情報，顏色不限。',
@@ -367,6 +367,10 @@
         攻守兼備: '自己的【調虎離山】生效後，摸三張牌，可再將一張手牌交給一名其他存活角色。',
         棄卒保帥: '限定技。自己回合傳出的情報被他人【調包】時，可摸六張牌（手牌最多補到六張），然後可將三張手牌交給同一名其他存活角色。'
     });
+    const skills = {
+        ...v12Skills,
+        英雄本色: '收下任何角色（包含自己）傳出的黑情報時，摸一張牌，並可直接將一張黑情報置入一名其他存活角色的情報區。陣亡時也能發動。'
+    };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
@@ -420,7 +424,7 @@
         heroes: byName,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : byName,
         skills,
-        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills : skills,
+        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills : version === 12 ? v12Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

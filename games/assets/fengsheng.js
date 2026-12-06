@@ -28,17 +28,22 @@
     const campProgressValue = (allied, count) => allied ? (count >= 2 ? 28 : 13.5 + count * 4.5) :
         -(count >= 2 ? 36 : count ? 12 : 3);
     const blackIntelHarm = (black, stake) => black >= 2 ? 52 + 10 * stake : black === 1 ? 17 + 4 * stake : 9 + 2 * stake;
+    // BOTs overwhelmingly favor their own color in a deliberate red/blue self-swap
+    // and burn the opposing color with 狙擊. Humans can make either choice.
+    const favoredColorChance = 0.95;
+    const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
+    const currentRulesVersion = 13;
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
         '收件人從' + from.hero + '改為' + to.hero + (to.i === sender.i ? '（發報者）' : '');
-    const cardSummary = (id, deck = D.facesForVersion(12)) => {
+    const cardSummary = (id, deck = D.facesForVersion(currentRulesVersion)) => {
         const c = deck[id];
         return '【' + (c.probeTitle || c.name) + '】(' + colorLabel(c.color) + '·' + c.delivery + ')';
     };
 
     class Match {
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = 12) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = currentRulesVersion) {
             const rules = rulesVersion < 3 ? D.legacy : D;
             if (seats.length !== rules.roles.length) throw Error('風聲須 ' + rules.roles.length + ' 個座位');
             const deck = D.cardsForVersion(rulesVersion);
@@ -85,7 +90,7 @@
             this.publicClues = seats.map(() => ({
                 confirmed: null,
                 excluded: new Set(),
-                receiptEvidence: Object.fromEntries(this.factions.map((r) => [r, 0])),
+                roleEvidence: Object.fromEntries(this.factions.map((r) => [r, 0])),
                 hostile: new Array(seats.length).fill(0),
                 helpful: new Array(seats.length).fill(0),
                 sentColorTo: seats.map(() => ({ 紅: 0, 藍: 0 }))
@@ -314,6 +319,7 @@
                 const probs = this.roleProbs(this.players[seat], false);
                 const previous = report.predictions.at(-1)?.probs;
                 if (!previous || probs.some((row, i) => this.factions.some((role) => row[role] !== previous[i][role]))) {
+                    if (report.predictions.at(-1)?.id === id) report.predictions.pop();
                     report.predictions.push({ id, probs });
                 }
                 if (this.rulesVersion < 7) continue;
@@ -402,14 +408,40 @@
             return false;
         }
 
+        relationshipEvidence(viewer, assignments) {
+            const pairs = [];
+            if (assignments.length < 2) return pairs;
+            const from = (actor, target) => {
+                if (actor === viewer?.i) return 0;
+                const clues = this.publicClues[actor];
+                return clues.helpful[target] - clues.hostile[target];
+            };
+            for (let i = 0; i < this.players.length; i++) {
+                for (let j = i + 1; j < this.players.length; j++) {
+                    // Helping at 60% confidence is common. A burn (1.7) gives about
+                    // 1.5:1 odds; repeated or reciprocal guesses share a 2:1 limit.
+                    const logOdds = 0.25 * (from(i, j) + from(j, i));
+                    if (!logOdds) continue;
+                    // A relationship already determined by the rules cannot explain any other seat.
+                    const same = assignments[0][i] === assignments[0][j];
+                    if (assignments.some((roles) => (roles[i] === roles[j]) !== same)) {
+                        pairs.push({ i, j, logOdds: Math.max(-Math.LN2, Math.min(Math.LN2, logOdds)) });
+                    }
+                }
+            }
+            return pairs;
+        }
+
         inferRoles(viewer, useCache = true) {
             const n = this.players.length;
             // A projected opponent has only public evidence. Only the real seat
             // carries its own probe results, including when building cached odds.
             const tr = this.transit;
-            const inspectedBlade = tr?.blade && tr.swappedBy == null && viewer && viewer === this.players[viewer.i] &&
-                viewer.i !== tr.sender && tr.knownTo.includes(viewer.i);
-            const perspective = viewer ? viewer.i + viewer.role + (viewer.probeResults?.size || inspectedBlade ? '/private' : '') : 'public';
+            const inspected = tr && viewer && viewer === this.players[viewer.i] && tr.knownTo?.includes(viewer.i);
+            const inspectedBlade = inspected && tr.blade && tr.swappedBy == null && viewer.i !== tr.sender;
+            const inspectedSwap = inspected && this.rulesVersion >= 13 && tr.swappedBy != null && viewer.i !== tr.swappedBy &&
+                tr.choiceEvidence?.target === tr.swappedBy;
+            const perspective = viewer ? viewer.i + viewer.role + (viewer.probeResults?.size || inspectedBlade || inspectedSwap ? '/private' : '') : 'public';
             if (useCache) {
                 const aliveMask = this.players.map((p) => (p.alive ? '1' : '0')).join('');
                 const cacheKey = this.sequence + ':' + aliveMask + ':' + (this.winner || '');
@@ -466,6 +498,7 @@
             if (Object.values(basePool).every((count) => count >= 0)) dfs(0);
 
             const candidates = this.rulesVersion >= 3 || strictAssignments.length ? strictAssignments : allAssignments;
+            const relationships = this.rulesVersion >= 13 ? this.relationshipEvidence(viewer, candidates) : null;
             const weighted = [];
             let sumW = 0;
 
@@ -476,24 +509,20 @@
                     const pi = this.players[i];
                     const cl = this.publicClues[i];
                     if (!cl) continue;
-                    logW += cl.receiptEvidence[ri];
+                    logW += cl.roleEvidence[ri];
+                    if (relationships && i === viewer?.i) continue;
 
                     for (let j = 0; j < n; j++) {
                         if (i === j) continue;
                         const rj = R[j];
                         const pj = this.players[j];
-                        const host = cl.hostile?.[j] || 0;
-                        const help = cl.helpful?.[j] || 0;
-                        if (ri !== '打醬油' && ri === rj) {
-                            logW += 1.6 * help - 1.4 * host;
-                        } else if (
-                            ri === '打醬油' &&
-                            rj !== '打醬油' &&
-                            ((pi.hero === '禮服蒙面人' && pj.female) || (pi.hero === '大美女' && !pj.female))
-                        ) {
-                            logW += 1.1 * help - 0.9 * host;
-                        } else {
-                            logW += 0.3 * host - 0.75 * help;
+                        if (!relationships) {
+                            const host = cl.hostile[j], help = cl.helpful[j];
+                            if (ri !== '打醬油' && ri === rj) logW += 1.6 * help - 1.4 * host;
+                            else if (ri === '打醬油' && rj !== '打醬油' &&
+                                ((pi.hero === '禮服蒙面人' && pj.female) || (pi.hero === '大美女' && !pj.female))) {
+                                logW += 1.1 * help - 0.9 * host;
+                            } else logW += 0.3 * host - 0.75 * help;
                         }
                         const sent = cl.sentColorTo?.[j];
                         if (sent) {
@@ -505,6 +534,18 @@
                             }
                         }
                     }
+                }
+                if (relationships) {
+                    let social = 0;
+                    for (const { i, j, logOdds } of relationships) social += (R[i] === R[j] ? 0.5 : -0.5) * logOdds;
+                    // Different pairs can all be acting on the same mistaken read.
+                    // Social actions alone can separate two whole-table assignments by at most 4:1.
+                    logW += Math.max(-Math.LN2, Math.min(Math.LN2, social));
+                }
+                if (inspectedSwap) {
+                    const role = campRoles.indexOf(R[tr.swappedBy]);
+                    // In a self-swap the actor and the intended recipient have the same role.
+                    logW += tr.choiceEvidence.byRole[2 * role + role][colors.indexOf(this.cards[tr.cardId].color)];
                 }
                 for (const { actor, target, weights } of this.intelChoiceEvidence.values()) {
                     // My own choice of whom to help or attack cannot tell me their secret role.
@@ -940,8 +981,9 @@
                 twoMore = Number(followUps >= 2);
             }
             let value = 0;
-            const rewarded = this.hasSkill(q, '英雄') || (sender && sender.i !== q.i &&
-                (this.hasSkill(q, '英雄本色') || this.hasSkill(q, '陽謀')));
+            const fromOther = sender && sender.i !== q.i;
+            const rewarded = this.hasSkill(q, '英雄') || (fromOther && this.hasSkill(q, '陽謀')) ||
+                (sender && (this.rulesVersion >= 13 || fromOther) && this.hasSkill(q, '英雄本色'));
             for (const role of campRoles) {
                 if (!roles[role] || (givenRole && givenRole !== role)) continue;
                 const stake = this.intelCount(q, campColors[role]);
@@ -2437,7 +2479,17 @@
                     values[receiving] = campProgressValue(ally, stake);
                     const before = knewOld ? values[oldColor] : meanValue(this.colorRates[tr.delivery], values);
                     // Even a poor swap is possible. Only score the old color as known if the actor saw it before choosing.
-                    const chance = values.map((value) => 0.15 + 0.7 / (1 + Math.exp((before + 3 - value) / 9)));
+                    const chance = values.map((value, color) => {
+                        if (this.rulesVersion >= 13 && actor.i === holder.i && color < 2) {
+                            // The swapper chose the new color. A deliberate cross-color
+                            // switch is more telling than replacing an uninspected card.
+                            if (!knewOld || oldColor === 1 - color) {
+                                const ownColorChance = knewOld ? favoredColorChance : 0.9;
+                                return color === acting ? ownColorChance : 1 - ownColorChance;
+                            }
+                        }
+                        return 0.15 + 0.7 / (1 + Math.exp((before + 3 - value) / 9));
+                    });
                     byRole.push(chance.map(Math.log));
                 }
             }
@@ -2479,7 +2531,7 @@
                 });
             }
             for (const { seat, evidence } of tr.receiptClues || []) {
-                for (const role of this.factions) this.publicClues[seat].receiptEvidence[role] += evidence[role];
+                for (const role of this.factions) this.publicClues[seat].roleEvidence[role] += evidence[role];
             }
         }
 
@@ -2555,7 +2607,8 @@
                 if (this.rulesVersion >= 8 && this.intelCount(recipient, '黑') >= 3) yield* this.askBurnRescue(recipient, cardId);
             }
 
-            const receivedBlackSend = this.rulesVersion >= 12 && c.color === '黑' && fromOtherSend;
+            const receivedBlackSend = this.rulesVersion >= 12 && c.color === '黑' && !!resolved &&
+                (this.rulesVersion >= 13 || fromAnotherPlayer);
             const heroicBlack = receivedBlackSend && this.hasSkill(recipient, '英雄本色');
             if (heroicBlack) {
                 this.event('skill', recipient, recipient.hero + '發動【英雄本色】', { skill: '英雄本色' });
@@ -2568,10 +2621,12 @@
             }
 
             if (this.checkVictory()) return;
-            if (this.rulesVersion >= 7 && c.color !== '黑' && this.intelCount(recipient, c.color) === 3) {
+            if (this.rulesVersion >= 7 && c.color !== '黑' && this.intelCount(recipient, c.color) === 3 &&
+                (this.rulesVersion < 13 || !this.pendingDeathSkills)) {
                 // Everyone saw the third intel and play continued. This deduction survives a later burn.
                 this.publicClues[recipient.i].excluded.add(campRoles[colors.indexOf(c.color)]);
                 this._inferCacheKey = '';
+                if (this.rulesVersion >= 13) this.recordSeatReports(this.sequence);
             }
 
             // Post-receive triggers when c.color === '黑'
@@ -2802,7 +2857,7 @@
                     const skills = this.heroes[victim.hero].skills;
                     if (skills.includes('英雄')) yield* this.grantDraw(victim, '英雄', true);
                     if (receivedBlackSend && skills.includes('英雄本色')) yield* this.placeHeroicBlack(victim);
-                    if (receivedBlackSend && this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
+                    if (receivedBlackSend && killer !== victim && this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
                 } finally {
                     this.pendingDeathSkills--;
                 }
@@ -3063,7 +3118,10 @@
                 if (this.removeIntelCard(target, remId, true)) {
                     if (actor.i !== target.i) {
                         if (burnedCol === '黑') this.publicClues[actor.i].helpful[target.i] += 1.5;
-                        else this.publicClues[actor.i].hostile[target.i] += 1.6;
+                        else if (this.rulesVersion >= 13) {
+                            const oppositeCamp = campRoles[1 - colors.indexOf(burnedCol)];
+                            this.publicClues[actor.i].roleEvidence[oppositeCamp] += colorLogOdds;
+                        } else this.publicClues[actor.i].hostile[target.i] += 1.6;
                     }
                     this.event(
                         'burn',
@@ -3655,7 +3713,7 @@
             if (trackColor) tr.colorClues.push({ seat: q.i, byRole });
             if (this.publicClues[q.i].confirmed) return;
             if (this.rulesVersion >= 7 && (tr.faceUp || tr.publicColor)) {
-                for (const role of this.factions) this.publicClues[q.i].receiptEvidence[role] += evidence[role];
+                for (const role of this.factions) this.publicClues[q.i].roleEvidence[role] += evidence[role];
                 this._inferCacheKey = '';
             } else {
                 tr.receiptClues.push({ seat: q.i, evidence });

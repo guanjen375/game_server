@@ -2,9 +2,9 @@
 // node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
 const { Match } = require('../games/assets/fengsheng.js');
 const { campColors } = require('../games/assets/fengsheng-data.js');
-const [games = 1500, firstSeed = 10001, version = 12] = process.argv.slice(2).map(Number);
-if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > 12) {
-    throw Error('Expected a positive game count, an integer seed and rules version 7 through 12');
+const [games = 1500, firstSeed = 10001, version = 13] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > 13) {
+    throw Error('Expected a positive game count, an integer seed and rules version 7 through 13');
 }
 const seats = Array.from({ length: 6 }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 const counts = {};
@@ -39,6 +39,25 @@ class ObservedMatch extends Match {
         if (kind === 'turn') {
             if (actor.i <= this.lastSeat) this.afterFirstLap = true;
             this.lastSeat = actor.i;
+            const beliefs = this.roleProbs(actor, false);
+            for (const other of this.alivePlayers()) {
+                const row = beliefs[other.i];
+                if (!row.潛伏戰線 || !row.軍情處) continue;
+                const p = row.潛伏戰線, correct = row[other.role];
+                count('uncertainRoles', 'predictions');
+                count('uncertainRoles', 'squaredError', (p - Number(other.role === '潛伏戰線')) ** 2);
+                count('uncertainRoles', 'wrong', Number(correct < 0.5));
+                count('uncertainRoles', 'wrongAt99', Number(correct <= 0.01));
+            }
+        }
+        if (kind === 'burn' && actor.i !== detail.target) {
+            if (this.cards[detail.card].color === '黑') count('burnBlackFor', relation(actor, this.players[detail.target]));
+            else if (actor.hero === '閃靈') count('sniperTrueIntel', this.cards[detail.card].color === campColors[actor.role] ? 'own' : 'opponent');
+        }
+        if (kind === 'swap' && actor.i === detail.target) {
+            const old = this.cards[detail.discarded].color, replacement = this.cards[tr.cardId].color;
+            if (old !== '黑' && replacement !== '黑' && old !== replacement)
+                count('selfSwapBetweenCamps', replacement === campColors[actor.role] ? 'intoOwn' : 'intoOpponent');
         }
         if (kind === 'transmit') {
             const color = this.cards[tr.cardId].color;
