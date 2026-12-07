@@ -125,7 +125,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 18, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 19, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -500,7 +500,7 @@ async function checkRecipientPreview(page) {
 
 async function checkSpentSkill(page) {
     const card = await page.evaluate(() => {
-        game.start(50);
+        game.start(43);
         game.choose({ hero: '老鬼' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
@@ -526,7 +526,7 @@ async function checkSpentSkill(page) {
 
 async function checkSniperUses(page) {
     const cards = await page.evaluate(() => {
-        game.start(50);
+        game.start(43);
         game.choose({ hero: '閃靈' });
         game.clearPlayback();
         const g = game.match;
@@ -693,7 +693,7 @@ async function checkRoomPlayback(frame) {
     const samples = await frame.evaluate(async () => {
         const v = game.view;
         const sender = v.players[v.active];
-        const holder = v.players.find((p) => p.ai && p.hero !== '刀鋒');
+        const holder = v.players.find((p) => p.ai && p.alive && !p.role && !p.probeResult && p.i !== sender.i && p.hero !== '刀鋒');
         const badgeForHolder = () => document.querySelector('.seat[data-seat="' + holder.i + '"] .identity').textContent;
         const initialBadge = badgeForHolder();
         const events = [
@@ -735,7 +735,7 @@ async function checkRoomPlayback(frame) {
                     th.querySelector('.prediction-seat').textContent.startsWith((holder.i + 1) + ' 號')).querySelector('.prediction-status').textContent;
                 const badge = badgeForHolder();
                 shown.push({
-                    at: performance.now(),
+                    at: game.lastShownAt,
                     roleMatches: index === 3 ? badge.startsWith('私查排除紅方') && badge.startsWith(status) &&
                         !badge.includes('確定') && probs[holder.i].打醬油 > 0 && probs[holder.i].軍情處 > 0 :
                         badge === [initialBadge, '偏藍 >99.99%', '偏藍 70%'][index] && !status.includes('私查'),
@@ -775,7 +775,7 @@ async function checkCardFaces(frame, columns) {
             for (let start = 0; start < cards.length; start += handLimit) {
                 const hand = cards.slice(start, start + handLimit).map((c) => c.id);
                 game.view = {
-                    ...original,
+                    ...original, options: [],
                     players: original.players.map((p) => p.i === game.seat ? { ...p, hand, handCount: hand.length } : p)
                 };
                 game.renderBoard();
@@ -885,7 +885,12 @@ async function checkCardFaces(frame, columns) {
         await checkDurations(b, 5);
         await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');
-        await b.evaluate(() => game.start(5));
+        await b.evaluate(() => game.start(11));
+        assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
+        await draft(b, '黑玫瑰');
+        await b.waitForFunction(() => game.match.actions.some((action) => action.seat === 7 && action.key));
+        assert.deepEqual(await b.evaluate(() => [game.seat, game.match.events.find((e) => e.kind === 'turn').seat]), [0, 7]);
+        await b.evaluate(() => game.start(43));
         // Secret role is already shown on draft screen while the other seven seats are hidden!
         const myDealtRole = await b.$eval('#roles .identity', (el) => el.textContent);
         assert.ok(['潛伏戰線', '軍情處'].includes(myDealtRole));
@@ -951,25 +956,32 @@ async function checkCardFaces(frame, columns) {
         await b.click('#joinRoom');
         await a.waitForSelector('#startRoom:enabled');
         await a.click('#startRoom');
-        const [host, guest] = await Promise.all(
-            [a, b].map(async (p) => (await p.waitForSelector('#roomTableFrame.ready')).contentFrame())
-        );
+        const roomFrame = async (p) => (await p.waitForSelector('#roomTableFrame.ready')).contentFrame();
+        let [host, guest] = await Promise.all([a, b].map(roomFrame));
         await checkViewport(a, ['#roomTableFrame']);
         await checkViewport(b, ['#roomTableFrame']);
 
+        const starter = await host.evaluate(() => game.view.active);
+        assert.equal(await guest.evaluate(() => game.view.active), starter);
         await draft(host, '黑玫瑰');
         await guest.waitForFunction(
             () => document.querySelector('[data-draft-seat="0"] .identity')?.textContent === '已選角 · 暗置'
         );
         await draft(guest, '六姐');
+        await guest.waitForFunction(() => game.view.events.some((e) => e.kind === 'turn'));
+        await Promise.all([a.reload(), b.reload()]);
+        [host, guest] = await Promise.all([a, b].map(roomFrame));
 
         for (const frame of [host, guest]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 8);
+            assert.equal(await frame.evaluate(() => game.view.events.find((e) => e.kind === 'turn').seat), starter);
             await checkViewport(frame, ['.seat', '#hand [data-card]']);
-            const rivalBadges = await frame.$$eval('#rivals .seat .identity', (els) => els.map((e) => e.textContent));
+            const rivalBadges = await frame.$$eval('#rivals .seat', (els) => els.map((el) => ({
+                badge: el.querySelector('.identity').textContent, role: game.view.players[Number(el.dataset.seat)].role
+            })));
             const myBadge = await frame.$eval('#self .seat .identity', (el) => el.textContent);
             assert.equal(rivalBadges.length, 7);
-            assert.ok(rivalBadges.every((label) => /偏|尚難判定/.test(label)));
+            assert.ok(rivalBadges.every(({ badge, role }) => role ? badge === role : /偏|尚難判定|推算確定/.test(badge)));
             assert.ok(['潛伏戰線', '軍情處'].includes(myBadge));
         }
         assert.equal(await host.evaluate(() => game.view.players.find((p) => p.hero === '黑玫瑰').i), 0);

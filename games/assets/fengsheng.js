@@ -32,7 +32,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 18;
+    const currentRulesVersion = 19;
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
@@ -113,7 +113,7 @@
             this.sequence = 0;
             this.currentUseId = null;
             this.phase = '選將';
-            this.turn = 0;
+            this.turn = rulesVersion >= 19 ? Math.floor(this.random() * seats.length) : 0;
             this.turnNo = 0;
             this.transit = null;
             this.lockedSeats = new Set();
@@ -192,11 +192,10 @@
             for (const p of this.players) {
                 if (!p.hero) this.assignHero(p, botHeroes.pop());
             }
-            const setup = this.rulesVersion >= 15 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。打醬油不屬於紅藍兩方，彼此不相認，不會獲勝，只阻止兩方集滿三張。由 1 號先行' :
+            const setup = this.rulesVersion >= 15 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。打醬油不屬於紅藍兩方，彼此不相認，不會獲勝，只阻止兩方集滿三張。由 ' + (this.turn + 1) + ' 號先行' :
                 this.rulesVersion < 3 ? '五人暗身分就位（兩紅、兩藍、一醬油）' : '六人暗身分就位（三紅、三藍）';
-            this.event('deal', this.players[0], setup + '，每人配發 3 張起始手牌');
+            this.event('deal', this.players[this.turn], setup + '，每人配發 3 張起始手牌');
             for (const p of this.players) this.draw(p, 3, true);
-            this.turn = 0;
             this.driver = this.run();
             this.resume();
         }
@@ -4740,7 +4739,7 @@
         }
 
         *run() {
-            let cursor = 0;
+            let cursor = this.turn;
             while (!this.winner && (this.rulesVersion >= 3 || this.turnNo < 100)) {
                 const p = this.players[cursor];
                 if (p.alive) {

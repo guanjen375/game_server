@@ -38,8 +38,9 @@ class ObservedMatch extends Match {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
         if (kind === 'turn') {
-            if (actor.i <= this.lastSeat) this.afterFirstLap = true;
-            this.lastSeat = actor.i;
+            this.turnSeats ??= new Set();
+            if (this.turnSeats.has(actor.i)) this.afterFirstLap = true;
+            this.turnSeats.add(actor.i);
             const beliefs = this.roleProbs(actor, false);
             for (const other of this.alivePlayers()) {
                 const row = beliefs[other.i];

@@ -435,7 +435,9 @@
                 this.tableTitle = (eight ? '八人' : legacy ? '五人' : '六人') + '暗身分局';
                 document.title = '風聲｜' + this.tableTitle;
                 $('roleHeading').textContent = '你的秘密身分（' + (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
-                $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，1 號先行。暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。' : legacy
+                const firstTurnRule = version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
+                $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，' + firstTurnRule +
+                    '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。' : legacy
                     ? '五人各自暗發身分，兩名潛伏戰線、兩名軍情處與一名打醬油。'
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
                 $('winRules').textContent = eight
@@ -832,7 +834,8 @@
                 : me.ready
                   ? '已選 ' + me.hero + '（秘密身分：' + me.role + '）。等候其他玩家選角（' + ready + '/' + humans + '）。'
                   : '等候' + (v.players[v.turn[0]]?.name || '其他玩家') + '先選擇特工角色。';
-            $('draftStatus').textContent = draftNotice + draftPrompt;
+            const firstTurn = this.rulesVersion >= 19 ? '本局由 ' + (v.active + 1) + ' 號先行。' : '';
+            $('draftStatus').textContent = firstTurn + draftNotice + draftPrompt;
 
             const available = v.draft?.heroes || [];
             this.role = me.role;

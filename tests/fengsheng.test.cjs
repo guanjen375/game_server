@@ -71,6 +71,53 @@ function choose(g, actor, key) {
     assert.ok(g.move(actor.i, { key: String(key) }), actor.hero + ' playing ' + key + ' at ' + g.prompt?.text);
 }
 
+test('v19 any of the eight seats can open without moving players or changing draft order', () => {
+    for (const humanSeats of [[0], [0, 2, 5]]) {
+        const seats = botSeats(8).map((p, i) => ({ ...p, ai: !humanSeats.includes(i) }));
+        const starters = new Set();
+        for (let seed = 1; seed <= 32; seed++) {
+            const g = new Match(seats, seed);
+            const starter = g.view(0).active;
+            starters.add(starter);
+            for (const [i, seat] of humanSeats.entries()) {
+                const view = g.view(seat);
+                assert.equal(view.active, starter);
+                assert.deepEqual(view.turn, [seat]);
+                assert.ok(g.move(seat, { hero: ['黑玫瑰', '老鬼', '六姐'][i] }));
+            }
+            assert.deepEqual(g.players.map(({ name, ai }) => ({ name, ai })), seats);
+            const deal = g.events.find((e) => e.kind === 'deal');
+            assert.equal(deal.seat, starter);
+            assert.ok(deal.text.includes('由 ' + (starter + 1) + ' 號先行'));
+            assert.equal(g.events.find((e) => e.kind === 'turn').seat, starter);
+        }
+        assert.deepEqual([...starters].sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+});
+
+test('v19 play wraps from seat eight to one and restores its starter when replaying either rules version', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 11);
+    assert.equal(g.view(0).active, 7);
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    assert.ok(g.move(0, { hero: '黑玫瑰' }));
+    assert.equal(g.prompt.seat, 7);
+    assert.deepEqual(g.players.map((p) => p.hand.length), [3, 3, 3, 3, 3, 3, 3, 5]);
+    const opening = structuredClone(g.record());
+    while (g.turnNo < 3) {
+        assert.ok(g.prompt && g.actions.length < 100);
+        choose(g, g.players[g.prompt.seat], g.bot().key);
+    }
+    assert.deepEqual(g.events.filter((e) => e.kind === 'turn').map((e) => e.seat), [7, 0, 1]);
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    assert.equal(Match.replay(opening).turn, 7);
+    const previous = new Match(seats, 11, 18);
+    assert.ok(previous.move(0, { hero: '黑玫瑰' }));
+    assert.equal(previous.turn, 0);
+    assert.deepEqual(Match.replay(previous.record()).view(0), previous.view(0));
+});
+
 test('v18 狙擊 spends one of three uses per burn across layout, contest and later turns', () => {
     const g = skillTable(18, '閃靈', '黑玫瑰', '大美女'), [sniper, a, b, dead] = g.players;
     const [red, blue] = ['紅', '藍'].map((color) => findCard((c) => c.name === '退回' && c.color === color));
@@ -270,7 +317,7 @@ test('v17 狙擊 can burn one intel apiece from A and B in the contest even when
 test('v16 鬼手 may target its owner and replays both the pending card choice and the spent skill', () => {
     const seats = botSeats(8);
     seats[0].ai = false;
-    const g = new Match(seats, 50);
+    const g = new Match(seats, 50, 16);
     g.move(0, { hero: '老鬼' });
     const ghost = g.players[0], id = ghost.hand[0];
     assert.deepEqual(g.view(0).players[0].skills, ['鬼手', '城府']);
@@ -1824,6 +1871,8 @@ test('all 14 BOT-eligible agents play complete seeded six-player matches, both c
 test('eight-seat room keeps both humans in the two camps, enforces turns and starts a new round', () => {
     const table = startTable('fengsheng', ['human', 'bot', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
     let state = table.start();
+    const starter = state.views[0].active;
+    assert.equal(state.views[2].active, starter);
     assert.ok(state.views[0].decision);
     assert.equal(state.views[2].decision, null);
     // Seat 0 sees own role, not seat 2's role
@@ -1855,6 +1904,7 @@ test('eight-seat room keeps both humans in the two camps, enforces turns and sta
         decision: state.views[2].decision,
         move: { hero: '情報處長' }
     });
+    for (const seat of [0, 2]) assert.equal(state.views[seat].events.find((e) => e.kind === 'turn').seat, starter);
 
     let steps = 0;
     while (!state.views[0].over) {
@@ -3369,7 +3419,7 @@ test('黑玫瑰 stays human-only; 六姐 enters the BOT draft pool in v16 and ol
             }
             assert.ok(g.players.filter((p) => p.ai).every((p) => p.hero !== '黑玫瑰'));
             assert.equal(g.players[humans - 1].hero, pick);
-            assert.equal(g.turn, 0);
+            assert.equal(g.turn, g.events.find((e) => e.kind === 'deal').seat);
             assert.deepEqual(Match.replay(g.record()).players, g.players);
         }
     }
