@@ -422,10 +422,14 @@
         拷問: '你使用的【試探】結算後，若目標還有手牌，你可隨機抽取其一張手牌，再從牌庫摸兩張牌。',
         狙擊: '限定技。自己的佈局或爭奪階段，可燒毀其他存活角色面前至多兩張情報，顏色不限。逐張選擇，可燒兩人各一張，也可燒同一人兩張。'
     };
-    const skills = {
+    const v19Skills = {
         ...v17Skills,
         狙擊: '每局可用三次。自己的佈局或爭奪階段，可燒毀任一存活角色（含自己）面前的一張情報，顏色不限。可在同一回合連用，也可留到之後的回合。',
         攻守兼備: '每當你的【截獲】、【調虎離山】、【調包】或【退回】成功干擾他人傳出的情報，你摸兩張牌。'
+    };
+    const skills = {
+        ...v19Skills,
+        英雄本色: '每當你獲得一張黑情報（含技能直接放入的黑情報），可在另一名存活角色面前放一張黑情報。即使你因此陣亡，也可發動。'
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -485,7 +489,7 @@
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
-            version === 17 ? v17Skills : skills,
+            version === 17 ? v17Skills : version < 20 ? v19Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

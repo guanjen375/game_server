@@ -71,6 +71,78 @@ function choose(g, actor, key) {
     assert.ok(g.move(actor.i, { key: String(key) }), actor.hero + ' playing ' + key + ' at ' + g.prompt?.text);
 }
 
+test('v20 a lethal 擊殺 lets 小馬哥 use or pass 英雄本色 before victory', () => {
+    for (const use of [true, false]) {
+        const g = skillTable(20, '小馬哥', '黑玫瑰', '職業殺手'), [ma, , killer] = g.players;
+        assert.notEqual(ma.role, killer.role);
+        for (const p of g.players) p.alive = p === ma || p === killer;
+        const black = D.cards.filter((c) => c.color === '黑' && c.name !== '直達情報').map((c) => c.id);
+        ma.intel = black.slice(0, 2);
+        killer.intel = black.slice(2, 4);
+        beginEffect(g, g.runTurn(killer));
+        choose(g, killer, ma.i);
+
+        const view = g.view(ma.i);
+        assert.equal(view.players[ma.i].alive, false);
+        assert.equal(view.over, false);
+        assert.deepEqual(view.turn, [ma.i]);
+        assert.match(view.prompt, /陣亡.*英雄本色/);
+        assert.deepEqual(view.options.map((o) => o.key), [String(killer.i), 'pass']);
+        choose(g, ma, use ? killer.i : 'pass');
+
+        const events = g.events.filter((e) => e.skill || e.kind === 'death' || e.kind === 'victory');
+        assert.deepEqual(events.map((e) => e.skill || e.kind), use ?
+            ['擊殺', 'death', '英雄本色', 'death', 'victory'] : ['擊殺', 'death', 'victory']);
+        assert.equal(g.winner, killer.role);
+        assert.equal(g.intelCount(killer, '黑'), use ? 3 : 2);
+        assert.ok(!g.events.some((e) => e.kind === 'draw' && e.seat === ma.i));
+    }
+});
+
+test('v20 英雄本色 also triggers once after a 擊殺 rescue and retains the v19 replay timing', () => {
+    for (const version of [19, 20]) {
+        const g = skillTable(version, '小馬哥', '職業殺手', '黑玫瑰'), [ma, killer, target] = g.players;
+        ma.intel = D.cards.filter((c) => c.color === '黑' && c.name === '退回').map((c) => c.id);
+        const burn = findCard((c) => c.name === '燒毀');
+        ma.hand = [burn];
+        beginEffect(g, g.runTurn(killer));
+        choose(g, killer, ma.i);
+        assert.match(g.prompt.text, /燒毀.*自救/);
+        choose(g, ma, 'rescue/' + burn);
+        assert.ok(ma.alive);
+        assert.equal(g.intelCount(ma, '黑'), 2);
+        if (version === 20) {
+            assert.equal(g.prompt.seat, ma.i);
+            assert.match(g.prompt.text, /英雄本色/);
+            choose(g, ma, target.i);
+            assert.deepEqual(target.intel, [D.blackMarkers[target.i][0]]);
+        }
+        assert.equal(g.prompt.seat, killer.i);
+        assert.equal(g.events.filter((e) => e.skill === '英雄本色').length, version === 20 ? 1 : 0);
+        assert.ok(!g.events.some((e) => e.kind === 'draw' && e.seat === ma.i));
+    }
+});
+
+test('v20 英雄本色 checks the color of intel placed by 鬼手', () => {
+    for (const color of ['紅', '藍', '黑']) {
+        const g = skillTable(20, '小馬哥', '老鬼'), [ma, ghost] = g.players;
+        const card = findCard((c) => c.color === color && c.name === '退回');
+        g.turn = ghost.i;
+        ghost.hand = [card];
+        beginEffect(g, g.playGhostHand(ghost));
+        choose(g, ghost, ma.i);
+        choose(g, ghost, card);
+        assert.deepEqual(ma.intel, [card]);
+        if (color === '黑') {
+            assert.match(g.view(ma.i).prompt, /英雄本色/);
+            choose(g, ma, ghost.i);
+            assert.deepEqual(ghost.intel, [D.blackMarkers[ghost.i][0]]);
+        }
+        assert.equal(g.prompt, null);
+        assert.deepEqual(ma.hand, []);
+    }
+});
+
 test('v19 any of the eight seats can open without moving players or changing draft order', () => {
     for (const humanSeats of [[0], [0, 2, 5]]) {
         const seats = botSeats(8).map((p, i) => ({ ...p, ai: !humanSeats.includes(i) }));

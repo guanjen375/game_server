@@ -32,7 +32,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 19;
+    const currentRulesVersion = 20;
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
@@ -1046,7 +1046,7 @@
             let value = 0;
             const fromOther = sender && sender.i !== q.i;
             const rewarded = this.hasSkill(q, '英雄') || ((this.rulesVersion >= 16 || fromOther) && this.hasSkill(q, '陽謀')) ||
-                (sender && (this.rulesVersion >= 13 || fromOther) && this.hasSkill(q, '英雄本色'));
+                ((fromOther || (sender && this.rulesVersion >= 13) || this.rulesVersion >= 20) && this.hasSkill(q, '英雄本色'));
             for (const role of campRoles) {
                 if (!roles[role] || (givenRole && givenRole !== role)) continue;
                 const stake = this.intelCount(q, campColors[role]);
@@ -2763,13 +2763,13 @@
 
             const receivedBlackSend = this.rulesVersion >= 12 && c.color === '黑' && sentIntel &&
                 (this.rulesVersion >= 13 || fromAnotherPlayer);
-            const heroicBlack = receivedBlackSend && this.hasSkill(recipient, '英雄本色');
+            const heroicBlack = (this.rulesVersion >= 20 ? c.color === '黑' : receivedBlackSend) && this.hasSkill(recipient, '英雄本色');
             if (heroicBlack && this.rulesVersion < 17) {
                 this.event('skill', recipient, recipient.hero + '發動【英雄本色】', { skill: '英雄本色' });
                 this.draw(recipient, 1);
             }
             if (this.intelCount(recipient, '黑') >= 3) {
-                yield* this.handleDeath(recipient, sender, receivedBlackSend);
+                yield* this.handleDeath(recipient, sender, { receivedBlackSend, heroicBlack });
                 this.phase = prevPhase;
                 return;
             }
@@ -2909,6 +2909,7 @@
                 { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i) }));
             opts.push(choice('pass', '不置入黑情報', 0));
             const prompt = kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
+                this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
                 '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
             const key = yield* this.ask(actor, prompt, opts, { onDeath: !actor.alive });
             if (!key || key === 'pass') return;
@@ -3023,7 +3024,7 @@
             }
         }
 
-        *handleDeath(victim, killer = null, receivedBlackSend = false) {
+        *handleDeath(victim, killer = null, { receivedBlackSend, heroicBlack } = {}) {
             victim.alive = false;
             victim.concealed = false;
             if (killer && killer.i !== victim.i) killer.kills.push(victim.i);
@@ -3048,7 +3049,7 @@
                 try {
                     const skills = this.heroes[victim.hero].skills;
                     if (skills.includes('英雄')) yield* this.grantDraw(victim, '英雄', true);
-                    if (receivedBlackSend && skills.includes('英雄本色')) yield* this.placeBlackIntel(victim, '英雄本色');
+                    if (heroicBlack) yield* this.placeBlackIntel(victim, '英雄本色');
                     if (receivedBlackSend && killer !== victim) {
                         if (this.rulesVersion >= 14 && this.hasSkill(killer, '陰謀')) yield* this.stealRandomHand(killer, '陰謀');
                         if (this.rulesVersion < 16 && this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
