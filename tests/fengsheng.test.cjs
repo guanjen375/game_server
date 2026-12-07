@@ -39,7 +39,7 @@ function startPlay(g, key) {
 function eightSeatSolo(seed = 5) {
     const seats = botSeats(8);
     seats[0].ai = false;
-    const g = new Match(seats, seed);
+    const g = new Match(seats, seed, 15);
     assert.ok(g.move(0, { hero: '黑玫瑰' }));
     return g;
 }
@@ -49,6 +49,397 @@ function passOptionalSkills(effect) {
         assert.ok(step.value.options.some((o) => o.key === 'pass'), step.value.text);
     }
 }
+
+function skillTable(version, ...heroes) {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 53, version);
+    const lineup = [...new Set([...heroes, '大美女', '黑玫瑰', '老鬼', '老槍', '六姐', '致命香水', '情報處長', '禮服蒙面人'])];
+    g.players.forEach((p, i) => g.assignHero(p, lineup[i]));
+    g.phase = '佈局';
+    // Draws in these positions cannot introduce an unplanned contest or rescue card.
+    g.pile = D.cards.filter((c) => c.name === '直達情報').map((c) => c.id);
+    return g;
+}
+
+function beginEffect(g, effect) {
+    g.driver = effect;
+    g.resume();
+}
+
+function choose(g, actor, key) {
+    assert.ok(g.move(actor.i, { key: String(key) }), actor.hero + ' playing ' + key + ' at ' + g.prompt?.text);
+}
+
+test('v17 英雄本色 offers one free placement without drawing, including a return, a random deal and death', () => {
+    for (const source of ['send', 'return', 'deal', 'lethal', 'skip', 'placement']) {
+        const g = skillTable(17, '小馬哥', '黑玫瑰', '大美女', '老槍', '六姐', '閃靈', '情報處長', '老鬼');
+        const [ma, sender, target] = g.players;
+        const black = findCard((c) => c.name === '直達情報' && c.color === '黑');
+        ma.hand = [18];
+        g.pile = [0, 1];
+        if (source === 'deal') {
+            const deals = D.cards.filter((c) => c.color === '黑').slice(0, 8).map((c) => c.id);
+            g.pile.push(...deals);
+            beginEffect(g, g.resolveZhenwei(sender, findCard((c) => c.name === '真偽莫辨')));
+        } else if (source === 'placement') {
+            beginEffect(g, g.receiveIntel(ma, black, sender));
+            assert.equal(g.prompt, null);
+        } else if (source === 'return') {
+            ma.hand.push(black);
+            beginEffect(g, g.transmitIntel(ma, black, sender.i));
+            choose(g, sender, 'reject');
+        } else {
+            if (source === 'lethal') ma.intel = [7, 8];
+            sender.hand = [black];
+            beginEffect(g, g.transmitIntel(sender, black, ma.i));
+            choose(g, ma, 'accept');
+        }
+        if (source !== 'placement') {
+            assert.match(g.prompt.text, /英雄本色/);
+            assert.deepEqual(ma.hand, [18]);
+            assert.equal(ma.alive, source !== 'lethal');
+            choose(g, ma, source === 'skip' ? 'pass' : target.i);
+        }
+        const placed = source !== 'placement' && source !== 'skip';
+        assert.equal(target.intel.filter((id) => g.cards[id].marker).length, Number(placed));
+        assert.equal(g.events.filter((e) => e.skill === '英雄本色').length, Number(placed));
+        assert.ok(!g.events.some((e) => e.kind === 'draw' && e.seat === ma.i));
+        assert.deepEqual(g.pile, [0, 1]);
+        assert.deepEqual(ma.hand, source === 'lethal' ? [] : [18]);
+    }
+    assert.match(D.skillsForVersion(16).英雄本色, /摸一張牌/);
+    assert.doesNotMatch(D.skillsForVersion(17).英雄本色, /摸/);
+});
+
+test('v17 拷問 steals the probe target’s card first, then draws up to two within the hand limit', () => {
+    for (const [kept, action] of [[0, 'yes'], [4, 'yes'], [5, 'yes'], [0, 'pass'], [0, 'empty']]) {
+        const g = skillTable(17, '六姐', '黑玫瑰', '大美女', '老鬼', '老槍', '閃靈', '小馬哥', '怪盜九九');
+        const [sister, target, observer] = g.players;
+        const hit = action === 'empty';
+        const role = hit ? target.role : ['潛伏戰線', '軍情處'].find((r) => r !== target.role);
+        const probe = findCard((c) => D.probeKinds[c.probe]?.targetRole === role && D.probeKinds[c.probe].effect === 'discard');
+        const stolen = findCard((c) => c.name === '破譯');
+        const keptCards = [18, 19, 20, 21, 22].slice(0, kept);
+        sister.hand = [...keptCards, probe];
+        target.hand = [stolen];
+        g.pile = [0, 1, 2];
+        beginEffect(g, g.useFunctionCard(sister, probe, g.resolveProbe(sister, probe, target)));
+        if (hit) choose(g, target, stolen); // The probe itself discards the target's last card.
+        else {
+            assert.match(g.prompt.text, /隨機抽取.*再從牌庫摸牌/);
+            choose(g, sister, action);
+        }
+        assert.equal(g.prompt, null);
+        const activated = action === 'yes';
+        const draws = activated ? [2, 1].slice(0, Math.min(2, 5 - kept)) : [];
+        assert.deepEqual(sister.hand, activated ? [...keptCards, stolen, ...draws] : keptCards);
+        assert.deepEqual(target.hand, action === 'pass' ? [stolen] : []);
+        assert.deepEqual(g.pile, [0, 1, 2].slice(0, 3 - draws.length));
+        const skill = g.events.find((e) => e.skill === '拷問');
+        assert.equal(!!skill, activated);
+        if (skill) {
+            assert.ok(skill.id > g.events.find((e) => e.kind === 'probe').id);
+            assert.equal(skill.target, target.i);
+            assert.equal(skill.card, undefined);
+            assert.equal(g.events.find((e) => e.id === skill.id + 1).count, draws.length);
+            assert.equal(g.view(observer.i).players[sister.i].hand, undefined);
+        }
+    }
+    assert.deepEqual(D.heroesForVersion(17).六姐.skills, ['拷問']);
+});
+
+test('v17 狙擊 can burn one intel apiece from A and B in the contest even when A still holds another intel', () => {
+    const g = skillTable(17, '閃靈', '黑玫瑰', '大美女'), [sniper, a, b] = g.players;
+    const send = 0;
+    sniper.hand = [send];
+    a.intel = [18, 19];
+    b.intel = [21];
+    beginEffect(g, g.transmitIntel(sniper, send, a.i));
+    choose(g, a, 'accept');
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, a.i);
+    choose(g, sniper, 18);
+    assert.match(g.prompt.text, /第二張可換人/);
+    assert.deepEqual(g.prompt.options.filter((o) => o.target != null).map((o) => o.target), [a.i, b.i]);
+    choose(g, sniper, b.i);
+    choose(g, sniper, 21);
+    assert.deepEqual(a.intel, [19, send]);
+    assert.deepEqual(b.intel, []);
+    assert.deepEqual(g.events.filter((e) => e.kind === 'burn').map((e) => [e.target, e.card]), [[a.i, 18], [b.i, 21]]);
+    assert.ok(sniper.usedOnce.狙擊 && !g.sniperOption(sniper));
+});
+
+test('v16 鬼手 may target its owner and replays both the pending card choice and the spent skill', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 50);
+    g.move(0, { hero: '老鬼' });
+    const ghost = g.players[0], id = ghost.hand[0];
+    assert.deepEqual(g.view(0).players[0].skills, ['鬼手', '城府']);
+    choose(g, ghost, 'skill/鬼手');
+    choose(g, ghost, 0);
+    assert.equal(g.view(0).options.find((o) => o.card === id).preview.holder, 0);
+    const pending = Match.replay(g.record());
+    choose(g, ghost, 'cancel');
+    assert.deepEqual(ghost.usedOnce, {});
+    choose(g, ghost, 'skill/鬼手');
+    choose(g, ghost, 0);
+    choose(g, ghost, id);
+    choose(pending, pending.players[0], id);
+    assert.deepEqual(ghost.intel, [id]);
+    assert.ok(!ghost.hand.includes(id) && ghost.usedOnce.鬼手);
+    assert.deepEqual(pending.players, g.players);
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    assert.ok(!g.buildPlayOptions(ghost).some((o) => o.skill === '鬼手'));
+});
+
+test('v16 城府 draws on targeting, 拷問 draws from the deck on hit or miss, and 隔牆有耳 is automatic', () => {
+    for (const hit of [true, false]) {
+        const g = skillTable(16, '六姐', '老鬼', '情報處長'), [sister, ghost, chief] = g.players;
+        const role = hit ? ghost.role : ['潛伏戰線', '軍情處'].find((r) => r !== ghost.role);
+        const id = findCard((c) => D.probeKinds[c.probe]?.targetRole === role && D.probeKinds[c.probe].effect === 'discard');
+        sister.hand = [id];
+        chief.intel = [findCard((c) => c.name === '退回' && c.color === '紅')];
+        beginEffect(g, g.useFunctionCard(sister, id, g.resolveProbe(sister, id, ghost)));
+        assert.equal(ghost.hand.length, 2);
+        assert.ok(!ghost.concealed && !ghost.usedOnce.鬼手);
+        if (hit) choose(g, ghost, ghost.hand[0]);
+        const targetHand = ghost.hand.slice();
+        assert.match(g.prompt.text, /拷問/);
+        choose(g, sister, 'yes');
+        assert.equal(g.prompt, null);
+        assert.equal(sister.hand.length, 2);
+        assert.deepEqual(ghost.hand, targetHand);
+        assert.equal(chief.hand.length, 1);
+        assert.equal(chief.intel.length, 1);
+        assert.deepEqual(g.events.filter((e) => e.kind === 'skill').map((e) => e.skill), ['城府', '拷問', '隔牆有耳']);
+        assert.equal(sister.probeResults.get(ghost.i).role, hit ? ghost.role : null);
+        assert.equal(g.view(chief.i).players[ghost.i].probeResult, undefined);
+    }
+    const g = skillTable(16, '情報處長', '六姐'), [chief, other] = g.players;
+    passOptionalSkills(g.resolveProbe(chief, findCard((c) => c.probe === 'redDraw'), other));
+    assert.equal(chief.hand.length, 1);
+    assert.deepEqual(g.heroes.六姐.skills, ['拷問']);
+});
+
+test('v16 合謀 can choose self every turn and 英雄 draws three for a survivor or a dying agent’s beneficiary', () => {
+    const gunGame = skillTable(16, '老槍'), gun = gunGame.players[0];
+    for (const target of [gun, gunGame.players[1]]) {
+        beginEffect(gunGame, gunGame.runTurn(gun));
+        assert.match(gunGame.prompt.text, /合謀/);
+        const before = target.hand.length;
+        choose(gunGame, gun, target.i);
+        assert.equal(target.hand.length, Math.min(6, before + 2));
+    }
+    for (const dies of [false, true]) {
+        const g = skillTable(16, '禮服蒙面人'), [mask, other] = g.players;
+        const black = D.cards.filter((c) => c.color === '黑' && c.name === '截獲').map((c) => c.id);
+        if (dies) mask.intel = black.slice(0, 2);
+        beginEffect(g, g.receiveIntel(mask, black[2], other));
+        assert.equal(mask.alive, !dies);
+        assert.match(g.prompt.text, /英雄/);
+        choose(g, mask, dies ? other.i : 'yes');
+        assert.equal((dies ? other : mask).hand.length, 3);
+    }
+});
+
+test('v16 狙擊 is one own-turn activation with independent targets, cancellable before the first burn', () => {
+    for (const second of ['same', 'other', 'stop']) {
+        const g = skillTable(16, '閃靈'), [sniper, a, b] = g.players;
+        const [red, blue, black] = ['紅', '藍', '黑'].map((color) => findCard((c) => c.color === color && c.name === '退回'));
+        a.intel = [red, black];
+        b.intel = [blue];
+        beginEffect(g, g.runTurn(sniper));
+        choose(g, sniper, 'skill/狙擊');
+        choose(g, sniper, a.i);
+        choose(g, sniper, 'cancel');
+        assert.deepEqual(sniper.usedOnce, {});
+        choose(g, sniper, 'skill/狙擊');
+        choose(g, sniper, a.i);
+        choose(g, sniper, red);
+        assert.ok(g.view(b.i).players[sniper.i].usedOnce.狙擊);
+        assert.deepEqual(a.intel, [black]);
+        if (second === 'stop') choose(g, sniper, 'done');
+        else {
+            choose(g, sniper, second === 'same' ? a.i : b.i);
+            choose(g, sniper, second === 'same' ? black : blue);
+        }
+        assert.deepEqual(a.intel, second === 'same' ? [] : [black]);
+        assert.deepEqual(b.intel, second === 'other' ? [] : [blue]);
+        assert.equal(g.move(sniper.i, { key: 'skill/狙擊' }), false);
+        beginEffect(g, g.runTurn(sniper));
+        assert.ok(!g.prompt.options.some((o) => o.skill === '狙擊'));
+    }
+});
+
+test('v16 亮劍 converts each probe to camp-colored direct intel and restores the printed card when it leaves play', () => {
+    const g = skillTable(16, '刀鋒'), [blade, target] = g.players;
+    for (const c of D.cards.filter((c) => c.name === '試探' || c.name === '退回')) {
+        assert.equal(g.directSendSkill(blade, c), '亮劍');
+        for (const color of ['紅', '藍']) {
+            const face = g.cards[D.bladeFace(c.id, color)];
+            assert.deepEqual([face.color, face.delivery, face.printedId], [color, '直達', c.id]);
+        }
+    }
+    const probe = findCard((c) => c.probe && c.color === '黑');
+    blade.hand = [probe];
+    beginEffect(g, g.runTurn(blade));
+    choose(g, blade, 'sendDirect/' + probe);
+    choose(g, blade, target.i);
+    assert.equal(g.view(target.i).transit.cardId, null);
+    choose(g, target, 'reject');
+    const [face] = blade.intel;
+    assert.equal(g.cards[face].color, D.campColors[blade.role]);
+    assert.ok(g.moveToHand(target, blade.intel, face));
+    assert.deepEqual(target.hand, [probe]);
+    assert.ok(!g.events.some((e) => e.kind === 'probe'));
+});
+
+test('v16 擊殺 places a free, burnable black before drawing, with receipt skills, rescue and death', () => {
+    for (const result of ['receive', 'rescue', 'death', 'self']) {
+        const g = skillTable(16, '職業殺手', '怪盜九九'), [killer, thief, other] = g.players;
+        const target = result === 'self' ? killer : thief;
+        const reserve = findCard((c) => c.name === '破譯');
+        other.hand = [reserve];
+        if (result !== 'receive') target.intel = D.cards.filter((c) => c.name === '退回' && c.color === '黑').slice(0, 2).map((c) => c.id);
+        const rescue = findCard((c) => c.name === '燒毀');
+        if (result === 'rescue') target.hand = [rescue];
+        beginEffect(g, g.runTurn(killer));
+        assert.match(g.prompt.text, /擊殺/);
+        assert.deepEqual(killer.hand, []);
+        choose(g, killer, target.i);
+        const marker = g.events.find((e) => e.placing).card;
+        assert.ok(g.cards[marker].marker && g.cards[marker].name === '擊殺');
+        if (result === 'rescue') choose(g, target, 'rescue/' + rescue);
+        if (['receive', 'rescue'].includes(result)) {
+            assert.match(g.prompt.text, /陽謀/);
+            choose(g, thief, other.i);
+            assert.deepEqual(thief.hand, [reserve]);
+        }
+        assert.equal(target.intel.includes(marker), result !== 'rescue');
+        assert.equal(target.alive, ['receive', 'rescue'].includes(result));
+        assert.ok(!g.discard.includes(marker) && !g.pile.includes(marker));
+        assert.equal(killer.hand.length, result === 'self' ? 0 : 2);
+        assert.ok(!g.events.some((e) => e.kind === 'transmit' || e.skill === '連擊'));
+    }
+});
+
+test('v16 陽謀 works on a returned send and senderless black, while 陰謀 needs a black send to another seat', () => {
+    const g = skillTable(16, '怪盜九九'), [thief, receiver, source] = g.players;
+    const [first, second, third] = D.cards.filter((c) => c.name === '截獲' && c.color === '黑').map((c) => c.id);
+    const direct = findCard((c) => c.name === '直達情報' && c.color === '黑');
+    source.hand = D.cards.filter((c) => c.probe && c.color === '紅').map((c) => c.id);
+    thief.hand = [direct];
+    beginEffect(g, g.transmitIntel(thief, direct, receiver.i));
+    choose(g, receiver, 'reject');
+    assert.match(g.prompt.text, /陽謀/);
+    choose(g, thief, source.i);
+    beginEffect(g, g.receiveIntel(thief, first));
+    assert.match(g.prompt.text, /陽謀/);
+    choose(g, thief, 'pass');
+    beginEffect(g, g.receiveIntel(receiver, second, thief));
+    assert.equal(g.prompt, null);
+    beginEffect(g, g.receiveIntel(receiver, third, thief, { dealtRandomly: true }));
+    assert.match(g.prompt.text, /陰謀/);
+    choose(g, thief, source.i);
+    assert.deepEqual(g.events.filter((e) => e.kind === 'skill').map((e) => e.skill), ['陽謀', '陰謀']);
+});
+
+test('v16 偷天 moves one true intel to any living hand with room before the normal draw', () => {
+    const g = skillTable(16, '貝雷帽'), [beret, owner, receiver, full, dead] = g.players;
+    const printed = findCard((c) => c.probe && c.color === '黑');
+    const converted = D.bladeFace(printed, '紅');
+    const blue = findCard((c) => c.name === '破譯' && c.color === '藍');
+    owner.intel = [converted, blue];
+    beret.intel = [findCard((c) => c.name === '退回' && c.color === '藍')];
+    receiver.intel = [findCard((c) => c.name === '退回' && c.color === '黑')];
+    full.hand = [12, 13, 14, 15, 16, 17];
+    dead.alive = false;
+    beginEffect(g, g.runTurn(beret));
+    assert.deepEqual(g.prompt.options.filter((o) => o.target != null).map((o) => o.target), [beret.i, owner.i]);
+    choose(g, beret, owner.i);
+    assert.deepEqual(g.prompt.options.filter((o) => o.card != null).map((o) => o.card), [converted, blue]);
+    choose(g, beret, converted);
+    assert.ok(!g.prompt.options.some((o) => o.target === full.i || o.target === dead.i));
+    choose(g, beret, receiver.i);
+    assert.deepEqual(receiver.hand, [printed]);
+    assert.deepEqual(owner.intel, [blue]);
+    assert.equal(beret.hand.length, 2);
+    assert.equal(g.events.filter((e) => e.kind === 'draw').length, 1);
+    beginEffect(g, g.runTurn(beret));
+    const [own] = beret.intel;
+    choose(g, beret, beret.i);
+    choose(g, beret, beret.i);
+    assert.ok(beret.hand.includes(own));
+    assert.deepEqual(beret.intel, []);
+});
+
+test('v16 every successful interference with another sender rewards 香水 and 老金, including three on the same intel', () => {
+    const g = skillTable(16, '老金', '致命香水'), [jin, perfume] = g.players;
+    const text = findCard((c) => c.name === '真偽莫辨');
+    const reverse = findCard((c) => c.name === '退回');
+    const intercept = findCard((c) => c.name === '截獲');
+    const swap = findCard((c) => c.name === '調包');
+    jin.hand = [text];
+    perfume.hand = [reverse, intercept, swap];
+    beginEffect(g, g.transmitIntel(jin, text));
+    choose(g, perfume, 'tuihui/' + reverse);
+    assert.deepEqual([perfume.hand.length, jin.hand.length], [5, 6]);
+    choose(g, perfume, 'intercept/' + intercept);
+    assert.equal(perfume.hand.length, 6);
+    choose(g, perfume, 'swap/' + swap);
+    assert.equal(perfume.hand.length, 6);
+    assert.deepEqual(jin.usedOnce, {});
+    assert.deepEqual(perfume.intel, [swap]);
+    assert.deepEqual(g.events.filter((e) => e.kind === 'skill').map((e) => e.skill),
+        ['攻守兼備', '棄卒保帥', '攻守兼備', '棄卒保帥', '攻守兼備', '棄卒保帥']);
+
+    const next = skillTable(16, '老金', '大美女', '致命香水'), [sender, holder, actor] = next.players;
+    const lure = findCard((c) => c.name === '調虎離山');
+    sender.hand = [0];
+    actor.hand = [lure];
+    beginEffect(next, next.transmitIntel(sender, 0, holder.i));
+    choose(next, holder, 'accept');
+    choose(next, actor, 'lure/' + lure + '/' + holder.i);
+    assert.deepEqual([actor.hand.length, sender.hand.length], [3, 6]);
+    assert.deepEqual(sender.intel, [0]);
+});
+
+test('v16 refusing, decrypting and changing one’s own send do not trigger interference rewards', () => {
+    for (const hero of ['老金', '致命香水']) {
+        const g = skillTable(16, hero, '黑玫瑰'), [sender, holder] = g.players;
+        const swap = findCard((c) => c.name === '調包' && c.color === '藍');
+        const decrypt = findCard((c) => c.name === '破譯');
+        sender.hand = [0, swap];
+        holder.hand = [decrypt];
+        beginEffect(g, g.transmitIntel(sender, 0, holder.i));
+        choose(g, holder, 'poyi/' + decrypt);
+        choose(g, holder, 'reject');
+        choose(g, sender, 'swap/' + swap);
+        assert.deepEqual(sender.hand, []);
+        assert.deepEqual(sender.intel, [swap]);
+        assert.ok(!g.events.some((e) => e.skill === '棄卒保帥' || e.skill === '攻守兼備'));
+    }
+});
+
+test('v16 seeded eight-seat games conserve printed cards and replay opening choices, public events and the result', () => {
+    for (const seed of [4, 17]) {
+        const g = new Match(botSeats(8), seed);
+        while (!g.winner) {
+            assert.ok(g.prompt && g.actions.length < 1200);
+            assert.ok(g.prompt.options.every((o) => !Number.isNaN(o.score)));
+            choose(g, g.players[g.prompt.seat], g.bot().key);
+            assert.ok(g.players.every((p) => p.hand.length <= D.handLimit));
+        }
+        const intel = g.players.flatMap((p) => p.intel);
+        assert.equal(new Set(intel).size, intel.length);
+        const printed = intel.filter((id) => !g.cards[id].marker).map((id) => g.cards[id].printedId ?? id);
+        const cards = [...g.pile, ...g.discard, ...g.players.flatMap((p) => p.hand), ...printed];
+        assert.deepEqual(cards.sort((a, b) => a - b), D.cards.map((c) => c.id));
+        assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    }
+});
 
 test('v15 deals three of each camp and two independent BOTs, with ordinary skills and hidden hands', () => {
     const neutralSeats = new Set(), humanRoles = new Set();
@@ -216,7 +607,8 @@ test('75-card deck keeps all standard cards and one copy of every probe conditio
     assert.equal(D.cards.filter((c) => c.name === '直達情報').length, 12);
     assert.equal(D.cards.some((c) => c.locksOnSend || c.shortRule.includes('鎖定')), false);
     assert.equal(D.cardsForVersion(6).filter((c) => c.locksOnSend).length, 12);
-    assert.deepEqual(D.heroes.職業殺手.skills, ['連擊']);
+    assert.deepEqual(D.heroes.職業殺手.skills, ['擊殺']);
+    assert.deepEqual(D.heroesForVersion(15).職業殺手.skills, ['連擊']);
     assert.deepEqual(D.heroesForVersion(6).職業殺手.skills, ['預謀', '連擊']);
     assert.ok(Object.values(D.skills).every((text) => !text.includes('鎖定')));
     assert.equal(D.cards.filter((c) => c.name === '調包').length, 14);
@@ -2861,7 +3253,16 @@ test('v4 識破 prices 潛伏老金 drawing five and returning two, but still st
     assert.match(response(true, '鎖定'), /^shipo\//);
 });
 
-test('only humans can draft 黑玫瑰 and 六姐 in new games; five-seat replay keeps its original BOT hero', () => {
+test('黑玫瑰 stays human-only; 六姐 enters the BOT draft pool in v16 and older drafts still replay', () => {
+    const bots = botSeats(8);
+    const seen = new Set();
+    for (let seed = 1; seed <= 12; seed++) {
+        const current = new Match(bots, seed);
+        current.players.forEach((p) => seen.add(p.hero));
+        const prior = new Match(bots, seed, 15);
+        assert.ok(prior.players.every((p) => !['黑玫瑰', '六姐'].includes(p.hero)));
+    }
+    assert.ok(seen.has('六姐') && !seen.has('黑玫瑰'));
     for (const humans of [1, 2]) {
         for (const pick of ['黑玫瑰', '六姐', '老槍']) {
             const g = new Match(botSeats(8).map((s, i) => ({ ...s, ai: i >= humans })), 23);
@@ -2869,7 +3270,7 @@ test('only humans can draft 黑玫瑰 and 六姐 in new games; five-seat replay 
                 assert.ok(['黑玫瑰', '六姐'].every((name) => g.view(i).draft.heroes.includes(name)));
                 assert.ok(g.move(i, { hero: i === humans - 1 ? pick : '老鬼' }));
             }
-            assert.ok(g.players.filter((p) => p.ai).every((p) => !['黑玫瑰', '六姐'].includes(p.hero)));
+            assert.ok(g.players.filter((p) => p.ai).every((p) => p.hero !== '黑玫瑰'));
             assert.equal(g.players[humans - 1].hero, pick);
             assert.equal(g.turn, 0);
             assert.deepEqual(Match.replay(g.record()).players, g.players);

@@ -32,7 +32,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 15;
+    const currentRulesVersion = 17;
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
@@ -177,7 +177,7 @@
             const available = this.available().heroes;
             // Five-seat replays must shuffle the same pool, including Black Rose.
             const botHeroes = available.filter((name) => (this.rulesVersion < 3 || name !== '黑玫瑰') &&
-                (this.rulesVersion < 12 || name !== '六姐'));
+                (this.rulesVersion < 12 || this.rulesVersion >= 16 || name !== '六姐'));
             if (this.rulesVersion >= 15) {
                 const eligible = this.shuffle(botHeroes.filter((name) => name !== '刀鋒'));
                 for (const p of this.players.filter((q) => this.isBlocker(q))) {
@@ -1042,7 +1042,7 @@
             }
             let value = 0;
             const fromOther = sender && sender.i !== q.i;
-            const rewarded = this.hasSkill(q, '英雄') || (fromOther && this.hasSkill(q, '陽謀')) ||
+            const rewarded = this.hasSkill(q, '英雄') || ((this.rulesVersion >= 16 || fromOther) && this.hasSkill(q, '陽謀')) ||
                 (sender && (this.rulesVersion >= 13 || fromOther) && this.hasSkill(q, '英雄本色'));
             for (const role of campRoles) {
                 if (!roles[role] || (givenRole && givenRole !== role)) continue;
@@ -1143,11 +1143,11 @@
         probeEffectValue(viewer, actor, target, spec, anticipateReveal = false) {
             const helps = !this.doesCampWinBeatViewer(viewer, target, spec.targetRole);
             const ally = this.allyProb(viewer, target);
-            const steal = this.hasSkill(actor, '拷問') && target.hand.length && this.handSpace(actor) > 0
+            const steal = this.rulesVersion < 16 && this.hasSkill(actor, '拷問') && target.hand.length && this.handSpace(actor) > 0
                 ? 3.5 * (this.allyProb(viewer, actor) - ally)
                 : 0;
             const canDraw = this.rulesVersion < 5 || this.drawableCount(target, 1) > 0;
-            if (this.hasSkill(target, '城府') && (!target.concealed || anticipateReveal)) {
+            if (this.rulesVersion < 16 && this.hasSkill(target, '城府') && (!target.concealed || anticipateReveal)) {
                 return (canDraw ? (2 * ally - 1) * 3.5 : 0) + steal;
             }
 
@@ -1163,6 +1163,24 @@
                     value += (1 - hit) * (helps ? 2.5 : -(5.5 + this.intelCount(target, otherColor)));
                 }
             }
+            if (this.rulesVersion >= 16) {
+                const castleDraw = this.hasSkill(target, '城府') ? this.drawableCount(target, 2) : 0;
+                value += castleDraw * (2 * ally - 1) * 3;
+                const interrogates = this.hasSkill(actor, '拷問');
+                if (interrogates || this.hasSkill(actor, '隔牆有耳')) {
+                    const actorAlly = this.allyProb(viewer, actor);
+                    let chance = 1, space = this.handSpace(actor) + 1; // Playing the probe opens one slot.
+                    if (interrogates && this.rulesVersion >= 17) {
+                        const before = target.hand.length + castleDraw;
+                        const afterHit = before + (spec.effect === 'discard' ? -1 : Number(canDraw));
+                        chance = (1 - hit) * Number(before > 0) + hit * Number(afterHit > 0);
+                        space--; // The stolen card enters the hand before the bonus draw.
+                        value += chance * 3.5 * (actorAlly - ally);
+                    }
+                    const draws = Math.min(interrogates ? 2 : 1, space, this.pile.length + this.discard.length);
+                    value += chance * draws * (2 * actorAlly - 1) * 3.5;
+                }
+            }
             return value + steal;
         }
 
@@ -1171,14 +1189,14 @@
             if (this.isBlocker(p)) {
                 // A probe can strip a collector's hand. Learning their camp does not change whom to block.
                 const value = this.probeEffectValue(p, p, q, spec, true);
-                const pressure = spec.effect === 'discard' && q.hand.length && !this.hasSkill(q, '城府')
+                const pressure = spec.effect === 'discard' && q.hand.length && (this.rulesVersion >= 16 || !this.hasSkill(q, '城府'))
                     ? this.roleProbs(p)[q.i][spec.targetRole] * this.playerWinDanger(p, q) : 0;
                 return value + pressure;
             }
             const hit = this.roleProbs(p)[q.i][spec.targetRole];
             const hasFollowUp = p.hand.some((id) => this.cards[id].name === '鎖定');
             const progress = this.intelCount(q, campColors[spec.targetRole]);
-            const uncertainty = this.hasSkill(q, '城府') ? 0 : 4 * hit * (1 - hit);
+            const uncertainty = this.rulesVersion < 16 && this.hasSkill(q, '城府') ? 0 : 4 * hit * (1 - hit);
             const info = uncertainty * ((this.rulesVersion >= 9 ? 6 : 2.8) + (hasFollowUp ? 1.5 : 0) + Math.min(2, progress) * 1.8);
             const gain = this.rulesVersion >= 5 ? this.drawableCount(q, 2) : 2;
             const freeDraw = q.concealed && this.hasSkill(q, '就計') ? gain * (2 * this.allyProb(p, q) - 1) : 0;
@@ -1201,11 +1219,14 @@
             return -14;
         }
 
-        conspireDrawValue(actor, q, handSize) {
-            if (this.isBlocker(actor)) return -(1 + this.playerWinDanger(actor, q)) * this.drawableCount(q, 2);
+        conspireDrawValue(actor, q, handSize, count = 2) {
+            if (this.isBlocker(actor)) {
+                if (this.rulesVersion >= 16 && actor.i === q.i) return 4 * this.drawableCount(q, count);
+                return -(1 + this.playerWinDanger(actor, q)) * this.drawableCount(q, count);
+            }
             const ally = this.allyProb(actor, q);
             const need = handSize <= 1 ? 14 : handSize <= 3 ? 10 : 7;
-            const gain = this.rulesVersion >= 5 ? Math.min(2, Math.max(0, D.handLimit - handSize), this.pile.length + this.discard.length) : 2;
+            const gain = this.rulesVersion >= 5 ? Math.min(count, Math.max(0, D.handLimit - handSize), this.pile.length + this.discard.length) : count;
             return (2 * ally - 1) * need * (gain / 2);
         }
 
@@ -1714,7 +1735,7 @@
         directSendSkill(p, c) {
             if (this.rulesVersion < 5 || c.locksOnSend) return null;
             if (this.rulesVersion >= 7 && c.delivery === '直達') return null;
-            if (this.hasSkill(p, '亮劍') && (c.name === '退回' || (this.rulesVersion < 12 && c.name === '試探'))) return '亮劍';
+            if (this.hasSkill(p, '亮劍') && (c.name === '退回' || (c.name === '試探' && (this.rulesVersion < 12 || this.rulesVersion >= 16)))) return '亮劍';
             if (this.hasSkill(p, '預謀') && c.name === '調包') return '預謀';
             if (this.hasSkill(p, '換日') && !p.usedTurn.換日 && c.color === '黑') return '換日';
             return null;
@@ -1900,6 +1921,12 @@
             return got;
         }
 
+        drawForSkill(p, skill, count) {
+            if (p.concealed) this.revealHero(p, skill, 'skill');
+            else this.event('skill', p, p.hero + '發動【' + skill + '】', { skill });
+            this.draw(p, count);
+        }
+
         handSpace(p) {
             return this.rulesVersion >= 5 ? Math.max(0, D.handLimit - p.hand.length) : Infinity;
         }
@@ -1946,10 +1973,10 @@
             return true;
         }
 
-        revealHero(p, skillName) {
+        revealHero(p, skillName, kind = 'reveal') {
             if (!p.concealed) return;
             p.concealed = false;
-            this.event('reveal', p, p.hero + '翻開角色牌，發動【' + skillName + '】', { skill: skillName });
+            this.event(kind, p, p.hero + '翻開角色牌，發動【' + skillName + '】', { skill: skillName });
         }
 
         concealHero(p, skillName) {
@@ -2124,6 +2151,15 @@
                 this.responseName(play) + (play.canceled ? '（已抵銷）' : play.receipt ? '（情報已移走）' : ''));
         }
 
+        interferenceDrawValue(actor, tr, action) {
+            const sender = this.players[tr.sender];
+            if (this.rulesVersion < 16 || sender === actor) return 0;
+            const available = this.pile.length + this.discard.length + Number(action === '調包' || action === '退回');
+            const gain = this.hasSkill(actor, '攻守兼備') ? Math.min(3, this.handSpace(actor) + 1, available) : 0;
+            const refill = this.hasSkill(sender, '棄卒保帥') ? Math.min(this.handSpace(sender), available - gain) : 0;
+            return 3 * (gain + (refill ? (2 * this.allyProb(actor, sender) - 1) * refill : 0));
+        }
+
         swapValue(p, tr, id) {
             const sender = this.players[tr.sender], holder = this.players[tr.holder];
             const known = tr.faceUp || !!tr.publicColor || tr.knownTo.includes(p.i);
@@ -2161,6 +2197,7 @@
                     meanValue(this.hiddenColorWeights(p, sender, tr.delivery, locked, holder), values);
                 gain = values[replacement] - before;
             }
+            if (this.rulesVersion >= 16) return gain + this.interferenceDrawValue(p, tr, '調包') - this.handKeepValue(p, id, true) - 2;
             const helpsJin = p !== sender && (this.rulesVersion >= 12 ? this.canUseLimited(sender, '棄卒保帥') :
                 sender.concealed && this.hasSkill(sender, '棄卒保帥'));
             // The replaced card enters the discard pile before 老金 decides whether to draw.
@@ -2195,11 +2232,11 @@
                     const effect = D.swapEffect(this.visibleTransitCard(transit, p.i), transit.publicColor, color, holder.hero);
                     options.push(this.cardEffectChoice('swap/' + id, '調包，換入' + colorLabel(color), this.swapValue(p, transit, id), { card: id }, effect));
                 } else if (label === '截獲' && receiving) {
-                    const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true);
+                    const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true) + this.interferenceDrawValue(p, transit, label);
                     options.push(this.cardEffectChoice('intercept/' + id, '截獲' + holder.hero + '面前的情報', value - 4.5,
                         { card: id, ...(this.rulesVersion >= 7 ? { nextRecipient: p.i } : {}) }, recipientChange(holder, p, this.players[transit.sender])));
                 } else if (label === '調虎離山' && receiving) {
-                    const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true);
+                    const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true) + this.interferenceDrawValue(p, transit, label);
                     const sender = this.players[transit.sender];
                     const next = this.routeAfter(sender, holder, transit.delivery, transit.dir, transit.visited)[0];
                     options.push(this.cardEffectChoice('lure/' + id + '/' + holder.i, '調虎離山，跳過' + holder.hero, value - 4.5,
@@ -2286,6 +2323,7 @@
                 root.receipt = 'intercepted';
                 const text = this.rulesVersion >= 7 ? '【截獲】' + play.effect : play.actor.hero + '成功【截獲】，情報移到自己面前';
                 this.event('intercept', play.actor, text, { target: play.actor.i });
+                yield* this.afterInterference(play.actor, transit, play.label);
             } else if (play.label === '調虎離山') {
                 this.recordMoveColorClue(transit, play.actor, play.label);
                 this.luredSeats.add(root.actor.i);
@@ -2294,7 +2332,7 @@
                 if (this.rulesVersion >= 7) transit.nextRecipient = play.nextRecipient;
                 this.event('lure', play.actor, text, { target: root.actor.i,
                     ...(this.rulesVersion >= 7 ? { nextRecipient: play.nextRecipient } : {}) });
-                yield* this.triggerPerfume(play.actor, play.label);
+                yield* this.afterInterference(play.actor, transit, play.label);
             }
         }
 
@@ -2388,7 +2426,21 @@
             yield* this.triggerQizu(actor, '你的【' + actionLabel + '】被識破');
         }
 
+        *afterInterference(actor, tr, action) {
+            const sender = this.players[tr.sender];
+            if (this.rulesVersion >= 16 ? actor !== sender : action === '調虎離山') {
+                yield* this.triggerPerfume(actor, action);
+            }
+            if (actor !== sender && (this.rulesVersion >= 16 || action === '調包')) {
+                yield* this.triggerQizu(sender, '你傳出的情報被' + actor.hero + '【' + action + '】');
+            }
+        }
+
         *triggerQizu(actor, reason) {
+            if (this.rulesVersion >= 16) {
+                if (this.hasSkill(actor, '棄卒保帥')) this.drawForSkill(actor, '棄卒保帥', D.handLimit);
+                return;
+            }
             if (this.rulesVersion >= 12) {
                 if (!this.canUseLimited(actor, '棄卒保帥')) return;
                 const drawn = this.drawableCount(actor, 6);
@@ -2439,9 +2491,8 @@
         *triggerPerfume(actor, actionName) {
             if (!actor.alive || !this.hasSkill(actor, '攻守兼備') || this.winner) return;
             if (this.rulesVersion >= 12) {
-                this.event('skill', actor, actor.hero + '發動【攻守兼備】', { skill: '攻守兼備' });
-                this.draw(actor, 3);
-                yield* this.giveHandCards(actor, '攻守兼備', 1);
+                this.drawForSkill(actor, '攻守兼備', 3);
+                if (this.rulesVersion < 16) yield* this.giveHandCards(actor, '攻守兼備', 1);
                 return;
             }
             const drawn = this.drawableCount(actor, 2);
@@ -2486,19 +2537,22 @@
         }
 
         *grantDraw(actor, skill, onDeath = false) {
-            const others = this.alivePlayers().filter((q) => q !== actor);
-            if (!others.length) return;
-            const options = others.map((q) => choice(q.i, q.hero + ' · 可摸 ' + this.drawableCount(q, 2) + ' 張',
-                this.conspireDrawValue(actor, q, q.hand.length), { target: q.i }));
+            const count = this.rulesVersion >= 16 && skill === '英雄' ? 3 : 2;
+            const amount = count === 3 ? '三張牌' : '兩張牌';
+            const allowSelf = this.rulesVersion >= 16 && skill === '合謀';
+            const targets = this.alivePlayers().filter((q) => allowSelf || q !== actor);
+            if (!targets.length) return;
+            const options = targets.map((q) => choice(q.i, q.hero + ' · 可摸 ' + this.drawableCount(q, count) + ' 張',
+                this.conspireDrawValue(actor, q, q.hand.length, count), { target: q.i }));
             if (onDeath) options.push(choice('pass', '略過', 0));
             const key = yield* this.ask(actor, '【' + skill + '】' + (onDeath ? '陣亡時可' : '請') +
-                '指定一名其他存活角色摸兩張牌。', options, { onDeath });
+                '指定一名' + (allowSelf ? '存活角色（可選自己）' : '其他存活角色') + '摸' + amount + '。', options, { onDeath });
             if (!key || key === 'pass') return;
             const q = this.players[Number(key)];
             this.revealHero(actor, skill);
-            this.event('skill', actor, actor.hero + '發動【' + skill + '】，指定' + q.hero + '摸兩張牌',
+            this.event('skill', actor, actor.hero + '發動【' + skill + '】，指定' + q.hero + '摸' + amount,
                 { skill, target: q.i, targets: [q.i] });
-            this.draw(q, 2);
+            this.draw(q, count);
         }
 
         *stealRandomHand(actor, skillName, preferredEnemy = true) {
@@ -2706,7 +2760,7 @@
             const receivedBlackSend = this.rulesVersion >= 12 && c.color === '黑' && sentIntel &&
                 (this.rulesVersion >= 13 || fromAnotherPlayer);
             const heroicBlack = receivedBlackSend && this.hasSkill(recipient, '英雄本色');
-            if (heroicBlack) {
+            if (heroicBlack && this.rulesVersion < 17) {
                 this.event('skill', recipient, recipient.hero + '發動【英雄本色】', { skill: '英雄本色' });
                 this.draw(recipient, 1);
             }
@@ -2727,18 +2781,19 @@
 
             // Post-receive triggers when c.color === '黑'
             if (c.color === '黑') {
-                if (this.hasSkill(recipient, '英雄') && (this.rulesVersion < 5 || this.drawableCount(recipient, 2))) {
-                    const gain = this.rulesVersion >= 5 ? '摸 ' + this.drawableCount(recipient, 2) + ' 張牌' : '摸兩張牌';
+                const heroDraw = this.rulesVersion >= 16 ? 3 : 2;
+                if (this.hasSkill(recipient, '英雄') && (this.rulesVersion < 5 || this.drawableCount(recipient, heroDraw))) {
+                    const gain = this.rulesVersion >= 5 ? '摸 ' + this.drawableCount(recipient, heroDraw) + ' 張牌' : '摸兩張牌';
                     const ans = yield* this.ask(recipient, '獲得黑情報，是否發動【英雄】' + gain + '？', [
                         choice('yes', '發動【英雄】（' + gain + '）', 9),
                         choice('pass', '略過', 0)
                     ]);
                     if (ans === 'yes') {
                         this.event('skill', recipient, recipient.hero + '發動【英雄】' + (this.rulesVersion < 5 ? '摸了 2 張牌' : ''), { skill: '英雄' });
-                        this.draw(recipient, 2);
+                        this.draw(recipient, heroDraw);
                     }
                 }
-                if (heroicBlack) yield* this.placeHeroicBlack(recipient);
+                if (heroicBlack) yield* this.placeBlackIntel(recipient, '英雄本色');
                 if (this.rulesVersion < 12 && fromOtherSend && this.hasSkill(recipient, '英雄本色')) {
                     const prompt = this.rulesVersion >= 7 ? '【英雄本色】可補摸 ' + this.drawableCount(recipient, 1) +
                         ' 張牌，再選擇是否把一張黑色手牌放進另一人的情報區。' : '獲得他人傳出的黑情報，是否發動【英雄本色】？';
@@ -2793,14 +2848,14 @@
                         }
                     }
                 }
-                if (fromAnotherPlayer && this.hasSkill(recipient, '陽謀')) {
+                if ((this.rulesVersion >= 16 || fromAnotherPlayer) && this.hasSkill(recipient, '陽謀')) {
                     yield* this.stealRandomHand(recipient, '陽謀');
                 }
                 if (fromAnotherPlayer && sender.alive && !this.winner) {
-                    if (this.hasSkill(sender, '陰謀')) {
+                    if (this.hasSkill(sender, '陰謀') && (this.rulesVersion < 16 || fromOtherSend)) {
                         yield* this.stealRandomHand(sender, '陰謀');
                     }
-                    if (fromOtherSend && this.hasSkill(sender, '偷天') && recipient.alive) yield* this.stealTrueIntel(sender, recipient);
+                    if (this.rulesVersion < 16 && fromOtherSend && this.hasSkill(sender, '偷天') && recipient.alive) yield* this.stealTrueIntel(sender, recipient);
                     if (fromOtherSend && this.hasSkill(sender, '連擊') && recipient.alive) {
                         const blackHand = sender.hand.filter((id) => this.cards[id].color === '黑');
                         if (blackHand.length) {
@@ -2842,19 +2897,62 @@
             this.phase = prevPhase;
         }
 
-        *placeHeroicBlack(actor) {
-            const targets = this.alivePlayers().filter((q) => q !== actor);
+        *placeBlackIntel(actor, skill) {
+            const kill = skill === '擊殺';
+            const targets = this.alivePlayers().filter((q) => kill || q !== actor);
             if (!targets.length) return;
             const opts = targets.map((q) => choice(q.i, q.hero, this.attackTargetScore(actor, q),
                 { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i) }));
             opts.push(choice('pass', '不置入黑情報', 0));
-            const key = yield* this.ask(actor, '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。', opts, { onDeath: !actor.alive });
+            const prompt = kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
+                '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
+            const key = yield* this.ask(actor, prompt, opts, { onDeath: !actor.alive });
             if (!key || key === 'pass') return;
             const target = this.players[Number(key)];
-            const id = D.blackMarkers[target.i].find((cid) => !target.intel.includes(cid));
-            this.event('skill', actor, actor.hero + '以【英雄本色】將黑情報置於' + target.hero + '面前',
-                { skill: '英雄本色', target: target.i, targets: [target.i], card: id, placing: true });
+            const markers = kill ? D.killMarkers : D.blackMarkers;
+            const id = markers[target.i].find((cid) => !target.intel.includes(cid));
+            this.event('skill', actor, actor.hero + '以【' + skill + '】將黑情報置於' + target.hero + '面前',
+                { skill, target: target.i, targets: [target.i], card: id, placing: true });
             yield* this.receiveIntel(target, id, actor);
+        }
+
+        *takeTableIntel(actor) {
+            const receivers = this.alivePlayers().filter((p) => this.handSpace(p) > 0);
+            if (!receivers.length) return;
+            const destinations = receivers.map((p) => choice(p.i, p.hero, p === actor ? 4.5 : 11 * this.allyProb(actor, p) - 5.5,
+                { target: p.i }));
+            const bestGain = Math.max(...destinations.map((o) => o.score));
+            const cardsBySeat = this.players.map((owner) => owner.intel.filter((id) => this.cards[id].color !== '黑').map((id) => {
+                const loss = owner.alive ? this.recipientOutcomeValue(actor, owner, this.cards[id].color) : 0;
+                return choice(id, this.cardSummary(id), bestGain - loss * 0.55, { card: id });
+            }));
+            const sources = this.players.filter((p) => cardsBySeat[p.i].length).map((p) =>
+                choice(p.i, p.hero, Math.max(...cardsBySeat[p.i].map((o) => o.score)), { target: p.i }));
+            if (!sources.length) return;
+            sources.push(choice('pass', '略過【偷天】', 1));
+            const pick = yield* this.ask(actor, '【偷天】要取走誰面前的真情報？', sources);
+            if (!pick || pick === 'pass') return;
+            const source = this.players[Number(pick)];
+            const cards = cardsBySeat[source.i];
+            let card = cards[0].card;
+            if (cards.length > 1) {
+                cards.push(choice('pass', '取消發動', -100));
+                const key = yield* this.ask(actor, '【偷天】選擇' + source.hero + '面前的一張真情報。', cards);
+                if (!key || key === 'pass') return;
+                card = Number(key);
+            }
+            destinations.push(choice('pass', '取消發動', -100));
+            const dest = yield* this.ask(actor, '【偷天】將' + source.hero + '面前的' + this.cardSummary(card) +
+                '交給哪一名存活角色作為手牌？', destinations);
+            if (dest && dest !== 'pass') this.transferTrueIntel(actor, source, this.players[Number(dest)], card);
+        }
+
+        transferTrueIntel(actor, source, dest, id) {
+            if (!this.moveToHand(dest, source.intel, id)) return;
+            this.event('skill', actor, actor.hero + '發動【偷天】，取走' + source.hero + '的' + colorLabel(this.cards[id].color) + '交給' + dest.hero +
+                (this.rulesVersion >= 7 ? '作為手牌' : ''), { skill: '偷天', target: source.i, targets: [source.i, dest.i], card: id });
+            if (this.rulesVersion >= 12 && this.rulesVersion < 16) this.draw(actor, 2);
+            this.checkVictory();
         }
 
         *stealTrueIntel(sender, recipient) {
@@ -2895,17 +2993,7 @@
                     const [tidStr, diStr] = pick.split(':');
                     const tid = Number(tidStr),
                         dest = this.players[Number(diStr)];
-                    if (this.moveToHand(dest, recipient.intel, tid)) {
-                        this.event(
-                            'skill',
-                            sender,
-                            sender.hero + '發動【偷天】，取走' + recipient.hero + '的' + colorLabel(this.cards[tid].color) + '交給' + dest.hero +
-                                (this.rulesVersion >= 7 ? '作為手牌' : ''),
-                            { skill: '偷天', target: recipient.i, targets: [recipient.i, dest.i], card: tid }
-                        );
-                        if (this.rulesVersion >= 12) this.draw(sender, 2);
-                        this.checkVictory();
-                    }
+                    this.transferTrueIntel(sender, recipient, dest, tid);
                 }
             }
         }
@@ -2956,10 +3044,10 @@
                 try {
                     const skills = this.heroes[victim.hero].skills;
                     if (skills.includes('英雄')) yield* this.grantDraw(victim, '英雄', true);
-                    if (receivedBlackSend && skills.includes('英雄本色')) yield* this.placeHeroicBlack(victim);
+                    if (receivedBlackSend && skills.includes('英雄本色')) yield* this.placeBlackIntel(victim, '英雄本色');
                     if (receivedBlackSend && killer !== victim) {
                         if (this.rulesVersion >= 14 && this.hasSkill(killer, '陰謀')) yield* this.stealRandomHand(killer, '陰謀');
-                        if (this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
+                        if (this.rulesVersion < 16 && this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
                     }
                 } finally {
                     this.pendingDeathSkills--;
@@ -3152,8 +3240,12 @@
             if (!available) return null;
             const targets = this.alivePlayers().filter((q) => q !== actor && q.intel.length);
             if (!targets.length) return null;
-            const best = Math.max(...targets.map((q) => this.sniperTargetScore(actor, q)));
-            const label = this.rulesVersion >= 12 ? '限定技 · 【狙擊】燒毀一張情報' :
+            let best = Math.max(...targets.map((q) => this.sniperTargetScore(actor, q)));
+            if (this.rulesVersion >= 16) {
+                const scores = targets.flatMap((q) => q.intel.map((id) => this.sniperCardBurnScore(actor, q, id))).sort((a, b) => b - a);
+                best += 0.65 * Math.max(0, scores[1] || 0);
+            }
+            const label = this.rulesVersion >= 16 ? '限定技 · 【狙擊】燒毀至多兩張情報' : this.rulesVersion >= 12 ? '限定技 · 【狙擊】燒毀一張情報' :
                 this.rulesVersion >= 7 ? '【狙擊】亮出角色，移除一人至多兩張情報' : '技能 · 亮出【狙擊】';
             const score = best >= 10.5 ? best + 1.5 : this.rulesVersion >= 12 ? best - 5 : 1;
             return choice('skill/狙擊', label, score, { skill: '狙擊' });
@@ -3165,8 +3257,9 @@
 
         *playGhostHand(actor) {
             if (!this.canUseLimited(actor, '鬼手') || !actor.hand.length) return;
-            const targets = this.alivePlayers().filter((q) => q !== actor);
-            const target = yield* this.chooseTargetFor(actor, '【鬼手】請選擇接收情報的其他存活角色', targets,
+            const targets = this.alivePlayers().filter((q) => this.rulesVersion >= 16 || q !== actor);
+            const prompt = this.rulesVersion >= 16 ? '【鬼手】選擇接收情報的存活角色（可選自己）。' : '【鬼手】請選擇接收情報的其他存活角色';
+            const target = yield* this.chooseTargetFor(actor, prompt, targets,
                 (q) => Math.max(...actor.hand.map((id) => this.ghostCardValue(actor, q, id))));
             if (!target) return;
             const opts = actor.hand.map((id) => choice(id, this.cardSummary(id), this.ghostCardValue(actor, target, id),
@@ -3184,23 +3277,27 @@
         }
 
         *playSniper(actor) {
-            const targets = this.alivePlayers().filter((q) => q.i !== actor.i && q.intel.length > 0);
-            if (!targets.length || (this.rulesVersion >= 12 ? !this.canUseLimited(actor, '狙擊') : !actor.concealed)) return false;
-            const tOpts = targets.map((q) =>
-                choice(
-                    String(q.i),
-                    q.hero + '（情報 ' + q.intel.length + ' 張）',
-                    this.sniperTargetScore(actor, q),
-                    { target: q.i }
-                )
-            );
-            tOpts.push(choice('cancel', '取消', -100));
-            const tPick = yield* this.ask(actor, '【狙擊】選擇要燒毀情報的目標角色', tOpts);
-            if (!tPick || tPick === 'cancel') return false;
-            const target = this.players[Number(tPick)];
-            if (this.rulesVersion < 12) this.revealHero(actor, '狙擊');
-            const limit = this.rulesVersion >= 12 ? 1 : 2;
-            for (let k = 0; k < limit && target.intel.length && !this.winner; k++) {
+            if (this.rulesVersion >= 12 ? !this.canUseLimited(actor, '狙擊') : !actor.concealed) return false;
+            const limit = this.rulesVersion >= 12 && this.rulesVersion < 16 ? 1 : 2;
+            let target;
+            for (let k = 0; k < limit && !this.winner; k++) {
+                if (!target || this.rulesVersion >= 16) {
+                    const targets = this.alivePlayers().filter((q) => q !== actor && q.intel.length);
+                    if (!targets.length) return k > 0;
+                    const tOpts = targets.map((q) => choice(q.i, q.hero + '（情報 ' + q.intel.length + ' 張）',
+                        this.sniperTargetScore(actor, q), { target: q.i }));
+                    tOpts.push(k ? choice('done', '結束【狙擊】', 2.5) : choice('cancel', '取消', -100));
+                    let prompt = k ? '【狙擊】第二張情報要燒誰的？可以選同一人，也可以結束。' : '【狙擊】選擇要燒毀情報的目標角色';
+                    if (this.rulesVersion >= 17) {
+                        prompt = k ? '【狙擊】已燒毀' + target.hero + '的一張情報。第二張可換人，請點選有情報的角色。' :
+                            '【狙擊】請點選第一張情報的持有人。兩張可以分開燒。';
+                    }
+                    const pick = yield* this.ask(actor, prompt, tOpts);
+                    if (!pick || pick === 'cancel' || pick === 'done') return k > 0;
+                    target = this.players[Number(pick)];
+                    if (this.rulesVersion < 12) this.revealHero(actor, '狙擊');
+                }
+                if (!target.intel.length) break;
                 const cOpts = target.intel.map((id) => {
                     const col = this.cards[id].color;
                     return choice(
@@ -3211,16 +3308,17 @@
                     );
                 });
                 if (k > 0) cOpts.push(choice('done', '結束燒毀', 2.5));
-                if (this.rulesVersion >= 12) cOpts.push(choice('cancel', '取消發動', -100));
+                if (this.rulesVersion >= 12 && k === 0) cOpts.push(choice('cancel', '取消發動', -100));
                 const cPick = yield* this.ask(
                     actor,
-                    '【狙擊】選擇要燒毀' + target.hero + '的第 ' + (k + 1) + ' 張情報',
+                    this.rulesVersion >= 16 ? '【狙擊】從' + target.hero + '面前選一張情報燒毀（第 ' + (k + 1) + '／2 張）。' :
+                        '【狙擊】選擇要燒毀' + target.hero + '的第 ' + (k + 1) + ' 張情報',
                     cOpts
                 );
                 if (cPick === 'cancel') return false;
                 if (!cPick || cPick === 'done') break;
                 const remId = Number(cPick);
-                if (this.rulesVersion >= 12) {
+                if (this.rulesVersion >= 12 && k === 0) {
                     actor.usedOnce.狙擊 = true;
                     this.revealHero(actor, '狙擊');
                 }
@@ -3297,12 +3395,13 @@
                 target: target.i,
                 targets: [target.i], ...(this.rulesVersion >= 7 ? { effect: condition } : {})
             });
+            if (this.rulesVersion >= 16 && this.hasSkill(target, '城府')) this.drawForSkill(target, '城府', 2);
             yield* this.triggerJiuji(target, '試探');
             if (this.winner || !target.alive) return;
             const hitsTarget = target.role === spec.targetRole;
             if (yield* this.askNullify(actor, cardId, spec.title, target)) return;
 
-            if (!target.concealed && this.hasSkill(target, '城府')) {
+            if (this.rulesVersion < 16 && !target.concealed && this.hasSkill(target, '城府')) {
                 const ans = yield* this.ask(
                     target,
                     '【城府】你可以無視試探限制，選擇摸一張牌或略過',
@@ -3355,29 +3454,46 @@
                 this.probeEvent('probe', actor, target, text, {}, spec.targetRole);
             }
 
-            if (this.hasSkill(actor, '拷問') && this.handSpace(actor) > 0 && target.alive && target.hand.length > 0) {
+            if (this.rulesVersion === 16 && this.hasSkill(actor, '拷問')) {
+                const count = this.drawableCount(actor, 2);
+                if (count) {
+                    const key = yield* this.ask(actor, '【試探】已結算，是否發動【拷問】摸 ' + count + ' 張牌？', [
+                        choice('yes', '發動【拷問】', 8), choice('pass', '略過', 0)
+                    ]);
+                    if (key === 'yes') this.drawForSkill(actor, '拷問', 2);
+                }
+            } else if (this.hasSkill(actor, '拷問') && this.handSpace(actor) > 0 && target.alive && target.hand.length > 0) {
+                const bonusDraw = this.rulesVersion >= 17;
+                const count = bonusDraw ? Math.min(2, this.handSpace(actor) - 1, this.pile.length + this.discard.length) : 0;
+                const prompt = bonusDraw ? '【拷問】可隨機抽取' + target.hero + '一張手牌，再從牌庫摸牌（本次可摸 ' + count + ' 張）。是否發動？' :
+                    '是否發動【拷問】抽取' + target.hero + '一張手牌？';
                 const ans = yield* this.ask(
-                    actor,
-                    '是否發動【拷問】抽取' + target.hero + '一張手牌？',
+                    actor, prompt,
                     [
-                        choice('yes', '發動【拷問】抽牌', this.allyProb(actor, target) >= 0.62 ? -4 : 8),
+                        choice('yes', bonusDraw ? '發動【拷問】' : '發動【拷問】抽牌', (this.allyProb(actor, target) >= 0.62 ? -4 : 8) + 3.5 * count),
                         choice('pass', '略過', 0)
                     ]
                 );
-                if (ans === 'yes' && target.hand.length > 0) {
+                if (ans === 'yes') {
                     const idx = Math.floor(this.random() * target.hand.length);
-                    this.moveToHand(actor, target.hand, target.hand[idx]);
-                    this.event('skill', actor, actor.hero + '發動【拷問】，抽取了' + target.hero + ' 1 張手牌', {
-                        skill: '拷問',
-                        target: target.i,
-                        targets: [target.i]
-                    });
-                    this.checkVictory();
+                    if (this.moveToHand(actor, target.hand, target.hand[idx])) {
+                        this.event('skill', actor, actor.hero + '發動【拷問】，抽取了' + target.hero + ' 1 張手牌', {
+                            skill: '拷問',
+                            target: target.i,
+                            targets: [target.i]
+                        });
+                        if (bonusDraw) this.draw(actor, 2);
+                        this.checkVictory();
+                    }
                 }
             }
 
             for (const listener of this.orderFrom(actor.i, 1)) {
                 if (!this.hasSkill(listener, '隔牆有耳') || !listener.alive || this.winner) continue;
+                if (this.rulesVersion >= 16) {
+                    this.drawForSkill(listener, '隔牆有耳', 1);
+                    continue;
+                }
                 const canDraw = this.rulesVersion < 5 || this.drawableCount(listener, 1) > 0;
                 const effect = canDraw ? '摸一張牌，再棄一張手牌' : '本次可摸 0 張，仍須棄一張手牌或燒毀自身異色真情報';
                 const ans = yield* this.ask(
@@ -3566,8 +3682,7 @@
             const text = this.rulesVersion >= 7 ? p.hero + '使用【調包】。' + effect + '。' :
                 p.hero + '用【調包】換掉' + holder.hero + '面前的情報，原牌' + this.cardSummary(old) + '公開棄置，新牌蓋著待收';
             this.event('swap', p, text, { discarded: old, target: holder.i, as: '調包', ...(this.rulesVersion >= 7 ? { effect } : {}) });
-            const sender = this.players[tr.sender];
-            if (p !== sender) yield* this.triggerQizu(sender, '你傳出的情報被' + p.hero + '【調包】');
+            yield* this.afterInterference(p, tr, '調包');
         }
 
         *contestIntel(tr) {
@@ -3777,6 +3892,7 @@
                     const text = this.rulesVersion >= 7 ? '【退回】情報反向傳遞，' + recipientChange(holder, dest, sender) :
                         '【退回】生效，情報' + (tr.delivery === '直達' ? '退回' : '反向傳給') + dest.hero;
                     this.event('redirect', holder, text, { target: dest.i, ...(this.rulesVersion >= 7 ? { nextRecipient: dest.i } : {}) });
+                    yield* this.afterInterference(holder, tr, '退回');
                 }
                 if (this.rulesVersion >= 4 && decision === 'lured') {
                     tr.forced = false;
@@ -3894,7 +4010,7 @@
                     }
                     for (const rid of returns) {
                         opts.push(this.cardEffectChoice('tuihui/' + rid, '退回反傳 · ' + this.cardSummary(rid),
-                            reverseScore - 2 - this.handKeepValue(holder, rid, true),
+                            reverseScore - 2 - this.handKeepValue(holder, rid, true) + this.interferenceDrawValue(holder, tr, '退回'),
                             { card: rid, ...(this.rulesVersion >= 7 ? { nextRecipient } : {}) }, effect));
                     }
                 }
@@ -4154,8 +4270,9 @@
             }
 
             // 2. Active character skills in Play Phase
-            if (this.canUseLimited(p, '鬼手') && p.hand.length && others.length) {
-                const best = Math.max(...others.flatMap((q) => p.hand.map((id) => this.ghostCardValue(p, q, id))));
+            if (this.canUseLimited(p, '鬼手') && p.hand.length && (this.rulesVersion >= 16 || others.length)) {
+                const targets = this.rulesVersion >= 16 ? [p, ...others] : others;
+                const best = Math.max(...targets.flatMap((q) => p.hand.map((id) => this.ghostCardValue(p, q, id))));
                 opts.push(choice('skill/鬼手', '限定技 · 【鬼手】直接置入一張手牌', best - 3, { skill: '鬼手' }));
             }
             const snipe = this.sniperOption(p);
@@ -4311,6 +4428,11 @@
             // 1. 摸牌階段
             this.phase = '摸牌';
             this.event('turn', p, p.hero + '的回合開始');
+            if (this.rulesVersion >= 16) {
+                if (this.hasSkill(p, '擊殺')) yield* this.placeBlackIntel(p, '擊殺');
+                if (this.hasSkill(p, '偷天')) yield* this.takeTableIntel(p);
+                if (!p.alive || this.winner) return;
+            }
             const drawCount = this.hasSkill(p, '精明') ? 3 : 2;
             if (drawCount === 3) {
                 this.event('skill', p, p.hero + '發動【精明】' + (this.rulesVersion < 5 ? '摸 3 張牌' : ''), { skill: '精明' });
@@ -4767,7 +4889,7 @@
         }
     }
 
-    const exported = { Match, cardSummary };
+    const exported = { Match, cardSummary, currentRulesVersion };
     if (typeof module === 'object') module.exports = exported;
     else window.Fengsheng = exported;
 })();

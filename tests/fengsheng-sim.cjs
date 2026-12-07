@@ -1,10 +1,10 @@
 'use strict';
 // node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
-const { Match } = require('../games/assets/fengsheng.js');
+const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
 const { campColors, roles, sixSeatRoles } = require('../games/assets/fengsheng-data.js');
-const [games = 1500, firstSeed = 10001, version = 15] = process.argv.slice(2).map(Number);
-if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > 15) {
-    throw Error('Expected a positive game count, an integer seed and rules version 7 through 15');
+const [games = 1500, firstSeed = 10001, version = currentRulesVersion] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > currentRulesVersion) {
+    throw Error('Expected a positive game count, an integer seed and rules version 7 through ' + currentRulesVersion);
 }
 const seats = (version >= 15 ? roles : sixSeatRoles).map((_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 const counts = {};

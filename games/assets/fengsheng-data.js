@@ -243,25 +243,33 @@
     // Skill intel has its own visible face. Only the 75 printed cards enter the deck.
     const intelFaces = cards.slice();
     const bladeFaces = new Map();
-    for (const c of cards.filter((card) => card.name === '退回')) {
+    function addBladeFaces(c) {
         const byColor = {};
         for (const color of ['紅', '藍']) {
             const id = intelFaces.length;
             byColor[color] = id;
             intelFaces.push({ ...c, id, printedId: c.id, color, delivery: '直達', deliveryShort: '亮劍 · 己方情報',
-                timing: '亮劍直達', shortRule: '由【退回】轉為刀鋒所屬陣營的情報。回到手牌或棄牌堆時恢復原牌。' });
+                ...(c.probe ? { probe: null, probeTitle: null, probeBadge: null, probeTone: null } : {}),
+                timing: '亮劍直達', shortRule: '由【' + c.name + '】轉為刀鋒所屬陣營的情報。回到手牌或棄牌堆時恢復原牌。' });
         }
         bladeFaces.set(c.id, byColor);
     }
+    cards.filter((c) => c.name === '退回').forEach(addBladeFaces);
     // A seat can hold at most three black intel before death or rescue.
-    const blackMarkers = roles.map(() => Array.from({ length: 3 }, () => {
-        const id = intelFaces.length;
-        intelFaces.push({ id, marker: true, color: '黑', name: '英雄本色', delivery: '置入', deliveryShort: '技能情報',
-            timing: '小馬哥的技能', shortRule: '直接置入的黑情報，可被燒毀。' });
-        return id;
-    }));
+    function addBlackMarkers(skill, hero) {
+        return roles.map(() => Array.from({ length: 3 }, () => {
+            const id = intelFaces.length;
+            intelFaces.push({ id, marker: true, color: '黑', name: skill, delivery: '置入', deliveryShort: '技能情報',
+                timing: hero + '的技能', shortRule: '直接置入的黑情報，可被燒毀。' });
+            return id;
+        }));
+    }
+    const blackMarkers = addBlackMarkers('英雄本色', '小馬哥');
     const sixSeatFaces = intelFaces.slice(0, blackMarkers[sixSeatRoles.length][0]);
     const v13IntelFaces = v13Cards.concat(sixSeatFaces.slice(cards.length));
+    const v15IntelFaces = intelFaces.slice();
+    cards.filter((c) => c.name === '試探').forEach(addBladeFaces);
+    const killMarkers = addBlackMarkers('擊殺', '職業殺手');
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
@@ -343,10 +351,13 @@
     }));
     const v11Agents = previousAgents.map((a) => a.name === '職業殺手' ? { ...a, skills: ['連擊'] } : a);
     const revisedSkills = { 老鬼: ['鬼手'], 老槍: ['合謀'], 禮服蒙面人: ['英雄'], 刀鋒: ['亮劍'], 貝雷帽: ['偷天'], 譯電員: ['速譯'] };
-    const agents = v11Agents.map((a) => ({ ...a, skills: revisedSkills[a.name] || a.skills,
+    const v12Agents = v11Agents.map((a) => ({ ...a, skills: revisedSkills[a.name] || a.skills,
         ...(a.name === '譯電員' ? { stealth: false, pack: '公開特工' } : {}) }));
+    const newSkills = { 老鬼: ['鬼手', '城府'], 職業殺手: ['擊殺'], 六姐: ['拷問'] };
+    const agents = v12Agents.map((a) => newSkills[a.name] ? { ...a, skills: newSkills[a.name] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
+    const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     const lockedSkills = {
@@ -365,7 +376,7 @@
         攻守兼備: '自己的【調虎離山】生效後，可摸兩張牌，再將一張手牌放回牌庫頂。'
     };
     delete v11Skills.預謀;
-    const v12Skills = Object.fromEntries(agents.flatMap((a) => a.skills.map((k) => [k, v11Skills[k]])));
+    const v12Skills = Object.fromEntries(v12Agents.flatMap((a) => a.skills.map((k) => [k, v11Skills[k]])));
     Object.assign(v12Skills, {
         鬼手: '限定技。自己的佈局階段，可將一張手牌直接置入一名其他存活角色的情報區。',
         合謀: '自己的佈局階段開始時，必須指定一名其他存活角色摸兩張牌。',
@@ -382,9 +393,34 @@
         ...v12Skills,
         英雄本色: '收下任何角色（包含自己）傳出的黑情報時，摸一張牌，並可直接將一張黑情報置入一名其他存活角色的情報區。陣亡時也能發動。'
     };
-    const skills = {
+    const v14Skills = {
         ...v13Skills,
         英雄本色: '收下任何角色（包含自己）傳出的黑情報，或從【真偽莫辨】分到黑情報時，摸一張牌，並可直接將一張黑情報置入一名其他存活角色的情報區。陣亡時也能發動。'
+    };
+    const v16Skills = {
+        ...Object.fromEntries(agents.flatMap((a) => a.skills.map((k) => [k, v14Skills[k]]))),
+        鬼手: '限定技。自己的佈局階段，可將一張手牌直接放入自己或任一其他存活角色的情報區。',
+        城府: '成為【試探】的目標時，先摸兩張牌，再照常結算試探。',
+        合謀: '自己的佈局階段開始時，指定一名存活角色摸兩張牌。可以指定自己。',
+        狙擊: '限定技。自己的佈局或爭奪階段，可燒毀其他存活角色面前至多兩張情報。每張可分別指定目標，顏色不限。',
+        英雄: '每當你獲得黑情報，可摸三張牌。若因此陣亡，可改指定一名存活角色摸三張牌。',
+        英雄本色: '收下傳出的黑情報（含退回自己的情報），或從【真偽莫辨】分到黑情報時，摸一張牌。接著可直接在另一名存活角色面前放一張黑情報。即使因此陣亡也能發動。',
+        亮劍: '可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人，由對方選擇收下或拒收。',
+        擊殺: '自己回合開始時，可直接在一名存活角色面前放一張黑情報。可以指定自己，無須消耗手牌。',
+        陰謀: '其他角色收下你傳出的黑情報時，可選擇一名其他角色，隨機抽取其一張手牌。',
+        陽謀: '每當你獲得黑情報並存活，可選擇一名其他角色，隨機抽取其一張手牌。',
+        偷天: '自己回合開始時，可取走場上任一張紅色或藍色情報，交給一名存活角色作為手牌。可以交給自己。',
+        隔牆有耳: '每當場上有【試探】結算，你自動摸一張牌。',
+        調度: '自己的佈局階段限一次。可將一張手牌交給另一名存活角色，然後摸一張牌。',
+        拷問: '你使用的【試探】結算後，可從牌庫摸兩張牌。',
+        攻守兼備: '每當你用【截獲】、【調虎離山】、【調包】或【退回】干擾他人傳出的情報並生效，摸三張牌。',
+        棄卒保帥: '你傳出的情報每次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，將手牌補至六張。'
+    };
+    const skills = {
+        ...v16Skills,
+        英雄本色: '收下傳出的黑情報（含退回自己的情報），或從【真偽莫辨】分到黑情報時，可直接在另一名存活角色面前放一張黑情報。即使因此陣亡也可發動。',
+        拷問: '你使用的【試探】結算後，若目標還有手牌，你可隨機抽取其一張手牌，再從牌庫摸兩張牌。',
+        狙擊: '限定技。自己的佈局或爭奪階段，可燒毀其他存活角色面前至多兩張情報，顏色不限。逐張選擇，可燒兩人各一張，也可燒同一人兩張。'
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -433,15 +469,17 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version) => version >= 15 ? intelFaces : version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
+        facesForVersion: (version) => version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+            version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         blackMarkers,
+        killMarkers,
         agents,
         heroes: byName,
-        heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : byName,
+        heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
-            version === 12 ? v12Skills : version === 13 ? v13Skills : skills,
+            version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
