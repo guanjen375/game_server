@@ -416,11 +416,16 @@
         攻守兼備: '每當你用【截獲】、【調虎離山】、【調包】或【退回】干擾他人傳出的情報並生效，摸三張牌。',
         棄卒保帥: '你傳出的情報每次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，將手牌補至六張。'
     };
-    const skills = {
+    const v17Skills = {
         ...v16Skills,
         英雄本色: '收下傳出的黑情報（含退回自己的情報），或從【真偽莫辨】分到黑情報時，可直接在另一名存活角色面前放一張黑情報。即使因此陣亡也可發動。',
         拷問: '你使用的【試探】結算後，若目標還有手牌，你可隨機抽取其一張手牌，再從牌庫摸兩張牌。',
         狙擊: '限定技。自己的佈局或爭奪階段，可燒毀其他存活角色面前至多兩張情報，顏色不限。逐張選擇，可燒兩人各一張，也可燒同一人兩張。'
+    };
+    const skills = {
+        ...v17Skills,
+        狙擊: '每局可用三次。自己的佈局或爭奪階段，可燒毀任一存活角色（含自己）面前的一張情報，顏色不限。可在同一回合連用，也可留到之後的回合。',
+        攻守兼備: '每當你的【截獲】、【調虎離山】、【調包】或【退回】成功干擾他人傳出的情報，你摸兩張牌。'
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -479,7 +484,8 @@
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
-            version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills : skills,
+            version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
+            version === 17 ? v17Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

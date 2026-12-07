@@ -71,6 +71,103 @@ function choose(g, actor, key) {
     assert.ok(g.move(actor.i, { key: String(key) }), actor.hero + ' playing ' + key + ' at ' + g.prompt?.text);
 }
 
+test('v18 狙擊 spends one of three uses per burn across layout, contest and later turns', () => {
+    const g = skillTable(18, '閃靈', '黑玫瑰', '大美女'), [sniper, a, b, dead] = g.players;
+    const [red, blue] = ['紅', '藍'].map((color) => findCard((c) => c.name === '退回' && c.color === color));
+    const marker = D.blackMarkers[0][0];
+    sniper.intel = [marker];
+    a.intel = [red, blue];
+    dead.alive = false;
+    dead.intel = [20];
+    beginEffect(g, g.runTurn(sniper));
+    choose(g, sniper, 'skill/狙擊');
+    assert.deepEqual(g.prompt.options.filter((o) => o.target != null).map((o) => o.target), [sniper.i, a.i]);
+    choose(g, sniper, 'cancel');
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, a.i);
+    choose(g, sniper, 'cancel');
+    assert.ok(sniper.concealed && sniper.sniperUsesLeft === 3);
+
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, sniper.i);
+    choose(g, sniper, marker);
+    assert.deepEqual(sniper.intel, []);
+    assert.ok(!sniper.concealed && !g.discard.includes(marker));
+    assert.equal(g.view(a.i).players[sniper.i].sniperUsesLeft, 2);
+    const send = sniper.hand[0];
+    choose(g, sniper, 'send/' + send);
+    choose(g, sniper, b.i);
+    choose(g, b, 'accept');
+    assert.equal(g.phase, '爭奪');
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, a.i);
+    choose(g, sniper, red);
+    choose(g, sniper, 'pass');
+    if (g.prompt) choose(g, sniper, 'pass'); // End-of-turn discard.
+    assert.deepEqual(b.intel, [send]);
+    assert.deepEqual(a.intel, [blue]);
+
+    beginEffect(g, g.runTurn(b));
+    assert.equal(g.sniperOption(sniper), null);
+    assert.equal(g.move(sniper.i, { key: 'skill/狙擊' }), false);
+    beginEffect(g, g.runTurn(sniper));
+    assert.equal(sniper.sniperUsesLeft, 1);
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, a.i);
+    choose(g, sniper, blue);
+    assert.deepEqual(a.intel, []);
+    assert.ok(g.discard.includes(red) && g.discard.includes(blue));
+    assert.equal(g.move(sniper.i, { key: 'skill/狙擊' }), false);
+    const burns = g.events.filter((e) => e.kind === 'burn');
+    const history = g.view(sniper.i).publicSeatHistory[sniper.i];
+    assert.deepEqual(burns.map((e) => [e.target, history.findLast((s) => s.id <= e.id).sniperUsesLeft]),
+        [[sniper.i, 2], [a.i, 1], [a.i, 0]]);
+});
+
+test('v18 keeps 狙擊 hidden during the draft and restores its remaining uses and pending choice on replay', () => {
+    const seats = botSeats(8);
+    seats[0].ai = seats[1].ai = false;
+    const g = new Match(seats, 50, 18);
+    const sniper = g.players[0];
+    assert.ok(g.move(0, { hero: '閃靈' }));
+    assert.equal(g.view(1).players[0].sniperUsesLeft, undefined);
+    assert.ok(g.move(1, { hero: '黑玫瑰' }));
+    while (g.prompt && !g.prompt.options.some((o) => o.skill === '狙擊')) {
+        assert.ok(g.actions.length < 200);
+        choose(g, g.players[g.prompt.seat], g.bot().key);
+    }
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, sniper.i);
+    choose(g, sniper, sniper.intel[0]);
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, g.prompt.options.find((o) => o.target != null).target);
+    const replay = Match.replay(g.record());
+    assert.equal(replay.view(1).players[0].sniperUsesLeft, 2);
+    assert.deepEqual(replay.view(0).options, g.view(0).options);
+    const card = g.prompt.options.find((o) => o.card != null).card;
+    choose(g, sniper, card);
+    choose(replay, replay.players[0], card);
+    assert.equal(sniper.sniperUsesLeft, 1);
+    assert.deepEqual(replay.view(0), g.view(0));
+});
+
+test('v18 攻守兼備 draws two after each successful interference, up to six in hand', () => {
+    const g = skillTable(18, '大美女', '致命香水'), [sender, perfume] = g.players;
+    const [text, reverse, intercept, swap] = ['真偽莫辨', '退回', '截獲', '調包'].map((name) => findCard((c) => c.name === name));
+    sender.hand = [text];
+    perfume.hand = [reverse, intercept, swap, 12];
+    beginEffect(g, g.transmitIntel(sender, text));
+    choose(g, perfume, 'tuihui/' + reverse);
+    assert.equal(perfume.hand.length, 5);
+    choose(g, perfume, 'intercept/' + intercept);
+    assert.equal(perfume.hand.length, 6);
+    choose(g, perfume, 'swap/' + swap);
+    assert.equal(perfume.hand.length, 6);
+    assert.deepEqual(g.events.filter((e) => e.kind === 'draw' && e.seat === perfume.i).map((e) => e.count), [2, 2, 1]);
+    assert.match(D.skillsForVersion(17).攻守兼備, /摸三張牌/);
+    assert.match(D.skillsForVersion(18).攻守兼備, /摸兩張牌/);
+});
+
 test('v17 英雄本色 offers one free placement without drawing, including a return, a random deal and death', () => {
     for (const source of ['send', 'return', 'deal', 'lethal', 'skip', 'placement']) {
         const g = skillTable(17, '小馬哥', '黑玫瑰', '大美女', '老槍', '六姐', '閃靈', '情報處長', '老鬼');

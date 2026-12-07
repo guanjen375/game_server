@@ -125,7 +125,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 17, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 18, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -524,13 +524,13 @@ async function checkSpentSkill(page) {
     await page.setViewport(previous);
 }
 
-async function checkSplitSniper(page) {
+async function checkSniperUses(page) {
     const cards = await page.evaluate(() => {
         game.start(50);
         game.choose({ hero: '閃靈' });
         game.clearPlayback();
         const g = game.match;
-        const ids = [1, 2, 1].map((seat) => {
+        const ids = [1, 2, 0, 1].map((seat) => {
             const id = g.pile.pop();
             g.players[seat].intel.push(id);
             return id;
@@ -539,17 +539,23 @@ async function checkSplitSniper(page) {
         game.refresh(g.view(0), true);
         return ids;
     });
-    await page.click('#actions [data-choice="skill/狙擊"]');
-    await page.click('#rivals .seat.target[data-seat="1"]');
-    await page.click('#actions [data-choice="' + cards[0] + '"]');
-    await page.waitForSelector('#rivals .seat.target[data-seat="2"]');
-    assert.ok(await page.$('#rivals .seat.target[data-seat="1"]'));
-    assert.match(await page.$eval('#decision', (e) => e.textContent), /第二張可換人/);
-    assert.equal(await page.$eval('#self .skill-spent', (e) => e.textContent), '狙擊已使用');
-    await page.click('#rivals .seat.target[data-seat="2"]');
-    await page.click('#actions [data-choice="' + cards[1] + '"]');
-    assert.deepEqual(await page.evaluate(() => game.match.players.slice(1, 3).map((p) => p.intel)), [[cards[2]], []]);
-    assert.equal(await page.$('#actions [data-choice="skill/狙擊"]'), null);
+    const action = '#actions [data-choice="skill/狙擊"]';
+    for (const [index, seat] of [1, 2, 0].entries()) {
+        await page.waitForSelector(action, { visible: true });
+        const remaining = '剩 ' + (3 - index) + ' 次';
+        assert.ok((await page.$eval(action, (el) => el.textContent)).includes(remaining));
+        assert.equal(await page.$eval('#self .skill-uses', (el) => el.textContent), '狙擊' + remaining);
+        await page.click(action);
+        await page.click('.seat.target[data-seat="' + seat + '"]');
+        await page.click('#actions [data-choice="' + cards[index] + '"]');
+    }
+    await page.waitForFunction(() => !game.running && !game.items.length);
+    assert.deepEqual(await page.evaluate(() => game.match.players.slice(0, 3).map((p) => p.intel)), [[], [cards[3]], []]);
+    assert.equal(await page.$(action), null);
+    assert.equal(await page.$eval('#self .skill-spent', (el) => el.textContent), '狙擊已使用');
+    await page.click('#inspectBtn');
+    assert.match(await page.$eval('#detail .skill-list', (el) => el.textContent), /狙擊（已使用）每局可用三次/);
+    await page.click('#detailDialog [data-close]');
 }
 
 async function checkJinGift(page) {
@@ -923,7 +929,7 @@ async function checkCardFaces(frame, columns) {
         ));
         await checkUndo(b);
         await checkSpentSkill(b);
-        await checkSplitSniper(b);
+        await checkSniperUses(b);
         await checkJinGift(b);
         await checkEndTurnDiscard(b);
         await checkDirectSendAndSwap(b);

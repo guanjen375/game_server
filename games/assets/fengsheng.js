@@ -32,7 +32,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 17;
+    const currentRulesVersion = 18;
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
@@ -67,6 +67,7 @@
             this.intelChoiceEvidence = new Map();
             this.seed = seed >>> 0;
             this.rulesVersion = rulesVersion;
+            this.perfumeDrawCount = rulesVersion >= 12 && rulesVersion < 18 ? 3 : 2;
             this.rng = this.seed || 1;
             let dealtRoles;
             if (rulesVersion >= 15) {
@@ -171,6 +172,7 @@
             p.hero = hero;
             p.female = h.female;
             p.concealed = !!h.stealth;
+            if (this.rulesVersion >= 18 && hero === '閃靈') p.sniperUsesLeft = 3;
         }
 
         launch() {
@@ -324,9 +326,11 @@
                     const usedOnce = this.rulesVersion >= 12 ? Object.keys(p.usedOnce) : null;
                     if (prior && prior.alive === p.alive && prior.role === role && prior.lured === lured &&
                         (!usedOnce || Object.keys(prior.usedOnce).length === usedOnce.length) &&
+                        prior.sniperUsesLeft === p.sniperUsesLeft &&
                         prior.concealed === p.concealed && prior.handCount === p.hand.length &&
                         prior.intel.length === p.intel.length && prior.intel.every((cid, i) => cid === p.intel[i])) continue;
                     history.push({ id, alive: p.alive, role, lured, concealed: p.concealed, handCount: p.hand.length, intel: p.intel.slice(),
+                        ...(p.sniperUsesLeft != null ? { sniperUsesLeft: p.sniperUsesLeft } : {}),
                         ...(usedOnce ? { usedOnce: { ...p.usedOnce } } : {}) });
                 }
             }
@@ -1868,7 +1872,8 @@
         }
 
         canUseLimited(p, skill) {
-            return this.hasSkill(p, skill) && this.turn === p.i && !p.usedOnce[skill];
+            if (!this.hasSkill(p, skill) || this.turn !== p.i) return false;
+            return skill === '狙擊' && this.rulesVersion >= 18 ? p.sniperUsesLeft > 0 : !p.usedOnce[skill];
         }
 
         alivePlayers() {
@@ -2155,7 +2160,7 @@
             const sender = this.players[tr.sender];
             if (this.rulesVersion < 16 || sender === actor) return 0;
             const available = this.pile.length + this.discard.length + Number(action === '調包' || action === '退回');
-            const gain = this.hasSkill(actor, '攻守兼備') ? Math.min(3, this.handSpace(actor) + 1, available) : 0;
+            const gain = this.hasSkill(actor, '攻守兼備') ? Math.min(this.perfumeDrawCount, this.handSpace(actor) + 1, available) : 0;
             const refill = this.hasSkill(sender, '棄卒保帥') ? Math.min(this.handSpace(sender), available - gain) : 0;
             return 3 * (gain + (refill ? (2 * this.allyProb(actor, sender) - 1) * refill : 0));
         }
@@ -2491,7 +2496,7 @@
         *triggerPerfume(actor, actionName) {
             if (!actor.alive || !this.hasSkill(actor, '攻守兼備') || this.winner) return;
             if (this.rulesVersion >= 12) {
-                this.drawForSkill(actor, '攻守兼備', 3);
+                this.drawForSkill(actor, '攻守兼備', this.perfumeDrawCount);
                 if (this.rulesVersion < 16) yield* this.giveHandCards(actor, '攻守兼備', 1);
                 return;
             }
@@ -3210,7 +3215,7 @@
 
         sniperCardBurnScore(actor, target, id) {
             const col = this.cards[id].color;
-            if (this.isBlocker(actor)) {
+            if (this.isBlocker(actor) && target !== actor) {
                 if (col === '黑') return -12;
                 const tr = this.transit;
                 const imminent = tr?.holder === target.i && this.intelCount(target, col) === 2 &&
@@ -3225,8 +3230,12 @@
             return Math.max(0, -this.recipientOutcomeValue(actor, target, col) * 0.7) + 1.5;
         }
 
+        sniperTargets(actor) {
+            return this.alivePlayers().filter((q) => q.intel.length && (this.rulesVersion >= 18 || q !== actor));
+        }
+
         sniperTargetScore(actor, q) {
-            if (!q || !q.alive || q.i === actor.i || !q.intel.length) return -20;
+            if (!q?.alive || !q.intel.length || (this.rulesVersion < 18 && q.i === actor.i)) return -20;
             const cardScores = q.intel
                 .map((id) => this.sniperCardBurnScore(actor, q, id))
                 .filter((s) => s > 2)
@@ -3238,14 +3247,15 @@
         sniperOption(actor) {
             const available = this.rulesVersion >= 12 ? this.canUseLimited(actor, '狙擊') : actor.concealed && this.hasSkill(actor, '狙擊');
             if (!available) return null;
-            const targets = this.alivePlayers().filter((q) => q !== actor && q.intel.length);
+            const targets = this.sniperTargets(actor);
             if (!targets.length) return null;
             let best = Math.max(...targets.map((q) => this.sniperTargetScore(actor, q)));
-            if (this.rulesVersion >= 16) {
+            if (this.rulesVersion >= 16 && this.rulesVersion < 18) {
                 const scores = targets.flatMap((q) => q.intel.map((id) => this.sniperCardBurnScore(actor, q, id))).sort((a, b) => b - a);
                 best += 0.65 * Math.max(0, scores[1] || 0);
             }
-            const label = this.rulesVersion >= 16 ? '限定技 · 【狙擊】燒毀至多兩張情報' : this.rulesVersion >= 12 ? '限定技 · 【狙擊】燒毀一張情報' :
+            const label = this.rulesVersion >= 18 ? '【狙擊】燒毀一張情報（剩 ' + actor.sniperUsesLeft + ' 次）' :
+                this.rulesVersion >= 16 ? '限定技 · 【狙擊】燒毀至多兩張情報' : this.rulesVersion >= 12 ? '限定技 · 【狙擊】燒毀一張情報' :
                 this.rulesVersion >= 7 ? '【狙擊】亮出角色，移除一人至多兩張情報' : '技能 · 亮出【狙擊】';
             const score = best >= 10.5 ? best + 1.5 : this.rulesVersion >= 12 ? best - 5 : 1;
             return choice('skill/狙擊', label, score, { skill: '狙擊' });
@@ -3278,17 +3288,20 @@
 
         *playSniper(actor) {
             if (this.rulesVersion >= 12 ? !this.canUseLimited(actor, '狙擊') : !actor.concealed) return false;
-            const limit = this.rulesVersion >= 12 && this.rulesVersion < 16 ? 1 : 2;
+            const separateUses = this.rulesVersion >= 18;
+            const limit = separateUses || (this.rulesVersion >= 12 && this.rulesVersion < 16) ? 1 : 2;
             let target;
             for (let k = 0; k < limit && !this.winner; k++) {
                 if (!target || this.rulesVersion >= 16) {
-                    const targets = this.alivePlayers().filter((q) => q !== actor && q.intel.length);
+                    const targets = this.sniperTargets(actor);
                     if (!targets.length) return k > 0;
                     const tOpts = targets.map((q) => choice(q.i, q.hero + '（情報 ' + q.intel.length + ' 張）',
                         this.sniperTargetScore(actor, q), { target: q.i }));
                     tOpts.push(k ? choice('done', '結束【狙擊】', 2.5) : choice('cancel', '取消', -100));
                     let prompt = k ? '【狙擊】第二張情報要燒誰的？可以選同一人，也可以結束。' : '【狙擊】選擇要燒毀情報的目標角色';
-                    if (this.rulesVersion >= 17) {
+                    if (separateUses) {
+                        prompt = '【狙擊】點選持有情報的角色，可以選自己。本局剩 ' + actor.sniperUsesLeft + ' 次。';
+                    } else if (this.rulesVersion >= 17) {
                         prompt = k ? '【狙擊】已燒毀' + target.hero + '的一張情報。第二張可換人，請點選有情報的角色。' :
                             '【狙擊】請點選第一張情報的持有人。兩張可以分開燒。';
                     }
@@ -3311,7 +3324,8 @@
                 if (this.rulesVersion >= 12 && k === 0) cOpts.push(choice('cancel', '取消發動', -100));
                 const cPick = yield* this.ask(
                     actor,
-                    this.rulesVersion >= 16 ? '【狙擊】從' + target.hero + '面前選一張情報燒毀（第 ' + (k + 1) + '／2 張）。' :
+                    separateUses ? '【狙擊】從' + target.hero + '面前選一張情報燒毀。' :
+                        this.rulesVersion >= 16 ? '【狙擊】從' + target.hero + '面前選一張情報燒毀（第 ' + (k + 1) + '／2 張）。' :
                         '【狙擊】選擇要燒毀' + target.hero + '的第 ' + (k + 1) + ' 張情報',
                     cOpts
                 );
@@ -3319,11 +3333,12 @@
                 if (!cPick || cPick === 'done') break;
                 const remId = Number(cPick);
                 if (this.rulesVersion >= 12 && k === 0) {
-                    actor.usedOnce.狙擊 = true;
+                    if (!separateUses) actor.usedOnce.狙擊 = true;
                     this.revealHero(actor, '狙擊');
                 }
                 const burnedCol = this.cards[remId]?.color;
                 if (this.removeIntelCard(target, remId, true)) {
+                    if (separateUses) actor.sniperUsesLeft--;
                     if (actor.i !== target.i) {
                         if (burnedCol === '黑') this.publicClues[actor.i].helpful[target.i] += 1.5;
                         else if (this.rulesVersion >= 13) {
@@ -3335,7 +3350,8 @@
                     this.event(
                         'burn',
                         actor,
-                        actor.hero + '以【狙擊】燒毀了' + target.hero + '面前的【' + colorLabel(burnedCol) + '】',
+                        actor.hero + '以【狙擊】燒毀了' + target.hero + '面前的【' + colorLabel(burnedCol) + '】' +
+                            (separateUses ? '（本局剩 ' + actor.sniperUsesLeft + ' 次）' : ''),
                         { card: remId, target: target.i, targets: [target.i] }
                     );
                 }
@@ -4829,6 +4845,7 @@
                         skills: showHero && p.hero ? this.heroes[p.hero].skills : [],
                         ...(this.rulesVersion < 3 ? { secretMission: showHero && p.hero ? secretMissions[p.hero] : null } : {}),
                         usedOnce: { ...p.usedOnce },
+                        ...(showHero && p.sniperUsesLeft != null ? { sniperUsesLeft: p.sniperUsesLeft } : {}),
                         alive: p.alive,
                         handCount: p.hand.length,
                         intel: p.intel.slice(),

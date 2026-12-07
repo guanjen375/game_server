@@ -131,9 +131,17 @@
         );
     }
 
-    function skillList(names, descriptions, mission = '', highlightMission = false, used = {}) {
+    function skillStatus(p, name) {
+        if (name === '狙擊' && p.sniperUsesLeft != null) return p.sniperUsesLeft ? '剩 ' + p.sniperUsesLeft + ' 次' : '已使用';
+        return p.usedOnce?.[name] ? '已使用' : '';
+    }
+
+    function skillList(names, descriptions, mission = '', highlightMission = false, player = {}) {
         return (
-            names.map((k) => '<p><b>' + esc(k) + (used[k] ? '（已使用）' : '') + '</b>' + esc(descriptions[k] || '') + '</p>').join('') +
+            names.map((k) => {
+                const status = skillStatus(player, k);
+                return '<p><b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>' + esc(descriptions[k] || '') + '</p>';
+            }).join('') +
             (mission
                 ? '<p class="secret-mission' +
                   (highlightMission ? ' is-mine-mission' : '') +
@@ -221,7 +229,8 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const spent = v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((skill) => p.usedOnce[skill]);
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' :
+            v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const wanted = D.campColors[p.role || p.probeResult?.role];
         const statusText = !p.alive || v.over
             ? ''
@@ -261,10 +270,10 @@
             '<span class="seat-top">' +
             roleBadge(p.role, prediction?.label) +
             '<span class="stealth-pill' +
-            (spent ? ' skill-spent' : '') +
+            (p.sniperUsesLeft > 0 ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') +
             '">' +
-            (spent ? esc(spent) + '已使用' : p.concealed ? '潛伏' : '亮出') +
+            (trackedSkill ? esc(trackedSkill + skillStatus(p, trackedSkill)) : p.concealed ? '潛伏' : '亮出') +
             '</span>' +
             '</span>' +
             '<span class="seat-title"><strong>' +
@@ -412,6 +421,7 @@
                 $('simpleCardRules').hidden = version < 5;
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
+                $('sniperRules').hidden = version < 18;
                 $('humanOnlyHeroes').textContent = version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
@@ -908,7 +918,7 @@
             const role = p.i === this.seat ? p.role : state.role;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
-            return { ...p, ...state, role, probeResult, camp: D.camps[role] || null, counts };
+            return { ...p, ...state, sniperUsesLeft: state.sniperUsesLeft, role, probeResult, camp: D.camps[role] || null, counts };
         }
 
         renderSeats() {
@@ -1217,7 +1227,7 @@
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p.usedOnce) +
+                skillList(h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p) +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +
