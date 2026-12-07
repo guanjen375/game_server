@@ -427,6 +427,8 @@
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
                 $('intelVisibilityRules').hidden = version < 7;
+                $('inspectIntelRule').textContent = version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
+                    '【破譯】讓你私下看牌，再決定收下或拒收。';
                 $('privateProbeRules').hidden = version < 9;
                 $('briefReceiptTiming').textContent = version >= 7 ? '進入爭奪的提示' : '強制收下';
                 const eight = version >= 15;
@@ -1274,7 +1276,8 @@
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
             const probs = this.predictionsAtEvent();
             if (!probs) return;
-            const privateClues = this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
+            const privateClues = this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
+                this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
             $('predictionPerspective').textContent = (this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
                 '和目前播到的公開戰報推算。' + (this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');

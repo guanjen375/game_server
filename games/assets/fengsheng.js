@@ -32,7 +32,8 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 21;
+    const currentRulesVersion = 22;
+    const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
@@ -1503,7 +1504,7 @@
                         // An unseen card can always be declined for free, even by a seat the BOT expects to take.
                         blind = (4 * (0.05 + 0.85 * blind) + seen.filter((s) => s.took).length) / (4 + seen.length);
                     }
-                    // Other hands are unknown. Estimate access to one of the six 破譯 from hand size.
+                    // Estimate access to a printed 破譯 using the deck for this rules version.
                     let inspect = visible ? 1 : 0;
                     const inspectCost = 1.5 + policy.decryptReserve;
                     if (!visible && policy.inspect > Math.max(policy.blindTake, policy.blindPass) + inspectCost) {
@@ -3768,7 +3769,7 @@
                         if (snipe) opts.push(snipe);
                     }
                     if (p === holder && this.canQuickDecrypt(holder, tr)) {
-                        opts.push(choice('suyi', '【速譯】破譯並摸一張牌', this.drawableCount(p, 1) || !tr.knownTo.includes(p.i) ? 6 : -1,
+                        opts.push(choice('suyi', quickDecryptLabel(this.rulesVersion), this.drawableCount(p, 1) || !tr.knownTo.includes(p.i) ? 6 : -1,
                             { skill: '速譯' }));
                     }
                     if (!opts.length) continue;
@@ -4040,7 +4041,7 @@
                 if (this.canQuickDecrypt(holder, tr)) {
                     const gain = this.drawableCount(holder, 1);
                     const score = seesCard ? Math.max(acceptScore, rejectScore) + (gain ? 3 : -1) : policy.inspect + 3 * gain;
-                    opts.push(choice('suyi', '【速譯】破譯並摸一張牌', score));
+                    opts.push(choice('suyi', quickDecryptLabel(this.rulesVersion), score));
                 }
                 if (!seesCard) {
                     if (this.rulesVersion < 12 && holder.concealed && this.hasSkill(holder, '速譯')) {
@@ -4137,7 +4138,8 @@
         quickDecrypt(holder, tr) {
             tr.suyiUsed = true;
             if (!tr.knownTo.includes(holder.i)) tr.knownTo.push(holder.i);
-            this.event('skill', holder, holder.hero + '以【速譯】使用【破譯】，檢視了面前情報', { skill: '速譯' });
+            const text = this.rulesVersion >= 22 ? '發動【速譯】，查看這張情報' : '以【速譯】使用【破譯】，檢視了面前情報';
+            this.event('skill', holder, holder.hero + text, { skill: '速譯' });
             this.draw(holder, 1);
         }
 

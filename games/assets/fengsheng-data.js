@@ -225,7 +225,8 @@
             (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌') + '。';
     }
     const v13Cards = publicProbeCards.map((c) => c.probe ? { ...c, shortRule: '私下' + c.shortRule } : c);
-    const cards = v13Cards.map((c) => c.probe ? c : { ...c, timing: actionTimings[c.name], shortRule: actionDescriptions[c.name] });
+    const v21Cards = v13Cards.map((c) => c.probe ? c : { ...c, timing: actionTimings[c.name], shortRule: actionDescriptions[c.name] });
+    const cards = v21Cards.filter((c) => c.name !== '破譯');
     const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
     const beforeRescueCards = publicProbeCards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
     const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
@@ -237,11 +238,11 @@
         if (version === 7) return beforeRescueCards;
         if (version === 8) return publicProbeCards;
         if (version < 7) return lockedCards;
-        return version < 14 ? v13Cards : cards;
+        return version < 14 ? v13Cards : version < 22 ? v21Cards : cards;
     }
 
-    // Skill intel has its own visible face. Only the 75 printed cards enter the deck.
-    const intelFaces = cards.slice();
+    // Card faces are indexed by stable ID, including retired cards and skill intel.
+    const intelFaces = v21Cards.slice();
     const bladeFaces = new Map();
     function addBladeFaces(c) {
         const byColor = {};
@@ -254,7 +255,7 @@
         }
         bladeFaces.set(c.id, byColor);
     }
-    cards.filter((c) => c.name === '退回').forEach(addBladeFaces);
+    v21Cards.filter((c) => c.name === '退回').forEach(addBladeFaces);
     // A seat can hold at most three black intel before death or rescue.
     function addBlackMarkers(skill, hero) {
         return roles.map(() => Array.from({ length: 3 }, () => {
@@ -266,9 +267,9 @@
     }
     const blackMarkers = addBlackMarkers('英雄本色', '小馬哥');
     const sixSeatFaces = intelFaces.slice(0, blackMarkers[sixSeatRoles.length][0]);
-    const v13IntelFaces = v13Cards.concat(sixSeatFaces.slice(cards.length));
+    const v13IntelFaces = v13Cards.concat(sixSeatFaces.slice(v21Cards.length));
     const v15IntelFaces = intelFaces.slice();
-    cards.filter((c) => c.name === '試探').forEach(addBladeFaces);
+    v21Cards.filter((c) => c.name === '試探').forEach(addBladeFaces);
     const killMarkers = addBlackMarkers('擊殺', '職業殺手');
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
@@ -427,9 +428,13 @@
         狙擊: '每局可用三次。自己的佈局或爭奪階段，可燒毀任一存活角色（含自己）面前的一張情報，顏色不限。可在同一回合連用，也可留到之後的回合。',
         攻守兼備: '每當你的【截獲】、【調虎離山】、【調包】或【退回】成功干擾他人傳出的情報，你摸兩張牌。'
     };
-    const skills = {
+    const v21Skills = {
         ...v19Skills,
         英雄本色: '每當你獲得一張黑情報（含技能直接放入的黑情報），可在另一名存活角色面前放一張黑情報。即使你因此陣亡，也可發動。'
+    };
+    const skills = {
+        ...v21Skills,
+        速譯: '每次情報傳到你面前，或在你面前被【調包】後，你可發動一次【速譯】，查看這張情報並摸一張牌。明牌、暗牌和強制收件時都可發動。'
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -478,7 +483,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version) => version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         blackMarkers,
@@ -489,7 +494,7 @@
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
-            version === 17 ? v17Skills : version < 20 ? v19Skills : skills,
+            version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

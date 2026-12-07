@@ -125,7 +125,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 21, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 22, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -500,7 +500,7 @@ async function checkRecipientPreview(page) {
 
 async function checkSpentSkill(page) {
     const card = await page.evaluate(() => {
-        game.start(43);
+        game.start(11);
         game.choose({ hero: '老鬼' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
@@ -526,7 +526,7 @@ async function checkSpentSkill(page) {
 
 async function checkSniperUses(page) {
     const cards = await page.evaluate(() => {
-        game.start(43);
+        game.start(11);
         game.choose({ hero: '閃靈' });
         game.clearPlayback();
         const g = game.match;
@@ -788,7 +788,7 @@ async function checkCardFaces(frame, columns) {
                 const bounds = faces.map((face) => face.getBoundingClientRect());
                 if (new Set(bounds.map((b) => b.top)).size !== Math.ceil(hand.length / columns)) problems.push('wrong row count');
                 for (const [i, face] of faces.entries()) {
-                    const c = cards[hand[i]];
+                    const c = cards[start + i];
                     const effect = face.querySelector('.fs-card-sub');
                     const box = bounds[i];
                     if (face.querySelector('.fs-color-name').textContent !== colorLabel(c.color) ||
@@ -876,6 +876,8 @@ async function checkCardFaces(frame, columns) {
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
         await b.click('#rulesBtn');
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 20、直達 32、文本 17/);
+        assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -885,12 +887,14 @@ async function checkCardFaces(frame, columns) {
         await checkDurations(b, 5);
         await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');
-        await b.evaluate(() => game.start(11));
+        await b.evaluate(() => game.start(6));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
+        await b.click('[data-hero="譯電員"]');
+        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸一張牌/);
         await draft(b, '黑玫瑰');
         await b.waitForFunction(() => game.match.actions.some((action) => action.seat === 7 && action.key));
         assert.deepEqual(await b.evaluate(() => [game.seat, game.match.events.find((e) => e.kind === 'turn').seat]), [0, 7]);
-        await b.evaluate(() => game.start(43));
+        await b.evaluate(() => game.start(11));
         // Secret role is already shown on draft screen while the other seven seats are hidden!
         const myDealtRole = await b.$eval('#roles .identity', (el) => el.textContent);
         assert.ok(['潛伏戰線', '軍情處'].includes(myDealtRole));

@@ -9,7 +9,8 @@ const tacticalRoles = ['潛伏戰線', '軍情處', '潛伏戰線', '軍情處',
 const botSeats = (count = 6) =>
     Array.from({ length: count }, (_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
 
-function findCard(predicate, used = new Set(), cards = D.cards) {
+// Historical fixtures also exercise the six printed 破譯 cards in the 75-card editions.
+function findCard(predicate, used = new Set(), cards = D.cardsForVersion(21)) {
     const c = cards.find((card) => !used.has(card.id) && predicate(card));
     assert.ok(c, 'expected matching card in the deck');
     used.add(c.id);
@@ -70,6 +71,38 @@ function beginEffect(g, effect) {
 function choose(g, actor, key) {
     assert.ok(g.move(actor.i, { key: String(key) }), actor.hero + ' playing ' + key + ' at ' + g.prompt?.text);
 }
+
+test('v22 譯電員 privately views the intel and draws once per receipt or replacement without a 破譯 card', () => {
+    const g = skillTable(22, '譯電員', '大美女', '黑玫瑰', '六姐');
+    const [reader, sender, swapper, observer] = g.players;
+    const direct = D.cards.find((c) => c.name === '直達情報' && c.color === '藍').id;
+    const swap = D.cards.find((c) => c.name === '調包').id;
+    sender.hand = [direct];
+    swapper.hand = [swap];
+    g.pile = [1, 0];
+    beginEffect(g, g.transmitIntel(sender, direct, reader.i));
+    assert.match(D.skills.速譯, /查看這張情報並摸一張牌/);
+    assert.doesNotMatch(D.skills.速譯, /破譯/);
+    assert.match(D.skillsForVersion(21).速譯, /【破譯】/);
+    for (const card of [direct, swap]) {
+        assert.equal(g.view(reader.i).transit.cardId, null);
+        assert.equal(g.view(reader.i).options.find((o) => o.key === 'suyi').label, '【速譯】查看這張情報');
+        choose(g, reader, 'suyi');
+        const event = g.events.findLast((e) => e.skill === '速譯');
+        assert.match(event.text, /查看這張情報/);
+        assert.equal(g.view(reader.i).intelHistory.find((f) => f.id === event.id).transit.cardId, card);
+        assert.equal(g.move(reader.i, { key: 'suyi' }), false);
+        if (card === direct) {
+            assert.equal(g.view(observer.i).transit.cardId, null);
+            assert.deepEqual(reader.hand, [0]);
+            choose(g, reader, 'accept');
+            choose(g, swapper, 'swap/' + swap);
+        }
+    }
+    assert.deepEqual(reader.hand, [0, 1]);
+    assert.deepEqual(reader.intel, [swap]);
+    assert.equal(g.events.filter((e) => e.skill === '速譯').length, 2);
+});
 
 test('v21 independent 閃靈 reserves charges for collectors and pays for revealing a second color', () => {
     const g = skillTable(21);
@@ -280,7 +313,7 @@ test('v19 any of the eight seats can open without moving players or changing dra
 test('v19 play wraps from seat eight to one and restores its starter when replaying either rules version', () => {
     const seats = botSeats(8);
     seats[0].ai = false;
-    const g = new Match(seats, 11);
+    const g = new Match(seats, 11, 19);
     assert.equal(g.view(0).active, 7);
     assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
     assert.ok(g.move(0, { hero: '黑玫瑰' }));
@@ -920,11 +953,21 @@ test('v15 replays the same deal, decisions and private predictions through the f
     assert.equal(restored.prompt.seat, 0);
 });
 
-test('75-card deck keeps all standard cards and one copy of every probe condition in each color', () => {
-    assert.equal(D.cards.length, 75);
+test('v22 removes only the six printed 破譯 cards and keeps earlier decks and card IDs intact', () => {
+    const previous = D.cardsForVersion(21);
+    assert.equal(D.cards.length, 69);
+    assert.equal(previous.length, 75);
+    assert.deepEqual(D.cards, previous.filter((c) => c.name !== '破譯'));
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 11);
+    assert.deepEqual(g.pile.slice().sort((a, b) => a - b), D.cards.map((c) => c.id));
+    assert.equal(g.decryptRate, 0);
+    assert.equal(D.facesForVersion(), g.cards);
+    for (const c of D.cards) assert.equal(g.cards[c.id], c);
     const old = D.cardsForVersion(4);
-    assert.equal(old.length, D.cards.length);
-    for (const [i, c] of D.cards.entries()) {
+    assert.equal(old.length, previous.length);
+    for (const [i, c] of previous.entries()) {
         assert.equal(c.id, i);
         assert.equal(c.color, old[i].color);
         assert.equal(c.delivery, old[i].delivery);
@@ -950,8 +993,8 @@ test('75-card deck keeps all standard cards and one copy of every probe conditio
         byDelivery[c.delivery]++;
         byColor[c.color]++;
     }
-    assert.deepEqual(byDelivery, { 密電: 26, 直達: 32, 文本: 17 });
-    assert.deepEqual(byColor, { 紅: 23, 藍: 23, 黑: 29 });
+    assert.deepEqual(byDelivery, { 密電: 20, 直達: 32, 文本: 17 });
+    assert.deepEqual(byColor, { 紅: 21, 藍: 21, 黑: 27 });
     assert.deepEqual(D.sixSeatRoles.slice().sort(), tacticalRoles.slice().sort());
     assert.deepEqual(D.roles.slice().sort(), [...tacticalRoles, '打醬油', '打醬油'].sort());
     assert.equal(D.agents.length, 16);
@@ -2033,11 +2076,12 @@ test('all 14 BOT-eligible agents play complete seeded six-player matches, both c
             assert.ok(g.players.every((p) => p.hand.length <= D.handLimit), 'hand limit at seed ' + seed + ', step ' + steps);
         }
         const offBoard = [...g.pile, ...g.discard, ...g.players.flatMap((p) => p.hand)];
-        assert.ok(offBoard.every((id) => D.cards[id]), 'only printed cards can enter a hand or pile');
+        const printedIds = D.cardsForVersion(g.rulesVersion).map((c) => c.id);
+        assert.ok(offBoard.every((id) => printedIds.includes(id)), 'only printed cards can enter a hand or pile');
         const intel = g.players.flatMap((p) => p.intel);
         assert.equal(new Set(intel).size, intel.length);
         const zones = offBoard.concat(intel.filter((id) => !g.cards[id].marker).map((id) => g.cards[id].printedId ?? id));
-        assert.deepEqual(zones.sort((a, b) => a - b), D.cards.map((c) => c.id), 'each printed card ends in one zone at seed ' + seed);
+        assert.deepEqual(zones.sort((a, b) => a - b), printedIds, 'each printed card ends in one zone at seed ' + seed);
         winners.add(g.winner);
         const rec = g.record();
         assert.equal(rec.finished, true);
