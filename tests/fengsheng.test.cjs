@@ -72,6 +72,184 @@ function choose(g, actor, key) {
     assert.ok(g.move(actor.i, { key: String(key) }), actor.hero + ' playing ' + key + ' at ' + g.prompt?.text);
 }
 
+function factionTable(version, ...heroes) {
+    const g = skillTable(version, ...heroes);
+    const roles = ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油', '潛伏戰線', '軍情處', '打醬油'];
+    g.players.forEach((p, i) => {
+        p.role = roles[i];
+        p.camp = D.camps[p.role];
+        g.publicClues[i].confirmed = p.role;
+    });
+    g.pile = [];
+    return g;
+}
+
+test('v23 accepts a blind direct that could give the rival a third, including at two black', () => {
+    for (const black of [0, 1, 2]) {
+        let blindScores;
+        for (const color of ['藍', '黑']) {
+            const g = factionTable(23, '老鬼', '六姐', '大美女');
+            const [holder, , sender] = g.players;
+            for (const p of [sender, g.players[5]]) g.publicClues[p.i].confirmed = null;
+            g.publicClues[sender.i].roleEvidence.軍情處 = Math.log(8);
+            sender.intel = [4, 5];
+            holder.intel = D.killMarkers[holder.i].slice(0, black);
+            const card = findCard((c) => c.name === '直達情報' && c.color === color);
+            sender.hand = [card];
+            beginEffect(g, g.transmitIntel(sender, card, holder.i));
+            const rival = g.roleProbs(holder)[sender.i].軍情處;
+            assert.ok(rival >= 0.8 && rival < 1);
+            assert.equal(g.transitColor(g.transit, holder.i), null);
+            const scores = g.prompt.options.map((o) => o.score);
+            if (blindScores) assert.deepEqual(scores, blindScores);
+            blindScores = scores;
+            assert.equal(g.bot().key, 'accept');
+            choose(g, holder, g.bot().key);
+            assert.ok(g.events.some((e) => e.kind === 'intel' && e.seat === holder.i && e.card === card));
+            assert.equal(holder.alive, color !== '黑' || black < 2);
+            assert.equal(g.winner, null);
+        }
+    }
+    const old = factionTable(22, '老鬼', '六姐', '大美女'), [holder, , sender] = old.players;
+    sender.intel = [4, 5];
+    sender.hand = [3];
+    holder.intel = D.killMarkers[holder.i].slice(0, 2);
+    beginEffect(old, old.transmitIntel(sender, 3, holder.i));
+    assert.equal(old.bot().key, 'reject');
+    choose(old, holder, old.bot().key);
+    assert.equal(old.winner, sender.role);
+});
+
+test('v23 distinguishes known black, an allied winning return and loss of the last faction member', () => {
+    for (const scenario of ['known black', 'ally', 'last member']) {
+        const g = factionTable(23, '老鬼', '六姐', '貝雷帽');
+        const [holder, ally, rival] = g.players;
+        const sender = scenario === 'ally' ? ally : rival;
+        const card = scenario === 'ally' ? 0 : 6;
+        sender.intel = scenario === 'ally' ? [1, 2] : [4, 5];
+        holder.intel = D.killMarkers[holder.i].slice(0, 2);
+        sender.hand = [card];
+        if (scenario === 'last member') {
+            for (const p of g.players) if (p !== holder && p.role === holder.role) p.alive = false;
+            // The recipient has seen this sender repeatedly address them with black.
+            g.shownSends[sender.i] = Array.from({ length: 8 }, () => ({ target: holder.i, delivery: '直達', locked: false, color: 2 }));
+        }
+        beginEffect(g, g.transmitIntel(sender, card, holder.i, scenario === 'known black' ? '換日' : null));
+        assert.equal(g.transitColor(g.transit, holder.i), scenario === 'known black' ? '黑' : null);
+        assert.equal(g.bot().key, 'reject', scenario);
+        choose(g, holder, g.bot().key);
+        assert.equal(g.winner, scenario === 'ally' ? holder.role : null);
+    }
+});
+
+test('v23 does not bet on a lone rival voluntarily sending lethal black when a return of their color wins', () => {
+    for (const duel of [false, true]) {
+        const g = factionTable(23, '老鬼', '六姐', '大美女'), [holder, , sender] = g.players;
+        for (const p of g.players) {
+            if ((p !== sender && p.role === sender.role) || (duel && p !== holder && p.role === holder.role)) p.alive = false;
+        }
+        sender.intel = [4, 5, ...D.killMarkers[sender.i].slice(0, 2)];
+        holder.intel = D.killMarkers[holder.i].slice(0, 2);
+        sender.hand = [3, 0, 1, 2, 6, 7];
+        // Three black sends to this same address predate the lethal return.
+        g.shownSends[sender.i] = Array.from({ length: 3 }, () => ({ target: holder.i, delivery: '直達', locked: false, color: 2 }));
+        beginEffect(g, g.transmitIntel(sender, 3, holder.i));
+        assert.equal(g.transitColor(g.transit, holder.i), null);
+        assert.equal(g.bot().key, 'accept');
+        choose(g, holder, g.bot().key);
+        assert.equal(g.winner, null);
+        assert.ok(holder.intel.includes(3));
+        assert.equal(g.shownSends[sender.i].at(-1).winOrDieReturn, true);
+    }
+});
+
+test('v23 keeps 鬼手 for a decisive placement, then plays the winning card through the normal turn', () => {
+    for (const [seat, count] of [[1, 0], [1, 1], [1, 2], [0, 2]]) {
+        const g = factionTable(23, '老鬼', '六姐'), ghost = g.players[0], recipient = g.players[seat];
+        ghost.hand = [0, 3];
+        recipient.intel = [1, 2].slice(0, count);
+        g.players[2].hand = [51]; // The opposing 調包 could contest a normal send.
+        beginEffect(g, g.runTurn(ghost));
+        assert.ok(g.prompt.options.some((o) => o.key === 'skill/鬼手'));
+        if (count < 2) {
+            assert.notEqual(g.bot().key, 'skill/鬼手');
+            continue;
+        }
+        for (const expected of ['skill/鬼手', String(seat), '0']) {
+            assert.equal(g.bot().key, expected);
+            choose(g, ghost, g.bot().key);
+        }
+        assert.ok(ghost.usedOnce.鬼手);
+        assert.equal(g.winner, ghost.role);
+        assert.ok(!g.events.some((e) => e.kind === 'transmit' || e.kind === 'swap'));
+    }
+});
+
+test('v23 老鬼 lets a teammate’s open black text return to 小馬哥 for 英雄本色', () => {
+    const g = factionTable(23, '小馬哥', '老鬼', '職業殺手'), [ma, ghost, rival] = g.players;
+    const card = findCard((c) => c.delivery === '文本' && c.color === '黑');
+    ma.hand = [card];
+    ma.intel = [6];
+    rival.intel = D.killMarkers[rival.i].slice(0, 2);
+    beginEffect(g, g.transmitIntel(ma, card));
+    assert.equal(g.prompt.seat, ghost.i);
+    assert.equal(g.bot().key, 'reject');
+    choose(g, ghost, g.bot().key);
+    while (g.prompt?.options.some((o) => o.key === 'reject')) choose(g, g.players[g.prompt.seat], 'reject');
+    assert.match(g.prompt.text, /英雄本色/);
+    assert.equal(g.intelCount(ma, '黑'), 2);
+    assert.equal(g.bot().key, String(rival.i));
+    choose(g, ma, g.bot().key);
+    assert.equal(rival.alive, false);
+    assert.deepEqual(ghost.intel, []);
+});
+
+test('v23 a BOT respects an ally choosing safe black and still swaps to prevent death or win immediately', () => {
+    const cases = [
+        ['小馬哥', 'accepted', 'pass'], ['禮服蒙面人', 'accepted', 'pass'], ['怪盜九九', 'accepted', 'pass'],
+        ['小馬哥', 'lethal', 'swap'], ['小馬哥', 'winning', 'swap'], ['禮服蒙面人', 'full', 'swap'],
+        ['怪盜九九', 'no donor', 'swap'], ['禮服蒙面人', 'forced', 'swap']
+    ];
+    for (const [hero, situation, expected] of cases) {
+        const g = factionTable(23, hero, '職業殺手');
+        const [holder, killer, rival] = g.players, sender = g.players[7];
+        const card = findCard((c) => c.delivery === '文本' && c.color === '黑');
+        const swap = findCard((c) => c.name === '調包' && c.color === '紅');
+        sender.hand = [card];
+        killer.hand = [swap];
+        if (situation !== 'no donor') rival.hand = [5];
+        g.pile = [6, 7, 8];
+        holder.intel = D.killMarkers[holder.i].slice(0, situation === 'lethal' ? 2 : 1);
+        if (situation === 'winning') holder.intel.push(1, 2);
+        if (situation === 'full') holder.hand = [0, 1, 2, 3, 4, 9];
+        if (situation === 'forced') g.lockedSeats.add(holder.i);
+        beginEffect(g, g.transmitIntel(sender, card));
+        if (situation !== 'forced') choose(g, holder, 'accept');
+        assert.equal(g.prompt.seat, killer.i);
+        assert.ok(g.prompt.options.some((o) => o.key === 'swap/' + swap));
+        assert.equal(g.bot().key, expected === 'pass' ? 'pass' : 'swap/' + swap, hero + ' ' + situation);
+        choose(g, killer, g.bot().key);
+        if (situation === 'winning') assert.equal(g.winner, holder.role);
+        if (situation === 'lethal') assert.ok(holder.alive && holder.intel.includes(swap));
+        if (hero === '小馬哥' && situation === 'accepted') assert.match(g.prompt.text, /英雄本色/);
+    }
+});
+
+test('v23 accepting visible true intel does not invite a teammate to swap in black for 英雄本色', () => {
+    const g = factionTable(23, '小馬哥', '職業殺手');
+    const [ma, killer] = g.players, sender = g.players[7];
+    const card = findCard((c) => c.delivery === '文本' && c.color === '紅');
+    sender.hand = [card];
+    killer.hand = D.cards.filter((c) => c.name === '調包' && c.color === '黑').slice(0, 2).map((c) => c.id);
+    beginEffect(g, g.transmitIntel(sender, card));
+    choose(g, ma, 'accept');
+    assert.equal(g.prompt.seat, killer.i);
+    assert.ok(g.prompt.options.some((o) => o.key.startsWith('swap/')));
+    assert.equal(g.bot().key, 'pass');
+    choose(g, killer, g.bot().key);
+    assert.deepEqual(ma.intel, [card]);
+});
+
 test('v22 譯電員 privately views the intel and draws once per receipt or replacement without a 破譯 card', () => {
     const g = skillTable(22, '譯電員', '大美女', '黑玫瑰', '六姐');
     const [reader, sender, swapper, observer] = g.players;
