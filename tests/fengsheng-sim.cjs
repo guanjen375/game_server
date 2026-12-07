@@ -37,6 +37,48 @@ class ObservedMatch extends Match {
     event(kind, actor, text, detail = {}) {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
+        if (kind === 'deal' && version >= 18) {
+            const sniper = this.players.find((p) => p.hero === '閃靈');
+            if (sniper) count(this.isBlocker(sniper) ? 'independentSniper' : 'factionSniper', 'games');
+        }
+        if (kind === 'burn' && version >= 18 && text.includes('【狙擊】')) {
+            const group = this.isBlocker(actor) ? 'independentSniper' : 'factionSniper';
+            const color = this.cards[detail.card].color;
+            this.sniperTurns ??= [];
+            this.sniperColors ??= new Set();
+            this.sniperTurns.push(this.turnNo);
+            count(group, 'burns');
+            count(group, 'burnedOnlyCardOfColor', Number(this.intelCount(this.players[detail.target], color) === 0));
+            if (actor.sniperUsesLeft === 0) {
+                count(group + 'LastUseTurn', this.turnNo);
+                count(group, 'spentAllInOneTurn', Number(this.sniperTurns[0] === this.turnNo));
+            }
+            if (color !== '黑' && !this.sniperColors.has(color)) {
+                this.sniperColors.add(color);
+                if (this.sniperColors.size === 2) {
+                    count(group, 'burnedBothColors');
+                    for (const p of this.alivePlayers().filter((p) => p !== actor && !this.isBlocker(p))) {
+                        const chance = this.roleProbs(p, false)[actor.i].打醬油;
+                        count(group, 'factionObservers');
+                        count(group, 'sumIndependentChance', chance);
+                        count(group, 'readsAt90', Number(chance >= 0.9));
+                    }
+                }
+            }
+        }
+        if (kind === 'skill' && detail.skill === '擊殺' && !this.isBlocker(actor)) {
+            const target = this.players[detail.target];
+            count('factionKiller', 'placements');
+            count('factionKiller', 'onIndependent', Number(this.isBlocker(target)));
+            count('factionKiller', 'onSuspectedIndependent', Number(this.roleProbs(actor, false)[target.i].打醬油 >= 0.9));
+        }
+        if (kind === 'skill' && detail.skill === '偷天' && version >= 16) {
+            const [owner, dest] = detail.targets;
+            count('beret', 'used');
+            count('beret', 'fromIndependent', Number(this.isBlocker(this.players[owner])));
+            count('beret', 'kept', Number(dest === actor.i));
+            count('beret', 'keptWithFourOrMore', Number(dest === actor.i && actor.hand.length - 1 >= 4));
+        }
         if (kind === 'turn') {
             this.turnSeats ??= new Set();
             if (this.turnSeats.has(actor.i)) this.afterFirstLap = true;
@@ -137,6 +179,7 @@ class ObservedMatch extends Match {
 
     observe(key) {
         const options = this.prompt.options;
+        if (options.some((o) => o.label === '略過【偷天】')) count('beret', 'opportunities');
         if (options.some((o) => o.key.startsWith('rescue/'))) choice('rescue', key === 'pass' ? 'passed' : 'saved');
         const tr = this.transit;
         if (!tr) return;

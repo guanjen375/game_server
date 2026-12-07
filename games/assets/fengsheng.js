@@ -32,7 +32,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 20;
+    const currentRulesVersion = 21;
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
     const recipientChange = (from, to, sender) =>
@@ -98,6 +98,7 @@
             this.publicClues = seats.map(() => ({
                 confirmed: null,
                 excluded: new Set(),
+                ...(rulesVersion >= 21 ? { sniperColors: new Set() } : {}),
                 roleEvidence: Object.fromEntries(this.factions.map((r) => [r, 0])),
                 hostile: new Array(seats.length).fill(0),
                 helpful: new Array(seats.length).fill(0),
@@ -528,11 +529,14 @@
 
             const candidates = this.rulesVersion >= 3 || strictAssignments.length ? strictAssignments : allAssignments;
             const relationships = this.rulesVersion >= 13 ? this.relationshipEvidence(viewer, candidates) : null;
+            // A faction BOT burns the opposing true color. A switch is a single strong behavioral clue.
+            const mixedSniper = this.rulesVersion >= 21 && knowsControllers &&
+                this.players.find((p) => p.ai && this.publicClues[p.i].sniperColors.size === 2);
             const weighted = [];
             let sumW = 0;
 
             for (const R of candidates) {
-                let logW = 0;
+                let logW = mixedSniper && R[mixedSniper.i] === '打醬油' ? Math.log(32) : 0;
                 for (let i = 0; i < n; i++) {
                     const ri = R[i];
                     const pi = this.players[i];
@@ -944,9 +948,15 @@
             }
         }
 
-        attackTargetScore(actor, q, { lethalBonus = true, checkJiuji = false } = {}) {
-            if (!q || !q.alive || q.i === actor.i) return -30;
+        likelyIndependent(viewer, target) {
+            return this.rulesVersion >= 21 && viewer.i !== target.i && this.roleProbs(viewer)[target.i].打醬油 >= 0.9;
+        }
+
+        attackTargetScore(actor, q, { lethalBonus = true, checkJiuji = false, kill = false } = {}) {
+            if (!q || !q.alive || q.i === actor.i || this.likelyIndependent(actor, q)) return -30;
             if (this.isBlocker(actor)) return this.blockerIntelValue(actor, q, '黑');
+            // Passing beats an attack without an expected faction gain.
+            if (kill && this.rulesVersion >= 21) return this.blackReceiptValue(actor, q, actor) - 1;
             const pr = this.roleProbs(actor)[q.i];
             const pAlly = this.allyProb(actor, q);
             if (pAlly >= 0.72) return -22;
@@ -2905,7 +2915,7 @@
             const kill = skill === '擊殺';
             const targets = this.alivePlayers().filter((q) => kill || q !== actor);
             if (!targets.length) return;
-            const opts = targets.map((q) => choice(q.i, q.hero, this.attackTargetScore(actor, q),
+            const opts = targets.map((q) => choice(q.i, q.hero, this.attackTargetScore(actor, q, { kill }),
                 { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i) }));
             opts.push(choice('pass', '不置入黑情報', 0));
             const prompt = kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
@@ -2921,20 +2931,46 @@
             yield* this.receiveIntel(target, id, actor);
         }
 
+        trueIntelRemovalValue(actor, owner, color) {
+            const count = this.intelCount(owner, color);
+            if (!owner.alive || count < 1 || count > 2) return 0;
+            const role = campRoles[colors.indexOf(color)];
+            const chance = this.roleProbs(actor)[owner.i][role];
+            const tr = this.transit;
+            const imminent = count === 2 && tr?.holder === owner.i && this.transitColor(tr, actor.i) === color;
+            const setback = imminent ? 100 : count === 2 ? 36 : 5;
+            return (actor.role === role ? -1 : 1) * chance * setback;
+        }
+
+        tableIntelHandValue(actor, dest) {
+            if (this.likelyIndependent(actor, dest)) return -Infinity;
+            // 偷天 precedes the normal two-card draw. Only the remaining room buys an extra card.
+            const room = this.handSpace(dest) - (dest === actor ? this.drawableCount(actor, 2) : 0);
+            const gain = Math.min(5, room);
+            if (dest === actor) return gain;
+            const odds = this.roleProbs(actor)[dest.i];
+            if (this.isBlocker(actor)) return -gain * (1 - odds.打醬油);
+            const rival = campRoles.find((role) => role !== actor.role);
+            return gain * (odds[actor.role] - odds[rival]);
+        }
+
         *takeTableIntel(actor) {
             const receivers = this.alivePlayers().filter((p) => this.handSpace(p) > 0);
             if (!receivers.length) return;
-            const destinations = receivers.map((p) => choice(p.i, p.hero, p === actor ? 4.5 : 11 * this.allyProb(actor, p) - 5.5,
-                { target: p.i }));
+            const destinations = receivers.map((p) => choice(p.i, p.hero, this.rulesVersion >= 21 ?
+                this.tableIntelHandValue(actor, p) : p === actor ? 4.5 : 11 * this.allyProb(actor, p) - 5.5, { target: p.i }));
             const bestGain = Math.max(...destinations.map((o) => o.score));
             const cardsBySeat = this.players.map((owner) => owner.intel.filter((id) => this.cards[id].color !== '黑').map((id) => {
-                const loss = owner.alive ? this.recipientOutcomeValue(actor, owner, this.cards[id].color) : 0;
-                return choice(id, this.cardSummary(id), bestGain - loss * 0.55, { card: id });
+                const color = this.cards[id].color;
+                const removal = this.rulesVersion >= 21 ? this.trueIntelRemovalValue(actor, owner, color) :
+                    owner.alive ? -0.55 * this.recipientOutcomeValue(actor, owner, color) : 0;
+                return choice(id, this.cardSummary(id), bestGain + removal, { card: id });
             }));
             const sources = this.players.filter((p) => cardsBySeat[p.i].length).map((p) =>
-                choice(p.i, p.hero, Math.max(...cardsBySeat[p.i].map((o) => o.score)), { target: p.i }));
+                choice(p.i, p.hero, this.likelyIndependent(actor, p) ? -Infinity :
+                    Math.max(...cardsBySeat[p.i].map((o) => o.score)), { target: p.i }));
             if (!sources.length) return;
-            sources.push(choice('pass', '略過【偷天】', 1));
+            sources.push(choice('pass', '略過【偷天】', this.rulesVersion >= 21 ? 3.5 : 1));
             const pick = yield* this.ask(actor, '【偷天】要取走誰面前的真情報？', sources);
             if (!pick || pick === 'pass') return;
             const source = this.players[Number(pick)];
@@ -3215,6 +3251,17 @@
 
         sniperCardBurnScore(actor, target, id) {
             const col = this.cards[id].color;
+            if (this.likelyIndependent(actor, target)) return -12;
+            if (this.rulesVersion >= 21 && this.isBlocker(actor)) {
+                const reserve = 3 * (4 - actor.sniperUsesLeft);
+                const burned = this.publicClues[actor.i].sniperColors;
+                const showsBoth = col !== '黑' && burned.size === 1 && !burned.has(col);
+                const exposure = showsBoth ? 16 * (1 - this.roleProbs(null)[actor.i].打醬油) : 0;
+                const cost = reserve + (actor.concealed ? 4 : 0) + exposure;
+                if (col !== '黑') return this.trueIntelRemovalValue(actor, target, col) - cost;
+                if (target !== actor) return -12;
+                return (this.intelCount(actor, '黑') === 2 ? 28 : 4) - cost;
+            }
             if (this.isBlocker(actor) && target !== actor) {
                 if (col === '黑') return -12;
                 const tr = this.transit;
@@ -3257,7 +3304,8 @@
             const label = this.rulesVersion >= 18 ? '【狙擊】燒毀一張情報（剩 ' + actor.sniperUsesLeft + ' 次）' :
                 this.rulesVersion >= 16 ? '限定技 · 【狙擊】燒毀至多兩張情報' : this.rulesVersion >= 12 ? '限定技 · 【狙擊】燒毀一張情報' :
                 this.rulesVersion >= 7 ? '【狙擊】亮出角色，移除一人至多兩張情報' : '技能 · 亮出【狙擊】';
-            const score = best >= 10.5 ? best + 1.5 : this.rulesVersion >= 12 ? best - 5 : 1;
+            const score = this.rulesVersion >= 21 && best <= 2 ? -Infinity :
+                best >= 10.5 ? best + 1.5 : this.rulesVersion >= 12 ? best - 5 : 1;
             return choice('skill/狙擊', label, score, { skill: '狙擊' });
         }
 
@@ -3339,13 +3387,18 @@
                 const burnedCol = this.cards[remId]?.color;
                 if (this.removeIntelCard(target, remId, true)) {
                     if (separateUses) actor.sniperUsesLeft--;
-                    if (actor.i !== target.i) {
-                        if (burnedCol === '黑') this.publicClues[actor.i].helpful[target.i] += 1.5;
-                        else if (this.rulesVersion >= 13) {
+                    const clues = this.publicClues[actor.i];
+                    if (this.rulesVersion >= 13 && burnedCol !== '黑') {
+                        const newEvidence = this.rulesVersion >= 21 ? !clues.sniperColors.has(burnedCol) : actor !== target;
+                        if (newEvidence) {
+                            if (this.rulesVersion >= 21) clues.sniperColors.add(burnedCol);
                             const oppositeCamp = campRoles[1 - colors.indexOf(burnedCol)];
-                            this.publicClues[actor.i].roleEvidence[oppositeCamp] += colorLogOdds;
-                            if (this.rulesVersion >= 15) this.publicClues[actor.i].roleEvidence.打醬油 += Math.log(0.5 / (1 - favoredColorChance));
-                        } else this.publicClues[actor.i].hostile[target.i] += 1.6;
+                            clues.roleEvidence[oppositeCamp] += colorLogOdds;
+                            if (this.rulesVersion >= 15) clues.roleEvidence.打醬油 += Math.log(0.5 / (1 - favoredColorChance));
+                        }
+                    } else if (actor !== target) {
+                        if (burnedCol === '黑') clues.helpful[target.i] += 1.5;
+                        else clues.hostile[target.i] += 1.6;
                     }
                     this.event(
                         'burn',

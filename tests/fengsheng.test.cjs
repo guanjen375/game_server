@@ -71,6 +71,116 @@ function choose(g, actor, key) {
     assert.ok(g.move(actor.i, { key: String(key) }), actor.hero + ' playing ' + key + ' at ' + g.prompt?.text);
 }
 
+test('v21 independent 閃靈 reserves charges for collectors and pays for revealing a second color', () => {
+    const g = skillTable(21);
+    const sniper = g.players.find((p) => g.isBlocker(p));
+    const red = g.players.find((p) => p.role === '潛伏戰線'), blue = g.players.find((p) => p.role === '軍情處');
+    g.assignHero(sniper, '閃靈');
+    g.turn = sniper.i;
+    g.publicClues[red.i].confirmed = red.role;
+    g.publicClues[blue.i].confirmed = blue.role;
+    const ids = (color) => D.cards.filter((c) => c.color === color && c.delivery === '文本').map((c) => c.id);
+    const reds = ids('紅'), blues = ids('藍');
+    red.intel = [reds[0]];
+    blue.intel = [blues[0]];
+    assert.ok(g.sniperOption(sniper).score < 0);
+    red.intel.push(reds[1]);
+    assert.ok(g.sniperOption(sniper).score > 0);
+    beginEffect(g, g.playSniper(sniper));
+    assert.equal(g.bot().key, String(red.i));
+    choose(g, sniper, red.i);
+    choose(g, sniper, reds[1]);
+    assert.equal(sniper.sniperUsesLeft, 2);
+    assert.ok(g.sniperOption(sniper).score < 0);
+
+    red.intel.push(reds[1]);
+    blue.intel.push(blues[1]);
+    const same = g.sniperCardBurnScore(sniper, red, reds[1]);
+    assert.ok(g.sniperCardBurnScore(sniper, blue, blues[1]) < same);
+    sniper.sniperUsesLeft = 1;
+    assert.ok(g.sniperCardBurnScore(sniper, red, reds[1]) < same);
+    g.transit = { holder: blue.i, sender: sniper.i, cardId: blues[2], faceUp: true, knownTo: [] };
+    assert.ok(g.sniperCardBurnScore(sniper, blue, blues[1]) > same);
+});
+
+test('v21 a BOT sniper burning both true colors is strong evidence once, including burns on self', () => {
+    for (const human of [false, true]) {
+        const g = skillTable(21);
+        const sniper = human ? g.players[0] : g.players.find((p) => g.isBlocker(p));
+        const observer = g.players.find((p) => p !== sniper && !g.isBlocker(p));
+        g.assignHero(sniper, '閃靈');
+        g.turn = sniper.i;
+        const cards = D.cards.filter((c) => c.color === '紅').slice(0, 2).map((c) => c.id);
+        cards.push(findCard((c) => c.color === '藍'));
+        sniper.intel = cards.slice();
+        const burn = (id) => {
+            beginEffect(g, g.playSniper(sniper));
+            choose(g, sniper, sniper.i);
+            choose(g, sniper, id);
+            return g.roleProbs(observer)[sniper.i].打醬油;
+        };
+        const first = burn(cards[0]);
+        assert.ok(first < 0.9);
+        assert.equal(burn(cards[1]), first);
+        const mixed = burn(cards[2]);
+        if (human) assert.equal(mixed, 0);
+        else assert.ok(mixed > 0.95 && mixed < 1);
+        assert.equal(g.view(observer.i).players[sniper.i].role, null);
+    }
+});
+
+test('v21 擊殺 prefers a faction opponent and passes over a near-certain independent even at two black', () => {
+    for (const enemyAlive of [true, false]) {
+        const g = skillTable(21, '職業殺手'), [killer] = g.players;
+        const other = g.players.find((p) => g.isBlocker(p));
+        const rival = g.players.find((p) => !g.isBlocker(p) && p.role !== killer.role);
+        g.publicClues[other.i].roleEvidence.打醬油 = Math.log(500);
+        for (const p of g.players) {
+            if (p === other || p === killer) continue;
+            if (!g.isBlocker(p) && p.role === killer.role) g.publicClues[p.i].confirmed = p.role;
+            else if (p !== rival || !enemyAlive) p.alive = false;
+        }
+        other.intel = D.killMarkers[other.i].slice(0, 2);
+        assert.ok(g.likelyIndependent(killer, other));
+        if (enemyAlive) assert.ok(g.roleProbs(killer)[other.i].打醬油 < 1);
+        beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+        assert.ok(g.prompt.options.some((o) => o.target === other.i));
+        assert.equal(g.bot().key, enemyAlive ? String(rival.i) : 'pass');
+    }
+});
+
+test('v21 偷天 skips irrelevant intel, denies a potential third and accounts for the upcoming draw', () => {
+    const g = skillTable(21, '貝雷帽'), [beret] = g.players;
+    const ally = g.players.find((p) => p !== beret && p.role === beret.role);
+    const enemy = g.players.find((p) => !g.isBlocker(p) && p.role !== beret.role);
+    const neutral = g.players.find((p) => g.isBlocker(p));
+    for (const p of g.players) {
+        g.publicClues[p.i].confirmed = p.role;
+        p.hand = [0, 1, 2, 3, 4, 5];
+    }
+    beret.hand = [0, 1, 2, 3];
+    const color = D.campColors[enemy.role];
+    const ids = D.cards.filter((c) => c.color === color && c.id > 5).map((c) => c.id);
+    neutral.intel = ids.slice(0, 2);
+    ally.intel = [ids[2]]; // This color cannot win for its holder.
+    beginEffect(g, g.takeTableIntel(beret));
+    assert.equal(g.bot().key, 'pass');
+    choose(g, beret, 'pass');
+    enemy.intel = ids.slice(3, 5);
+    ally.hand = [];
+    beginEffect(g, g.takeTableIntel(beret));
+    assert.equal(g.bot().key, String(enemy.i));
+    choose(g, beret, enemy.i);
+    choose(g, beret, enemy.intel[0]);
+    assert.equal(g.bot().key, String(ally.i));
+    choose(g, beret, ally.i);
+    assert.equal(g.intelCount(enemy, color), 1);
+    assert.equal(ally.hand.length, 1);
+    assert.equal(g.tableIntelHandValue(beret, beret), 0);
+    g.pile = [];
+    assert.ok(g.tableIntelHandValue(beret, beret) > 0);
+});
+
 test('v20 a lethal 擊殺 lets 小馬哥 use or pass 英雄本色 before victory', () => {
     for (const use of [true, false]) {
         const g = skillTable(20, '小馬哥', '黑玫瑰', '職業殺手'), [ma, , killer] = g.players;
