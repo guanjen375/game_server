@@ -84,6 +84,103 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v24 keeps an intercepted direct away from a rival at two, even when the card is probably black', () => {
+    for (const version of [23, 24]) {
+        let blindScores;
+        for (const color of ['藍', '黑']) {
+            const g = factionTable(version, '情報處長', '老金', '六姐');
+            const [ally, defender, sender] = g.players;
+            const card = findCard((c) => c.name === '直達情報' && c.color === color);
+            const intercept = findCard((c) => c.name === '截獲'), lure = findCard((c) => c.name === '調虎離山');
+            sender.hand = [card];
+            sender.intel = [4, 5, D.killMarkers[sender.i][0]];
+            defender.hand = [lure];
+            defender.intel = D.killMarkers[defender.i].slice(0, 2);
+            ally.hand = [intercept];
+            ally.intel = [D.killMarkers[ally.i][0]];
+            beginEffect(g, g.transmitIntel(sender, card, defender.i));
+            assert.equal(g.bot().key, 'accept');
+            // Recreate the recorded refusal even though this BOT now wants to block it.
+            choose(g, defender, 'reject');
+            assert.equal(g.transit.holder, sender.i);
+            if (version >= 24) assert.equal(g.bot().key, 'intercept/' + intercept);
+            choose(g, ally, 'intercept/' + intercept);
+            assert.equal(g.transit.holder, ally.i);
+            assert.equal(g.prompt.seat, defender.i);
+            assert.equal(g.transitColor(g.transit, defender.i), null);
+            assert.ok(g.hiddenColorWeights(defender, sender, '直達', null, defender)[2] > 0.8);
+            const lureOption = g.prompt.options.find((o) => o.card === lure);
+            assert.equal(lureOption.nextRecipient, sender.i);
+            const scores = g.prompt.options.map((o) => o.score);
+            if (blindScores) assert.deepEqual(scores, blindScores);
+            blindScores = scores;
+            assert.equal(g.bot().key, version === 23 ? lureOption.key : 'pass');
+            choose(g, defender, g.bot().key);
+            assert.ok((version === 23 ? sender : ally).intel.includes(card));
+            assert.equal(g.winner, version === 23 && color === '藍' ? sender.role : null);
+        }
+    }
+});
+
+test('v24 a direct lure can rescue a claimant from known black or return a winning color to an ally', () => {
+    const lure = findCard((c) => c.name === '調虎離山'), intercept = findCard((c) => c.name === '截獲');
+    for (const skill of ['換日', '亮劍']) {
+        const rescue = skill === '換日';
+        const g = factionTable(24, '刀鋒', '老金', '貝雷帽', '情報處長');
+        const [red, mover, blue, observer] = g.players;
+        const sender = rescue ? blue : red;
+        const claimant = rescue ? red : observer;
+        const address = rescue ? mover : blue;
+        const card = findCard((c) => c.delivery === '文本' && c.color === '黑' && c.name === '退回');
+        sender.hand = [card];
+        sender.intel = rescue ? [4, 5] : [1, 2];
+        mover.hand = [lure];
+        claimant.hand = [intercept];
+        claimant.intel = D.killMarkers[claimant.i].slice(0, 2);
+        beginEffect(g, g.transmitIntel(sender, card, address.i, skill));
+        choose(g, address, rescue ? 'reject' : 'accept');
+        choose(g, claimant, 'intercept/' + intercept);
+        assert.equal(g.transitColor(g.transit, mover.i), rescue ? '黑' : '紅');
+        assert.equal(g.prompt.seat, mover.i);
+        assert.equal(g.bot().key, 'lure/' + lure + '/' + claimant.i);
+        choose(g, mover, g.bot().key);
+        assert.equal(g.events.findLast((e) => e.kind === 'intel').seat, sender.i);
+        assert.equal(g.intelCount(claimant, '黑'), 2);
+        assert.ok(claimant.alive);
+        assert.equal(g.winner, rescue ? null : sender.role);
+    }
+});
+
+test('v24 leaves a voluntarily accepted direct in place using the mover’s evidence about the sender', () => {
+    let blindScore;
+    for (const swapHiddenRoles of [false, true]) {
+        const g = factionTable(24, '情報處長', '老金', '六姐');
+        const [claimant, mover, sender, , , other] = g.players;
+        if (swapHiddenRoles) [sender.role, other.role] = [other.role, sender.role];
+        for (const p of [sender, other]) {
+            p.camp = D.camps[p.role];
+            g.publicClues[p.i].confirmed = null;
+        }
+        g.publicClues[sender.i].roleEvidence.軍情處 = Math.log(3);
+        sender.hand = [3];
+        sender.intel = [4, 5];
+        claimant.intel = D.killMarkers[claimant.i].slice(0, 2);
+        mover.hand = [findCard((c) => c.name === '調虎離山')];
+        beginEffect(g, g.transmitIntel(sender, 3, claimant.i));
+        choose(g, claimant, 'accept');
+        assert.equal(g.prompt.seat, mover.i);
+        assert.equal(g.transit.intercepted, false);
+        const enemyChance = g.roleProbs(mover)[sender.i].軍情處;
+        assert.ok(enemyChance > 0.5 && enemyChance < 0.9);
+        const score = g.prompt.options.find((o) => o.key.startsWith('lure/')).score;
+        if (swapHiddenRoles) assert.equal(score, blindScore);
+        blindScore = score;
+        assert.equal(g.bot().key, 'pass');
+        choose(g, mover, g.bot().key);
+        assert.ok(claimant.intel.includes(3));
+    }
+});
+
 test('v23 accepts a blind direct that could give the rival a third, including at two black', () => {
     for (const black of [0, 1, 2]) {
         let blindScores;

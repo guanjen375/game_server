@@ -45,19 +45,23 @@ class ObservedMatch extends Match {
             if (actor.role === target.role && color === campColors[actor.role])
                 count('ghostFactionColorPlacement', this.intelCount(target, color) + 1);
         }
-        if (['transmit', 'swap', 'lure', 'intercept'].includes(kind)) this.directRefusal = null;
-        if (kind === 'reject' && tr.delivery === '直達') {
+        if (['transmit', 'swap', 'lure', 'intercept'].includes(kind)) this.directReturn = null;
+        if ((kind === 'reject' || kind === 'lure') && tr.delivery === '直達' && detail.nextRecipient === tr.sender) {
             const sender = this.players[tr.sender];
-            if (relation(actor, sender) === 'opponent' && this.intelCount(sender, campColors[sender.role]) === 2)
-                this.directRefusal = { sender: sender.i, card: tr.cardId };
+            if (relation(actor, sender) === 'opponent' && this.intelCount(sender, campColors[sender.role]) === 2) {
+                const group = kind === 'reject' ? 'directRefusals' : tr.intercepted ? 'directLuresAfterIntercept' : 'directLuresAfterAccept';
+                this.directReturn = { sender: sender.i, card: tr.cardId, group };
+                count(group, 'returned');
+                if (this.cards[tr.cardId].color === campColors[sender.role]) count(group, 'returnedWinningColor');
+            }
         }
         if (kind === 'intel') {
-            this.returnedWinner = detail.delivery === '直達' && this.directRefusal?.sender === actor.i &&
-                this.directRefusal.card === detail.card && detail.color === campColors[actor.role] &&
-                this.intelCount(actor, detail.color) === 3 ? actor.i : null;
-            this.directRefusal = null;
+            this.winningReturn = detail.delivery === '直達' && this.directReturn?.sender === actor.i &&
+                this.directReturn.card === detail.card && detail.color === campColors[actor.role] &&
+                this.intelCount(actor, detail.color) === 3 ? this.directReturn : null;
+            this.directReturn = null;
         }
-        if (kind === 'victory' && actor && this.returnedWinner === actor.i) count('directRefusals', 'gaveSenderVictory');
+        if (kind === 'victory' && actor && this.winningReturn?.sender === actor.i) count(this.winningReturn.group, 'gaveSenderVictory');
         if (kind === 'acceptIntent') {
             this.acceptedKnownBlack = this.transitColor(tr, actor.i) === '黑' ? actor.i : null;
         } else if (['transmit', 'swap', 'reject', 'redirect', 'intercept', 'lure', 'MustAccept', 'intel'].includes(kind)) {
@@ -212,6 +216,9 @@ class ObservedMatch extends Match {
         const p = this.players[this.prompt.seat], sender = this.players[tr.sender], holder = this.players[tr.holder];
         const color = this.cards[tr.cardId].color, own = campColors[p.role];
         const known = tr.faceUp || tr.publicColor || tr.knownTo.includes(p.i);
+        if (tr.delivery === '直達' && tr.intercepted && relation(p, sender) === 'opponent' &&
+            this.intelCount(sender, campColors[sender.role]) === 2 && options.some((o) => o.key.startsWith('lure/')))
+            count('directLuresAfterIntercept', 'decisionsWithLure');
         if ((key === 'accept' || key === 'reject') && tr.delivery === '直達' && relation(p, sender) === 'opponent' &&
             this.intelCount(sender, campColors[sender.role]) === 2 && color === campColors[sender.role]) {
             choice('directWinningColor', key);

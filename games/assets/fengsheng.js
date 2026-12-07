@@ -34,7 +34,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 23;
+    const currentRulesVersion = 24;
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
@@ -1507,31 +1507,34 @@
             return values;
         }
 
+        directDeliveryValues(viewer, sender, recipient, address, locked, discount = 1) {
+            const values = colors.map((color) => discount * this.recipientOutcomeValue(viewer, recipient, color, sender));
+            if (!campRoles.some((role) => this.intelCount(recipient, campColors[role]) === 2)) return { values };
+            // At match point, use the joint odds of this color and this recipient's faction.
+            // A third faction intel ends the game even when delivery takes an extra step.
+            const tr = this.transit?.sender === sender.i && this.transit.delivery === '直達' ? this.transit : null;
+            const rows = this.hiddenColorMass(viewer, sender, '直達', locked, address, tr, recipient);
+            const mass = colors.map((_, i) => rows.reduce((sum, row) => sum + row[i], 0));
+            for (const [i, role] of campRoles.entries()) {
+                if (this.intelCount(recipient, colors[i]) !== 2) continue;
+                const fit = mass[i] ? rows[i][i] / mass[i] : this.roleProbs(viewer)[recipient.i][role];
+                values[i] = fit * (role === viewer.role ? factionWinValue : -factionWinValue);
+            }
+            return { values, prior: !tr?.publicColor && mass.some((v) => v > 0) ? normalize(mass) : null };
+        }
+
         receiptPolicy(holder, sender, delivery, outcomes, locked) {
             const directReturn = this.rulesVersion >= 23 && !this.isBlocker(holder) && delivery === '直達' &&
                 outcomes.length === 1 && outcomes[0].player.i === sender.i;
             const intrinsic = colors.map((color) => directReturn ? this.settledIntelValue(holder, holder, color, sender) :
                 this.recipientOutcomeValue(holder, holder, color, sender));
-            const expectedPass = this.routeValues(holder, sender, outcomes, 1, false);
-            let prior;
-            if (directReturn && campRoles.some((role) => this.intelCount(sender, campColors[role]) === 2)) {
-                // A direct refusal returns to this one sender. Their camp and the color they chose
-                // are correlated, particularly when 亮劍 sends their faction color face down.
-                const tr = this.transit?.sender === sender.i && this.transit.delivery === delivery ? this.transit : null;
-                const rows = this.hiddenColorMass(holder, sender, delivery, locked, holder, tr, sender);
-                const mass = colors.map((_, i) => rows.reduce((sum, row) => sum + row[i], 0));
-                if (!tr?.publicColor && mass.some((v) => v > 0)) prior = normalize(mass);
-                for (const [i, role] of campRoles.entries()) {
-                    if (this.intelCount(sender, colors[i]) !== 2) continue;
-                    const fit = mass[i] ? rows[i][i] / mass[i] : this.roleProbs(holder)[sender.i][role];
-                    expectedPass[i] = fit * (role === holder.role ? factionWinValue : -factionWinValue);
-                }
-            }
+            const returned = directReturn ? this.directDeliveryValues(holder, sender, sender, holder, locked, 0.9) : null;
+            const expectedPass = returned?.values ?? this.routeValues(holder, sender, outcomes, 1, false);
             const pass = directReturn ? expectedPass : this.knownRouteValues(holder, sender, outcomes, expectedPass);
             const own = campColors[holder.role];
             const passOpportunity = outcomes.length > 1 ? 3.5 : 0.6;
             const take = intrinsic.map((v, i) => own && i < 2 && colors[i] !== own ? v - passOpportunity : v);
-            prior ??= this.hiddenColorWeights(holder, sender, delivery, locked, holder);
+            const prior = returned?.prior ?? this.hiddenColorWeights(holder, sender, delivery, locked, holder);
             const blindTake = meanValue(prior, take);
             const blindPass = meanValue(prior, expectedPass);
             const privateInspection = this.rulesVersion >= 6 && (delivery !== '文本' || this.transit?.swappedBy != null);
@@ -1844,6 +1847,17 @@
             const tr = this.transit;
             const sender = this.players[tr.sender];
             const holder = this.players[tr.holder];
+            if (this.rulesVersion >= 24 && !this.isBlocker(viewer) && tr.delivery === '直達' &&
+                (actionLabel === '調虎離山' || actionLabel === '截獲')) {
+                // Passing leaves the direct with the current claimant. A lure returns it
+                // straight to the sender, including after an intercept changed the claimant.
+                const address = this.players[tr.intended] || this.players[tr.directTarget];
+                const locked = tr.lockedAtSend ? address : null;
+                const before = this.directDeliveryValues(viewer, sender, holder, address, locked).values;
+                const intercept = actionLabel === '截獲';
+                const after = this.directDeliveryValues(viewer, sender, intercept ? actor : sender, address, locked, intercept ? 1 : 0.9).values;
+                return after.map((value, i) => value - before[i]);
+            }
             const route = this.transitRoute(tr);
             const original = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, route, tr.knownTo), 0, knowsColor);
             let after;
