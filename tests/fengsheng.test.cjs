@@ -84,9 +84,127 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
-test('v30 a first-round BOT 擊殺 draws only from other living BOTs, without targeting evidence', () => {
-    for (const [roll, expected] of [[0, 2], [0.99, 5]]) {
-        const g = factionTable(30, '老金', '刀鋒', '小馬哥', '職業殺手');
+test('v31 only 愛情 can burn a 擊殺 marker, with a cancellable choice when two blacks are present', () => {
+    for (const burnMarker of [false, true]) {
+        const g = factionTable(31, '大美女', '老金', '職業殺手', '閃靈'), [beauty, ally, killer, flash] = g.players;
+        const ordinary = D.cards.find(c => c.color === '黑' && c.name === '退回').id;
+        const burn = D.cards.find(c => c.name === '燒毀').id;
+        const marker = D.killMarkers[ally.i][0];
+        beauty.hand = [burn];
+        ally.intel = [marker];
+        assert.equal(g.burnableIntel(ally, '黑').length, 0);
+        assert.equal(g.removeIntelCard(ally, marker), false);
+        assert.equal(g.sniperTargets(flash).includes(ally), false);
+        beginEffect(g, g.runTurn(beauty));
+        assert.ok(!g.prompt.options.some(o => o.key === 'use/燒毀/' + burn));
+        choose(g, beauty, 'skill/愛情');
+        choose(g, beauty, 'cancel');
+        ally.intel.unshift(ordinary);
+        choose(g, beauty, 'skill/愛情');
+        choose(g, beauty, ally.i);
+        assert.deepEqual(g.view(beauty.i).options.map(o => o.card).filter(id => id != null), [ordinary, marker]);
+        assert.ok(!g.move(beauty.i, { key: String(D.killMarkers[killer.i][0]) }));
+        choose(g, beauty, 'cancel');
+        assert.ok(!beauty.usedTurn.愛情);
+        assert.deepEqual(ally.intel, [ordinary, marker]);
+        choose(g, beauty, 'skill/愛情');
+        choose(g, beauty, ally.i);
+        choose(g, beauty, burnMarker ? marker : ordinary);
+        assert.equal(beauty.usedTurn.愛情, true);
+        assert.deepEqual(ally.intel, [burnMarker ? ordinary : marker]);
+        assert.equal(g.discard.includes(ordinary), !burnMarker);
+        assert.ok(!g.discard.includes(marker));
+        const event = g.events.find(e => e.skill === '愛情');
+        assert.equal(event.card, burnMarker ? marker : ordinary);
+        assert.ok(event.text.includes(burnMarker ? '【擊殺】' : '【退回】'));
+        assert.ok(!g.move(beauty.i, { key: 'skill/愛情' }));
+    }
+});
+
+test('v31 BOT 愛情 weighs the holder’s danger and removes the protected black first', () => {
+    const g = factionTable(31, '大美女', '老金', '職業殺手'), [beauty, ally, enemy, , neutral] = g.players;
+    beauty.ai = true;
+    beauty.intel = [D.blackMarkers[beauty.i][0]];
+    const ordinary = D.blackMarkers[ally.i][0];
+    ally.intel = [ordinary, D.killMarkers[ally.i][0]];
+    for (const p of [enemy, neutral]) p.intel = D.killMarkers[p.i].slice(0, 2);
+    beginEffect(g, g.runTurn(beauty));
+    for (const expected of ['skill/愛情', String(ally.i), String(ally.intel[1])]) {
+        assert.equal(g.bot().key, expected);
+        choose(g, beauty, expected);
+    }
+    assert.deepEqual(ally.intel, [ordinary]);
+    beauty.intel = [D.killMarkers[beauty.i][0]];
+    ally.intel = [];
+    beginEffect(g, g.runTurn(beauty));
+    choose(g, beauty, g.bot().key);
+    assert.equal(g.bot().key, String(beauty.i));
+    choose(g, beauty, g.bot().key);
+    assert.deepEqual(beauty.intel, []);
+    beginEffect(g, g.runTurn(beauty));
+    assert.equal(g.bot().key, 'pass');
+    assert.ok(!beauty.usedTurn.愛情);
+
+    const independent = factionTable(31, '老金', '小馬哥', '六姐', '職業殺手', '大美女');
+    const neutralBeauty = independent.players[4];
+    neutralBeauty.intel = [D.killMarkers[4][0]];
+    independent.players[0].intel = D.killMarkers[0].slice(0, 2);
+    beginEffect(independent, independent.runTurn(neutralBeauty));
+    choose(independent, neutralBeauty, independent.bot().key);
+    assert.equal(independent.bot().key, String(neutralBeauty.i));
+
+    beauty.intel = D.killMarkers[beauty.i].slice(0, 2);
+    enemy.ai = false;
+    beginEffect(g, g.placeBlackIntel(enemy, '擊殺'));
+    choose(g, enemy, beauty.i);
+    assert.ok(!beauty.alive);
+    assert.equal(g.intelCount(beauty, '黑'), 3);
+});
+
+test('v31 BOTs slightly favor hostile 大美女 across black intel, theft and denial, with the largest preference for 職業殺手', () => {
+    const g = factionTable(31, '職業殺手', '怪盜九九', '大美女', '情報處長', '貝雷帽', '閃靈');
+    const [killer, thief, beauty, rival, blocker, flash] = g.players;
+    const black = D.cards.find(c => c.color === '黑' && c.delivery === '直達').id;
+    const blue = D.cards.filter(c => c.color === '藍').map(c => c.id);
+    beauty.intel = [blue[0]];
+    rival.intel = [blue[1]];
+    const killerBonus = g.attackTargetScore(killer, beauty, { kill: true }) - g.attackTargetScore(killer, rival, { kill: true });
+    const ordinaryBonus = g.attackTargetScore(thief, beauty) - g.attackTargetScore(thief, rival);
+    assert.ok(killerBonus > ordinaryBonus && ordinaryBonus > 0);
+    assert.ok(g.lockedIntelScore(thief, beauty, black) > g.lockedIntelScore(thief, rival, black));
+    const swap = D.cards.find(c => c.name === '調包' && c.color === '黑').id;
+    const replacing = target => ({ sender: killer.i, holder: target.i, faceUp: true, knownTo: [], cardId: blue[4] });
+    assert.ok(g.swapValue(thief, replacing(beauty), swap) > g.swapValue(thief, replacing(rival), swap));
+    assert.ok(g.sniperCardBurnScore(flash, beauty, blue[0]) > g.sniperCardBurnScore(flash, rival, blue[1]));
+    assert.ok(g.trueIntelRemovalValue(blocker, beauty, '藍') > g.trueIntelRemovalValue(blocker, rival, '藍'));
+    beauty.hand = [blue[2]];
+    rival.hand = [blue[3]];
+    assert.ok(g.probeTargetScore(thief, beauty, D.probeKinds.blueDiscard) > g.probeTargetScore(thief, rival, D.probeKinds.blueDiscard));
+    beginEffect(g, g.stealRandomHand(thief, '陰謀'));
+    assert.equal(g.bot().key, String(beauty.i));
+
+    g.roundNo = 2;
+    killer.ai = true;
+    beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+    assert.equal(g.bot().key, String(beauty.i));
+    rival.intel.push(...D.blackMarkers[rival.i].slice(0, 2));
+    beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+    assert.equal(g.bot().key, String(rival.i));
+    assert.equal(g.loveThreat(rival, beauty), 0);
+    assert.equal(g.loveThreat(thief, beauty, '打醬油'), 0);
+    const neutral = factionTable(31, '職業殺手', '六姐', '情報處長', '怪盜九九', '大美女');
+    assert.equal(neutral.loveThreat(neutral.players[0], neutral.players[4]), 0);
+    assert.ok(neutral.attackTargetScore(neutral.players[0], neutral.players[4], { kill: true }) < 0);
+    const hidden = skillTable(31, '職業殺手', '大美女');
+    const [observer, unknown] = hidden.players;
+    assert.equal(hidden.loveThreat(observer, unknown), 0);
+    unknown.role = '打醬油';
+    assert.equal(hidden.loveThreat(observer, unknown), 0);
+});
+
+test('a first-round BOT 擊殺 draws only from other living BOTs, without targeting evidence or hero preferences', () => {
+    for (const [version, roll, expected] of [[30, 0, 2], [30, 0.99, 5], [31, 0, 2], [31, 0.99, 5]]) {
+        const g = factionTable(version, '老金', '刀鋒', '小馬哥', '職業殺手');
         const killer = g.players[3];
         g.roundNo = 1;
         g.players.forEach(p => { p.ai = [2, 3, 5, 7].includes(p.i); });

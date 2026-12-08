@@ -130,7 +130,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 30, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 31, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -553,6 +553,31 @@ async function checkInquiry(page) {
     assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 9, 8, 7]);
 }
 
+async function checkLove(page) {
+    const { target, ordinary, marker } = await page.evaluate(() => {
+        game.start(11);
+        game.choose({ hero: '大美女' });
+        game.clearPlayback();
+        const g = game.match, beauty = g.players[0], target = g.players[1];
+        const ordinary = g.pile.find(id => g.cards[id].color === '黑');
+        g.pile.splice(g.pile.indexOf(ordinary), 1);
+        const marker = FengshengData.killMarkers[target.i][0];
+        target.intel = [ordinary, marker];
+        g.driver = g.runTurn(beauty);
+        g.resume();
+        game.refresh(g.view(beauty.i), true);
+        return { target: target.i, ordinary, marker };
+    });
+    await page.click('#actions [data-choice="skill/愛情"]');
+    await page.click('#rivals .seat.target[data-seat="' + target + '"]');
+    const pick = '#actions [data-choice="' + marker + '"]';
+    assert.match(await page.$eval(pick, el => el.textContent), /【擊殺】/);
+    await checkViewport(page, [pick, '#actions [data-choice="' + ordinary + '"]']);
+    await page.click(pick);
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.players[0].usedLove);
+    assert.deepEqual(await page.evaluate(i => game.view.players[i].intel, target), [ordinary]);
+}
+
 async function checkRoundBurn(page) {
     const target = await page.evaluate(() => {
         game.start(11);
@@ -960,8 +985,8 @@ async function checkCardFaces(frame, columns) {
         for (const [hero, rule] of [
             ['小馬哥', /獲得一張黑情報/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至六張/], ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
-            ['職業殺手', /擊殺.*無法移除.*直接陣亡/],
-            ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次/],
+            ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
+            ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次.*【擊殺】放置的黑情報/],
             ['刀鋒', /亮劍.*無法被【調包】/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
@@ -1019,6 +1044,7 @@ async function checkCardFaces(frame, columns) {
         ));
         await checkUndo(b);
         await checkSpentSkill(b);
+        await checkLove(b);
         await checkRoundBurn(b);
         await checkInquiry(b);
         await checkSniperUses(b);

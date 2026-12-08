@@ -102,6 +102,14 @@ class ObservedMatch extends Match {
             count('factionKiller', 'placements');
             count('factionKiller', 'onIndependent', Number(this.isBlocker(target)));
             count('factionKiller', 'onSuspectedIndependent', Number(this.roleProbs(actor, false)[target.i].打醬油 >= 0.9));
+            if (this.roundNo > 1 && this.alivePlayers().some(p => p.hero === '大美女')) {
+                count('factionKiller', 'placementsWithLivingBeautyAfterOpening');
+                count('factionKiller', 'onBeautyAfterOpening', Number(target.hero === '大美女'));
+            }
+        }
+        if (kind === 'skill' && detail.skill === '愛情') {
+            count('beauty', 'burns');
+            count('beauty', 'killerMarkersBurned', Number(!!this.cards[detail.card]?.protectedIntel));
         }
         if (kind === 'skill' && detail.skill === '偷天' && version >= 16) {
             const [owner, dest] = detail.targets;
