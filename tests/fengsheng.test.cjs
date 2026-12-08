@@ -84,6 +84,188 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v32 gives all twelve probes the same rule and preserves the v31 faces for replays', () => {
+    const rule = '指定一名其他存活角色，私下查看他的陣營（潛伏戰線、軍情處或打醬油）。若他和你同陣營，他摸一張牌；否則他棄一張手牌。';
+    const probes = D.cardsForVersion(32).filter(c => c.name === '試探');
+    const old = D.cardsForVersion(31).filter(c => c.name === '試探');
+    assert.equal(probes.length, 12);
+    assert.equal(new Set(old.map(c => c.probeTitle)).size, 4);
+    assert.deepEqual(probes.map(c => [c.id, c.color, c.delivery]), old.map(c => [c.id, c.color, c.delivery]));
+    for (const c of probes) {
+        assert.equal(c.shortRule, rule);
+        assert.equal(c.probeTitle, null);
+        assert.equal(c.probe, null);
+        assert.equal(c, D.facesForVersion(32)[c.id]);
+        assert.equal(D.facesForVersion(31)[c.id].probeTitle, D.probeKinds[D.facesForVersion(31)[c.id].probe].title);
+        for (const color of ['紅', '藍']) {
+            const converted = D.facesForVersion(32)[D.bladeFace(c.id, color)];
+            assert.deepEqual([converted.printedId, converted.color, converted.delivery], [c.id, color, '直達']);
+            assert.match(converted.shortRule, /亮劍|轉為刀鋒/);
+        }
+    }
+});
+
+test('v32 only the probing seat learns the exact faction, including on an empty discard or full draw', () => {
+    const lineup = ['致命香水', '老金', '譯電員', '貝雷帽', '怪盜九九', '小馬哥', '禮服蒙面人', '大美女'];
+    // Red ally, blue ally, rival, neutral target, neutral actor facing each faction and another neutral.
+    for (const [actorSeat, targetSeat, draw, handSize] of [
+        [1, 0, true, 2], [3, 2, true, 2], [1, 2, false, 2], [1, 4, false, 2],
+        [4, 1, false, 2], [4, 2, false, 2], [4, 7, false, 2], [1, 0, true, 6], [1, 4, false, 0]
+    ]) {
+        const g = factionTable(32, ...lineup);
+        g.publicClues.forEach(clue => { clue.confirmed = null; });
+        const actor = g.players[actorSeat], target = g.players[targetSeat], observer = g.players[5];
+        const oldOdds = g.roleProbs(observer)[target.i];
+        const card = findCard(c => c.name === '試探');
+        const cards = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        actor.hand = [card, cards[0]];
+        target.hand = cards.slice(1, 1 + handSize);
+        g.pile = cards.slice(8);
+        const before = target.hand.slice(), next = g.pile.at(-1);
+        beginEffect(g, g.useFunctionCard(actor, card, g.resolveProbe(actor, card, target)));
+        if (!draw && handSize) {
+            assert.match(g.view(target.i).prompt, /請為【試探】棄置一張手牌/);
+            assert.equal(g.view(actor.i).prompt, '');
+            assert.equal(g.move(actor.i, { key: String(before[1]) }), false);
+            choose(g, target, before[1]);
+            assert.deepEqual(target.hand, before.filter(id => id !== before[1]));
+            assert.ok(g.discard.includes(before[1]));
+        } else {
+            assert.deepEqual(target.hand, draw && handSize < 6 ? [...before, next] : before);
+            assert.equal(g.pile.includes(next), !draw || handSize === 6);
+        }
+        assert.equal(g.prompt, null);
+        assert.ok(g.discard.includes(card));
+        assert.equal(g.knownRoleOf(actor, target), target.role);
+        assert.equal(g.view(actor.i).players[target.i].probeResult.role, target.role);
+        assert.equal(g.roleProbs(actor)[target.i][target.role], 1);
+        assert.equal(g.observedProbes[actor.i].get(target.i), true);
+        assert.deepEqual(g.roleProbs(observer)[target.i], oldOdds);
+        assert.equal(g.publicClues[target.i].confirmed, null);
+        const privateResult = g.view(actor.i).events.find(e => e.kind === 'probe');
+        assert.ok(privateResult.text.includes('【' + target.role + '】'));
+        const publicResult = g.events.find(e => e.kind === 'probe');
+        for (const seat of [-1, ...g.players.filter(p => p !== actor).map(p => p.i)]) {
+            const view = g.view(seat);
+            assert.equal(view.players[target.i].probeResult, undefined);
+            assert.deepEqual(view.events.find(e => e.kind === 'probe'), publicResult);
+            assert.equal(publicResult.text, '對' + target.hero + '的【試探】已結算');
+            assert.equal(view.events.find(e => e.as === '試探').effect, undefined);
+        }
+    }
+});
+
+test('v32 resolves 城府, the chosen discard, 拷問 then 隔牆有耳, and refreshes the listener on the next player turn', () => {
+    const g = factionTable(32, '六姐', '情報處長', '老鬼', '致命香水', '貝雷帽');
+    const [six, chief, ghost, next] = g.players;
+    const probes = D.cards.filter(c => c.name === '試探').map(c => c.id);
+    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.turn = six.i;
+    g.turnNo = 10;
+    six.hand = probes.slice(0, 2);
+    const startHand = g.pile.slice(-2).reverse();
+    beginEffect(g, g.useFunctionCard(six, probes[0], g.resolveProbe(six, probes[0], ghost)));
+    assert.deepEqual(ghost.hand, startHand);
+    choose(g, ghost, startHand[1]);
+    assert.match(g.prompt.text, /拷問/);
+    assert.deepEqual(ghost.hand, [startHand[0]]);
+    choose(g, six, 'yes');
+    assert.deepEqual(ghost.hand, []);
+    assert.equal(six.hand[1], startHand[0]);
+    assert.equal(six.hand.length, 5);
+    assert.deepEqual(g.events.filter(e => e.kind === 'probe' || e.skill).map(e => e.skill || e.kind),
+        ['城府', 'probe', '拷問', '隔牆有耳']);
+    beginEffect(g, g.useFunctionCard(six, probes[1], g.resolveProbe(six, probes[1], next)));
+    assert.equal(chief.hand.length, 1);
+    g.turn = next.i;
+    g.turnNo++;
+    next.hand = [probes[2]];
+    beginEffect(g, g.useFunctionCard(next, probes[2], g.resolveProbe(next, probes[2], six)));
+    choose(g, six, six.hand[0]);
+    assert.deepEqual(g.events.filter(e => e.skill === '隔牆有耳').map(e => e.turnNo), [10, 11]);
+    assert.equal(chief.hand.length, 2);
+});
+
+test('v32 bots weigh missing faction information and the actual gain or discard, and use verified roles afterward', () => {
+    const g = factionTable(32, '致命香水', '譯電員', '老金', '貝雷帽', '小馬哥', '怪盜九九');
+    const [actor, ally, rival, unknown, blocker] = g.players;
+    for (const seat of [unknown.i, 5, 6, 7]) g.publicClues[seat].confirmed = null;
+    const cards = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.pile = cards.slice(7);
+    ally.hand = cards.slice(0, 6);
+    rival.hand = [];
+    const emptyRival = g.probeTargetScore(actor, rival), fullAlly = g.probeTargetScore(actor, ally);
+    assert.ok(g.probeTargetScore(actor, unknown) > emptyRival);
+    assert.equal(g.probeTargetScore(blocker, unknown), g.probeTargetScore(blocker, rival));
+    rival.hand = [cards[6]];
+    ally.hand.pop();
+    assert.ok(g.probeTargetScore(actor, rival) > emptyRival);
+    assert.ok(g.probeTargetScore(actor, ally) > fullAlly);
+    assert.ok(g.probeTargetScore(blocker, rival) > g.probeTargetScore(blocker, unknown));
+    const before = g.probeTargetScore(actor, unknown);
+    const other = g.players[7];
+    [unknown.role, other.role] = [other.role, unknown.role];
+    assert.equal(g.probeTargetScore(actor, unknown), before);
+    beginEffect(g, g.resolveProbe(actor, findCard(c => c.name === '試探'), unknown));
+    assert.equal(g.knownRoleOf(actor, unknown), unknown.role);
+    assert.equal(g.inquiryTargetScore(actor, unknown), 0);
+    assert.equal(g.allyProb(actor, unknown), Number(actor.role === unknown.role));
+});
+
+test('v32 observers model a BOT’s exact private checks without seeing their results', () => {
+    for (const alsoCheckAnother of [false, true]) {
+        const forecasts = [];
+        for (const secret of ['軍情處', '打醬油']) {
+            const g = skillTable(32, '小馬哥', '情報處長', '老金', '大美女');
+            const [observer, actor, target, other] = g.players;
+            actor.role = '潛伏戰線';
+            target.role = secret;
+            for (const q of alsoCheckAnother ? [other, target] : [target]) {
+                beginEffect(g, g.resolveProbe(actor, findCard(c => c.name === '試探'), q));
+                assert.equal(g.knownRoleOf(actor, q), q.role);
+                assert.equal(g.knownRoleOf(observer, q), null);
+            }
+            const before = g.roleProbs(observer)[target.i];
+            g.observeSupport(actor, target, '調度');
+            const after = g.roleProbs(observer)[target.i];
+            assert.notDeepEqual(after, before);
+            forecasts.push(after);
+        }
+        assert.deepEqual(forecasts[0], forecasts[1]);
+    }
+});
+
+test('v32 sending a probe via 亮劍 does not read the recipient or trigger 隔牆有耳', () => {
+    const g = factionTable(32, '刀鋒', '情報處長');
+    const [blade, chief] = g.players;
+    const probe = findCard(c => c.name === '試探' && c.color === '黑');
+    blade.hand = [probe];
+    beginEffect(g, g.runTurn(blade));
+    choose(g, blade, 'sendDirect/' + probe);
+    choose(g, blade, chief.i);
+    assert.equal(g.view(chief.i).transit.protectedFromSwap, true);
+    choose(g, chief, 'accept');
+    assert.equal(g.cards[chief.intel[0]].printedId, probe);
+    assert.deepEqual(chief.hand, []);
+    assert.equal(blade.probeResults.size, 0);
+    assert.ok(!g.events.some(e => e.kind === 'probe' || e.skill === '隔牆有耳'));
+});
+
+test('v31 retains partial probe misses and triggers the listener after each probe in one turn', () => {
+    const g = factionTable(31, '老金', '情報處長', '小馬哥');
+    const [actor, chief, rival] = g.players;
+    g.publicClues.forEach(clue => { clue.confirmed = null; });
+    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    const probes = D.cardsForVersion(31).filter(c => c.probe === 'redDraw').slice(0, 2);
+    actor.hand = probes.map(c => c.id);
+    for (const c of probes) beginEffect(g, g.useFunctionCard(actor, c.id, g.resolveProbe(actor, c.id, rival)));
+    assert.equal(chief.hand.length, 2);
+    assert.equal(rival.hand.length, 0);
+    assert.equal(actor.probeResults.get(rival.i).role, null);
+    assert.deepEqual(actor.probeResults.get(rival.i).excluded, ['潛伏戰線']);
+    assert.equal(g.events.filter(e => e.skill === '隔牆有耳').length, 2);
+});
+
 test('v31 only 愛情 can burn a 擊殺 marker, with a cancellable choice when two blacks are present', () => {
     for (const burnMarker of [false, true]) {
         const g = factionTable(31, '大美女', '老金', '職業殺手', '閃靈'), [beauty, ally, killer, flash] = g.players;
@@ -1954,7 +2136,7 @@ test('v16 陽謀 works on a returned send and senderless black, while 陰謀 nee
     const g = skillTable(16, '怪盜九九'), [thief, receiver, source] = g.players;
     const [first, second, third] = D.cards.filter((c) => c.name === '截獲' && c.color === '黑').map((c) => c.id);
     const direct = findCard((c) => c.name === '直達情報' && c.color === '黑');
-    source.hand = D.cards.filter((c) => c.probe && c.color === '紅').map((c) => c.id);
+    source.hand = D.cardsForVersion(16).filter((c) => c.probe && c.color === '紅').map((c) => c.id);
     thief.hand = [direct];
     beginEffect(g, g.transmitIntel(thief, direct, receiver.i));
     choose(g, receiver, 'reject');
@@ -2223,7 +2405,7 @@ test('v22 removes only the six printed 破譯 cards and keeps earlier decks and 
     const previous = D.cardsForVersion(21);
     assert.equal(D.cards.length, 69);
     assert.equal(previous.length, 75);
-    assert.deepEqual(D.cards, previous.filter((c) => c.name !== '破譯'));
+    assert.deepEqual(D.cardsForVersion(22), previous.filter((c) => c.name !== '破譯'));
     const seats = botSeats(8);
     seats[0].ai = false;
     const g = new Match(seats, 11);
@@ -2249,7 +2431,7 @@ test('v22 removes only the six printed 破譯 cards and keeps earlier decks and 
     assert.equal(D.cards.filter((c) => c.name === '調包').length, 14);
     assert.deepEqual(D.cardsForVersion(3).filter((c) => !c.probe), D.legacy.cards.filter((c) => !c.probe));
     for (const color of ['紅', '藍', '黑']) {
-        const printed = D.cards.filter((c) => c.color === color && c.probe).map((c) => c.probe).sort();
+        const printed = D.cardsForVersion(22).filter((c) => c.color === color && c.probe).map((c) => c.probe).sort();
         assert.deepEqual(printed, Object.keys(D.probeKinds).sort());
     }
     assert.equal(D.legacy.cards.length, 81);

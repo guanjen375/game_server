@@ -39,6 +39,7 @@ class ObservedMatch extends Match {
     event(kind, actor, text, detail = {}) {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
+        if (kind === 'card' && detail.as === '試探') count('probes', 'played');
         if (kind === 'skill' && detail.skill === '鬼手' && detail.placing && campColors[actor.role]) {
             const target = this.players[detail.target], color = this.cards[detail.card].color;
             count('factionGhost', 'uses');
@@ -306,4 +307,6 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
         for (const [key, value] of Object.entries(row)) total[key] = (total[key] || 0) + value;
     }
 }
-console.log(JSON.stringify({ version, games, firstSeed, maxSteps, completed: games - skipped.length, skipped, counts: totals }, null, 2));
+const completed = games - skipped.length;
+const probesPerCompletedGame = completed ? (totals.probes?.played || 0) / completed : null;
+console.log(JSON.stringify({ version, games, firstSeed, maxSteps, completed, skipped, probesPerCompletedGame, counts: totals }, null, 2));

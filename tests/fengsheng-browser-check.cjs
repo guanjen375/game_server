@@ -130,7 +130,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 31, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 32, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -215,6 +215,42 @@ async function checkPrivateProbe(page) {
     assert.equal(result.earlyMarker, undefined);
     assert.doesNotMatch(result.earlyStatus + result.observer.status + result.observer.badge, /私查確認|已公開/);
     assert.deepEqual(result.observer.log, ['刀鋒對黑玫瑰使用【試探】', '對黑玫瑰的【試探】已結算']);
+}
+
+async function checkFactionProbe(page) {
+    const { card, target, observer } = await page.evaluate(() => {
+        game.start(11);
+        game.choose({ hero: '小馬哥' });
+        game.clearPlayback();
+        const g = game.match;
+        const actor = g.players[0];
+        const target = g.players.find(p => p.role === '打醬油' && !g.hasSkill(p, '城府') && !g.hasSkill(p, '就計'));
+        const card = g.cards.find(c => c.name === '試探').id;
+        actor.hand = [card, g.cards.find(c => c.name === '直達情報').id];
+        target.hand = [];
+        g.prompt.options = g.buildPlayOptions(actor);
+        game.refresh(g.view(actor.i), true);
+        return { card, target: target.i, observer: g.players.find(p => p !== actor && p !== target).i };
+    });
+    const face = '#hand [data-card="' + card + '"]';
+    assert.match(await page.$eval(face + ' .fs-card-sub', el => el.textContent), /私下查看他的陣營（潛伏戰線、軍情處或打醬油）/);
+    await page.click(face);
+    await page.click('#actions [data-choice="use/試探/' + card + '"]');
+    assert.match(await page.$eval('#decision', el => el.textContent), /只有你會得知他的陣營/);
+    await page.click('#rivals .seat.target[data-seat="' + target + '"]');
+    await page.waitForFunction(() => !game.running && !game.items.length);
+    const result = await page.evaluate(({ target, observer }) => {
+        const badge = () => document.querySelector('#rivals [data-seat="' + target + '"] .identity').textContent;
+        const result = () => game.view.events.find(e => e.kind === 'probe').text;
+        const mine = [badge(), result()];
+        game.syncRoom({ ...game.match.view(observer), round: 91 }, observer);
+        clearTimeout(game.botTimer);
+        return { mine, other: [badge(), result()] };
+    }, { target, observer });
+    assert.match(result.mine[0], /私查確認/);
+    assert.match(result.mine[1], /僅你可見.*陣營是【打醬油】/);
+    assert.doesNotMatch(result.other[0], /私查確認|已公開/);
+    assert.match(result.other[1], /^對.+的【試探】已結算$/);
 }
 
 async function checkBurnRescue(page, selfRescue = false) {
@@ -969,6 +1005,7 @@ async function checkCardFaces(frame, columns) {
         await b.click('#rulesBtn');
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 20、直達 32、文本 17/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
+        assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
         assert.match(await b.$eval('#roundBurnRules:not([hidden])', el => el.textContent), /每人每輪最多自動燒毀一張/);
         assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
@@ -987,7 +1024,7 @@ async function checkCardFaces(frame, columns) {
             ['禮服蒙面人', /悼亡.*陣亡.*補至六張/], ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
             ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
             ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次.*【擊殺】放置的黑情報/],
-            ['刀鋒', /亮劍.*無法被【調包】/]
+            ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
             const detail = await b.$eval('#heroDetail', el => el.textContent);
@@ -1054,6 +1091,7 @@ async function checkCardFaces(frame, columns) {
         await checkRecipientPreview(b);
         await checkInterceptThenSwap(b);
         await checkPrivateProbe(b);
+        await checkFactionProbe(b);
         await checkBurnRescue(b);
         await checkBurnRescue(b, true);
         await checkResponseOrder(b);

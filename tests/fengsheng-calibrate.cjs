@@ -24,8 +24,10 @@ function sample(context, color) {
 
 class CalibrationMatch extends Match {
     *resolveProbe(actor, id, target) {
-        sample(handContext(this, actor, target, 'probe', actor.hand.length + 1),
-            campColors[probeKinds[this.cards[id].probe].targetRole]);
+        if (this.rulesVersion < 32) {
+            sample(handContext(this, actor, target, 'probe', actor.hand.length + 1),
+                campColors[probeKinds[this.cards[id].probe].targetRole]);
+        }
         yield* super.resolveProbe(actor, id, target);
     }
 

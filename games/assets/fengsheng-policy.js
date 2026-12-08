@@ -54,6 +54,8 @@
     }
 
     function probeHistory(game, actor, target, counts) {
+        // A completed v32 probe always identifies this seat to its actor. Only the fact of the check is public.
+        if (game.rulesVersion >= 32) return true;
         const previous = game.observedProbes[actor.i].get(target.i) || factions.map(() => [1, 1]);
         return factions.map((role, s) => {
             const base = game.assumedPlayer(actor, role);
@@ -67,8 +69,7 @@
         });
     }
 
-    // The audience sees whom a completed probe tested. Its color and result stay private.
-    // Red-only, blue-only and both colors exhaust the possible private transcripts for one target.
+    // Older probes could have tested only red, only blue, or both across several plays.
     function probeView(role, test) {
         if (test === 2 || role === test) return { role: factions[role] };
         return { excluded: [factions[test]] };
@@ -82,8 +83,15 @@
         if (!expected.weighted.length) return [];
         const views = [];
         if (probes.length === 1) {
-            const [seat, history] = probes[0], [red, blue] = history[side];
+            const [seat, history] = probes[0];
             for (const [r, role] of factions.entries()) {
+                if (history === true) {
+                    const weight = expected.probs[seat][role];
+                    if (weight) views.push({ model: { ...base, probeResults: new Map([[seat, { role }]]) },
+                        weight, roles: { [seat]: r } });
+                    continue;
+                }
+                const [red, blue] = history[side];
                 for (const [test, chance] of [red, blue, Math.max(0, 1 - red - blue)].entries()) {
                     const weight = expected.probs[seat][role] * chance;
                     if (!weight) continue;
@@ -93,7 +101,7 @@
             }
             return views;
         }
-        // Stratify the joint roster and unknown probe colors when several targets were tested.
+        // Sample the joint roster for multiple targets. Only older probes also need a color sample.
         // Fixed quadrature keeps replays deterministic and never consumes the match RNG.
         let pos = 0, upper = expected.weighted[0].weight;
         const strata = 12;
@@ -102,9 +110,14 @@
             while (u > upper && pos + 1 < expected.weighted.length) upper += expected.weighted[++pos].weight;
             const roster = expected.weighted[pos].roles, probeResults = new Map(), roles = {};
             for (const [seat, history] of probes) {
-                const v = ((k + 0.5) * 0.61803398875 + (seat + 1) * 0.41421356237) % 1;
-                const [red, blue] = history[side], r = factions.indexOf(roster[seat]);
+                const r = factions.indexOf(roster[seat]);
                 roles[seat] = r;
+                if (history === true) {
+                    probeResults.set(seat, { role: roster[seat] });
+                    continue;
+                }
+                const v = ((k + 0.5) * 0.61803398875 + (seat + 1) * 0.41421356237) % 1;
+                const [red, blue] = history[side];
                 probeResults.set(seat, probeView(r, v < red ? 0 : v < red + blue ? 1 : 2));
             }
             views.push({ model: { ...base, probeResults }, weight: 1 / strata, roles });

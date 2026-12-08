@@ -36,7 +36,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 31;
+    const currentRulesVersion = 32;
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
@@ -1252,7 +1252,48 @@
             return best;
         }
 
+        factionProbeValue(viewer, actor, target) {
+            const castle = this.hasSkill(target, '城府') ? this.drawableCount(target, 2) : 0;
+            const hand = target.hand.length + castle;
+            const stock = this.pile.length + this.discard.length - castle;
+            const draws = hand < D.handLimit && stock > 0;
+            const discard = hand ? 4.5 + (hand <= 2 ? 2 : 0) : 0;
+            if (viewer.i === actor.i && this.isBlocker(viewer)) {
+                // Everyone discards for a neutral actor. 城府 may first replenish the target's hand.
+                return discard * (1 - castle) + (hand && !castle ? this.playerWinDanger(viewer, target) * 0.35 : 0);
+            }
+
+            const odds = this.roleProbs(viewer)[target.i];
+            let value = 0, sameCamp = 0;
+            for (const role of this.factions) {
+                if (!odds[role]) continue;
+                let same = 0;
+                if (role !== '打醬油') {
+                    same = viewer.i === actor.i ? (viewer.role === role ? odds[role] : 0) :
+                        this.jointProb(viewer, roster => roster[actor.i] === role && roster[target.i] === role);
+                }
+                sameCamp += same;
+                const alignment = target.i === viewer.i || role === viewer.role && role !== '打醬油' ? 1 : role === '打醬油' ? -0.35 : -1;
+                const progress = campColors[role] ? this.intelCount(target, campColors[role]) : 0;
+                const pressure = hand ? progress + 0.5 * this.loveThreat(viewer, target, role, odds) : 0;
+                value += alignment * (odds[role] * castle * 3 + same * Number(draws) * 4 -
+                    (odds[role] - same) * (discard + pressure));
+            }
+            const actorAlly = this.allyProb(viewer, actor);
+            const actorSpace = this.handSpace(actor) + Number(viewer.i === actor.i);
+            if (this.hasSkill(actor, '拷問') && actorSpace > 0) {
+                const canSteal = sameCamp * Number(hand + Number(draws) > 0) + (1 - sameCamp) * Number(hand > 1);
+                const extra = Math.min(this.interrogationDrawCount, actorSpace - 1, stock);
+                value += canSteal * (3.5 * (actorAlly - this.allyProb(viewer, target)) + extra * (2 * actorAlly - 1) * 3.5);
+            }
+            if (this.hasSkill(actor, '隔牆有耳') && actor.lastEavesdropTurn !== this.turnNo && actorSpace > 0 && stock > 0) {
+                value += (2 * actorAlly - 1) * 3.5;
+            }
+            return value;
+        }
+
         probeEffectValue(viewer, actor, target, spec, anticipateReveal = false) {
+            if (this.rulesVersion >= 32) return this.factionProbeValue(viewer, actor, target);
             const helps = !this.doesCampWinBeatViewer(viewer, target, spec.targetRole);
             const ally = this.allyProb(viewer, target);
             const steal = this.rulesVersion < 16 && this.hasSkill(actor, '拷問') && target.hand.length && this.handSpace(actor) > 0
@@ -1299,6 +1340,10 @@
 
         probeTargetScore(p, q, spec) {
             if (!q || !q.alive || q.i === p.i) return -30;
+            if (this.rulesVersion >= 32) {
+                const information = this.isBlocker(p) ? 0 : this.inquiryTargetScore(p, q);
+                return information + this.factionProbeValue(p, p, q);
+            }
             if (this.isBlocker(p)) {
                 // A probe can strip a collector's hand. Learning their camp does not change whom to block.
                 const value = this.probeEffectValue(p, p, q, spec, true);
@@ -3903,7 +3948,7 @@
 
         *resolveInquiry(actor, cardId, target) {
             // Observers know the actor learned the full role, whatever that role is.
-            this.recordProbeResult(actor, target, null, this.factions.map(() => [0, 0]));
+            this.recordProbeResult(actor, target, null, this.rulesVersion >= 32 ? true : this.factions.map(() => [0, 0]));
             const id = this.event('skill', actor, actor.hero + '以【退回】發動【探底】，查驗' + target.hero + '的陣營',
                 { skill: '探底', card: cardId, target: target.i, targets: [target.i] });
             actor.probeEvents.set(id, { text: '【僅你可見】你以【探底】查明' + target.hero + '的陣營是【' + target.role + '】。' });
@@ -3912,14 +3957,16 @@
 
         *resolveProbe(actor, cardId, target) {
             const c = this.cards[cardId];
-            const spec = probeKinds[c.probe] || probeKinds.redDiscard;
+            const unified = this.rulesVersion >= 32;
+            const spec = probeKinds[c.probe];
+            const title = c.probeTitle || c.name;
             const privateProbe = this.rulesVersion >= 9;
             // Snapshot the choice before any reveal, rescue or draw changes the public information.
             const history = this.rulesVersion >= 25 && actor.ai ? policy.probeHistory(this, actor, target, policyCounts) : null;
             actor.usedTurn.試探 = (actor.usedTurn.試探 || 0) + 1;
-            const condition = target.hero + '若是' + spec.targetRole + '，由他' + (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌');
-            this.probeEvent('card', actor, target, actor.hero + '對' + target.hero + '打出【' + spec.title + '】' +
-                (this.rulesVersion >= 7 ? '。' + condition + '。' : ''), {
+            const condition = unified ? c.shortRule : target.hero + '若是' + spec.targetRole + '，由他' + (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌');
+            this.probeEvent('card', actor, target, actor.hero + '對' + target.hero + '打出【' + title + '】' +
+                (this.rulesVersion >= 7 ? '。' + condition + (unified ? '' : '。') : ''), {
                 card: cardId,
                 as: '試探',
                 target: target.i,
@@ -3928,8 +3975,7 @@
             if (this.rulesVersion >= 16 && this.hasSkill(target, '城府')) this.drawForSkill(target, '城府', 2);
             yield* this.triggerJiuji(target, '試探');
             if (this.winner || !target.alive) return;
-            const hitsTarget = target.role === spec.targetRole;
-            if (yield* this.askNullify(actor, cardId, spec.title, target)) return;
+            if (yield* this.askNullify(actor, cardId, title, target)) return;
 
             if (this.rulesVersion < 16 && !target.concealed && this.hasSkill(target, '城府')) {
                 const ans = yield* this.ask(
@@ -3943,11 +3989,13 @@
                 } else {
                     this.event('skill', target, target.hero + '發動【城府】，略過本次試探', { skill: '城府' });
                 }
-            } else if (hitsTarget) {
+            } else if (unified || target.role === spec.targetRole) {
                 if (!privateProbe) this.publicClues[target.i].confirmed = spec.targetRole;
-                const resultPrefix = this.rulesVersion >= 7 ? target.hero + '的身分確認為' + spec.targetRole + '，' :
+                const resultPrefix = unified ? '你查明' + target.hero + '的陣營是【' + target.role + '】，' :
+                    this.rulesVersion >= 7 ? target.hero + '的身分確認為' + spec.targetRole + '，' :
                     target.hero + '符合【' + spec.targetRole + '】試探條件，';
-                if (spec.effect === 'draw') {
+                const draws = unified ? actor.role !== '打醬油' && target.role === actor.role : spec.effect === 'draw';
+                if (draws) {
                     const got = this.draw(target, 1, privateProbe);
                     const result = this.rulesVersion < 5 || got.length ? '摸了 1 張牌' : this.handSpace(target) ? '牌庫已空' : '手牌已滿六張';
                     this.probeEvent('probe', actor, target, resultPrefix + result, {
@@ -4021,6 +4069,10 @@
             for (const listener of this.orderFrom(actor.i, 1)) {
                 if (!this.hasSkill(listener, '隔牆有耳') || !listener.alive || this.winner) continue;
                 if (this.rulesVersion >= 16) {
+                    if (this.rulesVersion >= 32) {
+                        if (listener.lastEavesdropTurn === this.turnNo) continue;
+                        listener.lastEavesdropTurn = this.turnNo;
+                    }
                     this.drawForSkill(listener, '隔牆有耳', 1);
                     continue;
                 }
@@ -4723,14 +4775,15 @@
                         { card: id, skill: '探底', mode: 'action', directTargets: others.map(q => q.i) }));
                 }
                 if (c.name === '試探' && others.length) {
-                    const spec = probeKinds[c.probe] || probeKinds.redDiscard;
+                    const spec = probeKinds[c.probe];
+                    const title = c.probeTitle || c.name;
                     const bestProbe = Math.max(...others.map((q) => this.probeTargetScore(p, q, spec)));
                     // Allow for the compulsory send and the next response window.
                     const reserve = 0.6 + Math.max(0, 4 - remaining.length) * 1.8;
                     const probeScore =
                         bestProbe - oppLoss * 0.85 - this.handKeepValue(p, id, true) - reserve - (p.usedTurn.試探 || 0) * 1.5;
                     opts.push(
-                        choice('use/試探/' + id, this.rulesVersion >= 7 ? '【' + spec.title + '】' + c.shortRule : '功能 · ' + spec.title, probeScore, {
+                        choice('use/試探/' + id, this.rulesVersion >= 7 ? '【' + title + '】' + c.shortRule : '功能 · ' + title, probeScore, {
                             card: id,
                             mode: 'action',
                             directTargets: others.map((q) => q.i)
@@ -5056,10 +5109,11 @@
                 }
                 if (ans.startsWith('use/試探/')) {
                     const cid = Number(ans.split('/')[2]);
-                    const spec = probeKinds[this.cards[cid].probe] || probeKinds.redDiscard;
+                    const spec = probeKinds[this.cards[cid].probe];
                     const targets = this.alivePlayers().filter((q) => q.i !== p.i);
                     const target = yield* this.chooseTargetFor(
                         p,
+                        this.rulesVersion >= 32 ? '【試探】選擇一名其他存活角色。只有你會得知他的陣營。' :
                         '【' + spec.title + '】請點選試探目標（' + spec.summary + '）' +
                             (this.rulesVersion >= 9 ? '只有你看得到試探條件和結果。' : ''),
                         targets,

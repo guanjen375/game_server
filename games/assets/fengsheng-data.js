@@ -93,6 +93,7 @@
     delete v13Timings.鎖定;
     const actionDescriptions = {
         ...v13Descriptions,
+        試探: '指定一名其他存活角色，私下查看他的陣營（潛伏戰線、軍情處或打醬油）。若他和你同陣營，他摸一張牌；否則他棄一張手牌。',
         燒毀: burnDescription + '自己或他人收到第三張黑情報時，也可打出此牌移除剛收到的黑情報。',
         真偽莫辨: '按存活人數翻牌洗勻。從你起逆時針每人收一張情報。結算角色技能時，這些情報視為由你傳出。'
     };
@@ -226,7 +227,7 @@
     }
     const v13Cards = publicProbeCards.map((c) => c.probe ? { ...c, shortRule: '私下' + c.shortRule } : c);
     const v21Cards = v13Cards.map((c) => c.probe ? c : { ...c, timing: actionTimings[c.name], shortRule: actionDescriptions[c.name] });
-    const cards = v21Cards.filter((c) => c.name !== '破譯');
+    const v31Cards = v21Cards.filter((c) => c.name !== '破譯');
     const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
     const beforeRescueCards = publicProbeCards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
     const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
@@ -238,7 +239,7 @@
         if (version === 7) return beforeRescueCards;
         if (version === 8) return publicProbeCards;
         if (version < 7) return lockedCards;
-        return version < 14 ? v13Cards : version < 22 ? v21Cards : cards;
+        return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards : cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
@@ -278,6 +279,11 @@
     const v31Faces = v27Faces.map(c => c.protectedIntel ? {
         ...c, removableBy: '愛情', shortRule: killRemovalRule + '置入時略過收黑技能與求援。'
     } : c);
+
+    const v32Faces = v31Faces.map(c => c.probe ? {
+        ...c, probe: null, probeTitle: null, probeBadge: null, probeTone: null, shortRule: actionDescriptions.試探
+    } : c);
+    const cards = v31Cards.map(c => v32Faces[c.id]);
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
@@ -477,12 +483,13 @@
         陽謀: '每次獲得一張黑情報，你可從一名其他存活角色手中隨機抽取一張手牌。' + roundBurnRule,
         英雄: '每次獲得黑情報，你可摸三張牌。若因這張情報陣亡，可改由一名存活角色摸三張牌。' + roundBurnRule
     };
-    const skills = {
+    const v31Skills = {
         ...v28Skills,
         愛情: '自己的佈局階段限一次。可燒毀任一存活角色面前的一張黑情報，包括【擊殺】放置的黑情報。',
         擊殺: '自己的回合開始時，可在任一存活角色面前直接放一張黑情報。' + killRemovalRule +
             '置入時不觸發收黑技能。若是第三張黑情報，該角色直接陣亡。'
     };
+    const skills = { ...v31Skills, 隔牆有耳: '每個回合第一次有【試探】結算後，你摸一張牌。' };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
@@ -533,7 +540,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         blackMarkers,
@@ -546,7 +553,7 @@
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
-            version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : skills,
+            version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
