@@ -3,7 +3,8 @@
     'use strict';
     const D = typeof module === 'object' ? require('./fengsheng-data.js') : window.FengshengData;
     const policy = typeof module === 'object' ? require('./fengsheng-policy.js') : window.FengshengPolicy;
-    const policyCounts = typeof module === 'object' ? require('./fengsheng-policy-counts.js') : window.FengshengPolicyCounts;
+    const previousPolicyCounts = typeof module === 'object' ? require('./fengsheng-policy-counts.js') : window.FengshengPolicyCounts;
+    const v32PolicyCounts = typeof module === 'object' ? require('./fengsheng-policy-counts-v32.js') : window.FengshengPolicyCountsV32;
     const { agents, camps, campColors, probeKinds, colorLabel, intelNature, intelCountChange } = D;
     const { secretMissions } = D.legacy;
     const colors = ['紅', '藍', '黑'];
@@ -49,6 +50,10 @@
     };
 
     class Match {
+        get policyCounts() {
+            return this.rulesVersion >= 32 ? v32PolicyCounts : previousPolicyCounts;
+        }
+
         constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = currentRulesVersion) {
             const roles = rulesVersion < 3 ? D.legacy.roles : rulesVersion < 15 ? D.sixSeatRoles : D.roles;
             if (seats.length !== roles.length) throw Error('風聲須 ' + roles.length + ' 個座位');
@@ -1455,7 +1460,7 @@
         }
 
         scoredPlayChance(action, margin) {
-            const rates = policy.handRates(policyCounts, policy.scoreContext(action, margin));
+            const rates = policy.handRates(this.policyCounts, policy.scoreContext(action, margin));
             return rates[0] / (rates[0] + rates[3]);
         }
 
@@ -2982,7 +2987,7 @@
             if (this.rulesVersion >= 25 && sender.ai) {
                 const seen = policy.measure(this, sender, aimed ? [target] : [], model => {
                     const context = policy.handContext(this, model, target, tr.blade ? 'blade' : tr.delivery, sender.hand.length + 1);
-                    return policy.handRates(policyCounts, context).slice(0, 3);
+                    return policy.handRates(this.policyCounts, context).slice(0, 3);
                 });
                 return policy.announce(this, seen);
             }
@@ -3014,7 +3019,7 @@
                 const old = this.transitColor(tr, actor.i);
                 const seen = policy.measure(this, actor, [holder], model => {
                     const context = policy.handContext(this, model, holder, 'swap', actor.hand.length, old);
-                    return policy.handRates(policyCounts, context).slice(0, 3);
+                    return policy.handRates(this.policyCounts, context).slice(0, 3);
                 });
                 return policy.announce(this, seen);
             }
@@ -3923,7 +3928,7 @@
 
         recordProbeResult(actor, target, missedRole, history) {
             if (this.rulesVersion >= 25 && actor.ai)
-                this.observedProbes[actor.i].set(target.i, history || policy.probeHistory(this, actor, target, policyCounts));
+                this.observedProbes[actor.i].set(target.i, history || policy.probeHistory(this, actor, target, this.policyCounts));
             const prior = actor.probeResults.get(target.i);
             const excluded = [...new Set([...(prior?.excluded || []), ...(missedRole ? [missedRole] : [])])];
             const result = { id: this.sequence + 1, role: missedRole ? prior?.role || null : target.role, excluded };
@@ -3962,7 +3967,7 @@
             const title = c.probeTitle || c.name;
             const privateProbe = this.rulesVersion >= 9;
             // Snapshot the choice before any reveal, rescue or draw changes the public information.
-            const history = this.rulesVersion >= 25 && actor.ai ? policy.probeHistory(this, actor, target, policyCounts) : null;
+            const history = this.rulesVersion >= 25 && actor.ai ? policy.probeHistory(this, actor, target, this.policyCounts) : null;
             actor.usedTurn.試探 = (actor.usedTurn.試探 || 0) + 1;
             const condition = unified ? c.shortRule : target.hero + '若是' + spec.targetRole + '，由他' + (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌');
             this.probeEvent('card', actor, target, actor.hero + '對' + target.hero + '打出【' + title + '】' +
