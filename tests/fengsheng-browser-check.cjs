@@ -125,7 +125,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 28, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 29, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -575,6 +575,14 @@ async function checkRoundBurn(page) {
     await page.click('#detailDialog [data-close]');
     await page.click(seat);
     assert.deepEqual(await page.evaluate(i => [game.view.players[0].counts.黑, game.view.players[i].counts.黑], target), [1, 2]);
+    await page.waitForFunction(() => !game.running && !game.items.length);
+    await page.evaluate(() => game.openHistory());
+    const rows = await page.$$eval('.history-row', els =>
+        els.map(el => el.textContent).filter(text => text.includes('小馬哥【英雄本色】')));
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /第 1 輪 · 第 1 回合.*本輪已用過自動燒毀.*現有 1 張黑情報/);
+    assert.match(rows[1], /第 1 輪 · 第 1 回合.*自動燒毀剛收到的.*現有 0 張黑情報/);
+    await page.click('#logDialog [data-close]');
 }
 
 async function checkSniperUses(page) {
@@ -730,7 +738,7 @@ async function checkInterceptThenSwap(page) {
 
 async function checkDurations(page, majorSeconds) {
     for (const [ms, kinds] of [
-        [500, ['turn', 'draw', 'MustAccept', 'acceptIntent', 'deal', 'shuffle']],
+        [500, ['turn', 'draw', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult']],
         [2000, ['reject', 'probe', 'lure', 'lock', 'decrypt', 'intercept', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']],
         [majorSeconds * 1000, ['card', 'skill', 'reveal', 'conceal', 'transmit', 'intel', 'response', 'swap', 'burn', 'death', 'victory']]
     ]) {

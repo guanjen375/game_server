@@ -36,7 +36,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 28;
+    const currentRulesVersion = 29;
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
@@ -129,6 +129,7 @@
             this.phase = '選將';
             this.turn = rulesVersion >= 19 ? Math.floor(this.random() * seats.length) : 0;
             this.turnNo = 0;
+            this.roundNo = 0;
             this.transit = null;
             this.lockedSeats = new Set();
             this.luredSeats = new Set();
@@ -323,6 +324,7 @@
             this.events.push({
                 id,
                 turnNo: this.turnNo,
+                ...(this.roundNo ? { roundNo: this.roundNo } : {}),
                 useId: this.currentUseId,
                 kind,
                 seat: p?.i ?? null,
@@ -3193,11 +3195,16 @@
                     const stolen = yield* this.stealRandomHand(recipient, '陽謀', true, burnHint);
                     if (stolen) activatedSkill = '陽謀';
                 }
-                if (activatedSkill && blackCount < 3 && recipient.alive && this.canAutoBurnReceipt(recipient) &&
-                    this.removeIntelCard(recipient, cardId)) {
-                    if (this.rulesVersion >= 28) recipient.usedRoundBurn = activatedSkill;
-                    // Keep the public board in sync with the resolved skill without a separate message or receipt.
-                    this.recordSeatReports(this.sequence);
+                if (activatedSkill && blackCount < 3 && recipient.alive) {
+                    const burned = this.canAutoBurnReceipt(recipient) && this.removeIntelCard(recipient, cardId);
+                    if (burned && this.rulesVersion >= 28) recipient.usedRoundBurn = activatedSkill;
+                    if (this.rulesVersion >= 29 && !this.winner && (burned || recipient.intel.includes(cardId))) {
+                        const result = burned ? '自動燒毀剛收到的' : '本輪已用過自動燒毀，保留';
+                        this.event('receiptResult', recipient, recipient.hero + '【' + activatedSkill + '】' + result +
+                            '【' + c.name + '】，現有 ' + this.intelCount(recipient, '黑') + ' 張黑情報。', { card: cardId, burned });
+                    } else if (burned) {
+                        this.recordSeatReports(this.sequence);
+                    }
                 }
                 if (fromAnotherPlayer && sender.alive && !this.winner) {
                     if (this.rulesVersion < 26 && this.hasSkill(sender, '陰謀') && (this.rulesVersion < 16 || fromOtherSend)) {
@@ -5209,6 +5216,7 @@
             while (!this.winner && (this.rulesVersion >= 3 || this.turnNo < 100)) {
                 // Cross the original starting seat even if it has since been eliminated.
                 if (this.rulesVersion >= 27 && cursor === firstSeat) {
+                    if (this.rulesVersion >= 29) this.roundNo++;
                     for (const p of this.players) {
                         delete p.usedRoundSkill;
                         delete p.usedRoundBurn;
@@ -5283,6 +5291,7 @@
                 phase: this.phase,
                 active: this.turn,
                 turnNo: this.turnNo,
+                ...(this.roundNo ? { roundNo: this.roundNo } : {}),
                 turn,
                 over: !!this.winner,
                 winner: this.winner,

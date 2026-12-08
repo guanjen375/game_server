@@ -10,12 +10,17 @@
         );
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const majorActionSeconds = [4, 5];
-    const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle']);
+    const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult']);
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const draftPacks = ['全部', '公開特工', '潛伏特工'];
     const predictionPercent = new Intl.NumberFormat('zh-TW', { style: 'percent', maximumFractionDigits: 2 });
     const immediateResults = { 截獲: 'intercept', 調虎離山: 'lure', 退回: 'redirect', 破譯: 'decrypt' };
+
+    function turnLabel({ roundNo, turnNo }) {
+        if (!turnNo) return '開局';
+        return (roundNo ? '第 ' + roundNo + ' 輪 · ' : '') + '第 ' + turnNo + ' 回合';
+    }
 
     // Keep the played card for its animation and the resolution ID for the viewer's updated intel and predictions.
     function reportEvents(events) {
@@ -773,7 +778,7 @@
                 $('currentUse').hidden = false;
                 $('useText').textContent = e.text;
             }
-            $('round').textContent = e.turnNo ? '第 ' + e.turnNo + ' 回合' : '開局';
+            $('round').textContent = turnLabel(e);
             if (e.kind === 'turn') $('statusLine').textContent = this.tableTitle + ' · ' + this.view.players[e.seat].hero + '回合';
             if (e.kind === 'deal') $('statusLine').textContent = this.tableTitle;
             if ($('logDialog').open) {
@@ -1104,7 +1109,7 @@
                 $('statusLine').textContent = v.winner
                     ? this.tableTitle + ' · ' + v.winner + '獲勝'
                     : this.tableTitle + ' · ' + (v.players[v.active]?.hero || '') + '回合';
-                $('round').textContent = v.turnNo ? '第 ' + v.turnNo + ' 回合' : '開局';
+                $('round').textContent = turnLabel(v);
             }
             if (this.rulesVersion < 4 || (!this.running && !this.items.length)) renderPhases(v.over ? '' : v.phase, v.responsePhase, this.rulesVersion);
             $('deck').textContent = '牌庫 ' + v.deck + '　棄牌 ' + v.discard;
@@ -1265,9 +1270,8 @@
             row.dataset.eventId = e.id;
             if (e.id === this.presentedId) row.setAttribute('aria-current', 'step');
             const meta = document.createElement('small');
-            const round = e.turnNo ? '第 ' + e.turnNo + ' 回合' : '開局';
             const seconds = this.intervals.get(e.id);
-            meta.textContent = [round, seconds == null ? '' : '距上個動作 ' + seconds.toFixed(1) + ' 秒']
+            meta.textContent = [turnLabel(e), seconds == null ? '' : '距上個動作 ' + seconds.toFixed(1) + ' 秒']
                 .filter(Boolean)
                 .join(' · ');
             row.append(meta, document.createTextNode(e.text));

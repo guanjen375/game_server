@@ -84,6 +84,39 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v29 reports which swapped black 英雄 burned, which it kept, and a later hand-card burn', () => {
+    const g = skillTable(29, '六姐', '禮服蒙面人', '小馬哥'), [sender, mask, swapper] = g.players;
+    const held = findCard(c => c.color === '黑' && c.name === '退回');
+    const swaps = D.cards.filter(c => c.color === '黑' && c.name === '調包').slice(0, 2).map(c => c.id);
+    mask.intel = [held];
+    mask.hand = g.pile.splice(0, 2);
+    for (const swap of swaps) {
+        const card = g.pile.shift();
+        sender.hand = [card];
+        swapper.hand = [swap];
+        beginEffect(g, g.transmitIntel(sender, card, mask.i));
+        choose(g, mask, 'accept');
+        choose(g, swapper, 'swap/' + swap);
+        choose(g, mask, 'yes');
+    }
+    const events = g.view(sender.i).events;
+    const results = events.filter(e => e.kind === 'receiptResult');
+    assert.deepEqual(results.map(e => [e.seat, e.card, e.burned]), [[mask.i, swaps[0], true], [mask.i, swaps[1], false]]);
+    assert.match(results[0].text, /【英雄】自動燒毀剛收到的【調包】，現有 1 張黑情報/);
+    assert.match(results[1].text, /【英雄】本輪已用過自動燒毀，保留【調包】，現有 2 張黑情報/);
+    assert.deepEqual(events.filter(e => e.kind === 'draw' && e.seat === mask.i).map(e => e.count), [3, 1]);
+    assert.deepEqual(mask.intel, [held, swaps[1]]);
+
+    const manual = findCard(c => c.name === '燒毀');
+    mask.hand[0] = manual;
+    beginEffect(g, g.playBurnDirect(mask, manual, mask.i));
+    choose(g, mask, swaps[1]);
+    assert.equal(g.events.at(-1).kind, 'burn');
+    assert.equal(g.events.filter(e => e.kind === 'receiptResult').length, 2);
+    assert.deepEqual(mask.intel, [held]);
+    assert.equal(mask.usedRoundBurn, '英雄');
+});
+
 test('v28 each ordinary black offers the main skill again, but only the first successful burn removes a card', () => {
     const blacks = D.cards.filter(c => c.color === '黑' && c.name !== '直達情報').slice(0, 4).map(c => c.id);
     for (const [hero, skill] of [['小馬哥', '英雄本色'], ['怪盜九九', '陽謀'], ['禮服蒙面人', '英雄']]) {
@@ -124,8 +157,8 @@ test('v28 each ordinary black offers the main skill again, but only the first su
     }
 });
 
-test('v28 nested receipts track the two recipients’ burns independently from their skills', () => {
-    const g = skillTable(28, '小馬哥', '禮服蒙面人'), [ma, mask, addressee] = g.players;
+for (const version of [28, 29]) test('v' + version + ' nested receipts track the two recipients’ burns independently from their skills', () => {
+    const g = skillTable(version, '小馬哥', '禮服蒙面人'), [ma, mask, addressee] = g.players;
     const first = findCard(c => c.name === '截獲' && c.color === '黑');
     const returning = findCard(c => c.name === '直達情報' && c.color === '黑');
     g.pile = g.pile.filter(id => id !== returning);
@@ -153,6 +186,10 @@ test('v28 nested receipts track the two recipients’ burns independently from t
     beginEffect(g, g.playBurnDirect(mask, manualBurn, mask.i));
     assert.deepEqual(mask.intel, []);
     assert.equal(mask.usedRoundBurn, '英雄');
+    if (version >= 29) {
+        const results = g.events.filter(e => e.kind === 'receiptResult');
+        assert.deepEqual(results.map(e => [e.seat, e.burned]), [[mask.i, true], [ma.i, true], [mask.i, false], [ma.i, false]]);
+    }
 });
 
 test('v28 擊殺 and an ordinary third black rescued by 燒毀 leave the automatic burn available', () => {
@@ -230,7 +267,7 @@ test('v27 black receipt skills spend their round only on use, including a lethal
     }
 });
 
-for (const version of [27, 28]) test('v' + version + ' the round refreshes at the original starting seat, even after that seat dies', () => {
+for (const version of [27, 28, 29]) test('v' + version + ' the round refreshes at the original starting seat, even after that seat dies', () => {
     const g = skillTable(version, '小馬哥', '老金'), [ma, target] = g.players;
     const spent = version === 27 ? 'usedRoundSkill' : 'usedRoundBurn';
     const incoming = findCard(c => c.color === '黑');
@@ -250,10 +287,14 @@ for (const version of [27, 28]) test('v' + version + ' the round refreshes at th
     for (const seat of [6, 7, 0, 1, 2, 3, 4]) {
         assert.equal(g.prompt.seat, seat);
         assert.equal(ma[spent], '英雄本色');
-        assert.equal(g.canUseReceiptSkill(ma, '英雄本色'), version === 28);
+        assert.equal(g.canUseReceiptSkill(ma, '英雄本色'), version >= 28);
         choose(g, g.players[seat], 'end');
     }
     assert.equal(g.prompt.seat, 6);
+    if (version >= 29) {
+        assert.deepEqual(g.events.filter(e => e.kind === 'turn').map(e => e.roundNo), [1, 1, 1, 1, 1, 1, 1, 1, 2]);
+        assert.equal(g.view(ma.i).roundNo, 2);
+    }
     assert.equal(g.canUseReceiptSkill(ma, '英雄本色'), true);
     const history = g.view(ma.i).publicSeatHistory[ma.i];
     assert.equal(history.at(-2)[spent], '英雄本色');
