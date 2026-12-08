@@ -58,7 +58,7 @@
                 <div class="draft-grid">
                     <section class="roster">
                         <div class="roster-heading">
-                            <h3>特工檔案（經典黑名單 16 員）</h3>
+                            <h3 id="agentRosterTitle">特工檔案</h3>
                         </div>
                         <div id="filters" class="filters" aria-label="特工類型"></div>
                         <div id="generals" class="generals"></div>
@@ -139,6 +139,7 @@
                 <h3>暗身分與勝利條件</h3>
                 <p><span id="setupRules"></span>身分暗發後，玩家各自挑選特工。</p>
                 <p><span id="winRules"></span><span id="deathRules"></span></p>
+                <p id="specialRules" hidden>偽造師面前的黑情報算作己方顏色。線報員只需收齊兩張真情報，紅、藍皆可。千面人化身為這兩名角色時，也會立即依新條件結算現有情報。</p>
                 <p id="limitedSkillRules" hidden>限定技只可在自己的回合發動，每局一次。用過後，座位與特工檔案會標示「已使用」。<span id="sniperRules" hidden>閃靈的【狙擊】每局可用三次，座位會顯示剩餘次數。</span><span id="humanOnlyHeroes"></span></p>
                 <p id="roundSkillRules" hidden>從本局先手的座位起算，一圈為一輪。【英雄本色】、【陽謀】與【英雄】每輪各可發動一次。略過可保留次數，用過後會標示「本輪已使用」。</p>
                 <p id="roundBurnRules" hidden>從本局先手的座位起算，一圈為一輪。【英雄本色】、【陽謀】與【英雄】每次收下黑情報都可發動。發動後，每人每輪最多自動燒毀一張。用掉後再發動，剛收到的黑情報會留在面前。</p>

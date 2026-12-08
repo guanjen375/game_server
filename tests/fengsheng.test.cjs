@@ -84,6 +84,259 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v33 offers four human-only agents with a separate roster and keeps v32 drafts reproducible', () => {
+    const names = ['攝影師', '偽造師', '線報員', '千面人'];
+    const seats = botSeats(8).map((s, i) => ({ ...s, ai: i >= 4 }));
+    const g = new Match(seats, 61);
+    const old = new Match(seats, 61, 32);
+    assert.deepEqual(D.agents.filter(a => a.pack === '特殊角色').map(a => a.name), names);
+    assert.equal(old.available().heroes.length, 16);
+    assert.equal(old.move(0, { hero: names[0] }), false);
+    for (const [seat, hero] of names.entries()) {
+        assert.ok(g.view(seat).draft.heroes.includes(hero));
+        assert.equal(g.move(7, { hero }), false);
+        assert.ok(g.move(seat, { hero }));
+        if (seat < 3) {
+            const other = g.view(seat + 1).players[seat];
+            assert.equal(other.hero, null);
+            assert.equal(other.originalHero, undefined);
+            assert.equal(other.counts.己色, undefined);
+            assert.deepEqual(other.skills, []);
+        }
+    }
+    assert.deepEqual(g.players.slice(0, 4).map(p => p.hero), names);
+    assert.ok(g.players.filter(p => p.ai).every(p => !g.heroes[p.hero].special));
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+});
+
+test('復寫 replaces the area once on the owner’s turn and copies printed cards, 亮劍 faces and protected markers independently', () => {
+    const g = factionTable(33, '攝影師', '刀鋒'), [camera, blade, receiver, dead] = g.players;
+    const printed = D.cards.find(c => c.name === '試探' && c.color === '黑');
+    const face = D.bladeFace(printed.id, '紅');
+    const blue = D.cards.find(c => c.color === '藍').id;
+    const retired = D.cards.find(c => c.color === '黑' && c.name === '調包').id;
+    const sealed = D.killMarkers[blade.i][0];
+    blade.intel = [face, blue, sealed];
+    camera.intel = [retired];
+    camera.hand = [D.cards.find(c => c.name === '直達情報').id];
+    dead.alive = false;
+    g.turn = blade.i;
+    assert.ok(!g.buildPlayOptions(camera).some(o => o.skill === '復寫'));
+    const sharedFaces = D.facesForVersion(33);
+    beginEffect(g, g.runTurn(camera));
+    choose(g, camera, 'skill/復寫');
+    assert.ok(!g.prompt.options.some(o => o.target === camera.i || o.target === dead.i));
+    choose(g, camera, 'cancel');
+    assert.equal(camera.usedOnce.復寫, undefined);
+    choose(g, camera, 'skill/復寫');
+    choose(g, camera, blade.i);
+    assert.deepEqual(camera.intel.map(id => g.cards[id].originalFace), blade.intel);
+    assert.ok(camera.intel.every(id => id >= sharedFaces.length));
+    assert.ok(g.discard.includes(retired));
+    assert.equal(g.view(camera.i).players[camera.i].usedOnce.復寫, true);
+    assert.ok(!g.prompt.options.some(o => o.skill === '復寫'));
+    assert.ok(!g.removeIntelCard(camera, camera.intel[2], true, '狙擊'));
+    assert.ok(g.removeIntelCard(camera, camera.intel[2], true, '愛情'));
+    const [transformed, separateBlue] = camera.intel;
+    assert.ok(g.moveToHand(receiver, camera.intel, transformed));
+    const copy = g.cards[receiver.hand[0]];
+    assert.equal(copy.originalFace, printed.id);
+    assert.notEqual(copy.id, printed.id);
+    assert.equal(g.sendFace(receiver, copy.id, '亮劍').printedId, copy.id);
+    assert.ok(g.removeIntelCard(camera, separateBlue));
+    assert.ok(g.discard.includes(separateBlue));
+    assert.deepEqual(blade.intel, [face, blue, sealed]);
+    const restoredFaces = sharedFaces.slice();
+    for (const original of g.view(camera.i).intelCopies) D.appendIntelCopy(restoredFaces, original);
+    assert.deepEqual(restoredFaces, g.cards);
+});
+
+test('復寫 can copy an empty zone or win immediately from a snapshot without firing receipt skills', () => {
+    for (const cards of [[], D.cards.filter(c => c.color === '紅').slice(0, 3).map(c => c.id)]) {
+        const g = factionTable(33, '攝影師', '譯電員', '六姐'), [camera, , blueSeat] = g.players;
+        camera.intel = [D.killMarkers[0][0]];
+        blueSeat.intel = cards.slice();
+        g.turn = 0;
+        beginEffect(g, g.playSpecialSkill(camera, '復寫'));
+        choose(g, camera, blueSeat.i);
+        assert.equal(camera.intel.length, cards.length);
+        assert.deepEqual(blueSeat.intel, cards);
+        assert.equal(g.winner, cards.length ? camera.role : null);
+        assert.equal(g.events.filter(e => e.kind === 'intel').length, 0);
+    }
+});
+
+test('以假亂真 counts black toward either faction, including 擊殺, without dying or disclosing the hidden faction', () => {
+    for (const [seat, color] of [[0, '紅'], [2, '藍']]) {
+        for (const starters of [[color, color], ['黑', '黑']]) {
+            const lineup = seat === 0 ? ['偽造師', '六姐', '職業殺手'] : ['六姐', '職業殺手', '偽造師'];
+            const g = factionTable(33, ...lineup), owner = g.players[seat], rival = g.players[seat === 0 ? 2 : 0];
+            const used = new Set();
+            owner.intel = starters.map(tone => findCard(c => c.color === tone, used, D.cards));
+            g.publicClues[seat].confirmed = null;
+            const before = g.receiptCount(owner, '黑', rival.i, false, D.killMarkers[seat][0]);
+            assert.match(before.consequence, starters[0] === '黑' ? /所屬陣營獲勝/ : /若收件人/);
+            assert.equal(g.view(rival.i).players[seat].role, null);
+            assert.equal(g.intelCount(owner, '黑'), 0);
+            assert.deepEqual(g.burnableIntel(owner, '黑', '愛情'), []);
+            assert.deepEqual(g.transferableTrueIntel(owner), owner.intel);
+            g.publicClues[seat].confirmed = owner.role;
+            g._inferCacheKey = '';
+            assert.ok(g.attackTargetScore(rival, owner, { kill: true }) < -100);
+            beginEffect(g, g.receiveIntel(owner, D.killMarkers[seat][0], rival));
+            assert.equal(g.winner, owner.role);
+            assert.equal(owner.alive, true);
+            assert.ok(!g.events.some(e => e.kind === 'dying' || e.kind === 'death'));
+            assert.equal(g.view(seat).players[seat].counts.己色, starters.filter(c => c === '黑').length + 1);
+        }
+    }
+    const g = factionTable(33, '偽造師'), p = g.players[0];
+    p.intel = D.cards.filter(c => c.color === '藍').slice(0, 2).map(c => c.id);
+    beginEffect(g, g.receiveIntel(p, D.blackMarkers[0][0]));
+    assert.equal(g.winner, null);
+    assert.equal(g.winningProgress(p, p.role), 1);
+});
+
+test('捷報 counts two true intel of any combination for its holder’s faction and ignores black', () => {
+    for (const [first, second] of [['紅', '藍'], ['紅', '紅'], ['藍', '藍']]) {
+        const g = factionTable(33, '線報員', '老鬼', '職業殺手'), [courier, ally, rival] = g.players;
+        const used = new Set();
+        const card = color => findCard(c => c.color === color, used, D.cards);
+        ally.intel = [card('紅'), card('紅')];
+        courier.intel = [card('黑'), card(first)];
+        assert.ok(!g.checkVictory());
+        assert.ok(g.settledIntelValue(rival, courier, second) <= -1000);
+        assert.ok(g.settledIntelValue(ally, courier, second) >= 1000);
+        beginEffect(g, g.receiveIntel(courier, card(second), rival));
+        assert.equal(g.winner, courier.role);
+        assert.match(g.winReason, /2 張真情報/);
+    }
+});
+
+test('易容 preserves the player’s cards, intel and probes, refreshes the new hero, and runs opening skills on time', () => {
+    const g = factionTable(33, '千面人', '老鬼', '閃靈', '職業殺手'), [mask, ghost, sniper, killer] = g.players;
+    const held = D.cards.find(c => c.name === '直達情報').id, field = D.killMarkers[0][0];
+    mask.hand = [held];
+    mask.intel = [field];
+    mask.probeResults.set(killer.i, { role: killer.role });
+    ghost.usedOnce.鬼手 = true;
+    ghost.concealed = false;
+    sniper.sniperUsesLeft = 1;
+    g.roundNo = 1;
+    beginEffect(g, g.runTurn(mask));
+    choose(g, mask, 'skill/易容');
+    choose(g, mask, 'cancel');
+    choose(g, mask, 'skill/易容');
+    choose(g, mask, ghost.i);
+    assert.deepEqual([mask.hero, mask.female, mask.concealed, mask.role], ['老鬼', true, true, '潛伏戰線']);
+    assert.deepEqual(mask.hand, [held]);
+    assert.deepEqual(mask.intel, [field]);
+    assert.deepEqual(mask.probeResults.get(killer.i), { role: killer.role });
+    assert.ok(g.prompt.options.some(o => o.skill === '鬼手'));
+    assert.ok(!g.prompt.options.some(o => o.skill === '易容'));
+    assert.equal(ghost.usedOnce.鬼手, true);
+    assert.deepEqual(g.view(0).players[0].skills, ['易容', '鬼手', '城府']);
+    const first = g.events.find(e => e.skill === '易容');
+    mask.usedOnce.鬼手 = true;
+    for (const target of [sniper, sniper, killer]) {
+        g.roundNo++;
+        beginEffect(g, g.runTurn(mask));
+        choose(g, mask, 'skill/易容');
+        choose(g, mask, target.i);
+        assert.equal(mask.hero, target.hero);
+        assert.ok(!g.hasSkill(mask, '鬼手'));
+        assert.deepEqual(mask.usedOnce, {});
+        if (target === sniper) {
+            assert.equal(mask.sniperUsesLeft, 3);
+            mask.sniperUsesLeft = 0;
+        }
+    }
+    assert.equal(sniper.sniperUsesLeft, 1);
+    assert.match(g.prompt.text, /【擊殺】/);
+    assert.deepEqual(mask.intel, [field]);
+    const states = g.view(0).publicSeatHistory[0];
+    assert.equal(states.findLast(s => s.id <= first.id).hero, '老鬼');
+    assert.equal(states.at(-1).hero, '職業殺手');
+});
+
+test('易容 applies a copied victory condition immediately and retains its own next-round ability after copying 復寫', () => {
+    const g = factionTable(33, '千面人', '攝影師', '線報員'), [mask, camera, courier] = g.players;
+    const used = new Set(), card = tone => findCard(c => c.color === tone, used, D.cards);
+    courier.intel = [card('紅')];
+    mask.intel = [card('黑')];
+    camera.usedOnce.復寫 = true;
+    g.roundNo = 1;
+    beginEffect(g, g.runTurn(mask));
+    choose(g, mask, 'pass');
+    choose(g, mask, 'skill/易容');
+    choose(g, mask, camera.i);
+    choose(g, mask, 'skill/復寫');
+    choose(g, mask, courier.i);
+    assert.deepEqual(mask.intel.map(id => g.cards[id].originalFace), courier.intel);
+    assert.equal(g.view(0).players[0].usedDisguise, true);
+    assert.equal(g.canDisguise(mask), false);
+    mask.intel.push(card('藍'));
+    g.roundNo++;
+    g.turn = courier.i;
+    assert.ok(!g.canDisguise(mask));
+    beginEffect(g, g.runTurn(mask));
+    choose(g, mask, 'skill/易容');
+    choose(g, mask, courier.i);
+    assert.equal(g.winner, mask.role);
+    assert.match(g.winReason, /捷報|2 張真情報/);
+});
+
+test('復寫 and 易容 remain available at the end of the owner’s turn even with an empty hand', () => {
+    for (const [hero, skill] of [['攝影師', '復寫'], ['千面人', '易容']]) {
+        const g = factionTable(33, hero, '大美女'), [actor, target] = g.players;
+        g.turn = actor.i;
+        beginEffect(g, g.endTurnDiscard(actor, 2));
+        choose(g, actor, 'skill/' + skill);
+        choose(g, actor, target.i);
+        assert.equal(g.events.at(-1).skill, skill);
+        assert.equal(g.prompt, null);
+    }
+});
+
+test('a disguised 禮服蒙面人 and the original each resolve 悼亡 from an independent hand', () => {
+    const g = factionTable(33, '千面人', '禮服蒙面人', '六姐'), [mimic, mourner, victim] = g.players;
+    g.turn = mimic.i;
+    beginEffect(g, g.playSpecialSkill(mimic, '易容'));
+    choose(g, mimic, mourner.i);
+    g.pile = D.cards.slice(0, 16).map(c => c.id);
+    beginEffect(g, g.handleDeath(victim));
+    assert.deepEqual([mimic.hand.length, mourner.hand.length], [6, 6]);
+    assert.deepEqual(g.events.filter(e => e.skill === '悼亡').map(e => e.seat), [mimic.i, mourner.i]);
+});
+
+test('a v33 game replays the same copied cards, private hands and disguises from draft to victory', () => {
+    const seats = botSeats(8).map((s, i) => ({ ...s, ai: i >= 4 }));
+    const g = new Match(seats, 60000, 33);
+    ['攝影師', '偽造師', '線報員', '千面人'].forEach((hero, i) => assert.ok(g.move(i, { hero })));
+    for (let step = 0; !g.winner && step < 2000; step++) {
+        const { seat, text, options } = g.prompt;
+        let key;
+        if (seat === 0 && options.some(o => o.skill === '復寫') && g.players.some(p => p.i !== seat && p.alive && p.intel.length))
+            key = 'skill/復寫';
+        else if (seat === 3 && options.some(o => o.skill === '易容')) key = 'skill/易容';
+        else if (text.startsWith('【復寫】選擇要複製')) {
+            const targets = options.filter(o => o.target != null);
+            key = (targets.find(o => g.players[o.target].intel.length) || targets[0]).key;
+        }
+        else if (text.startsWith('【易容】選擇要化身')) key = options.find(o => o.target === 0).key;
+        else key = g.bot().key;
+        choose(g, g.players[seat], key);
+    }
+    assert.ok(g.winner && g.intelCopies.length);
+    assert.ok(g.events.some(e => e.skill === '易容'));
+    const record = g.record();
+    assert.equal(record.players[3].hero, '千面人');
+    assert.equal(record.players[3].activeHero, '攝影師');
+    const replay = Match.replay(JSON.parse(JSON.stringify(record)));
+    for (const seat of [0, 3]) assert.deepEqual(replay.view(seat), g.view(seat));
+    assert.deepEqual(replay.cards, g.cards);
+});
+
 test('v32 gives all twelve probes the same rule and preserves the v31 faces for replays', () => {
     const rule = '指定一名其他存活角色，私下查看他的陣營（潛伏戰線、軍情處或打醬油）。若他和你同陣營，他摸一張牌；否則他棄一張手牌。';
     const probes = D.cardsForVersion(32).filter(c => c.name === '試探');
@@ -2445,7 +2698,8 @@ test('v22 removes only the six printed 破譯 cards and keeps earlier decks and 
     assert.deepEqual(byColor, { 紅: 21, 藍: 21, 黑: 27 });
     assert.deepEqual(D.sixSeatRoles.slice().sort(), tacticalRoles.slice().sort());
     assert.deepEqual(D.roles.slice().sort(), [...tacticalRoles, '打醬油', '打醬油'].sort());
-    assert.equal(D.agents.length, 16);
+    assert.equal(Object.keys(D.heroesForVersion(32)).length, 16);
+    assert.equal(D.agents.length, 20);
     for (const a of D.agents) {
         assert.ok(a.skills.length >= 1);
         assert.equal(a.secretMission, undefined);
@@ -3538,7 +3792,7 @@ test('all 14 BOT-eligible agents play complete seeded six-player matches, both c
         assert.equal(replay.winner, g.winner);
         assert.deepEqual(replay.events, g.events);
     }
-    assert.deepEqual([...seenHeroes].sort(), D.agents.map((h) => h.name).filter((h) => !['黑玫瑰', '六姐'].includes(h)).sort());
+    assert.deepEqual([...seenHeroes].sort(), Object.keys(D.heroesForVersion(14)).filter(name => !['黑玫瑰', '六姐'].includes(name)).sort());
     assert.deepEqual([...winners].sort(), ['潛伏戰線', '軍情處'].sort());
 });
 

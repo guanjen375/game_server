@@ -204,8 +204,9 @@ button:disabled {
     padding: 2px;
 }
 .agent-portrait {
-    background-image: url('fengsheng-agents.webp');
-    background-size: 400% 400%;
+    --special-portraits: url('fengsheng-special-agents.webp');
+    background-image: var(--atlas, url('fengsheng-agents.webp'));
+    background-size: var(--atlas-size, 400% 400%);
     background-position: var(--ax, 0%) var(--ay, 0%);
     background-repeat: no-repeat;
 }
@@ -1070,6 +1071,8 @@ dialog::backdrop {
     #myRole { display: none; }
 }
 @media (max-width: 670px) and (orientation: portrait) {
+    .filters { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+    .filters button { padding: 5px 2px; font-size: 13px; white-space: nowrap; }
     .draft-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: repeat(2, minmax(0,1fr)); }
     .eight-seats .draft-seats { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .eight-seats .draft-seats li { flex-direction: column; justify-content: center; gap: 0; padding: 2px 1px; font-size: 12px; }

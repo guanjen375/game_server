@@ -75,7 +75,15 @@
         return { status, label: status + ' ' + formatProbability(Math.max(red, blue), Math.min(red, blue)) };
     }
 
-    function unavailableReason(card, v, seat) {
+    function tableFaces(v) {
+        const faces = D.facesForVersion(v.rulesVersion ?? 1);
+        if (!v.intelCopies?.length) return faces;
+        const result = faces.slice();
+        for (const original of v.intelCopies) D.appendIntelCopy(result, original);
+        return result;
+    }
+
+    function unavailableReason(card, v, seat, cards) {
         if (v.over) return '牌局已結束';
         if (!v.players[seat].alive) return '你已陣亡';
         if (v.options.some((o) => o.mode === 'gift')) return '已選作贈牌';
@@ -103,8 +111,8 @@
                     if (tr?.holder !== seat) return '密電或文本到你面前時才能退回';
                     break;
                 case '燒毀':
-                    if (!v.players.some(p => p.alive && p.intel.some(id => {
-                        const intel = D.facesForVersion(v.rulesVersion)[id];
+                    if (!v.players.some(p => p.alive && p.hero !== '偽造師' && p.intel.some(id => {
+                        const intel = cards[id];
                         return intel.color === '黑' && !intel.protectedIntel;
                     }))) return '場上沒有可燒毀的黑情報';
                     if (v.phase !== '爭奪' && v.phase !== '佈局') return v.rulesVersion >= 8 ? '可在' + card.timing + '使用' : '佈局或爭奪時才能燒毀';
@@ -123,6 +131,8 @@
 
     function agentArt(h) {
         if (!h) return '';
+        if (h.special) return '--atlas:var(--special-portraits);--atlas-size:200% 200%;--ax:' +
+            (h.i % 2) * 100 + '%;--ay:' + (Math.floor(h.i / 2) % 2) * 100 + '%';
         const x = ((h.i % 4) * 100) / 3;
         const y = (Math.floor(h.i / 4) * 100) / 3;
         return '--ax:' + x + '%;--ay:' + y + '%';
@@ -140,6 +150,7 @@
     }
 
     function skillStatus(p, name) {
+        if (name === '易容' && p.usedDisguise) return '本輪已使用';
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
@@ -234,6 +245,26 @@
         return el;
     }
 
+    function heroCaption(p) {
+        return p.originalHero && p.originalHero !== p.hero ? p.originalHero + '・' + p.hero : p.hero || p.name;
+    }
+
+    function intelMeters(p) {
+        const c = p.counts, wanted = D.campColors[p.role || p.probeResult?.role];
+        const pill = (tone, name, value, limit, near) => '<i class="intel-pill ' + tone + (near ? ' is-near' : '') +
+            '">' + name + ' ' + value + (limit ? '<span>/' + limit + '</span>' : '') + '</i>';
+        if (p.hero === '線報員') return pill('red', '真', c.紅 + c.藍, 2, c.紅 + c.藍 === 1) +
+            pill('black', '黑', c.黑, 3, c.黑 >= 2);
+        if (p.hero === '偽造師') {
+            const red = wanted === '紅', blue = wanted === '藍';
+            return pill('red', red ? '己方' : '紅', c.紅 + (red ? c.己色 : 0), red ? 3 : null, red && c.紅 + c.己色 >= 2) +
+                pill('blue', blue ? '己方' : '藍', c.藍 + (blue ? c.己色 : 0), blue ? 3 : null, blue && c.藍 + c.己色 >= 2) +
+                pill('black', '轉色', c.己色, null, false);
+        }
+        return pill('red', '紅', c.紅, 3, wanted === '紅' && c.紅 >= 2) +
+            pill('blue', '藍', c.藍, 3, wanted === '藍' && c.藍 >= 2) + pill('black', '黑', c.黑, 3, c.黑 >= 2);
+    }
+
     function seatHtml(p, v, me, isTarget, receiptCount, prediction) {
         const h = D.heroes[p.hero];
         const isActive = v.active === p.i && p.alive && !v.over;
@@ -241,10 +272,10 @@
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
         const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.usedLove ? '愛情' : p.usedRoundBurn || p.usedRoundSkill ||
+            (p.usedDisguise && '易容') ||
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const badge = p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn) :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill) : p.concealed ? '潛伏' : '亮出';
-        const wanted = D.campColors[p.role || p.probeResult?.role];
         const statusText = !p.alive || v.over
             ? ''
             : isTarget
@@ -290,28 +321,14 @@
             '</span>' +
             '</span>' +
             '<span class="seat-title"><strong>' +
-            esc(p.hero || p.name) +
+            esc(heroCaption(p)) +
             '</strong><small>' +
             esc(p.i === me ? '你 · ' : '') +
             '手牌 ' +
             p.handCount +
             '</small></span>' +
             '<span class="intel-meters">' +
-            '<i class="intel-pill red' +
-            (wanted === '紅' && p.counts.紅 >= 2 ? ' is-near' : '') +
-            '">紅 ' +
-            p.counts.紅 +
-            '<span>/3</span></i>' +
-            '<i class="intel-pill blue' +
-            (wanted === '藍' && p.counts.藍 >= 2 ? ' is-near' : '') +
-            '">藍 ' +
-            p.counts.藍 +
-            '<span>/3</span></i>' +
-            '<i class="intel-pill black' +
-            (p.counts.黑 >= 2 ? ' is-near' : '') +
-            '">黑 ' +
-            p.counts.黑 +
-            '<span>/3</span></i>' +
+            intelMeters(p) +
             '</span>' +
             (locked || lured
                 ? '<span class="seat-flags">' +
@@ -406,7 +423,7 @@
             this.seat = seat;
             // A running room may already have built its choices with the old captions.
             if (view.rulesVersion >= 7 && view.transit) {
-                const tr = view.transit, cards = D.facesForVersion(view.rulesVersion);
+                const tr = view.transit, cards = tableFaces(view);
                 const options = view.options.map((o) => {
                     const effect = o.key.startsWith('swap/') ?
                         D.swapEffect(cards[tr.cardId], tr.publicColor, cards[o.card].color, view.players[tr.holder].hero) : o.effect;
@@ -423,11 +440,11 @@
             $('predictionBtn').hidden = !v.rolePredictions;
             if (!v.rolePredictions && $('predictionDialog').open) $('predictionDialog').close();
             const version = v.rulesVersion ?? 1;
+            this.cards = tableFaces(v);
             if (this.rulesVersion !== version) {
                 this.rulesVersion = version;
                 const legacy = version < 3;
                 this.legacy = legacy;
-                this.cards = D.facesForVersion(version);
                 this.heroes = D.heroesForVersion(version);
                 this.skillDescriptions = D.skillsForVersion(version);
                 $('cardOrderRules').hidden = version !== 4;
@@ -437,7 +454,11 @@
                 $('sniperRules').hidden = version < 18;
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28;
-                $('humanOnlyHeroes').textContent = version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
+                $('humanOnlyHeroes').textContent = version >= 33 ? '黑玫瑰與四名特殊角色僅供真人選用。' :
+                    version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
+                $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
+                $('specialRules').hidden = version < 33;
+                if (version < 33 && this.pack === '特殊角色') this.pack = '全部';
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
@@ -860,9 +881,12 @@
             $('draftStatus').textContent = firstTurn + draftNotice + draftPrompt;
 
             const available = v.draft?.heroes || [];
+            const specialEdition = this.rulesVersion >= 33;
+            const list = Object.values(this.heroes).filter(a => this.pack === '全部' ? !a.special : a.pack === this.pack);
             this.role = me.role;
             if (mine) {
-                if (!available.includes(this.hero)) this.hero = available[0];
+                if (!available.includes(this.hero) || !list.some(a => a.name === this.hero))
+                    this.hero = list.find(a => available.includes(a.name))?.name;
             } else {
                 this.hero = me.hero || available[0] || D.agents[0].name;
             }
@@ -875,7 +899,10 @@
             $('roleGoal').textContent = me.role === '打醬油'
                 ? (this.legacy ? '達成所選特工的機密任務即可獨自獲勝。' : '留意各座位已收的紅、藍情報，優先攔阻差一張就集滿的座位。')
                 : '你是' + me.camp + '。任一存活隊員集齊 3 張' + D.campColors[me.role] + '情報，或敵對勢力全員陣亡，即可獲勝。';
-            $('filters').innerHTML = draftPacks
+            if (this.hero === '線報員') $('roleGoal').textContent = '你是' + me.camp + '。你面前只要有兩張真情報，你的陣營就獲勝。';
+            if (this.hero === '偽造師') $('roleGoal').textContent = '你是' + me.camp + '。你面前的黑情報與' +
+                D.campColors[me.role] + '情報合計三張，你的陣營就獲勝。';
+            $('filters').innerHTML = (specialEdition ? [...draftPacks, '特殊角色'] : draftPacks)
                 .map(
                     (k) =>
                         '<button type="button" data-pack="' +
@@ -883,11 +910,10 @@
                         '" aria-pressed="' +
                         (k === this.pack) +
                         '">' +
-                        k +
+                        (specialEdition && k === '全部' ? '經典特工' : k) +
                         '</button>'
                 )
                 .join('');
-            const list = Object.values(this.heroes).filter((a) => this.pack === '全部' || a.pack === this.pack);
             $('generals').innerHTML = list
                 .map(
                     (a) =>
@@ -909,7 +935,7 @@
             const h = this.heroes[this.hero];
             $('draftPortrait').className = 'large-portrait' + (h ? ' agent-portrait' : '');
             $('draftPortrait').style = h ? agentArt(h) : '';
-            $('heroOrigin').textContent = h ? h.pack + ' · ' + h.gender : '';
+            $('heroOrigin').textContent = h ? h.pack + ' · ' + h.gender + (h.special ? ' · 真人專用' : '') : '';
             $('heroName').textContent = h?.name || '等候派遣';
             $('heroMeta').textContent = h
                 ? h.stealth
@@ -940,10 +966,17 @@
             const state = this.view.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId);
             const probeResult = this.probeAtEvent(p);
             if (!state) return { ...p, probeResult };
+            const hero = state.hero ?? p.originalHero ?? p.hero;
             const role = p.i === this.seat ? p.role : state.role;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
-            return { ...p, ...state, sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove,
+            if (hero === '偽造師') {
+                counts.己色 = counts.黑;
+                counts.黑 = 0;
+            }
+            return { ...p, ...state, hero, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
+                sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove,
+                usedDisguise: state.usedDisguise,
                 usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };
         }
 
@@ -1131,7 +1164,7 @@
                     const uses = playing ? [] : v.options.filter((o) => o.card === id);
                     const canAction = uses.some((o) => o.mode === 'action');
                     const canSend = uses.some((o) => o.mode === 'send');
-                    let status = uses.length ? '可選擇' : playing ? '戰報播放中' : unavailableReason(this.cards[id], v, this.seat);
+                    let status = uses.length ? '可選擇' : playing ? '戰報播放中' : unavailableReason(this.cards[id], v, this.seat, this.cards);
                     if (canSend) status = this.cards[id].locksOnSend ? '鎖定直達 · 指定必收' : canAction ? '可發動功能／傳情報' : '可傳情報';
                     else if (canAction) status = '可發動功能';
                     else if (uses.some((o) => o.mode === 'discard')) status = '可棄置';
@@ -1226,7 +1259,7 @@
             this.detailSeat = i;
             const roleText = p.role ? p.role + '（' + p.camp + '）' :
                 rolePrediction(this.predictionsAtEvent()?.[i], p.probeResult)?.label || '未知身分（暗置）';
-            $('detailTitle').textContent = h.name + ' · ' + roleText;
+            $('detailTitle').textContent = heroCaption(p) + ' · ' + roleText;
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery';
             for (const cid of p.intel) gallery.append(cardNode(this.cards[cid]));
@@ -1242,18 +1275,12 @@
                 ' · ' +
                 (p.concealed ? '潛伏蓋伏中' : '已亮出') +
                 '</small><h3>' +
-                esc(h.name) +
-                '</h3><span>紅 ' +
-                p.counts.紅 +
-                '/3 · 藍 ' +
-                p.counts.藍 +
-                '/3 · 黑 ' +
-                p.counts.黑 +
-                '/3　手牌 ' +
+                esc(heroCaption(p)) +
+                '</h3><span class="intel-meters">' + intelMeters(p) + '</span><span>手牌 ' +
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p) +
+                skillList(p.skills || h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p) +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +
@@ -1336,18 +1363,13 @@
                     .map(
                         (p) =>
                             '<li><div><strong>' +
-                            esc(p.hero) +
+                            esc(heroCaption(p)) +
                             '</strong> · ' +
                             esc(p.name) +
                             ' ' +
                             roleBadge(p.role) +
                             (p.alive ? '' : ' <small>（陣亡）</small>') +
-                            '</div><span>紅 ' +
-                            p.counts.紅 +
-                            ' · 藍 ' +
-                            p.counts.藍 +
-                            ' · 黑 ' +
-                            p.counts.黑 +
+                            '</div><span class="intel-meters">' + intelMeters(p) +
                             '</span></li>'
                     )
                     .join('') +
@@ -1376,7 +1398,7 @@
             $('detail').replaceChildren(gallery);
             if (!playing && !uses.length && this.view.players[this.seat].hand?.includes(id)) {
                 const reason = document.createElement('p');
-                reason.textContent = unavailableReason(this.cards[id], this.view, this.seat);
+                reason.textContent = unavailableReason(this.cards[id], this.view, this.seat, this.cards);
                 $('detail').append(reason);
             }
             this.open('detailDialog');

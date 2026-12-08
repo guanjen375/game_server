@@ -285,6 +285,23 @@
     } : c);
     const cards = v31Cards.map(c => v32Faces[c.id]);
 
+    // Each copy gets its own printed card, including both possible 亮劍 faces.
+    // All three faces therefore return to the same independent card in a hand or pile.
+    function appendIntelCopy(faces, originalId) {
+        const original = faces[originalId];
+        const printed = faces[original.printedId ?? originalId];
+        const copy = { ...printed, id: faces.length, originalFace: printed.id };
+        faces.push(copy);
+        const transforms = bladeFaces.get(printed.id);
+        if (!transforms) return copy.id;
+        copy.bladeIds = {};
+        for (const [color, faceId] of Object.entries(transforms)) {
+            copy.bladeIds[color] = faces.length;
+            faces.push({ ...faces[faceId], id: faces.length, printedId: copy.id, originalFace: faceId });
+        }
+        return original.printedId == null ? copy.id : copy.bladeIds[original.color];
+    }
+
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
         ['老鬼', '潛伏特工', '女', true, ['就計', '城府', '遺志']],
@@ -370,12 +387,23 @@
     const newSkills = { 老鬼: ['鬼手', '城府'], 職業殺手: ['擊殺'], 六姐: ['拷問'] };
     const v16Agents = v12Agents.map((a) => newSkills[a.name] ? { ...a, skills: newSkills[a.name] } : a);
     const v26Agents = v16Agents.map((a) => a.name === '禮服蒙面人' ? { ...a, skills: ['英雄', '悼亡'] } : a);
-    const agents = v26Agents.map(a => a.name === '六姐' ? { ...a, skills: ['拷問', '探底'] } : a);
+    const v32Agents = v26Agents.map(a => a.name === '六姐' ? { ...a, skills: ['拷問', '探底'] } : a);
+    const specialAgents = [
+        ['攝影師', '女', '復寫'],
+        ['偽造師', '男', '以假亂真'],
+        ['線報員', '男', '捷報'],
+        ['千面人', '女', '易容']
+    ].map(([name, gender, skill], index) => ({
+        name, gender, female: gender === '女', pack: '特殊角色', special: true, stealth: false,
+        skills: [skill], i: v32Agents.length + index
+    }));
+    const agents = [...v32Agents, ...specialAgents];
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
     const v16Heroes = Object.fromEntries(v16Agents.map((a) => [a.name, a]));
     const v26Heroes = Object.fromEntries(v26Agents.map(a => [a.name, a]));
+    const v32Heroes = Object.fromEntries(v32Agents.map(a => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     const lockedSkills = {
@@ -489,7 +517,14 @@
         擊殺: '自己的回合開始時，可在任一存活角色面前直接放一張黑情報。' + killRemovalRule +
             '置入時不觸發收黑技能。若是第三張黑情報，該角色直接陣亡。'
     };
-    const skills = { ...v31Skills, 隔牆有耳: '每個回合第一次有【試探】結算後，你摸一張牌。' };
+    const v32Skills = { ...v31Skills, 隔牆有耳: '每個回合第一次有【試探】結算後，你摸一張牌。' };
+    const skills = {
+        ...v32Skills,
+        復寫: '限定技。自己的回合中，可選一名其他存活角色，以對方面前所有情報的副本取代自己的情報。此後雙方的情報各自結算。',
+        以假亂真: '你面前的黑情報視為己方真情報，也不計入瀕死張數。湊齊三張己方情報時，你的陣營獲勝。',
+        捷報: '你面前合計有兩張真情報時，你的陣營立即獲勝。紅、藍情報可以混搭。',
+        易容: '每輪限一次。自己的回合中，可化身為一名其他存活角色，直到下次易容。保留自己的手牌、情報與陣營，並以新角色的起始狀態和技能次數上場。'
+    };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
@@ -543,17 +578,18 @@
         facesForVersion: (version = Infinity) => version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
+        appendIntelCopy,
         blackMarkers,
         killMarkers,
         agents,
         heroes: byName,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
-            version < 26 ? v16Heroes : version < 27 ? v26Heroes : byName,
+            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
-            version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills : skills,
+            version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills : version < 33 ? v32Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

@@ -130,7 +130,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 32, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 33, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -1007,7 +1007,7 @@ async function checkCardFaces(frame, columns) {
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
         assert.match(await b.$eval('#roundBurnRules:not([hidden])', el => el.textContent), /每人每輪最多自動燒毀一張/);
-        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。');
+        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '黑玫瑰與四名特殊角色僅供真人選用。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -1019,6 +1019,26 @@ async function checkCardFaces(frame, columns) {
         await b.click('#rulesDialog [data-close]');
         await b.evaluate(() => game.start(6));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
+        await b.evaluate(() => game.start(11));
+        await b.click('[data-pack="特殊角色"]');
+        assert.deepEqual(await b.$$eval('#generals [data-hero]', els => els.map(e => e.dataset.hero)),
+            ['攝影師', '偽造師', '線報員', '千面人']);
+        for (const [hero, skill] of [['攝影師', '復寫'], ['偽造師', '以假亂真'], ['線報員', '捷報'], ['千面人', '易容']]) {
+            await b.click('#generals [data-hero="' + hero + '"]');
+            assert.match(await b.$eval('#heroDetail', el => el.textContent), new RegExp(skill));
+            assert.match(await b.$eval('#draftPortrait', el => getComputedStyle(el).backgroundImage), /fengsheng-special-agents.webp/);
+        }
+        await b.click('#confirmDraft');
+        assert.ok(await b.evaluate(() => game.match.players[0].hero === '千面人' && game.match.players.slice(1).every(p => !FengshengData.heroes[p.hero].special)));
+        await b.waitForSelector('#actions [data-choice="skill/易容"]');
+        await b.click('#actions [data-choice="skill/易容"]');
+        await b.click('#rivals .seat.target[data-seat="1"]');
+        await b.waitForFunction(() => !game.running && !game.items.length && game.view.prompt.includes('【擊殺】'));
+        assert.match(await b.$eval('#self .seat-title', el => el.textContent), /千面人・職業殺手/);
+        await b.click('#inspectBtn');
+        assert.match(await b.$eval('#detail', el => el.textContent), /易容.*本輪已使用/);
+        await b.click('#detailDialog [data-close]');
+        await b.evaluate(() => game.start(6));
         for (const [hero, rule] of [
             ['小馬哥', /獲得一張黑情報/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至六張/], ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
