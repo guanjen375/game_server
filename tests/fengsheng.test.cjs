@@ -84,6 +84,214 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v25 a BOT burning black for publicly red identifies the helper; a human burn stays conservative', () => {
+    for (const bot of [true, false]) {
+        const g = skillTable(25, '大美女', '老金', '情報處長');
+        const actor = g.players[bot ? 1 : 0], target = g.players[2], observer = g.players[3];
+        g.publicClues[target.i].confirmed = target.role = '潛伏戰線';
+        actor.role = '潛伏戰線';
+        observer.role = '軍情處';
+        const id = findCard(c => c.name === '燒毀'), black = D.killMarkers[target.i][0];
+        target.intel = [black];
+        actor.hand = [id];
+        const prior = g.roleProbs(observer, false)[actor.i];
+        beginEffect(g, g.playBurnDirect(actor, id, target.i));
+        assert.deepEqual(target.intel, []);
+        const seen = g.roleProbs(observer, false)[actor.i];
+        if (bot) assert.deepEqual(seen, { 潛伏戰線: 1, 軍情處: 0, 打醬油: 0 });
+        else assert.ok(seen.潛伏戰線 > prior.潛伏戰線 && seen.潛伏戰線 < 0.8);
+    }
+});
+
+test('v25 a BOT changes its actual play after identifying the helper as a teammate', () => {
+    const g = skillTable(25, '老鬼', '老金', '六姐', '情報處長');
+    const [, helper, knownRed, dispatcher] = g.players;
+    helper.role = dispatcher.role = knownRed.role = '潛伏戰線';
+    g.publicClues[knownRed.i].confirmed = knownRed.role;
+    knownRed.hand = [21, 22, 23, 24, 25, 26]; // The publicly red seat cannot receive another card.
+    knownRed.intel = [D.killMarkers[knownRed.i][0]];
+    helper.hand = [findCard(c => c.name === '燒毀')];
+    dispatcher.hand = [1, 2];
+    g.pile = [];
+    g.turn = dispatcher.i;
+    const choiceAtTable = () => {
+        g.prompt = { seat: dispatcher.i, options: g.buildPlayOptions(dispatcher) };
+        return g.bot().key;
+    };
+    assert.notEqual(choiceAtTable(), 'skill/調度');
+    beginEffect(g, g.playBurnDirect(helper, helper.hand[0], knownRed.i));
+    while (g.prompt) choose(g, g.players[g.prompt.seat], 'pass');
+    assert.equal(g.roleProbs(dispatcher)[helper.i].潛伏戰線, 1);
+    assert.equal(choiceAtTable(), 'skill/調度');
+});
+
+test('v25 dispatch follows the public read, excludes the independent and leaves an unprobed addressee alone', () => {
+    const g = skillTable(25, '六姐', '情報處長', '老金');
+    const [observer, actor, target] = g.players;
+    g.publicClues[target.i].roleEvidence.軍情處 = Math.log(10);
+    actor.role = '軍情處';
+    g.pile = [];
+    actor.hand = [1, 2];
+    const before = g.roleProbs(observer, false);
+    beginEffect(g, g.runTurn(actor));
+    choose(g, actor, 'skill/調度');
+    assert.equal(g.bot().key, String(target.i));
+    choose(g, actor, target.i);
+    choose(g, actor, 1);
+    const after = g.roleProbs(observer, false);
+    assert.ok(after[actor.i].軍情處 > after[actor.i].潛伏戰線);
+    assert.equal(after[actor.i].打醬油, 0);
+    assert.deepEqual(after[target.i], before[target.i]);
+    assert.deepEqual(g.view(observer.i).rolePredictions.at(-1).probs, after);
+});
+
+test('v25 a hidden swap changes only its actor; the replacement waits for a legitimate reveal', () => {
+    const states = [];
+    for (const color of ['紅', '黑']) {
+        const g = skillTable(25, '情報處長', '老槍', '六姐', '閃靈');
+        const [observer, actor, holder, sender] = g.players;
+        g.publicClues[holder.i].roleEvidence.軍情處 = Math.log(4);
+        const cid = findCard(c => c.name === '調包' && c.color === color);
+        actor.hand = [cid];
+        const tr = g.transit = { sender: sender.i, holder: holder.i, intended: holder.i, directTarget: holder.i,
+            cardId: 1, delivery: '直達', knownTo: [sender.i], receiptClues: [], colorClues: [], visited: new Set() };
+        const before = g.roleProbs(observer, false);
+        beginEffect(g, g.swapIntel(actor, cid, tr));
+        const hidden = g.roleProbs(observer, false);
+        assert.deepEqual(hidden[holder.i], before[holder.i]);
+        g.recordRevealedIntel(tr);
+        const final = g.roleProbs(observer, false);
+        assert.deepEqual(final[holder.i], before[holder.i]);
+        assert.notDeepEqual(final[actor.i], before[actor.i]);
+        states.push({ hidden, final });
+    }
+    assert.deepEqual(states[0].hidden, states[1].hidden);
+    assert.notDeepEqual(states[0].final, states[1].final);
+});
+
+test('v25 only a completed private probe allows an action to supply evidence about its target', () => {
+    const seen = [];
+    for (const secret of ['軍情處', '打醬油']) {
+        const g = skillTable(25, '六姐', '情報處長', '老金');
+        const [observer, actor, target] = g.players;
+        actor.role = '軍情處';
+        target.role = secret;
+        g.probeEvent('probe', actor, target, 'private result', {}, secret === '軍情處' ? null : '軍情處');
+        const before = g.roleProbs(observer, false)[target.i];
+        g.observeSupport(actor, target, '調度');
+        const after = g.roleProbs(observer, false)[target.i];
+        assert.notDeepEqual(after, before);
+        seen.push(after);
+    }
+    assert.deepEqual(seen[0], seen[1], 'the same public probe and gift cannot disclose which private result was dealt');
+});
+
+test('v25 a blind acceptance at two blue and two black identifies the willing camp regardless of the hidden card', () => {
+    const outcomes = [];
+    for (const id of [findCard(c => c.name === '直達情報' && c.color === '紅'), findCard(c => c.name === '直達情報' && c.color === '黑')]) {
+        const g = skillTable(25, '禮服蒙面人', '老金', '六姐');
+        const [observer, actor, sender] = g.players;
+        g.publicClues[sender.i].confirmed = sender.role = '軍情處';
+        actor.intel = [4, 5, ...D.killMarkers[actor.i].slice(0, 2)];
+        sender.hand = [id, 7];
+        beginEffect(g, g.transmitIntel(sender, id, actor.i));
+        assert.equal(g.transitColor(g.transit, actor.i), null);
+        // Another responder keeps the card face down while the public prediction is checked.
+        g.players[3].hand = [findCard(c => c.name === '截獲')];
+        const before = g.roleProbs(observer, false)[actor.i];
+        choose(g, actor, 'accept');
+        assert.ok(g.transit && !g.transit.faceUp);
+        const after = g.roleProbs(observer, false)[actor.i];
+        assert.ok(after.軍情處 > before.軍情處 && after.軍情處 > after.潛伏戰線 && after.軍情處 > after.打醬油);
+        outcomes.push(after);
+    }
+    assert.deepEqual(outcomes[0], outcomes[1]);
+});
+
+test('v25 偷天 values the chosen intel and the hand recipient, and repeated BOT decisions have no odds cap', () => {
+    function take(sourceColor, giveToAlly) {
+        const g = skillTable(25, '老鬼', '貝雷帽', '小馬哥', '閃靈');
+        const [observer, actor, source, dest] = g.players;
+        g.publicClues[source.i].roleEvidence.潛伏戰線 = Math.log(8);
+        g.publicClues[dest.i].roleEvidence.軍情處 = Math.log(8);
+        const id = findCard(c => c.color === sourceColor);
+        source.intel = [id, findCard(c => c.color === sourceColor, new Set([id]))];
+        actor.hand = [1, 2, 3, 6, 7];
+        const before = g.roleProbs(observer, false);
+        g.transferTrueIntel(actor, source, giveToAlly ? dest : actor, id);
+        const after = g.roleProbs(observer, false);
+        assert.deepEqual(after[source.i], before[source.i]);
+        assert.deepEqual(after[dest.i], before[dest.i]);
+        return after[actor.i].軍情處;
+    }
+    assert.notEqual(take('紅', true), take('藍', true));
+    assert.notEqual(take('紅', true), take('紅', false));
+
+    const g = skillTable(25, '老金', '情報處長', '六姐');
+    const [observer, actor, target] = g.players;
+    g.publicClues[target.i].roleEvidence.軍情處 = Math.log(12);
+    let last = 0;
+    for (let i = 0; i < 8; i++) {
+        g.observeSupport(actor, target, '調度');
+        const row = g.roleProbs(observer, false)[actor.i];
+        const odds = row.軍情處 / row.潛伏戰線;
+        assert.ok(odds > last);
+        last = odds;
+    }
+    assert.ok(last > 4);
+});
+
+test('v25 hidden intercepts and lures are evidence at declaration and cannot disclose the card or the unprobed holder', () => {
+    for (const action of ['截獲', '調虎離山']) {
+        const observations = [];
+        for (const color of ['紅', '黑']) {
+            const g = skillTable(25, '六姐', '老金', '情報處長', '小馬哥');
+            const [observer, actor, holder, sender] = g.players;
+            g.publicClues[sender.i].confirmed = sender.role = '潛伏戰線';
+            sender.intel = [1, 2];
+            g.publicClues[holder.i].roleEvidence.軍情處 = Math.log(4);
+            const id = findCard(c => c.name === '直達情報' && c.color === color);
+            g.transit = { cardId: id, holder: action === '截獲' ? sender.i : holder.i, sender: sender.i, intended: holder.i,
+                delivery: '直達', directTarget: holder.i, knownTo: [sender.i], forced: true, colorClues: [], visited: new Set() };
+            const before = g.roleProbs(observer, false);
+            g.event('card', actor, action, { as: action, target: g.transit.holder });
+            const after = g.roleProbs(observer, false);
+            assert.notDeepEqual(after[actor.i], before[actor.i]);
+            assert.deepEqual(after[holder.i], before[holder.i]);
+            observations.push(after);
+        }
+        assert.deepEqual(observations[0], observations[1]);
+    }
+});
+
+test('the Fengsheng simulator skips capped seeds and excludes their partial predictions and hero results', () => {
+    const { execFileSync } = require('node:child_process');
+    const result = JSON.parse(execFileSync(process.execPath, [require.resolve('./fengsheng-sim.cjs'), '2', '60629', '25', '1']));
+    assert.equal(result.completed, 0);
+    assert.deepEqual(result.skipped.map(s => [s.seed, s.steps]), [[60629, 1], [60630, 1]]);
+    assert.deepEqual(result.counts, {});
+});
+
+test('v25 狙擊 uses public odds for a privately inspected card and identifies a BOT who burned both faction colors', () => {
+    const reads = [];
+    for (const incoming of ['紅', '黑']) {
+        const g = skillTable(25, '老金', '閃靈', '六姐', '貝雷帽');
+        const [observer, sniper, red, blue] = g.players;
+        red.intel = [1, 2];
+        blue.intel = [4, 5];
+        g.transit = { cardId: findCard(c => c.name === '直達情報' && c.color === incoming), sender: blue.i,
+            holder: red.i, intended: red.i, directTarget: red.i, delivery: '直達', knownTo: [blue.i, sniper.i],
+            colorClues: [], receiptClues: [], visited: new Set() };
+        g.observeSupport(sniper, red, '狙擊', 1);
+        const first = g.roleProbs(observer, false)[sniper.i];
+        assert.equal(first.潛伏戰線, 0);
+        reads.push(first);
+        g.observeSupport(sniper, blue, '狙擊', 4);
+        assert.deepEqual(g.roleProbs(observer, false)[sniper.i], { 潛伏戰線: 0, 軍情處: 0, 打醬油: 1 });
+    }
+    assert.deepEqual(reads[0], reads[1]);
+});
+
 test('v24 keeps an intercepted direct away from a rival at two, even when the card is probably black', () => {
     for (const version of [23, 24]) {
         let blindScores;

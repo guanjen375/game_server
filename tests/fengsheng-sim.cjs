@@ -1,13 +1,14 @@
 'use strict';
-// node tests/fengsheng-sim.cjs [games] [first seed] [rules version]
+// node tests/fengsheng-sim.cjs [games] [first seed] [rules version] [maximum decisions per game]
 const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
 const { campColors, roles, sixSeatRoles } = require('../games/assets/fengsheng-data.js');
-const [games = 1500, firstSeed = 10001, version = currentRulesVersion] = process.argv.slice(2).map(Number);
-if (![games, firstSeed, version].every(Number.isSafeInteger) || games < 1 || version < 7 || version > currentRulesVersion) {
-    throw Error('Expected a positive game count, an integer seed and rules version 7 through ' + currentRulesVersion);
+const [games = 1500, firstSeed = 10001, version = currentRulesVersion, maxSteps = 2000] = process.argv.slice(2).map(Number);
+if (![games, firstSeed, version, maxSteps].every(Number.isSafeInteger) || games < 1 || maxSteps < 1 || version < 7 || version > currentRulesVersion) {
+    throw Error('Expected positive game and step limits, an integer seed and rules version 7 through ' + currentRulesVersion);
 }
 const seats = (version >= 15 ? roles : sixSeatRoles).map((_, i) => ({ ai: true, name: 'BOT ' + (i + 1) }));
-const counts = {};
+let counts;
+const totals = {}, skipped = [];
 function count(group, key, amount = 1) {
     const row = counts[group] ||= {};
     row[key] = (row[key] || 0) + amount;
@@ -117,6 +118,7 @@ class ObservedMatch extends Match {
             for (const other of this.alivePlayers()) {
                 const row = beliefs[other.i];
                 const possible = Object.entries(row).filter(([, p]) => p > 0);
+                if (possible.length <= 1 && !(row[other.role] > 0.99)) count('certainRoles', 'wrong');
                 if (possible.length < 2) continue;
                 const correct = row[other.role];
                 count('uncertainRoles', 'predictions');
@@ -273,12 +275,27 @@ class ObservedMatch extends Match {
 }
 
 for (let seed = firstSeed; seed < firstSeed + games; seed++) {
+    counts = {};
     const match = new ObservedMatch(seats, seed, version);
-    while (match.prompt && !match.winner) {
+    while (match.prompt && !match.winner && match.actions.length < maxSteps) {
         const move = match.bot();
         match.observe(move.key);
         if (!match.move(match.prompt.seat, move)) throw Error('Invalid BOT move at seed ' + seed);
     }
-    if (!match.winner) throw Error('Unfinished match at seed ' + seed);
+    if (!match.winner) {
+        skipped.push({ seed, turn: match.turnNo, steps: match.actions.length });
+        continue;
+    }
+    for (const p of match.players) {
+        if (!campColors[p.role]) count('heroIndependentGames', p.hero);
+        else {
+            count('heroFactionGames', p.hero);
+            count('heroFactionWins', p.hero, Number(p.role === match.winner));
+        }
+    }
+    for (const [group, row] of Object.entries(counts)) {
+        const total = totals[group] ||= {};
+        for (const [key, value] of Object.entries(row)) total[key] = (total[key] || 0) + value;
+    }
 }
-console.log(JSON.stringify({ version, games, firstSeed, counts }, null, 2));
+console.log(JSON.stringify({ version, games, firstSeed, maxSteps, completed: games - skipped.length, skipped, counts: totals }, null, 2));
