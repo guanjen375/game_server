@@ -1,0 +1,325 @@
+{
+  "game": "風聲",
+  "allBots": true,
+  "seats": 8,
+  "factions": {
+    "潛伏戰線": 3,
+    "軍情處": 3,
+    "打醬油": 2
+  },
+  "baselineCommit": "b5eea2866bddc3149bdd10a6aef484ff0bbcd8b1",
+  "candidateCommit": "a5437d7561f49918dd8fdce2858ef68fb3a7cc1a",
+  "firstSeed": 60000,
+  "lastSeed": 63999,
+  "gamesPerVersion": 4000,
+  "maxDecisionsPerGame": 2000,
+  "spreadLimitPercentagePoints": 25,
+  "reproduction": {
+    "31": "node tests/fengsheng-sim.cjs 4000 60000 31 2000",
+    "32": "node tests/fengsheng-sim.cjs 4000 60000 32 2000"
+  },
+  "definitions": {
+    "heroWinRate": "以已完局中該角色所屬紅、藍陣營的勝場數除以紅、藍出場數。打醬油出場另計。黑玫瑰只供真人選用。",
+    "probesPlayed": "每次以【試探】的功能打出一張牌，計為一次。",
+    "probesPerCompletedGame": "已完局打出的【試探】總張數除以該版已完局數。",
+    "uncertainFactionPredictions": "每回合從出手者視角，計算存活且至少有兩種可能陣營的座位。meanHalfBrier 是三陣營平方誤差和除以二後的平均。"
+  },
+  "versions": {
+    "31": {
+      "completed": 3997,
+      "skipped": [
+        {
+          "seed": 61011,
+          "turn": 52,
+          "steps": 2000
+        },
+        {
+          "seed": 62477,
+          "turn": 67,
+          "steps": 2000
+        },
+        {
+          "seed": 62550,
+          "turn": 70,
+          "steps": 2000
+        }
+      ],
+      "probesPlayed": 25256,
+      "probesPerCompletedGame": 6.31874,
+      "highestWinRateHero": "貝雷帽",
+      "lowestWinRateHero": "老金",
+      "winRateSpreadPercentagePoints": 11.7348,
+      "uncertainFactionPredictions": 581539,
+      "wrongPredictions": 108513,
+      "meanHalfBrier": 0.139807,
+      "trueFactionAtOrBelowOnePercent": 12,
+      "wrongCertainPredictions": 8,
+      "heroes": {
+        "老鬼": {
+          "factionWins": 884,
+          "factionGames": 1572,
+          "winRatePercent": 56.234,
+          "independentGames": 572
+        },
+        "老槍": {
+          "factionWins": 775,
+          "factionGames": 1591,
+          "winRatePercent": 48.712,
+          "independentGames": 569
+        },
+        "閃靈": {
+          "factionWins": 745,
+          "factionGames": 1595,
+          "winRatePercent": 46.708,
+          "independentGames": 571
+        },
+        "禮服蒙面人": {
+          "factionWins": 744,
+          "factionGames": 1555,
+          "winRatePercent": 47.846,
+          "independentGames": 577
+        },
+        "大美女": {
+          "factionWins": 754,
+          "factionGames": 1590,
+          "winRatePercent": 47.421,
+          "independentGames": 568
+        },
+        "小馬哥": {
+          "factionWins": 796,
+          "factionGames": 1613,
+          "winRatePercent": 49.349,
+          "independentGames": 572
+        },
+        "刀鋒": {
+          "factionWins": 860,
+          "factionGames": 1822,
+          "winRatePercent": 47.201,
+          "independentGames": 0
+        },
+        "職業殺手": {
+          "factionWins": 862,
+          "factionGames": 1600,
+          "winRatePercent": 53.875,
+          "independentGames": 573
+        },
+        "怪盜九九": {
+          "factionWins": 852,
+          "factionGames": 1564,
+          "winRatePercent": 54.476,
+          "independentGames": 571
+        },
+        "貝雷帽": {
+          "factionWins": 875,
+          "factionGames": 1538,
+          "winRatePercent": 56.892,
+          "independentGames": 571
+        },
+        "情報處長": {
+          "factionWins": 847,
+          "factionGames": 1617,
+          "winRatePercent": 52.381,
+          "independentGames": 574
+        },
+        "譯電員": {
+          "factionWins": 773,
+          "factionGames": 1578,
+          "winRatePercent": 48.986,
+          "independentGames": 570
+        },
+        "六姐": {
+          "factionWins": 752,
+          "factionGames": 1588,
+          "winRatePercent": 47.355,
+          "independentGames": 572
+        },
+        "致命香水": {
+          "factionWins": 754,
+          "factionGames": 1569,
+          "winRatePercent": 48.056,
+          "independentGames": 572
+        },
+        "老金": {
+          "factionWins": 718,
+          "factionGames": 1590,
+          "winRatePercent": 45.157,
+          "independentGames": 562
+        }
+      }
+    },
+    "32": {
+      "completed": 3997,
+      "skipped": [
+        {
+          "seed": 60445,
+          "turn": 68,
+          "steps": 2000
+        },
+        {
+          "seed": 61946,
+          "turn": 159,
+          "steps": 2000
+        },
+        {
+          "seed": 63777,
+          "turn": 160,
+          "steps": 2000
+        }
+      ],
+      "probesPlayed": 49245,
+      "probesPerCompletedGame": 12.32049,
+      "highestWinRateHero": "情報處長",
+      "lowestWinRateHero": "閃靈",
+      "winRateSpreadPercentagePoints": 11.1933,
+      "uncertainFactionPredictions": 538497,
+      "wrongPredictions": 101762,
+      "meanHalfBrier": 0.140177,
+      "trueFactionAtOrBelowOnePercent": 0,
+      "wrongCertainPredictions": 0,
+      "heroes": {
+        "老鬼": {
+          "factionWins": 874,
+          "factionGames": 1573,
+          "winRatePercent": 55.563,
+          "independentGames": 573
+        },
+        "老槍": {
+          "factionWins": 787,
+          "factionGames": 1592,
+          "winRatePercent": 49.435,
+          "independentGames": 568
+        },
+        "閃靈": {
+          "factionWins": 719,
+          "factionGames": 1597,
+          "winRatePercent": 45.022,
+          "independentGames": 572
+        },
+        "禮服蒙面人": {
+          "factionWins": 797,
+          "factionGames": 1555,
+          "winRatePercent": 51.254,
+          "independentGames": 577
+        },
+        "大美女": {
+          "factionWins": 717,
+          "factionGames": 1588,
+          "winRatePercent": 45.151,
+          "independentGames": 567
+        },
+        "小馬哥": {
+          "factionWins": 756,
+          "factionGames": 1612,
+          "winRatePercent": 46.898,
+          "independentGames": 572
+        },
+        "刀鋒": {
+          "factionWins": 850,
+          "factionGames": 1823,
+          "winRatePercent": 46.626,
+          "independentGames": 0
+        },
+        "職業殺手": {
+          "factionWins": 858,
+          "factionGames": 1600,
+          "winRatePercent": 53.625,
+          "independentGames": 573
+        },
+        "怪盜九九": {
+          "factionWins": 845,
+          "factionGames": 1564,
+          "winRatePercent": 54.028,
+          "independentGames": 571
+        },
+        "貝雷帽": {
+          "factionWins": 795,
+          "factionGames": 1537,
+          "winRatePercent": 51.724,
+          "independentGames": 572
+        },
+        "情報處長": {
+          "factionWins": 909,
+          "factionGames": 1617,
+          "winRatePercent": 56.215,
+          "independentGames": 574
+        },
+        "譯電員": {
+          "factionWins": 766,
+          "factionGames": 1578,
+          "winRatePercent": 48.542,
+          "independentGames": 570
+        },
+        "六姐": {
+          "factionWins": 842,
+          "factionGames": 1588,
+          "winRatePercent": 53.023,
+          "independentGames": 572
+        },
+        "致命香水": {
+          "factionWins": 749,
+          "factionGames": 1570,
+          "winRatePercent": 47.707,
+          "independentGames": 571
+        },
+        "老金": {
+          "factionWins": 727,
+          "factionGames": 1588,
+          "winRatePercent": 45.781,
+          "independentGames": 562
+        }
+      }
+    }
+  },
+  "calibration": {
+    "trainingCommand": "node tests/fengsheng-calibrate.cjs 400 31000 32",
+    "firstTrainingSeed": 31000,
+    "lastTrainingSeed": 31399,
+    "skippedTrainingSeeds": [],
+    "evidenceScale": 0.25,
+    "heldOutCommand": "node tests/fengsheng-calibrate.cjs --validate 160 49000 32",
+    "firstValidationSeed": 49000,
+    "lastValidationSeed": 49159,
+    "v32BeforeUpdatingFrequencies": {
+      "completed": 160,
+      "skipped": [],
+      "uncertainPredictions": 20898,
+      "wrong": 4404,
+      "wrongRatePercent": 21.074,
+      "meanHalfBrier": 0.152843,
+      "trueFactionAtOrBelowOnePercent": 1
+    },
+    "v32WithUpdatedFrequencies": {
+      "completed": 160,
+      "skipped": [],
+      "uncertainPredictions": 21568,
+      "wrong": 4097,
+      "wrongRatePercent": 18.996,
+      "meanHalfBrier": 0.139532,
+      "trueFactionAtOrBelowOnePercent": 1
+    }
+  },
+  "pairedCompleted": {
+    "completedPerVersion": 3994,
+    "excludedSeeds": [
+      60445,
+      61011,
+      61946,
+      62477,
+      62550,
+      63777
+    ],
+    "versions": {
+      "31": {
+        "probesPlayed": 25245,
+        "probesPerCompletedGame": 6.32073,
+        "winRateSpreadPercentagePoints": 11.724
+      },
+      "32": {
+        "probesPlayed": 49191,
+        "probesPerCompletedGame": 12.31622,
+        "winRateSpreadPercentagePoints": 11.1368
+      }
+    }
+  },
+  "passed": true
+}
