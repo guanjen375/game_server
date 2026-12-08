@@ -198,6 +198,7 @@ button:disabled {
     align-content: start;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    grid-auto-rows: max-content;
     gap: 8px;
     overflow: auto;
     padding: 2px;

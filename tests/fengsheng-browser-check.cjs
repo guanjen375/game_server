@@ -36,6 +36,11 @@ async function checkViewport(frame, selectors) {
 
 async function draft(frame, hero) {
     await frame.waitForSelector('[data-hero="' + hero + '"]:enabled');
+    const overlappingRows = await frame.$$eval('#generals .hero-tile', tiles => {
+        const boxes = tiles.map(tile => tile.getBoundingClientRect());
+        return boxes.some((box, i) => i > 0 && box.top > boxes[i - 1].top + 1 && box.top < boxes[i - 1].bottom - 1);
+    });
+    assert.ok(!overlappingRows, 'portrait rows must leave each agent name visible');
     await frame.$eval('#generals [data-hero]:last-child', (el) => el.scrollIntoView({ block: 'nearest' }));
     await checkViewport(frame, ['#confirmDraft', '#generals [data-hero]:last-child']);
     await frame.click('[data-hero="' + hero + '"]');
