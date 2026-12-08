@@ -898,7 +898,7 @@ async function checkCardFaces(frame, columns) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
             const detail = await b.$eval('#heroDetail', el => el.textContent);
             assert.match(detail, rule);
-            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.doesNotMatch(detail, /燒毀/);
+            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /自動燒毀你剛收到的黑情報/);
         }
         await b.click('[data-hero="譯電員"]');
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸一張牌/);

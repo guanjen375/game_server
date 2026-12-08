@@ -96,6 +96,8 @@ test('v26 only an activated black receipt skill burns the received card, after i
             g.view(actor.i);
             beginEffect(g, g.receiveIntel(actor, black[1]));
             assert.match(g.prompt.text, new RegExp(skill));
+            assert.equal(g.prompt.text.includes(D.blackReceiptBurnHint), version === 26);
+            assert.equal(D.skillsForVersion(version)[skill].includes(D.blackReceiptBurnHint), version === 26);
             assert.equal(g.intelCount(actor, '黑'), 2);
             choose(g, actor, use ? hero === '禮服蒙面人' ? 'yes' : target.i : 'pass');
             assert.equal(g.prompt, null);
@@ -130,6 +132,7 @@ test('v26 the third black always needs rescue, including a fatal or rescued 陽�
             if (save) helper.hand = [rescue];
             beginEffect(g, g.receiveIntel(actor, black[2], target));
             if (save) choose(g, helper, 'rescue/' + rescue);
+            assert.doesNotMatch(g.prompt.text, /自動燒毀/);
             choose(g, actor, hero === '禮服蒙面人' && save ? 'yes' : target.i);
             assert.equal(g.prompt, null);
             assert.equal(actor.alive, save);
@@ -155,6 +158,7 @@ test('v26 陰謀 triggers once on dispatch of any color, independently of a retu
         donor.hand = gifts.slice();
         beginEffect(g, g.transmitIntel(thief, card, holder.i));
         assert.match(g.prompt.text, /陰謀/);
+        assert.doesNotMatch(g.prompt.text, /自動燒毀/);
         assert.ok(!g.events.some(e => e.kind === 'intel'));
         choose(g, thief, donor.i);
         assert.deepEqual(thief.intel, [oldBlack]);

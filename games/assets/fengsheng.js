@@ -2823,7 +2823,7 @@
             this.draw(q, count);
         }
 
-        *stealRandomHand(actor, skillName, preferredEnemy = true) {
+        *stealRandomHand(actor, skillName, preferredEnemy = true, hint = '') {
             const candidates = this.alivePlayers().filter((q) => q.i !== actor.i && q.hand.length > 0);
             if (!candidates.length || !actor.alive || !this.handSpace(actor) || this.winner) return;
             const opts = candidates.map((q) => {
@@ -2839,7 +2839,7 @@
                 );
             });
             opts.push(choice('pass', '不發動', 0.5));
-            const ans = yield* this.ask(actor, '是否發動【' + skillName + '】抽取一名其他角色的一張手牌？', opts);
+            const ans = yield* this.ask(actor, '是否發動【' + skillName + '】抽取一名其他角色的一張手牌？' + hint, opts);
             if (!ans || ans === 'pass') return;
             const victim = this.players[Number(ans)];
             if (!victim || !victim.hand.length) return;
@@ -3079,10 +3079,11 @@
             // Post-receive triggers when c.color === '黑'
             if (c.color === '黑') {
                 let activated = false;
+                const burnHint = canBurnReceived ? D.blackReceiptBurnHint : '';
                 const heroDraw = this.rulesVersion >= 16 ? 3 : 2;
                 if (this.hasSkill(recipient, '英雄') && (this.rulesVersion < 5 || this.drawableCount(recipient, heroDraw))) {
                     const gain = this.rulesVersion >= 5 ? '摸 ' + this.drawableCount(recipient, heroDraw) + ' 張牌' : '摸兩張牌';
-                    const ans = yield* this.ask(recipient, '獲得黑情報，是否發動【英雄】' + gain + '？', [
+                    const ans = yield* this.ask(recipient, '獲得黑情報，是否發動【英雄】' + gain + '？' + burnHint, [
                         choice('yes', '發動【英雄】（' + gain + '）', 9),
                         choice('pass', '略過', 0)
                     ]);
@@ -3092,7 +3093,7 @@
                         activated = true;
                     }
                 }
-                if (heroicBlack) activated = yield* this.placeBlackIntel(recipient, '英雄本色');
+                if (heroicBlack) activated = yield* this.placeBlackIntel(recipient, '英雄本色', burnHint);
                 if (this.rulesVersion < 12 && fromOtherSend && this.hasSkill(recipient, '英雄本色')) {
                     const prompt = this.rulesVersion >= 7 ? '【英雄本色】可補摸 ' + this.drawableCount(recipient, 1) +
                         ' 張牌，再選擇是否把一張黑色手牌放進另一人的情報區。' : '獲得他人傳出的黑情報，是否發動【英雄本色】？';
@@ -3148,7 +3149,7 @@
                     }
                 }
                 if ((this.rulesVersion >= 16 || fromAnotherPlayer) && this.hasSkill(recipient, '陽謀')) {
-                    activated = yield* this.stealRandomHand(recipient, '陽謀');
+                    activated = yield* this.stealRandomHand(recipient, '陽謀', true, burnHint);
                 }
                 if (canBurnReceived && activated && recipient.alive && this.removeIntelCard(recipient, cardId)) {
                     // Keep the public board in sync with the resolved skill without a separate message or receipt.
@@ -3200,7 +3201,7 @@
             this.phase = prevPhase;
         }
 
-        *placeBlackIntel(actor, skill) {
+        *placeBlackIntel(actor, skill, hint = '') {
             const kill = skill === '擊殺';
             const targets = this.alivePlayers().filter((q) => kill || q !== actor);
             if (!targets.length) return;
@@ -3210,7 +3211,7 @@
             const prompt = kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
                 this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
                 '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
-            const key = yield* this.ask(actor, prompt, opts, { onDeath: !actor.alive });
+            const key = yield* this.ask(actor, prompt + hint, opts, { onDeath: !actor.alive });
             if (!key || key === 'pass') return;
             const target = this.players[Number(key)];
             const markers = kill ? D.killMarkers : D.blackMarkers;
