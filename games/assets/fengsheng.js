@@ -3277,7 +3277,7 @@
                 target = this.players[Number(key)];
             }
             const id = markers[target.i].find((cid) => !target.intel.includes(cid));
-            this.event('skill', actor, actor.hero + '以【' + skill + '】' + (blind ? '盲打，' : '') + '將黑情報置於' + target.hero + '面前',
+            this.event('skill', actor, actor.hero + '以【' + skill + '】將黑情報置於' + target.hero + '面前',
                 { skill, target: target.i, targets: [target.i], card: id, placing: true });
             yield* this.receiveIntel(target, id, actor, { randomTarget: blind });
             return true;

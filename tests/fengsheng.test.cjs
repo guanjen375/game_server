@@ -98,7 +98,7 @@ test('v30 a first-round BOT 擊殺 draws only from other living BOTs, without ta
         assert.equal(g.prompt, null);
         const shot = g.events.find(e => e.skill === '擊殺');
         assert.equal(shot.target, expected);
-        assert.match(shot.text, /【擊殺】盲打/);
+        assert.ok(shot.text.includes('以【擊殺】將黑情報置於' + g.players[expected].hero + '面前'));
         assert.deepEqual(g.players[expected].intel, [D.killMarkers[expected][0]]);
         assert.ok(g.publicClues[killer.i].hostile.every(score => score === 0));
 
