@@ -457,7 +457,7 @@
         愛情: '自己的佈局階段限一次。可燒毀任一存活角色面前的一張黑情報。',
         悼亡: '每當一名角色陣亡，你將自己的手牌補至六張。'
     };
-    const skills = {
+    const v27Skills = {
         ...v26Skills,
         英雄本色: '每輪限一次。獲得一張黑情報時，你可在另一名存活角色面前放一張黑情報。' +
             blackReceiptBurnHint + '若因此陣亡，仍可發動。',
@@ -465,6 +465,13 @@
         英雄: '每輪限一次。' + v26Skills.英雄,
         擊殺: '自己的回合開始時，可在任一存活角色面前直接放一張黑情報。這張情報無法移除，置入時不觸發收黑技能。若是第三張黑情報，該角色直接陣亡。',
         探底: '自己的佈局階段，可打出一張【退回】，私下查看一名其他存活角色的陣營，然後摸三張牌。'
+    };
+    const roundBurnRule = '發動後會自動燒毀你剛收到的黑情報，每輪最多燒毀一張。';
+    const skills = {
+        ...v27Skills,
+        英雄本色: '每次獲得一張黑情報，你可在另一名存活角色面前放一張黑情報。若你因收下這張情報而陣亡，仍可發動。' + roundBurnRule,
+        陽謀: '每次獲得一張黑情報，你可從一名其他存活角色手中隨機抽取一張手牌。' + roundBurnRule,
+        英雄: '每次獲得黑情報，你可摸三張牌。若因這張情報陣亡，可改由一名存活角色摸三張牌。' + roundBurnRule
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -529,7 +536,7 @@
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
-            version < 27 ? v26Skills : skills,
+            version < 27 ? v26Skills : version < 28 ? v27Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

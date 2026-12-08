@@ -36,7 +36,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 27;
+    const currentRulesVersion = 28;
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
@@ -297,7 +297,8 @@
         }
 
         event(kind, p, text, detail = {}) {
-            if (this.rulesVersion >= 27 && kind === 'skill' && roundReceiptSkills.has(detail.skill))
+            // In v27 the activation itself spent the round, including on a lethal receipt.
+            if (this.rulesVersion === 27 && kind === 'skill' && roundReceiptSkills.has(detail.skill))
                 p.usedRoundSkill = detail.skill;
             if (this.rulesVersion >= 25 && p?.ai && kind === 'card') {
                 if (detail.as === '燒毀' && detail.target != null) this.observeSupport(p, this.players[detail.target], '燒毀');
@@ -345,7 +346,7 @@
                     const usedOnce = this.rulesVersion >= 12 ? Object.keys(p.usedOnce) : null;
                     const usedLove = this.turn === p.i && p.usedTurn.愛情 || undefined;
                     if (prior && prior.alive === p.alive && prior.role === role && prior.lured === lured &&
-                        prior.usedLove === usedLove && prior.usedRoundSkill === p.usedRoundSkill &&
+                        prior.usedLove === usedLove && prior.usedRoundSkill === p.usedRoundSkill && prior.usedRoundBurn === p.usedRoundBurn &&
                         (!usedOnce || Object.keys(prior.usedOnce).length === usedOnce.length) &&
                         prior.sniperUsesLeft === p.sniperUsesLeft &&
                         prior.concealed === p.concealed && prior.handCount === p.hand.length &&
@@ -354,6 +355,7 @@
                     history.push({ id, alive: p.alive, role, lured, concealed: p.concealed, handCount: p.hand.length, intel: p.intel.slice(),
                         ...(usedLove ? { usedLove } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
+                        ...(p.usedRoundBurn ? { usedRoundBurn: p.usedRoundBurn } : {}),
                         ...(p.sniperUsesLeft != null ? { sniperUsesLeft: p.sniperUsesLeft } : {}),
                         ...(usedOnce ? { usedOnce: { ...p.usedOnce } } : {}) });
                 }
@@ -1121,12 +1123,14 @@
                 let burnsOnUse = false;
                 if (before < 2 && rewarded) {
                     benefit = this.rulesVersion >= 23 ? this.blackSkillBenefit(viewer, q, role) : 4;
-                    burnsOnUse = this.rulesVersion >= 26 && benefit > 0;
+                    burnsOnUse = benefit > 0 && this.canAutoBurnReceipt(q);
                     if (burnsOnUse) benefit += harm(before);
                     // A teammate deliberately claimed this black or sent it openly for a return.
                     // Respect that choice over ordinary color progress when the skill can pay out.
-                    if (intended && benefit > 0 && q.i !== viewer.i && role === viewer.role)
-                        benefit = Math.max(benefit, harm(before) + campProgressValue(true, 1));
+                    if (intended && benefit > 0 && q.i !== viewer.i && role === viewer.role) {
+                        const avoidedHarm = this.rulesVersion < 28 || burnsOnUse ? harm(before) : 0;
+                        benefit = Math.max(benefit, avoidedHarm + campProgressValue(true, 1));
+                    }
                 }
                 let cost = roles[role] * (harm(before) - benefit);
                 if (stake >= 2 && !burnsOnUse) {
@@ -2143,6 +2147,10 @@
             return this.hasSkill(p, skill) && this.players[p.i].usedRoundSkill !== skill;
         }
 
+        canAutoBurnReceipt(p) {
+            return this.rulesVersion >= 26 && !this.players[p.i].usedRoundBurn;
+        }
+
         burnableIntel(p, color) {
             return p.intel.filter(id => !this.cards[id].protectedIntel && (!color || this.cards[id].color === color));
         }
@@ -3047,7 +3055,6 @@
                 this.phase = prevPhase;
                 return;
             }
-            const canBurnReceived = this.rulesVersion >= 26 && c.color === '黑' && blackCount < 3;
             if (blackCount >= 3) {
                 if (this.rulesVersion >= 8) this.event('dying', recipient, recipient.hero + '累積 3 張黑情報，進入瀕死求援');
                 for (const savior of this.orderFrom(recipient.i, 1)) {
@@ -3108,8 +3115,9 @@
 
             // Post-receive triggers when c.color === '黑'
             if (c.color === '黑') {
-                let activated = false;
-                const burnHint = canBurnReceived ? D.blackReceiptBurnHint : '';
+                let activatedSkill;
+                const burnHint = blackCount >= 3 || this.rulesVersion < 26 ? '' :
+                    recipient.usedRoundBurn ? '本輪自動燒毀已用，這張黑情報會留在你面前。' : D.blackReceiptBurnHint;
                 const heroDraw = this.rulesVersion >= 16 ? 3 : 2;
                 if (this.canUseReceiptSkill(recipient, '英雄') && (this.rulesVersion < 5 || this.drawableCount(recipient, heroDraw))) {
                     const gain = this.rulesVersion >= 5 ? '摸 ' + this.drawableCount(recipient, heroDraw) + ' 張牌' : '摸兩張牌';
@@ -3120,10 +3128,13 @@
                     if (ans === 'yes') {
                         this.event('skill', recipient, recipient.hero + '發動【英雄】' + (this.rulesVersion < 5 ? '摸了 2 張牌' : ''), { skill: '英雄' });
                         this.draw(recipient, heroDraw);
-                        activated = true;
+                        activatedSkill = '英雄';
                     }
                 }
-                if (heroicBlack) activated = yield* this.placeBlackIntel(recipient, '英雄本色', burnHint);
+                if (heroicBlack) {
+                    const placed = yield* this.placeBlackIntel(recipient, '英雄本色', burnHint);
+                    if (placed) activatedSkill = '英雄本色';
+                }
                 if (this.rulesVersion < 12 && fromOtherSend && this.canUseReceiptSkill(recipient, '英雄本色')) {
                     const prompt = this.rulesVersion >= 7 ? '【英雄本色】可補摸 ' + this.drawableCount(recipient, 1) +
                         ' 張牌，再選擇是否把一張黑色手牌放進另一人的情報區。' : '獲得他人傳出的黑情報，是否發動【英雄本色】？';
@@ -3179,9 +3190,12 @@
                     }
                 }
                 if ((this.rulesVersion >= 16 || fromAnotherPlayer) && this.canUseReceiptSkill(recipient, '陽謀')) {
-                    activated = yield* this.stealRandomHand(recipient, '陽謀', true, burnHint);
+                    const stolen = yield* this.stealRandomHand(recipient, '陽謀', true, burnHint);
+                    if (stolen) activatedSkill = '陽謀';
                 }
-                if (canBurnReceived && activated && recipient.alive && this.removeIntelCard(recipient, cardId)) {
+                if (activatedSkill && blackCount < 3 && recipient.alive && this.canAutoBurnReceipt(recipient) &&
+                    this.removeIntelCard(recipient, cardId)) {
+                    if (this.rulesVersion >= 28) recipient.usedRoundBurn = activatedSkill;
                     // Keep the public board in sync with the resolved skill without a separate message or receipt.
                     this.recordSeatReports(this.sequence);
                 }
@@ -5195,7 +5209,10 @@
             while (!this.winner && (this.rulesVersion >= 3 || this.turnNo < 100)) {
                 // Cross the original starting seat even if it has since been eliminated.
                 if (this.rulesVersion >= 27 && cursor === firstSeat) {
-                    for (const p of this.players) delete p.usedRoundSkill;
+                    for (const p of this.players) {
+                        delete p.usedRoundSkill;
+                        delete p.usedRoundBurn;
+                    }
                 }
                 const p = this.players[cursor];
                 if (p.alive) {
@@ -5302,6 +5319,7 @@
                         usedOnce: { ...p.usedOnce },
                         ...(this.turn === p.i && p.usedTurn.愛情 ? { usedLove: true } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
+                        ...(p.usedRoundBurn ? { usedRoundBurn: p.usedRoundBurn } : {}),
                         ...(showHero && p.sniperUsesLeft != null ? { sniperUsesLeft: p.sniperUsesLeft } : {}),
                         alive: p.alive,
                         handCount: p.hand.length,

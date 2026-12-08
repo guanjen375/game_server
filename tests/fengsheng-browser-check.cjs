@@ -125,7 +125,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 27, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 28, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -548,6 +548,35 @@ async function checkInquiry(page) {
     assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 9, 8, 7]);
 }
 
+async function checkRoundBurn(page) {
+    const target = await page.evaluate(() => {
+        game.start(11);
+        game.choose({ hero: '小馬哥' });
+        game.clearPlayback();
+        const g = game.match, ma = g.players[0];
+        const target = g.players.find(p => p.i && !['怪盜九九', '禮服蒙面人'].includes(p.hero));
+        const blacks = g.pile.filter(id => g.cards[id].color === '黑').slice(0, 2);
+        g.pile = g.pile.filter(id => !blacks.includes(id));
+        g.driver = (function* () {
+            for (const id of blacks) yield* g.receiveIntel(ma, id);
+        })();
+        g.resume();
+        game.refresh(g.view(0), true);
+        return target.i;
+    });
+    const seat = '#rivals .seat.target[data-seat="' + target + '"]';
+    assert.match(await page.$eval('#decision', el => el.textContent), /發動後會自動燒毀/);
+    await page.click(seat);
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.prompt.includes('本輪自動燒毀已用'));
+    assert.match(await page.$eval('#decision', el => el.textContent), /這張黑情報會留在你面前/);
+    assert.equal(await page.$eval('#self .skill-spent', el => el.textContent), '本輪自動燒毀已用');
+    await page.click('#inspectBtn');
+    assert.match(await page.$eval('#detail .skill-list', el => el.textContent), /英雄本色（本輪自動燒毀已用）/);
+    await page.click('#detailDialog [data-close]');
+    await page.click(seat);
+    assert.deepEqual(await page.evaluate(i => [game.view.players[0].counts.黑, game.view.players[i].counts.黑], target), [1, 2]);
+}
+
 async function checkSniperUses(page) {
     const cards = await page.evaluate(() => {
         game.start(11);
@@ -902,6 +931,7 @@ async function checkCardFaces(frame, columns) {
         await b.click('#rulesBtn');
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 20、直達 32、文本 17/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
+        assert.match(await b.$eval('#roundBurnRules:not([hidden])', el => el.textContent), /每人每輪最多自動燒毀一張/);
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -923,7 +953,7 @@ async function checkCardFaces(frame, columns) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
             const detail = await b.$eval('#heroDetail', el => el.textContent);
             assert.match(detail, rule);
-            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /每輪限一次.*自動燒毀你剛收到的黑情報/);
+            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /每次獲得.*自動燒毀你剛收到的黑情報，每輪最多燒毀一張/);
         }
         await b.click('[data-hero="譯電員"]');
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸一張牌/);
@@ -974,6 +1004,7 @@ async function checkCardFaces(frame, columns) {
         ));
         await checkUndo(b);
         await checkSpentSkill(b);
+        await checkRoundBurn(b);
         await checkInquiry(b);
         await checkSniperUses(b);
         await checkJinGift(b);

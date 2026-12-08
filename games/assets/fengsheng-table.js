@@ -135,6 +135,7 @@
     }
 
     function skillStatus(p, name) {
+        if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '狙擊' && p.sniperUsesLeft != null) return p.sniperUsesLeft ? '剩 ' + p.sniperUsesLeft + ' 次' : '已使用';
@@ -234,8 +235,10 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.usedLove ? '愛情' : p.usedRoundSkill ||
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.usedLove ? '愛情' : p.usedRoundBurn || p.usedRoundSkill ||
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
+        const badge = p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn) :
+            trackedSkill ? trackedSkill + skillStatus(p, trackedSkill) : p.concealed ? '潛伏' : '亮出';
         const wanted = D.campColors[p.role || p.probeResult?.role];
         const statusText = !p.alive || v.over
             ? ''
@@ -278,7 +281,7 @@
             (p.sniperUsesLeft > 0 ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') +
             '">' +
-            (trackedSkill ? esc(trackedSkill + skillStatus(p, trackedSkill)) : p.concealed ? '潛伏' : '亮出') +
+            esc(badge) +
             '</span>' +
             '</span>' +
             '<span class="seat-title"><strong>' +
@@ -427,7 +430,8 @@
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
-                $('roundSkillRules').hidden = version < 27;
+                $('roundSkillRules').hidden = version !== 27;
+                $('roundBurnRules').hidden = version < 28;
                 $('humanOnlyHeroes').textContent = version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
@@ -932,7 +936,7 @@
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
             return { ...p, ...state, sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove,
-                usedRoundSkill: state.usedRoundSkill, role, probeResult, camp: D.camps[role] || null, counts };
+                usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };
         }
 
         renderSeats() {
