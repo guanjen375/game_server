@@ -1,0 +1,347 @@
+{
+  "game": "風聲",
+  "players": 8,
+  "allBots": true,
+  "factionCounts": {
+    "潛伏戰線": 3,
+    "軍情處": 3,
+    "打醬油": 2
+  },
+  "baselineCommit": "09d4c15872f028d0f559244daba1b04bf34f1d2e",
+  "candidateCommit": "72f4d761547089829b9c3cc4d01f9a230cd14e6c",
+  "firstSeed": 60000,
+  "lastSeed": 63999,
+  "decisionLimit": 2000,
+  "roleWinRateSpreadLimitPercentagePoints": 25,
+  "reproduction": {
+    "baseline": "node tests/fengsheng-sim.cjs 4000 60000 24 2000",
+    "candidate": "node tests/fengsheng-sim.cjs 4000 60000 25 2000"
+  },
+  "calibration": {
+    "rulesVersion": 24,
+    "frequencySeeds": [
+      31000,
+      31399
+    ],
+    "separateValidationSeeds": [
+      49000,
+      49159
+    ]
+  },
+  "definitions": {
+    "predictions": "每回合從目前行動者視角統計存活且仍有至少兩個可能身分的角色。",
+    "wrongRate": "上述預測中，任一其他身分的機率高於真實身分的比例。並列最高時沿用既有模擬器的計分。",
+    "meanHalfBrier": "沿用模擬器三個陣營的平方誤差總和除以二，再取每筆預測的平均。",
+    "wrongAtOrBelowOnePercent": "真實身分的預測機率小於或等於 1% 的次數。",
+    "wrongCertainAssignments": "額外核對只有一個可能身分、但判錯的次數。",
+    "winRate": "只計角色為紅方或藍方且對局結束的場次，以所屬陣營獲勝次數除以該角色紅藍出場數。",
+    "pairedCompleted": "剔除任一版本觸及步數上限的種子，再用兩版共同完成的對局比較。"
+  },
+  "versions": {
+    "24": {
+      "attempted": 4000,
+      "skipped": [
+        {
+          "seed": 60629,
+          "turn": 112,
+          "steps": 2000
+        },
+        {
+          "seed": 61342,
+          "turn": 51,
+          "steps": 2000
+        },
+        {
+          "seed": 62015,
+          "turn": 91,
+          "steps": 2000
+        }
+      ],
+      "completed": 3997,
+      "predictions": 611031,
+      "wrong": 181668,
+      "wrongRate": 0.29731388423827926,
+      "meanHalfBrier": 0.19798686363092607,
+      "wrongAtOrBelowOnePercent": 164,
+      "wrongCertainAssignments": 0,
+      "lowest": {
+        "hero": "怪盜九九",
+        "winRate": 0.4475703324808184
+      },
+      "highest": {
+        "hero": "職業殺手",
+        "winRate": 0.5778611632270169
+      },
+      "spreadPercentagePoints": 13.029083074619846,
+      "heroes": {
+        "六姐": {
+          "factionGames": 1588,
+          "factionWins": 725,
+          "winRate": 0.45654911838790935,
+          "independentGames": 572
+        },
+        "刀鋒": {
+          "factionGames": 1823,
+          "factionWins": 867,
+          "winRate": 0.47558968732857926,
+          "independentGames": 0
+        },
+        "大美女": {
+          "factionGames": 1589,
+          "factionWins": 742,
+          "winRate": 0.4669603524229075,
+          "independentGames": 568
+        },
+        "小馬哥": {
+          "factionGames": 1612,
+          "factionWins": 776,
+          "winRate": 0.4813895781637717,
+          "independentGames": 571
+        },
+        "怪盜九九": {
+          "factionGames": 1564,
+          "factionWins": 700,
+          "winRate": 0.4475703324808184,
+          "independentGames": 572
+        },
+        "情報處長": {
+          "factionGames": 1616,
+          "factionWins": 854,
+          "winRate": 0.5284653465346535,
+          "independentGames": 574
+        },
+        "禮服蒙面人": {
+          "factionGames": 1557,
+          "factionWins": 708,
+          "winRate": 0.45472061657032753,
+          "independentGames": 577
+        },
+        "老槍": {
+          "factionGames": 1592,
+          "factionWins": 771,
+          "winRate": 0.4842964824120603,
+          "independentGames": 568
+        },
+        "老金": {
+          "factionGames": 1587,
+          "factionWins": 753,
+          "winRate": 0.47448015122873344,
+          "independentGames": 562
+        },
+        "老鬼": {
+          "factionGames": 1574,
+          "factionWins": 872,
+          "winRate": 0.554002541296061,
+          "independentGames": 573
+        },
+        "職業殺手": {
+          "factionGames": 1599,
+          "factionWins": 924,
+          "winRate": 0.5778611632270169,
+          "independentGames": 572
+        },
+        "致命香水": {
+          "factionGames": 1570,
+          "factionWins": 837,
+          "winRate": 0.5331210191082802,
+          "independentGames": 572
+        },
+        "譯電員": {
+          "factionGames": 1578,
+          "factionWins": 831,
+          "winRate": 0.526615969581749,
+          "independentGames": 570
+        },
+        "貝雷帽": {
+          "factionGames": 1537,
+          "factionWins": 844,
+          "winRate": 0.5491216655823032,
+          "independentGames": 572
+        },
+        "閃靈": {
+          "factionGames": 1596,
+          "factionWins": 787,
+          "winRate": 0.4931077694235589,
+          "independentGames": 571
+        }
+      }
+    },
+    "25": {
+      "attempted": 4000,
+      "skipped": [
+        {
+          "seed": 60779,
+          "turn": 44,
+          "steps": 2000
+        },
+        {
+          "seed": 62407,
+          "turn": 51,
+          "steps": 2000
+        },
+        {
+          "seed": 63385,
+          "turn": 86,
+          "steps": 2000
+        },
+        {
+          "seed": 63879,
+          "turn": 63,
+          "steps": 2000
+        }
+      ],
+      "completed": 3996,
+      "predictions": 576263,
+      "wrong": 107481,
+      "wrongRate": 0.18651379665187598,
+      "meanHalfBrier": 0.14003417249940456,
+      "wrongAtOrBelowOnePercent": 3,
+      "wrongCertainAssignments": 0,
+      "lowest": {
+        "hero": "怪盜九九",
+        "winRate": 0.41687979539641945
+      },
+      "highest": {
+        "hero": "老鬼",
+        "winRate": 0.6094147582697201
+      },
+      "spreadPercentagePoints": 19.25349628733007,
+      "heroes": {
+        "六姐": {
+          "factionGames": 1586,
+          "factionWins": 697,
+          "winRate": 0.4394703656998739,
+          "independentGames": 572
+        },
+        "刀鋒": {
+          "factionGames": 1822,
+          "factionWins": 803,
+          "winRate": 0.4407244785949506,
+          "independentGames": 0
+        },
+        "大美女": {
+          "factionGames": 1590,
+          "factionWins": 692,
+          "winRate": 0.43522012578616354,
+          "independentGames": 567
+        },
+        "小馬哥": {
+          "factionGames": 1612,
+          "factionWins": 793,
+          "winRate": 0.49193548387096775,
+          "independentGames": 572
+        },
+        "怪盜九九": {
+          "factionGames": 1564,
+          "factionWins": 652,
+          "winRate": 0.41687979539641945,
+          "independentGames": 572
+        },
+        "情報處長": {
+          "factionGames": 1616,
+          "factionWins": 912,
+          "winRate": 0.5643564356435643,
+          "independentGames": 574
+        },
+        "禮服蒙面人": {
+          "factionGames": 1555,
+          "factionWins": 671,
+          "winRate": 0.4315112540192926,
+          "independentGames": 577
+        },
+        "老槍": {
+          "factionGames": 1592,
+          "factionWins": 829,
+          "winRate": 0.5207286432160804,
+          "independentGames": 569
+        },
+        "老金": {
+          "factionGames": 1587,
+          "factionWins": 757,
+          "winRate": 0.47700063011972277,
+          "independentGames": 562
+        },
+        "老鬼": {
+          "factionGames": 1572,
+          "factionWins": 958,
+          "winRate": 0.6094147582697201,
+          "independentGames": 573
+        },
+        "職業殺手": {
+          "factionGames": 1599,
+          "factionWins": 923,
+          "winRate": 0.5772357723577236,
+          "independentGames": 573
+        },
+        "致命香水": {
+          "factionGames": 1570,
+          "factionWins": 829,
+          "winRate": 0.5280254777070064,
+          "independentGames": 571
+        },
+        "譯電員": {
+          "factionGames": 1579,
+          "factionWins": 803,
+          "winRate": 0.5085497150094996,
+          "independentGames": 568
+        },
+        "貝雷帽": {
+          "factionGames": 1538,
+          "factionWins": 888,
+          "winRate": 0.577373211963589,
+          "independentGames": 570
+        },
+        "閃靈": {
+          "factionGames": 1594,
+          "factionWins": 781,
+          "winRate": 0.48996235884567124,
+          "independentGames": 572
+        }
+      }
+    }
+  },
+  "pairedCompleted": {
+    "24": {
+      "completed": 3993,
+      "predictions": 610082,
+      "wrong": 181442,
+      "wrongRate": 0.29740592248255154,
+      "meanHalfBrier": 0.19805057861778483,
+      "wrongAtOrBelowOnePercent": 164,
+      "wrongCertainAssignments": 0,
+      "lowest": {
+        "hero": "怪盜九九",
+        "winRate": 0.44785668586052463
+      },
+      "highest": {
+        "hero": "職業殺手",
+        "winRate": 0.5775969962453066
+      },
+      "spreadPercentagePoints": 12.974031038478195
+    },
+    "25": {
+      "completed": 3993,
+      "predictions": 575719,
+      "wrong": 107370,
+      "wrongRate": 0.18649723215665975,
+      "meanHalfBrier": 0.14002338331813935,
+      "wrongAtOrBelowOnePercent": 3,
+      "wrongCertainAssignments": 0,
+      "lowest": {
+        "hero": "怪盜九九",
+        "winRate": 0.4165067178502879
+      },
+      "highest": {
+        "hero": "老鬼",
+        "winRate": 0.6094147582697201
+      },
+      "spreadPercentagePoints": 19.290804041943222
+    }
+  },
+  "checks": {
+    "wrongRateDecreased": true,
+    "meanHalfBrierDecreased": true,
+    "wrongAtOrBelowOnePercentDidNotIncrease": true,
+    "roleWinRateSpreadWithinLimit": true
+  }
+}
