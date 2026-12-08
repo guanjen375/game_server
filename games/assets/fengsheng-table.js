@@ -98,7 +98,10 @@
                     if (tr?.holder !== seat) return '密電或文本到你面前時才能退回';
                     break;
                 case '燒毀':
-                    if (!v.players.some((p) => p.alive && p.counts.黑)) return '場上沒有可燒毀的黑情報';
+                    if (!v.players.some(p => p.alive && p.intel.some(id => {
+                        const intel = D.facesForVersion(v.rulesVersion)[id];
+                        return intel.color === '黑' && !intel.protectedIntel;
+                    }))) return '場上沒有可燒毀的黑情報';
                     if (v.phase !== '爭奪' && v.phase !== '佈局') return v.rulesVersion >= 8 ? '可在' + card.timing + '使用' : '佈局或爭奪時才能燒毀';
                     break;
                 case '直達情報':
@@ -132,6 +135,7 @@
     }
 
     function skillStatus(p, name) {
+        if (p.usedRoundSkill === name) return '本輪已使用';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '狙擊' && p.sniperUsesLeft != null) return p.sniperUsesLeft ? '剩 ' + p.sniperUsesLeft + ' 次' : '已使用';
         return p.usedOnce?.[name] ? '已使用' : '';
@@ -230,7 +234,7 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.usedLove ? '愛情' :
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.usedLove ? '愛情' : p.usedRoundSkill ||
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const wanted = D.campColors[p.role || p.probeResult?.role];
         const statusText = !p.alive || v.over
@@ -423,6 +427,7 @@
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
+                $('roundSkillRules').hidden = version < 27;
                 $('humanOnlyHeroes').textContent = version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
@@ -451,6 +456,7 @@
                 $('privateProbeRules').textContent = eight
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
                     : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
+                if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
                 $('deathRules').textContent = version >= 14
                     ? '收到第三張黑情報時，本人可先打出一張【燒毀】自救。若未自救，再從下一家起依序求援。有人打出【燒毀】就移除剛收到的黑情報，否則陣亡並公開身分。'
                     : version >= 12
@@ -458,6 +464,7 @@
                     : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'
                     : '角色累積 3 張黑情報即暴露陣亡，並公開身分。';
+                if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
                 const deck = D.cardsForVersion(version);
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
@@ -924,7 +931,8 @@
             const role = p.i === this.seat ? p.role : state.role;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
-            return { ...p, ...state, sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, role, probeResult, camp: D.camps[role] || null, counts };
+            return { ...p, ...state, sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove,
+                usedRoundSkill: state.usedRoundSkill, role, probeResult, camp: D.camps[role] || null, counts };
         }
 
         renderSeats() {
@@ -1277,7 +1285,8 @@
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
             const probs = this.predictionsAtEvent();
             if (!probs) return;
-            const privateClues = this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
+            const privateClues = this.rulesVersion >= 27 ? '、你用【試探】、【探底】或【速譯】取得的私人線索' :
+                this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
             $('predictionPerspective').textContent = (this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +

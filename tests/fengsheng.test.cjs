@@ -84,6 +84,236 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v27 black receipt skills spend their round only on use, including a lethal receipt', () => {
+    const blacks = D.cards.filter(c => c.color === '黑').slice(0, 4).map(c => c.id);
+    for (const [hero, skill] of [['小馬哥', '英雄本色'], ['怪盜九九', '陽謀'], ['禮服蒙面人', '英雄']]) {
+        const g = skillTable(27, hero, '老金'), [actor, target] = g.players;
+        target.hand = [g.pile.shift(), g.pile.shift()];
+        beginEffect(g, g.receiveIntel(actor, blacks[0]));
+        choose(g, actor, 'pass');
+        assert.equal(actor.usedRoundSkill, undefined);
+        beginEffect(g, g.receiveIntel(actor, blacks[1]));
+        choose(g, actor, hero === '禮服蒙面人' ? 'yes' : target.i);
+        assert.equal(g.view(target.i).players[actor.i].usedRoundSkill, skill);
+        assert.deepEqual(actor.intel, [blacks[0]]);
+        if (hero === '怪盜九九') {
+            beginEffect(g, g.stealRandomHand(actor, '陰謀'));
+            choose(g, actor, target.i);
+            assert.equal(actor.usedRoundSkill, skill);
+        }
+        g.turn = target.i;
+        for (const id of blacks.slice(2)) {
+            beginEffect(g, g.receiveIntel(actor, id));
+            assert.equal(g.prompt, null);
+        }
+        assert.equal(actor.alive, false);
+        assert.equal(g.events.filter(e => e.kind === 'skill' && e.skill === skill).length, 1);
+
+        const fresh = skillTable(27, hero, '老金'), [victim, heir] = fresh.players;
+        heir.hand = [fresh.pile.shift()];
+        victim.intel = blacks.slice(0, 2);
+        beginEffect(fresh, fresh.receiveIntel(victim, blacks[2]));
+        choose(fresh, victim, heir.i);
+        assert.equal(victim.usedRoundSkill, skill);
+        assert.equal(victim.alive, false);
+        assert.deepEqual(victim.intel, blacks.slice(0, 3));
+    }
+});
+
+test('v27 the round refreshes at the original starting seat, even after that seat dies', () => {
+    const g = skillTable(27, '小馬哥', '老金'), [ma, target] = g.players;
+    const incoming = findCard(c => c.color === '黑');
+    g.turn = 5;
+    g.runTurn = function* (p) {
+        this.turn = p.i;
+        this.turnNo++;
+        this.event('turn', p, p.hero + '的回合開始');
+        if (this.turnNo === 1) {
+            yield* this.receiveIntel(ma, incoming);
+            p.alive = false;
+        }
+        yield* this.ask(p, '結束回合', [{ key: 'end' }]);
+    };
+    beginEffect(g, g.run());
+    choose(g, ma, target.i);
+    for (const seat of [6, 7, 0, 1, 2, 3, 4]) {
+        assert.equal(g.prompt.seat, seat);
+        assert.equal(g.canUseReceiptSkill(ma, '英雄本色'), false);
+        choose(g, g.players[seat], 'end');
+    }
+    assert.equal(g.prompt.seat, 6);
+    assert.equal(g.canUseReceiptSkill(ma, '英雄本色'), true);
+    const history = g.view(ma.i).publicSeatHistory[ma.i];
+    assert.equal(history.at(-2).usedRoundSkill, '英雄本色');
+    assert.equal(history.at(-1).usedRoundSkill, undefined);
+    beginEffect(g, g.receiveIntel(ma, incoming));
+    choose(g, ma, target.i);
+    assert.equal(g.intelCount(target, '黑'), 2);
+});
+
+test('v27 擊殺 suppresses receipt and rescue on all three blacks but a living 悼亡 resolves before victory', () => {
+    const rescue = findCard(c => c.name === '燒毀');
+    for (const hero of ['小馬哥', '怪盜九九', '禮服蒙面人']) {
+        const g = factionTable(27, '職業殺手', hero === '禮服蒙面人' ? '老金' : '禮服蒙面人', hero);
+        const [killer, witness, victim] = g.players;
+        for (const p of g.players) p.alive = p.i <= victim.i;
+        g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        victim.hand = [rescue];
+        killer.hand = [g.pile.shift()];
+        for (let n = 1; n <= 3; n++) {
+            beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+            const preview = g.prompt.options.find(o => o.target === victim.i).receiptCount;
+            assert.equal(preview.after, n);
+            if (n === 3) assert.equal(preview.consequence, '直接陣亡');
+            choose(g, killer, victim.i);
+            assert.equal(g.prompt, null);
+            assert.deepEqual(victim.intel, D.killMarkers[victim.i].slice(0, n));
+            assert.equal(victim.alive, n < 3);
+        }
+        assert.equal(g.events.some(e => e.kind === 'dying' || ['英雄本色', '英雄', '陽謀'].includes(e.skill)), false);
+        assert.equal(g.events.findLast(e => e.kind === 'intel').text.includes('直接陣亡'), true);
+        assert.deepEqual(killer.kills, [victim.i]);
+        assert.equal(g.winner, killer.role);
+        if (witness.hero === '禮服蒙面人') {
+            assert.equal(witness.hand.length, 6);
+            assert.ok(g.events.find(e => e.skill === '悼亡').id < g.events.find(e => e.kind === 'victory').id);
+        }
+    }
+});
+
+test('v27 an ordinary black sent by 職業殺手 can still be rescued over two permanent 擊殺 markers', () => {
+    const g = skillTable(27, '職業殺手', '小馬哥', '老金'), [killer, ma, target] = g.players;
+    const incoming = findCard(c => c.color === '黑' && c.delivery === '直達' && !c.locksOnSend);
+    const rescue = findCard(c => c.name === '燒毀');
+    killer.hand = [incoming];
+    ma.hand = [rescue];
+    ma.intel = D.killMarkers[ma.i].slice(0, 2);
+    beginEffect(g, g.transmitIntel(killer, incoming, ma.i));
+    choose(g, ma, 'accept');
+    while (g.prompt && !g.events.some(e => e.kind === 'intel')) choose(g, g.players[g.prompt.seat], 'pass');
+    choose(g, ma, 'rescue/' + rescue);
+    choose(g, ma, target.i);
+    assert.ok(ma.alive);
+    assert.deepEqual(ma.intel, D.killMarkers[ma.i].slice(0, 2));
+    assert.equal(ma.usedRoundSkill, '英雄本色');
+    assert.equal(g.intelCount(target, '黑'), 1);
+});
+
+test('v27 burning, 狙擊 and 愛情 can only select removable intel', () => {
+    const g = skillTable(27, '閃靈', '大美女', '老金', '六姐'), [flash, beauty, holder, other] = g.players;
+    const marker = D.killMarkers[holder.i][0], otherMarker = D.killMarkers[other.i][0];
+    const black = D.blackMarkers[holder.i][0], red = findCard(c => c.color === '紅');
+    const burn = findCard(c => c.name === '燒毀');
+    flash.hand = [burn];
+    holder.intel = [marker];
+    other.intel = [otherMarker];
+    g.turn = flash.i;
+    assert.equal(g.sniperOption(flash), null);
+    assert.equal(g.buildPlayOptions(flash).some(o => o.key === 'use/燒毀/' + burn), false);
+    assert.equal(g.removeIntelCard(holder, marker), false);
+    assert.equal(g.moveToHand(flash, holder.intel, marker), false);
+    holder.intel.push(red, black);
+    beginEffect(g, g.playSniper(flash));
+    assert.deepEqual(g.prompt.options.map(o => o.key), [String(holder.i), 'cancel']);
+    choose(g, flash, holder.i);
+    assert.equal(g.move(flash.i, { key: String(marker) }), false);
+    assert.equal(flash.sniperUsesLeft, 3);
+    choose(g, flash, red);
+    assert.equal(flash.sniperUsesLeft, 2);
+    const responses = g.responseOptions(flash, [{ label: '收件' }], null);
+    assert.deepEqual(responses.filter(o => o.blackId != null).map(o => o.blackId), [black]);
+    beginEffect(g, g.playBurn(flash, burn));
+    assert.deepEqual(g.prompt.options.map(o => o.key), [String(holder.i), 'cancel']);
+    choose(g, flash, holder.i);
+    assert.deepEqual(holder.intel, [marker]);
+    holder.intel.push(black);
+    beginEffect(g, g.runTurn(beauty));
+    choose(g, beauty, 'skill/愛情');
+    assert.equal(g.move(beauty.i, { key: String(other.i) }), false);
+    choose(g, beauty, holder.i);
+    assert.deepEqual(holder.intel, [marker]);
+    assert.deepEqual(other.intel, [otherMarker]);
+    assert.equal(beauty.usedTurn.愛情, true);
+    assert.equal(D.facesForVersion(26)[marker].protectedIntel, undefined);
+});
+
+test('v27 六姐 can spend a 退回 during play to privately identify any faction and draw three', () => {
+    const back = findCard(c => c.name === '退回');
+    for (const role of new Set(D.roles)) {
+        const g = skillTable(27, '六姐', '老鬼', '情報處長'), [six, ghost, chief] = g.players;
+        const target = g.players.find(p => p !== six && p.role === role);
+        const other = g.players.find(p => p !== six && p !== target);
+        const dead = g.players.find(p => ![six, target, ghost, chief, other].includes(p));
+        dead.alive = false;
+        six.hand = [back];
+        beginEffect(g, g.runTurn(six));
+        assert.ok(g.prompt.options.some(o => o.key === 'send/' + back));
+        const inquiry = 'use/探底/' + back;
+        const targets = g.prompt.options.find(o => o.key === inquiry).directTargets;
+        assert.deepEqual(targets, g.alivePlayers().filter(p => p !== six).map(p => p.i));
+        choose(g, six, inquiry);
+        assert.equal(g.move(six.i, { key: String(six.i) }), false);
+        assert.equal(g.move(six.i, { key: String(dead.i) }), false);
+        choose(g, six, 'cancel');
+        assert.ok(six.hand.includes(back));
+        assert.equal(six.probeResults.size, 0);
+        const hand = six.hand.filter(id => id !== back);
+        const expectedDraw = g.pile.slice(-3).reverse();
+        choose(g, six, inquiry);
+        choose(g, six, target.i);
+        assert.deepEqual(six.hand, [...hand, ...expectedDraw]);
+        assert.deepEqual(g.discard, [back]);
+        assert.deepEqual(ghost.hand, []);
+        assert.deepEqual(chief.hand, []);
+        assert.deepEqual(target.hand, []);
+        assert.equal(g.events.some(e => e.as === '試探' || ['拷問', '城府', '隔牆有耳'].includes(e.skill)), false);
+        const action = g.events.find(e => e.skill === '探底');
+        assert.equal(action.card, back);
+        assert.equal(action.target, target.i);
+        const mine = g.view(six.i), theirs = g.view(other.i);
+        assert.equal(mine.players[target.i].probeResult.role, role);
+        assert.equal(mine.players[target.i].probeResult.id, action.id);
+        assert.ok(mine.roleProbs[target.i][role] > 0.999999);
+        assert.ok(mine.events.find(e => e.id === action.id).text.includes('【' + role + '】'));
+        assert.equal(theirs.players[target.i].probeResult, undefined);
+        assert.equal(theirs.players[target.i].role, null);
+        assert.equal(theirs.events.find(e => e.id === action.id).text, action.text);
+        assert.doesNotMatch(action.text, /潛伏戰線|軍情處|打醬油/);
+    }
+});
+
+test('v27 探底 obeys the hand limit, keeps its cost out of the draw and informs the BOT', () => {
+    const g = skillTable(27, '老鬼', '六姐', '老金'), [other, six, target] = g.players;
+    const back = findCard(c => c.name === '退回');
+    six.hand = [back, ...g.pile.splice(0, 3)];
+    const unknown = g.inquiryTargetScore(six, target);
+    assert.ok(unknown > 0);
+    beginEffect(g, g.runTurn(six));
+    assert.equal(six.hand.length, 6);
+    const paid = 'use/探底/' + back;
+    choose(g, six, paid);
+    choose(g, six, target.i);
+    assert.equal(six.hand.length, 6);
+    assert.equal(g.events.at(-1).count, 1);
+    assert.equal(g.knownRoleOf(six, target), target.role);
+    assert.ok(g.inquiryTargetScore(six, target) < 1e-9);
+    assert.ok(g.inquiryTargetScore(six, other) > g.inquiryTargetScore(six, target));
+    assert.deepEqual(g.observedProbes[six.i].get(target.i), g.factions.map(() => [0, 0]));
+    assert.equal(g.knownRoleOf(other, target), null);
+    assert.deepEqual(D.heroesForVersion(26).六姐.skills, ['拷問']);
+
+    const empty = skillTable(27, '六姐', '老鬼'), [actor, reader] = empty.players;
+    const kept = empty.pile.pop();
+    actor.hand = [back, kept];
+    empty.pile = [];
+    beginEffect(empty, empty.runTurn(actor));
+    choose(empty, actor, paid);
+    choose(empty, actor, reader.i);
+    assert.deepEqual(actor.hand, [kept]);
+    assert.deepEqual(empty.discard, [back]);
+    assert.equal(empty.knownRoleOf(actor, reader), reader.role);
+});
+
 test('v26 only an activated black receipt skill burns the received card, after its effect', () => {
     const black = D.cards.filter(c => c.color === '黑' && c.name === '截獲').map(c => c.id);
     const gift = findCard(c => c.name === '直達情報');

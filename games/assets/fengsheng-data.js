@@ -271,6 +271,9 @@
     const v15IntelFaces = intelFaces.slice();
     v21Cards.filter((c) => c.name === '試探').forEach(addBladeFaces);
     const killMarkers = addBlackMarkers('擊殺', '職業殺手');
+    const v27Faces = intelFaces.map(c => c.marker && c.name === '擊殺' ? {
+        ...c, protectedIntel: true, shortRule: '這張黑情報無法移除。置入時略過收黑技能與求援。'
+    } : c);
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
     const agentRows = [
@@ -356,11 +359,13 @@
         ...(a.name === '譯電員' ? { stealth: false, pack: '公開特工' } : {}) }));
     const newSkills = { 老鬼: ['鬼手', '城府'], 職業殺手: ['擊殺'], 六姐: ['拷問'] };
     const v16Agents = v12Agents.map((a) => newSkills[a.name] ? { ...a, skills: newSkills[a.name] } : a);
-    const agents = v16Agents.map((a) => a.name === '禮服蒙面人' ? { ...a, skills: ['英雄', '悼亡'] } : a);
+    const v26Agents = v16Agents.map((a) => a.name === '禮服蒙面人' ? { ...a, skills: ['英雄', '悼亡'] } : a);
+    const agents = v26Agents.map(a => a.name === '六姐' ? { ...a, skills: ['拷問', '探底'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
     const v16Heroes = Object.fromEntries(v16Agents.map((a) => [a.name, a]));
+    const v26Heroes = Object.fromEntries(v26Agents.map(a => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     const lockedSkills = {
@@ -439,7 +444,7 @@
         速譯: '每次情報傳到你面前，或在你面前被【調包】後，你可發動一次【速譯】，查看這張情報並摸一張牌。明牌、暗牌和強制收件時都可發動。'
     };
     const blackReceiptBurnHint = '發動後會自動燒毀你剛收到的黑情報。';
-    const skills = {
+    const v26Skills = {
         ...v22Skills,
         英雄本色: '每當你獲得一張黑情報（含技能直接放入的黑情報），可在另一名存活角色面前放一張黑情報。' +
             blackReceiptBurnHint + '即使這張情報使你陣亡，仍可放置黑情報。',
@@ -451,6 +456,15 @@
         亮劍: '你可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。對方可收下或拒收，這張情報無法被【調包】。',
         愛情: '自己的佈局階段限一次。可燒毀任一存活角色面前的一張黑情報。',
         悼亡: '每當一名角色陣亡，你將自己的手牌補至六張。'
+    };
+    const skills = {
+        ...v26Skills,
+        英雄本色: '每輪限一次。獲得一張黑情報時，你可在另一名存活角色面前放一張黑情報。' +
+            blackReceiptBurnHint + '若因此陣亡，仍可發動。',
+        陽謀: '每輪限一次。' + v26Skills.陽謀,
+        英雄: '每輪限一次。' + v26Skills.英雄,
+        擊殺: '自己的回合開始時，可在任一存活角色面前直接放一張黑情報。這張情報無法移除，置入時不觸發收黑技能。若是第三張黑情報，該角色直接陣亡。',
+        探底: '自己的佈局階段，可打出一張【退回】，私下查看一名其他存活角色的陣營，然後摸三張牌。'
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -502,7 +516,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         blackMarkers,
@@ -510,11 +524,12 @@
         agents,
         heroes: byName,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
-            version < 26 ? v16Heroes : byName,
+            version < 26 ? v16Heroes : version < 27 ? v26Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
-            version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills : skills,
+            version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
+            version < 27 ? v26Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
