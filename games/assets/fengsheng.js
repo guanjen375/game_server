@@ -31,13 +31,14 @@
     const campProgressValue = (allied, count) => allied ? (count >= 2 ? 28 : 13.5 + count * 4.5) :
         -(count >= 2 ? 36 : count ? 12 : 3);
     const blackIntelHarm = (black, stake) => black >= 2 ? 52 + 10 * stake : black === 1 ? 17 + 4 * stake : 9 + 2 * stake;
+    const blockerTrueIntelValue = count => count === 2 ? -100 : count === 1 ? -24 : count === 0 ? -5 : 0;
     // A whole faction result outweighs even a likely individual casualty.
     const factionWinValue = 1000;
     // BOTs overwhelmingly favor their own color in a deliberate red/blue self-swap
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 33;
+    const currentRulesVersion = 34;
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
@@ -1029,6 +1030,7 @@
             if (this.isBlocker(actor)) return this.blockerIntelValue(actor, q, '黑');
             // Passing beats an attack without an expected faction gain.
             if (kill && this.rulesVersion >= 21) return this.blackReceiptValue(actor, q, actor, undefined, this.rulesVersion >= 27) - 1;
+            if (this.rulesVersion >= 34 && this.intelCount(q, '黑') >= 2) return this.blackReceiptValue(actor, q, actor);
             const pr = this.roleProbs(actor)[q.i];
             const pAlly = this.allyProb(actor, q);
             if (pAlly >= 0.72) return -22;
@@ -1092,7 +1094,7 @@
         blockerProgress(q) {
             if (q.hero === '線報員' || q.hero === '偽造師')
                 return Math.max(...campRoles.map(role => this.winningProgress(q, role))
-                    .filter(n => n < this.victoryThreshold(q)).map(n => n + 3 - this.victoryThreshold(q)), 0);
+                    .filter(n => n < this.victoryThreshold(q)).map(n => this.progressOnThreeCardScale(q, n)), 0);
             const red = this.intelCount(q, '紅'), blue = this.intelCount(q, '藍');
             // A third card already on the table did not win. The other color can still be a threat.
             return Math.max(red < 3 ? red : 0, blue < 3 ? blue : 0);
@@ -1103,7 +1105,7 @@
             if (color !== '黑') {
                 if (recipient.i === viewer.i) return 10;
                 const count = this.intelCount(recipient, color);
-                return count === 2 ? -100 : count === 1 ? -24 : count === 0 ? -5 : 0;
+                return blockerTrueIntelValue(count);
             }
             const black = this.intelCount(recipient, '黑');
             if (recipient.i === viewer.i) return -blackIntelHarm(black, 0);
@@ -1183,6 +1185,12 @@
                     }
                 }
                 let cost = roles[role] * (harm(before) - benefit);
+                if (this.rulesVersion >= 34 && before >= 2 && q.i !== viewer.i && role === viewer.role) {
+                    // A weak faction read is a poor reason to risk eliminating an ally.
+                    // Only the ambiguous probability mass is charged. A verified target adds no uncertainty.
+                    const rival = role === campRoles[0] ? campRoles[1] : campRoles[0];
+                    cost += Math.min(roles[role], roles[rival]) * harm(before);
+                }
                 if (stake >= 2 && !burnsOnUse) {
                     const otherCollectors = this.players.filter((p) => p.i !== q.i && p.alive && this.intelCount(p, campColors[role]) >= 2);
                     const onlyCollector = this.jointProb(viewer, (r) => r[q.i] === role && !otherCollectors.some((p) => r[p.i] === role));
@@ -2289,6 +2297,11 @@
             return p.hero === '線報員' ? 2 : 3;
         }
 
+        progressOnThreeCardScale(p, collected) {
+            // A courier holding one true intel is at match point. An empty zone has made no progress.
+            return this.rulesVersion >= 34 && collected === 0 ? 0 : collected + 3 - this.victoryThreshold(p);
+        }
+
         specialScoringColor(p, color) {
             return p.hero === '偽造師' || (p.hero === '線報員' && color !== '黑');
         }
@@ -2299,10 +2312,10 @@
             for (const role of campRoles) {
                 if (!this.advancesFaction(target, role, color)) continue;
                 const chance = givenRole ? Number(role === givenRole) : odds[role];
-                const remaining = this.victoryThreshold(target) - this.winningProgress(target, role);
+                const count = this.progressOnThreeCardScale(target, this.winningProgress(target, role));
                 const allied = role === viewer.role;
-                const progress = remaining <= 1 ? (allied ? factionWinValue : -factionWinValue) :
-                    campProgressValue(allied, 3 - remaining);
+                const progress = count >= 2 ? (allied ? factionWinValue : -factionWinValue) :
+                    this.rulesVersion >= 34 && this.isBlocker(viewer) ? blockerTrueIntelValue(count) : campProgressValue(allied, count);
                 value += chance * progress;
             }
             return value;
@@ -3514,9 +3527,19 @@
             } else {
                 const targets = this.alivePlayers().filter((q) => kill || q !== actor);
                 if (!targets.length) return;
-                const opts = targets.map((q) => choice(q.i, q.hero, this.attackTargetScore(actor, q, { kill }),
-                    { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) }));
-                opts.push(choice('pass', '不置入黑情報', 0));
+                const opts = targets.map(q => {
+                    let score = this.attackTargetScore(actor, q, { kill });
+                    if (this.rulesVersion >= 34 && score > 0 && !this.isBlocker(actor) && q.hero !== '偽造師') {
+                        const rival = actor.role === campRoles[0] ? campRoles[1] : campRoles[0];
+                        const odds = this.roleProbs(actor)[q.i];
+                        if (!this.winningProgress(q, rival) && odds[rival] <= 2 * odds[actor.role]) score = 0;
+                    }
+                    return choice(q.i, q.hero, score, { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) });
+                });
+                // A second black is a concrete reason for 小馬哥 to use his available burn even on a quiet board.
+                const needsBurn = !kill && actor.alive && this.intelCount(actor, '黑') === 2 && this.canAutoBurnReceipt(actor);
+                const hold = this.rulesVersion >= 34 && !needsBurn && opts.every(o => o.score <= 0);
+                opts.push(choice('pass', '不置入黑情報', hold ? 1 : 0));
                 const prompt = kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色（可選自己），置入一張只有【愛情】能燒毀的黑情報。' :
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :

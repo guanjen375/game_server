@@ -84,10 +84,101 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v34 英雄本色 leaves an empty 線報員 alone and still acts when one true intel puts them at match point', () => {
+    for (const version of [33, 34]) {
+        for (const hasTrueIntel of [false, true]) {
+            const g = factionTable(version, '線報員', '老槍', '情報處長', '六姐', '小馬哥');
+            const courier = g.players[0], ma = g.players[4];
+            g.publicClues.forEach(clue => { clue.confirmed = null; });
+            ma.intel = [findCard(c => c.color === '黑', new Set(), D.cards)];
+            if (hasTrueIntel) courier.intel = [findCard(c => c.color === '藍', new Set(), D.cards)];
+            const odds = g.roleProbs(ma)[courier.i];
+            assert.equal(odds.潛伏戰線, odds.軍情處);
+            if (version === 34) {
+                const ordinaryFirst = g.blockerIntelValue(ma, g.players[1], '紅');
+                const incoming = g.blockerIntelValue(ma, courier, '紅');
+                if (hasTrueIntel) assert.ok(incoming < -100);
+                else assert.equal(incoming, ordinaryFirst);
+            }
+            beginEffect(g, g.placeBlackIntel(ma, '英雄本色'));
+            assert.ok(g.prompt.options.some(o => o.key === String(courier.i)));
+            const expected = version === 34 && !hasTrueIntel ? 'pass' : String(courier.i);
+            assert.equal(g.bot().key, expected);
+            choose(g, ma, expected);
+            assert.equal(g.intelCount(courier, '黑'), expected === 'pass' ? 0 : 1);
+        }
+    }
+});
+
+test('v34 a faction 小馬哥 needs evidence to single out a seat with no true intel', () => {
+    for (const probed of [false, true]) {
+        const g = factionTable(34, '線報員', '老槍', '小馬哥');
+        const courier = g.players[0], ma = g.players[2];
+        g.publicClues.forEach(clue => { clue.confirmed = null; });
+        ma.intel = [D.blackMarkers[ma.i][0]];
+        if (probed) ma.probeResults.set(courier.i, { role: courier.role });
+        beginEffect(g, g.placeBlackIntel(ma, '英雄本色'));
+        assert.equal(g.bot().key, probed ? String(courier.i) : 'pass');
+        assert.ok(g.prompt.options.some(o => o.key === String(courier.i)));
+    }
+});
+
+test('v34 a lethal black swap weighs an uncertain ally, a verified enemy and an imminent win', () => {
+    const blue = findCard(c => c.name === '直達情報' && c.color === '藍', new Set(), D.cards);
+    const black = findCard(c => c.name === '直達情報' && c.color === '黑', new Set(), D.cards);
+    const swap = findCard(c => c.name === '調包' && c.color === '黑', new Set(), D.cards);
+    for (const [version, probed, nearWin, shouldSwap] of [
+        [33, false, false, true], [34, false, false, false],
+        [34, true, false, true], [34, false, true, true]
+    ]) {
+        const g = factionTable(version, '線報員', '六姐', '老鬼');
+        const courier = g.players[0], ghost = g.players[2];
+        g.publicClues.forEach(clue => { clue.confirmed = null; });
+        if (probed) ghost.probeResults.set(courier.i, { role: courier.role });
+        courier.intel = D.blackMarkers[courier.i].slice(0, 2);
+        if (nearWin) courier.intel.push(findCard(c => c.color === '紅', new Set(), D.cards));
+        ghost.hand = [swap];
+        const tr = { sender: courier.i, holder: courier.i, cardId: blue, knownTo: [courier.i, ghost.i], faceUp: false, delivery: '直達' };
+        const odds = g.roleProbs(ghost)[courier.i];
+        assert.ok(probed ? odds.潛伏戰線 === 1 : odds.潛伏戰線 > 0.5 && odds.潛伏戰線 < 2 / 3);
+        assert.equal(g.swapValue(ghost, tr, swap) > 0, shouldSwap);
+        if (!nearWin) {
+            tr.knownTo = [courier.i];
+            const hiddenScore = g.swapValue(ghost, tr, swap);
+            assert.equal(hiddenScore > 0, shouldSwap);
+            tr.cardId = black;
+            assert.equal(g.swapValue(ghost, tr, swap), hiddenScore);
+        }
+    }
+});
+
+test('v34 調虎離山 leaves a blind direct in place when an unverified sender could die on return', () => {
+    for (const version of [33, 34]) {
+        const g = factionTable(version, '線報員', '禮服蒙面人', '情報處長');
+        const [sender, holder, mover] = g.players;
+        g.publicClues.forEach(clue => { clue.confirmed = null; });
+        g.publicClues[sender.i].roleEvidence.潛伏戰線 = Math.log(1.25);
+        const card = findCard(c => c.delivery === '直達' && c.color === '藍', new Set(), D.cards);
+        const lure = findCard(c => c.name === '調虎離山', new Set(), D.cards);
+        sender.intel = D.blackMarkers[sender.i].slice(0, 2);
+        sender.hand = [card];
+        mover.hand = [lure];
+        beginEffect(g, g.transmitIntel(sender, card, holder.i));
+        choose(g, holder, 'accept');
+        assert.equal(g.prompt.seat, mover.i);
+        assert.equal(g.transitColor(g.transit, mover.i), null);
+        assert.ok(g.roleProbs(mover)[sender.i].潛伏戰線 < 2 / 3);
+        const key = g.bot().key;
+        assert.equal(key, version === 33 ? 'lure/' + lure + '/' + holder.i : 'pass');
+        choose(g, mover, key);
+        assert.ok((version === 33 ? sender : holder).intel.includes(card));
+    }
+});
+
 test('v33 offers four human-only agents with a separate roster and keeps v32 drafts reproducible', () => {
     const names = ['攝影師', '偽造師', '線報員', '千面人'];
     const seats = botSeats(8).map((s, i) => ({ ...s, ai: i >= 4 }));
-    const g = new Match(seats, 61);
+    const g = new Match(seats, 61, 33);
     const old = new Match(seats, 61, 32);
     assert.deepEqual(D.agents.filter(a => a.pack === '特殊角色').map(a => a.name), names);
     assert.equal(old.available().heroes.length, 16);
