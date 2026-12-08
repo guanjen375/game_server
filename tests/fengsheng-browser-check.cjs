@@ -125,7 +125,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 29, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 30, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -940,6 +940,7 @@ async function checkCardFaces(frame, columns) {
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 20、直達 32、文本 17/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#roundBurnRules:not([hidden])', el => el.textContent), /每人每輪最多自動燒毀一張/);
+        assert.match(await b.$eval('#humanOnlyHeroes', el => el.textContent), /第一輪的【擊殺】會從其他存活 BOT 中隨機選一人/);
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -954,7 +955,7 @@ async function checkCardFaces(frame, columns) {
         for (const [hero, rule] of [
             ['小馬哥', /獲得一張黑情報/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至六張/], ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
-            ['職業殺手', /擊殺.*無法移除.*直接陣亡/],
+            ['職業殺手', /擊殺.*無法移除.*直接陣亡.*第一輪的【擊殺】會從其他存活 BOT 中隨機選一人/],
             ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次/],
             ['刀鋒', /亮劍.*無法被【調包】/]
         ]) {

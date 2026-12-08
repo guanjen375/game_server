@@ -84,6 +84,63 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v30 a first-round BOT 擊殺 draws only from other living BOTs, without targeting evidence', () => {
+    for (const [roll, expected] of [[0, 2], [0.99, 5]]) {
+        const g = factionTable(30, '老金', '刀鋒', '小馬哥', '職業殺手');
+        const killer = g.players[3];
+        g.roundNo = 1;
+        g.players.forEach(p => { p.ai = [2, 3, 5, 7].includes(p.i); });
+        g.players[7].alive = false;
+        g.random = () => roll;
+        g.attackTargetScore = () => assert.fail('a blind shot must not score targets');
+
+        beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+        assert.equal(g.prompt, null);
+        const shot = g.events.find(e => e.skill === '擊殺');
+        assert.equal(shot.target, expected);
+        assert.match(shot.text, /【擊殺】盲打/);
+        assert.deepEqual(g.players[expected].intel, [D.killMarkers[expected][0]]);
+        assert.ok(g.publicClues[killer.i].hostile.every(score => score === 0));
+
+        for (const i of [2, 5]) g.players[i].alive = false;
+        beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+        assert.equal(g.prompt, null);
+        assert.equal(g.events.filter(e => e.skill === '擊殺').length, 1);
+    }
+});
+
+test('human killers, later rounds and v29 replays keep the ordinary 擊殺 choices', () => {
+    for (const [version, round, bot] of [[30, 1, false], [30, 2, true], [29, 1, true]]) {
+        const g = skillTable(version, '老金', '職業殺手', '小馬哥'), [, killer, human] = g.players;
+        g.roundNo = round;
+        killer.ai = bot;
+        human.ai = false;
+        beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+        assert.ok(g.prompt.options.some(o => o.key === 'pass'));
+        assert.ok(g.prompt.options.some(o => o.target === killer.i));
+        choose(g, killer, human.i);
+        assert.deepEqual(human.intel, [D.killMarkers[human.i][0]]);
+        assert.doesNotMatch(g.events.find(e => e.skill === '擊殺').text, /盲打/);
+        assert.ok(g.publicClues[killer.i].hostile[human.i] > 0);
+    }
+});
+
+test('v30 a mixed table replays the opening blind shot and the second-round targeted shot', () => {
+    const humans = [[0, '老鬼'], [3, '刀鋒'], [6, '禮服蒙面人']];
+    const seats = botSeats(8);
+    for (const [seat] of humans) seats[seat].ai = false;
+    const g = new Match(seats, 4, 30);
+    for (const [seat, hero] of humans) assert.ok(g.move(seat, { hero }));
+    for (let step = 0; g.prompt && g.roundNo <= 2 && step < 500; step++) {
+        assert.ok(g.move(g.prompt.seat, g.bot()));
+    }
+    const shots = g.events.filter(e => e.skill === '擊殺');
+    assert.deepEqual(shots.map(e => [e.roundNo, seats[e.target].ai]), [[1, true], [2, false]]);
+    const replay = Match.replay(g.record());
+    assert.deepEqual(replay.events, g.events);
+    assert.equal(replay.rng, g.rng);
+});
+
 test('v29 reports which swapped black 英雄 burned, which it kept, and a later hand-card burn', () => {
     const g = skillTable(29, '六姐', '禮服蒙面人', '小馬哥'), [sender, mask, swapper] = g.players;
     const held = findCard(c => c.color === '黑' && c.name === '退回');

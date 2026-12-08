@@ -36,7 +36,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 29;
+    const currentRulesVersion = 30;
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
@@ -3008,7 +3008,7 @@
             }
         }
 
-        *receiveIntel(recipient, cardId, sender = null, { dealtRandomly = false } = {}) {
+        *receiveIntel(recipient, cardId, sender = null, { dealtRandomly = false, randomTarget = dealtRandomly } = {}) {
             if (!recipient.alive || this.winner) return;
             const prevPhase = this.phase;
             const trSnap = this.transit;
@@ -3020,7 +3020,7 @@
                 if (recipient.i === trSnap.sender) this.blackCipherReceipts.returned++;
             }
             if (trSnap?.cardId === cardId) this.recordRevealedIntel(trSnap);
-            if ((this.rulesVersion < 7 || (!trSnap && !dealtRandomly)) &&
+            if ((this.rulesVersion < 7 || (!trSnap && !randomTarget)) &&
                 sender && sender.i !== recipient.i && !trSnap?.intercepted && trSnap?.swappedBy == null) {
                 const locked = this.lockedSeats.has(recipient.i);
                 if (c.color === '黑') {
@@ -3253,25 +3253,33 @@
         }
 
         *placeBlackIntel(actor, skill, hint = '') {
-            if (actor.usedRoundSkill === skill) return;
+            if (this.winner || actor.usedRoundSkill === skill) return;
             const kill = skill === '擊殺';
             const markers = kill ? D.killMarkers : D.blackMarkers;
-            const targets = this.alivePlayers().filter((q) => kill || q !== actor);
-            if (!targets.length) return;
-            const opts = targets.map((q) => choice(q.i, q.hero, this.attackTargetScore(actor, q, { kill }),
-                { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) }));
-            opts.push(choice('pass', '不置入黑情報', 0));
-            const prompt = kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
-                kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
-                this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
-                '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
-            const key = yield* this.ask(actor, prompt + hint, opts, { onDeath: !actor.alive });
-            if (!key || key === 'pass') return;
-            const target = this.players[Number(key)];
+            const blind = this.rulesVersion >= 30 && kill && actor.ai && this.roundNo === 1;
+            let target;
+            if (blind) {
+                const bots = this.alivePlayers().filter(p => p.ai && p !== actor);
+                if (!bots.length) return;
+                target = bots[Math.floor(this.random() * bots.length)];
+            } else {
+                const targets = this.alivePlayers().filter((q) => kill || q !== actor);
+                if (!targets.length) return;
+                const opts = targets.map((q) => choice(q.i, q.hero, this.attackTargetScore(actor, q, { kill }),
+                    { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) }));
+                opts.push(choice('pass', '不置入黑情報', 0));
+                const prompt = kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
+                    kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
+                    this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
+                    '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
+                const key = yield* this.ask(actor, prompt + hint, opts, { onDeath: !actor.alive });
+                if (!key || key === 'pass') return;
+                target = this.players[Number(key)];
+            }
             const id = markers[target.i].find((cid) => !target.intel.includes(cid));
-            this.event('skill', actor, actor.hero + '以【' + skill + '】將黑情報置於' + target.hero + '面前',
+            this.event('skill', actor, actor.hero + '以【' + skill + '】' + (blind ? '盲打，' : '') + '將黑情報置於' + target.hero + '面前',
                 { skill, target: target.i, targets: [target.i], card: id, placing: true });
-            yield* this.receiveIntel(target, id, actor);
+            yield* this.receiveIntel(target, id, actor, { randomTarget: blind });
             return true;
         }
 
