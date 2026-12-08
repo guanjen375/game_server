@@ -84,6 +84,226 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v26 only an activated black receipt skill burns the received card, after its effect', () => {
+    const black = D.cards.filter(c => c.color === '黑' && c.name === '截獲').map(c => c.id);
+    const gift = findCard(c => c.name === '直達情報');
+    for (const [hero, skill] of [['小馬哥', '英雄本色'], ['怪盜九九', '陽謀'], ['禮服蒙面人', '英雄']]) {
+        for (const [version, use] of [[26, true], [26, false], [25, true]]) {
+            const g = skillTable(version, hero, '老金', '刀鋒'), [actor, target] = g.players;
+            actor.intel = [black[0]];
+            target.hand = [gift];
+            g.pile = [10, 11, 12];
+            g.view(actor.i);
+            beginEffect(g, g.receiveIntel(actor, black[1]));
+            assert.match(g.prompt.text, new RegExp(skill));
+            assert.equal(g.intelCount(actor, '黑'), 2);
+            choose(g, actor, use ? hero === '禮服蒙面人' ? 'yes' : target.i : 'pass');
+            assert.equal(g.prompt, null);
+            const burns = version === 26 && use;
+            assert.deepEqual(actor.intel, burns ? [black[0]] : black.slice(0, 2));
+            assert.equal(g.discard.includes(black[1]), burns);
+            assert.equal(g.events.filter(e => e.skill === skill).length, Number(use));
+            assert.deepEqual(g.view(actor.i).publicSeatHistory[actor.i].at(-1).intel, actor.intel);
+            assert.ok(!g.events.some(e => e.kind === 'burn'));
+            if (hero === '小馬哥') assert.equal(g.intelCount(target, '黑'), Number(use));
+            if (hero === '怪盜九九') assert.deepEqual(actor.hand, use ? [gift] : []);
+            if (hero === '禮服蒙面人') assert.deepEqual(actor.hand, use ? [12, 11, 10] : []);
+        }
+    }
+    const g = skillTable(26, '職業殺手', '小馬哥', '老金'), [killer, ma, target] = g.players;
+    beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+    choose(g, killer, ma.i);
+    choose(g, ma, target.i);
+    assert.deepEqual(ma.intel, []);
+    assert.equal(g.intelCount(target, '黑'), 1);
+    assert.ok(!g.discard.some(id => g.cards[id].marker));
+});
+
+test('v26 the third black always needs rescue, including a fatal or rescued 陽謀, 英雄本色 or 英雄', () => {
+    const black = D.cards.filter(c => c.color === '黑' && c.name === '截獲').map(c => c.id);
+    const rescue = findCard(c => c.name === '燒毀'), gift = findCard(c => c.name === '直達情報');
+    for (const hero of ['小馬哥', '怪盜九九', '禮服蒙面人']) {
+        for (const save of [false, true]) {
+            const g = skillTable(26, hero, '老金', '刀鋒'), [actor, target, helper] = g.players;
+            actor.intel = black.slice(0, 2);
+            target.hand = [gift];
+            if (save) helper.hand = [rescue];
+            beginEffect(g, g.receiveIntel(actor, black[2], target));
+            if (save) choose(g, helper, 'rescue/' + rescue);
+            choose(g, actor, hero === '禮服蒙面人' && save ? 'yes' : target.i);
+            assert.equal(g.prompt, null);
+            assert.equal(actor.alive, save);
+            assert.deepEqual(actor.intel, black.slice(0, save ? 2 : 3));
+            assert.equal(g.events.filter(e => e.kind === 'dying').length, 1);
+            assert.equal(g.events.filter(e => e.kind === 'death').length, Number(!save));
+            if (hero === '怪盜九九') {
+                assert.deepEqual(target.hand, []);
+                assert.deepEqual(actor.hand, save ? [gift] : []);
+            }
+        }
+    }
+});
+
+test('v26 陰謀 triggers once on dispatch of any color, independently of a returned black triggering 陽謀', () => {
+    for (const color of ['紅', '藍', '黑']) {
+        const g = skillTable(26, '怪盜九九', '老金', '刀鋒'), [thief, holder, donor] = g.players;
+        const card = findCard(c => c.color === color && c.delivery === '直達');
+        const gifts = D.cards.filter(c => c.name === '直達情報' && c.id !== card).slice(0, 2).map(c => c.id);
+        const oldBlack = findCard(c => c.name === '截獲' && c.color === '黑');
+        thief.intel = [oldBlack];
+        thief.hand = [card];
+        donor.hand = gifts.slice();
+        beginEffect(g, g.transmitIntel(thief, card, holder.i));
+        assert.match(g.prompt.text, /陰謀/);
+        assert.ok(!g.events.some(e => e.kind === 'intel'));
+        choose(g, thief, donor.i);
+        assert.deepEqual(thief.intel, [oldBlack]);
+        choose(g, holder, 'reject');
+        if (color === '黑') {
+            assert.match(g.prompt.text, /陽謀/);
+            choose(g, thief, donor.i);
+        }
+        assert.equal(g.prompt, null);
+        assert.equal(g.events.filter(e => e.skill === '陰謀').length, 1);
+        assert.equal(g.events.filter(e => e.skill === '陽謀').length, Number(color === '黑'));
+        assert.deepEqual(thief.intel, color === '黑' ? [oldBlack] : [oldBlack, card]);
+    }
+    for (const action of ['截獲', '退回']) {
+        const g = skillTable(26, '怪盜九九', '大美女', '老鬼', '老金'), [thief, holder, interceptor, donor] = g.players;
+        const direct = action === '截獲';
+        const sent = findCard(c => c.color === '紅' && c.delivery === (direct ? '直達' : '文本'));
+        const played = findCard(c => c.name === action);
+        thief.hand = [sent];
+        donor.hand = D.cards.filter(c => c.name === '直達情報' && c.id !== sent).slice(0, 2).map(c => c.id);
+        (direct ? interceptor : holder).hand = [played];
+        beginEffect(g, g.transmitIntel(thief, sent, direct ? holder.i : null));
+        choose(g, thief, donor.i);
+        if (direct) {
+            choose(g, holder, 'accept');
+            choose(g, interceptor, 'intercept/' + played);
+        } else {
+            choose(g, holder, 'tuihui/' + played);
+        }
+        assert.equal(g.prompt, null);
+        assert.deepEqual((direct ? interceptor : thief).intel, [sent]);
+        assert.equal(g.events.filter(e => e.skill === '陰謀').length, 1);
+    }
+    const g = skillTable(26, '怪盜九九', '老金', '刀鋒'), [thief, holder, donor] = g.players;
+    const reds = D.cards.filter(c => c.color === '紅').map(c => c.id);
+    donor.hand = [reds[0]];
+    g.pile = reds.slice(1, 3);
+    beginEffect(g, g.resolveZhenwei(thief, findCard(c => c.name === '真偽莫辨')));
+    for (let n = 0; n < 2; n++) {
+        assert.match(g.prompt.text, /陰謀/);
+        assert.equal(g.events.filter(e => e.kind === 'intel').length, n);
+        choose(g, thief, 'pass');
+    }
+    assert.equal(g.prompt, null);
+    beginEffect(g, g.receiveIntel(holder, reds[3], thief)); // Direct placement is not dispatch.
+    assert.equal(g.prompt, null);
+});
+
+test('v26 亮劍 keeps its original card through intercept and lure, and ordinary transmissions still allow a swap', () => {
+    for (const [conversion, action] of [['試探', 'intercept'], ['退回', 'lure'], [null, 'swap']]) {
+        const g = skillTable(26, '刀鋒', '老金', '大美女'), [blade, holder, responder] = g.players;
+        const card = findCard(c => c.name === (conversion || '直達情報'));
+        const swap = findCard(c => c.name === '調包'), intercept = findCard(c => c.name === '截獲');
+        const lure = findCard(c => c.name === '調虎離山');
+        blade.hand = [card];
+        responder.hand = [swap, intercept, lure];
+        beginEffect(g, g.transmitIntel(blade, card, holder.i, conversion && '亮劍'));
+        const view = g.view(holder.i).transit;
+        assert.equal(!!view.protectedFromSwap, !!conversion);
+        assert.equal(!!D.contestRestriction('調包', view, responder.i, false), !!conversion);
+        assert.equal(view.cardId, null);
+        choose(g, holder, 'accept');
+        assert.equal(g.prompt.options.some(o => o.key === 'swap/' + swap), !conversion);
+        assert.ok(g.prompt.options.some(o => o.key === 'intercept/' + intercept));
+        const lureKey = g.prompt.options.find(o => o.key.startsWith('lure/')).key;
+        if (conversion) {
+            assert.equal(g.move(responder.i, { key: 'swap/' + swap }), false);
+            g.swapIntel(responder, swap, g.transit).next();
+            assert.deepEqual(responder.hand, [swap, intercept, lure]);
+        }
+        choose(g, responder, action === 'lure' ? lureKey : action + '/' + (action === 'swap' ? swap : intercept));
+        while (g.prompt) {
+            assert.ok(g.prompt.options.some(o => o.key === 'pass'));
+            if (conversion) assert.ok(!g.prompt.options.some(o => o.key.startsWith('swap/')));
+            choose(g, g.players[g.prompt.seat], 'pass');
+        }
+        const recipient = action === 'lure' ? blade : action === 'intercept' ? responder : holder;
+        assert.deepEqual(recipient.intel, [conversion ? D.bladeFace(card, D.campColors[blade.role]) : swap]);
+    }
+});
+
+test('v26 拷問 steals before drawing three, and 合謀 offers two to self or three to someone else', () => {
+    for (const kept of [0, 4]) {
+        const g = skillTable(26, '六姐', '老金'), [sister, target] = g.players;
+        const probe = findCard(c => c.probe && D.probeKinds[c.probe].targetRole !== target.role);
+        const gift = findCard(c => c.name === '直達情報');
+        const initial = [15, 16, 17, 18].slice(0, kept);
+        sister.hand = [...initial, probe];
+        target.hand = [gift];
+        g.pile = [0, 1, 2, 3];
+        beginEffect(g, g.useFunctionCard(sister, probe, g.resolveProbe(sister, probe, target)));
+        choose(g, sister, 'yes');
+        assert.deepEqual(sister.hand, [...initial, gift, ...[3, 2, 1].slice(0, Math.min(3, 5 - kept))]);
+        assert.deepEqual(target.hand, []);
+    }
+    for (const self of [false, true]) {
+        const g = skillTable(26, '老槍', '老金'), [gun, other] = g.players;
+        const target = self ? gun : other;
+        beginEffect(g, g.runTurn(gun));
+        assert.match(g.prompt.text, /其他.*三張.*自己.*兩張/);
+        const before = target.hand.length;
+        choose(g, gun, target.i);
+        assert.equal(target.hand.length, before + (self ? 2 : 3));
+    }
+});
+
+test('v26 愛情 refreshes every own turn and canceling does not spend the use', () => {
+    const g = skillTable(26, '大美女', '老金'), [beauty, target] = g.players;
+    target.intel = D.cards.filter(c => c.color === '黑').slice(0, 2).map(c => c.id);
+    g.turn = target.i;
+    assert.ok(!g.buildPlayOptions(beauty).some(o => o.skill === '愛情'));
+    for (let turn = 0; turn < 2; turn++) {
+        beginEffect(g, g.runTurn(beauty));
+        assert.ok(!g.view(beauty.i).players[beauty.i].usedLove);
+        choose(g, beauty, 'skill/愛情');
+        choose(g, beauty, 'cancel');
+        choose(g, beauty, 'skill/愛情');
+        choose(g, beauty, target.i);
+        assert.equal(target.intel.length, 1 - turn);
+        assert.equal(g.view(beauty.i).players[beauty.i].usedLove, true);
+        assert.deepEqual(beauty.usedOnce, {});
+        assert.equal(g.move(beauty.i, { key: 'skill/愛情' }), false);
+    }
+});
+
+test('v26 悼亡 refills a living mask to six on each actual death, even the last opponent’s', () => {
+    const g = factionTable(26, '禮服蒙面人', '老金', '刀鋒', '怪盜九九'), [mask, , victim, other] = g.players;
+    const blacks = D.cards.filter(c => c.color === '黑' && c.name === '截獲').map(c => c.id);
+    const stock = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    for (const q of g.players) q.alive = [mask, victim, other].includes(q);
+    mask.hand = [stock[0]];
+    g.pile = stock.slice(1, 6);
+    victim.intel = blacks.slice(0, 2);
+    beginEffect(g, g.receiveIntel(victim, blacks[2], mask));
+    assert.equal(mask.hand.length, 6);
+    assert.ok(!g.winner);
+    mask.hand.splice(0, 2);
+    other.hand = stock.slice(6, 8);
+    other.intel = blacks.slice(0, 2);
+    beginEffect(g, g.receiveIntel(other, blacks[2], mask));
+    choose(g, other, 'pass'); // Lethal 陽謀 still gets its choice.
+    assert.equal(mask.hand.length, 6);
+    assert.equal(g.winner, mask.role);
+    assert.equal(g.events.filter(e => e.skill === '悼亡').length, 2);
+    assert.ok(g.events.findLast(e => e.skill === '悼亡').id < g.events.find(e => e.kind === 'victory').id);
+    assert.deepEqual(D.heroesForVersion(25).禮服蒙面人.skills, ['英雄']);
+    assert.deepEqual(D.heroesForVersion(26).禮服蒙面人.skills, ['英雄', '悼亡']);
+});
+
 test('v25 a BOT burning black for publicly red identifies the helper; a human burn stays conservative', () => {
     for (const bot of [true, false]) {
         const g = skillTable(25, '大美女', '老金', '情報處長');

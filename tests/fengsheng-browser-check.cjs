@@ -125,7 +125,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 25, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 26, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -889,6 +889,17 @@ async function checkCardFaces(frame, columns) {
         await b.click('#rulesDialog [data-close]');
         await b.evaluate(() => game.start(6));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
+        for (const [hero, rule] of [
+            ['小馬哥', /獲得一張黑情報/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
+            ['禮服蒙面人', /悼亡.*陣亡.*補至六張/], ['六姐', /抽取其中一張，再摸三張牌/],
+            ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次/],
+            ['刀鋒', /亮劍.*無法被【調包】/]
+        ]) {
+            await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
+            const detail = await b.$eval('#heroDetail', el => el.textContent);
+            assert.match(detail, rule);
+            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.doesNotMatch(detail, /燒毀/);
+        }
         await b.click('[data-hero="譯電員"]');
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸一張牌/);
         await draft(b, '黑玫瑰');

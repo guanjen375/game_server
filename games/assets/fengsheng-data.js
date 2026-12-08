@@ -355,10 +355,12 @@
     const v12Agents = v11Agents.map((a) => ({ ...a, skills: revisedSkills[a.name] || a.skills,
         ...(a.name === '譯電員' ? { stealth: false, pack: '公開特工' } : {}) }));
     const newSkills = { 老鬼: ['鬼手', '城府'], 職業殺手: ['擊殺'], 六姐: ['拷問'] };
-    const agents = v12Agents.map((a) => newSkills[a.name] ? { ...a, skills: newSkills[a.name] } : a);
+    const v16Agents = v12Agents.map((a) => newSkills[a.name] ? { ...a, skills: newSkills[a.name] } : a);
+    const agents = v16Agents.map((a) => a.name === '禮服蒙面人' ? { ...a, skills: ['英雄', '悼亡'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
+    const v16Heroes = Object.fromEntries(v16Agents.map((a) => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     const lockedSkills = {
@@ -399,7 +401,7 @@
         英雄本色: '收下任何角色（包含自己）傳出的黑情報，或從【真偽莫辨】分到黑情報時，摸一張牌，並可直接將一張黑情報置入一名其他存活角色的情報區。陣亡時也能發動。'
     };
     const v16Skills = {
-        ...Object.fromEntries(agents.flatMap((a) => a.skills.map((k) => [k, v14Skills[k]]))),
+        ...Object.fromEntries(v16Agents.flatMap((a) => a.skills.map((k) => [k, v14Skills[k]]))),
         鬼手: '限定技。自己的佈局階段，可將一張手牌直接放入自己或任一其他存活角色的情報區。',
         城府: '成為【試探】的目標時，先摸兩張牌，再照常結算試探。',
         合謀: '自己的佈局階段開始時，指定一名存活角色摸兩張牌。可以指定自己。',
@@ -432,15 +434,26 @@
         ...v19Skills,
         英雄本色: '每當你獲得一張黑情報（含技能直接放入的黑情報），可在另一名存活角色面前放一張黑情報。即使你因此陣亡，也可發動。'
     };
-    const skills = {
+    const v22Skills = {
         ...v21Skills,
         速譯: '每次情報傳到你面前，或在你面前被【調包】後，你可發動一次【速譯】，查看這張情報並摸一張牌。明牌、暗牌和強制收件時都可發動。'
+    };
+    const skills = {
+        ...v22Skills,
+        合謀: '自己的佈局階段開始時，指定一名其他存活角色摸三張牌，或由自己摸兩張牌。',
+        陰謀: '每當你傳出一張情報，可從一名其他存活角色手中隨機抽取一張牌。',
+        陽謀: '每當你獲得一張黑情報，可從一名其他存活角色手中隨機抽取一張牌。',
+        拷問: '你的【試探】結算後，若目標仍有手牌，你可隨機抽取其中一張，再摸三張牌。',
+        亮劍: '你可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。對方可收下或拒收，這張情報無法被【調包】。',
+        愛情: '自己的佈局階段限一次。可燒毀任一存活角色面前的一張黑情報。',
+        悼亡: '每當一名角色陣亡，你將自己的手牌補至六張。'
     };
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
     function directSendVisibility(skill, version) {
         if (skill === '換日') return '【換日】會公開顏色，所有人都知道這是黑情報。';
+        if (skill === '亮劍' && version >= 26) return '情報蓋著傳，以己方顏色結算，全程無法被【調包】。';
         if (skill === '亮劍' && version >= 12) return '情報蓋著傳，以你所屬陣營的顏色結算。';
         return '發出時只有你知道情報顏色，收件人看不到。';
     }
@@ -453,6 +466,7 @@
             colorLabel(replacementColor) + '，仍由' + recipient + '待收';
     }
     function contestRestriction(action, tr, seat, holderLocked) {
+        if (action === '調包' && tr.protectedFromSwap) return '【亮劍】傳出的情報無法被【調包】';
         if (action === '調包' && tr.swappedBy != null) return '這份情報已被調包過';
         if (action === '截獲') {
             if (tr.sender === seat) return '不能截獲自己發出的情報';
@@ -490,11 +504,12 @@
         killMarkers,
         agents,
         heroes: byName,
-        heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes : byName,
+        heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
+            version < 26 ? v16Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
-            version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : skills,
+            version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

@@ -132,6 +132,7 @@
     }
 
     function skillStatus(p, name) {
+        if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '狙擊' && p.sniperUsesLeft != null) return p.sniperUsesLeft ? '剩 ' + p.sniperUsesLeft + ' 次' : '已使用';
         return p.usedOnce?.[name] ? '已使用' : '';
     }
@@ -229,7 +230,7 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' :
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.usedLove ? '愛情' :
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const wanted = D.campColors[p.role || p.probeResult?.role];
         const statusText = !p.alive || v.over
@@ -923,7 +924,7 @@
             const role = p.i === this.seat ? p.role : state.role;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
-            return { ...p, ...state, sniperUsesLeft: state.sniperUsesLeft, role, probeResult, camp: D.camps[role] || null, counts };
+            return { ...p, ...state, sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, role, probeResult, camp: D.camps[role] || null, counts };
         }
 
         renderSeats() {
