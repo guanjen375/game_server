@@ -509,6 +509,7 @@
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
+                $('sealedDirectRule').hidden = version < 38;
                 $('intelVisibilityRules').hidden = version < 7;
                 $('inspectIntelRule').textContent = version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
                     '【破譯】讓你私下看牌，再決定收下或拒收。';
@@ -1166,7 +1167,7 @@
             const knowledge = tr.faceUp ? (preview && (preview.mode === 'send' || tr.placing) ? '出牌後公開' : '牌面公開') :
                 tr.publicColor && tr.cardId == null ? '顏色公開，牌面蓋著' :
                 tr.cardId != null ? '你已知牌面' : '暗牌';
-            status.textContent = [state, route, knowledge].join(' · ');
+            status.textContent = [state, route, ...(tr.interceptOnly ? ['【封鎖】必收，只可截獲'] : []), knowledge].join(' · ');
             const facts = document.createElement('dl');
             facts.className = 'intel-facts';
             const field = (label, value, key) => {
@@ -1278,7 +1279,8 @@
             if (v.phase === '佈局' && !v.responseOrder?.length && selectedUses.length) {
                 let instruction = '選擇下方的出牌方式';
                 if (directOpt) instruction = directOpt.mode === 'send' && this.rulesVersion >= 7 ?
-                    D.directSendVisibility(directOpt.skill, this.rulesVersion) + '點選收件人，他可以收下或拒收。' : this.cards[this.selected].locksOnSend ?
+                    D.directSendVisibility(directOpt.skill, this.rulesVersion) +
+                        (me.skills?.includes('封鎖') ? '點選收件人後，可決定是否發動【封鎖】。' : '點選收件人，他可以收下或拒收。') : this.cards[this.selected].locksOnSend ?
                         '點選發亮的角色，他必須收下這張情報' : '點選發亮的角色直接送出';
                 else if (selectedUses.some((o) => o.key.startsWith('sendDirect/'))) instruction = '可依牌面傳遞，或用技能改走直達';
                 else if (selectedUses.some((o) => o.key.startsWith('sendLocked/'))) instruction = '可依牌面傳遞，或用技能當作鎖定直達';

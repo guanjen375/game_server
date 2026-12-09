@@ -257,7 +257,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 37, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 38, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -583,6 +583,41 @@ async function checkDirectSendAndSwap(page) {
     });
     assert.ok(changed, 'the swap changes the private forecast even though the swapper has not been probed');
     await checkPredictions(page);
+}
+
+async function checkBladeSeal(page) {
+    const { direct, swap, lure, intercept } = await page.evaluate(() => {
+        game.start(11);
+        game.choose({ hero: '刀鋒' });
+        game.clearPlayback();
+        const g = game.match;
+        const card = name => g.cards.find(c => c.name === name).id;
+        const direct = card('直達情報'), swap = card('調包'), lure = card('調虎離山'), intercept = card('截獲');
+        g.players.forEach(p => { p.hand = []; });
+        g.players[0].hand = [direct];
+        g.players[2].hand = [swap, lure, intercept];
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
+        game.refresh(g.view(0), true);
+        return { direct, swap, lure, intercept };
+    });
+    const handCard = id => '#hand [data-card="' + id + '"]';
+    await page.click(handCard(direct));
+    assert.match(await page.$eval('#decision', el => el.textContent), /點選收件人後.*封鎖/);
+    await page.click('.seat.target[data-seat="1"]');
+    assert.deepEqual(await page.$$eval('#actions [data-choice]', els => els.map(el => el.dataset.choice)), ['seal', 'unlocked', 'cancel']);
+    await page.click('#actions [data-choice="seal"]');
+    await page.evaluate(() => {
+        game.clearPlayback();
+        game.seat = 2;
+        game.refresh(game.match.view(2), true);
+        clearTimeout(game.botTimer);
+    });
+    assert.match(await page.$eval('#transitPanel', el => el.innerText), /【封鎖】必收，只可截獲/);
+    assert.match(await page.$eval('#transitPanel', el => el.innerText), /暗牌/);
+    for (const id of [swap, lure]) {
+        assert.match(await page.$eval(handCard(id) + '.inactive', el => el.textContent), /封鎖/);
+    }
+    assert.ok(await page.$('#actions [data-choice="intercept/' + intercept + '"]'));
 }
 
 async function checkRecipientPreview(page) {
@@ -1553,6 +1588,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkJinGift(b);
         await checkEndTurnDiscard(b);
         await checkDirectSendAndSwap(b);
+        await checkBladeSeal(b);
         await checkRecipientPreview(b);
         await checkInterceptThenSwap(b);
         await checkPrivateProbe(b);

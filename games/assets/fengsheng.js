@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 37;
+    const currentRulesVersion = 38;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -482,6 +482,7 @@
             return {
                 sender: tr.sender, holder: holder.i, dir, delivery: tr.delivery, faceUp, forced,
                 intercepted: moved ? action === '截獲' : tr.intercepted, cardId,
+                ...(tr.interceptOnly ? { interceptOnly: true } : {}),
                 ...(tr.protectedFromSwap ? { protectedFromSwap: true } : {}),
                 ...(publicColor ? { publicColor } : {}),
                 ...(canReject ? { nextOnReject: this.routeAfter(this.players[tr.sender], holder, tr.delivery, dir, action === '退回' ? undefined : tr.visited)[0].i } : {}),
@@ -2100,13 +2101,15 @@
             return revised.map((value, i) => value - 96 * loss[i]);
         }
 
-        sendScore(p, cardId, route, cache, delivery = this.cards[cardId].delivery, colorIsPublic = false, color = this.cards[cardId].color) {
+        sendScore(p, cardId, route, cache, delivery = this.cards[cardId].delivery, colorIsPublic = false,
+            color = this.cards[cardId].color, { interceptOnly = false, protectedFromSwap = interceptOnly } = {}) {
             const considerContest = this.rulesVersion >= 10 && !this.isBlocker(p);
             // A card sent as intel cannot also answer the contest from our hand.
-            const canLure = considerContest && p.hand.some((id) => id !== cardId && this.cards[id].name === '調虎離山');
-            const canSwap = considerContest && p.hand.some((id) => id !== cardId && this.cards[id].name === '調包' &&
+            const canLure = considerContest && !interceptOnly && p.hand.some((id) => id !== cardId && this.cards[id].name === '調虎離山');
+            const canSwap = considerContest && !protectedFromSwap && p.hand.some((id) => id !== cardId && this.cards[id].name === '調包' &&
                 (this.cards[id].color === '黑' || this.cards[id].color === this.ownColor(p)));
-            const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '') + (canLure ? '/移' : '') + (canSwap ? '/換' : '');
+            const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '') + (canLure ? '/移' : '') + (canSwap ? '/換' : '') +
+                (interceptOnly ? '/封鎖' : protectedFromSwap ? '/防調包' : '');
             let values = cache?.get(key);
             if (!values) {
                 const knownTo = colorIsPublic ? route.map((q) => q.i) : [];
@@ -2121,7 +2124,7 @@
                     // this route over another card. A likely enemy delivery pays none.
                     values[2] -= Math.max(0, 2 * friendly - 1) * blackIntelHarm(0, 0);
                 }
-                if (this.rulesVersion >= 3 && this.intelCount(p, '黑') >= 2 &&
+                if (!interceptOnly && this.rulesVersion >= 3 && this.intelCount(p, '黑') >= 2 &&
                     !route.some((q) => q.i !== p.i && this.lockedSeats.has(q.i))) {
                     // Even the whole ring can pass. Price that joint outcome separately from typical individual choices.
                     const lethalReturn = this.recipientOutcomeValue(p, p, '黑', p);
@@ -2130,7 +2133,8 @@
                 if (considerContest) {
                     const model = cache?.get('contest') || this.sendContestModel(p);
                     cache?.set('contest', model);
-                    values = this.contestedSendValues(p, outcomes, delivery, canLure, canSwap, model, values, colorIsPublic);
+                    const contest = protectedFromSwap ? { ...model, swap: [0, 0, 0], lure: interceptOnly ? 0 : model.lure } : model;
+                    values = this.contestedSendValues(p, outcomes, delivery, canLure, canSwap, contest, values, colorIsPublic);
                 }
                 cache?.set(key, values);
             }
@@ -2155,7 +2159,19 @@
         directSendTargetScore(p, q, cardId, cache, skill) {
             if (!q || !q.alive || q.i === p.i) return -35;
             if (this.cards[cardId].locksOnSend || (this.rulesVersion < 7 && skill)) return this.lockedIntelScore(p, q, cardId);
-            return this.sendScore(p, cardId, [q, p], cache, '直達', skill === '換日', this.sendFace(p, cardId, skill).color);
+            const { open, sealed } = this.directSendScores(p, q, cardId, cache, skill);
+            return Math.max(open, sealed);
+        }
+
+        directSendScores(p, q, cardId, cache, skill) {
+            const color = this.sendFace(p, cardId, skill).color;
+            const blade = this.rulesVersion >= 38 && skill === '亮劍';
+            const publicColor = skill === '換日' || (blade && !!campColors[this.publicClues[p.i].confirmed]);
+            const open = this.sendScore(p, cardId, [q, p], cache, '直達', publicColor, color, { protectedFromSwap: blade });
+            const sealed = this.hasSkill(p, '封鎖')
+                ? this.sendScore(p, cardId, [q], cache, '直達', publicColor, color, { interceptOnly: true })
+                : -Infinity;
+            return { open, sealed };
         }
 
         sendFace(p, id, skill) {
@@ -2228,7 +2244,7 @@
 
         blindTransitActionValue(viewer, action, change) {
             const tr = this.transit, sender = this.players[tr.sender];
-            const locked = this.transitRoute(tr).find((q) => this.lockedSeats.has(q.i));
+            const locked = tr.interceptOnly ? this.players[tr.intended] : this.transitRoute(tr).find((q) => this.lockedSeats.has(q.i));
             const prior = this.hiddenColorWeights(viewer, sender, tr.delivery, locked, this.players[tr.directTarget]);
             const expected = meanValue(prior, change);
             if (this.rulesVersion < 37 || !tr.intercepted || !changesRecipient(action) || (tr.blade && tr.swappedBy == null)) return expected;
@@ -2957,7 +2973,7 @@
                 const text = this.rulesVersion >= 7 ? '【截獲】' + play.effect : play.actor.hero + '成功【截獲】，情報移到自己面前';
                 this.event('intercept', play.actor, text, { target: play.actor.i });
                 yield* this.afterInterference(play.actor, transit, play.label);
-            } else if (play.label === '調虎離山') {
+            } else if (play.label === '調虎離山' && !transit.interceptOnly) {
                 this.recordMoveColorClue(transit, play.actor, play.label);
                 this.luredSeats.add(root.actor.i);
                 root.receipt = 'lured';
@@ -4620,7 +4636,8 @@
                 const reason = tr.intercepted ? '截獲強制收下' :
                     holder.i !== sender.i && this.lockedSeats.has(holder.i) ? '受【鎖定】影響必須收下' : '退回原主強制收下';
                 const notice = this.rulesVersion >= 7 ?
-                    (tr.intercepted ? holder.hero + '已截獲，' : '情報已退回發報者' + holder.hero + '面前，') + '進入爭奪' :
+                    (tr.intercepted ? holder.hero + '已截獲，' : tr.interceptOnly ? holder.hero + '受【封鎖】影響必須收下，' :
+                        '情報已退回發報者' + holder.hero + '面前，') + '進入爭奪' :
                     holder.hero + reason + '該情報';
                 if (this.rulesVersion >= 7) this.phase = '爭奪';
                 this.event('MustAccept', holder, notice);
@@ -4645,16 +4662,29 @@
         *transmitIntel(sender, cardId, directTarget = null, skill = null) {
             const idx = sender.hand.indexOf(cardId);
             if (idx < 0) return false;
-            sender.hand.splice(idx, 1);
             const c = this.sendFace(sender, cardId, skill);
             const locking = c.locksOnSend || (this.rulesVersion < 7 && skill);
             const delivery = skill ? '直達' : c.delivery;
+            let interceptOnly = false;
+            if (delivery === '直達' && this.hasSkill(sender, '封鎖')) {
+                const target = this.players[directTarget];
+                const scores = this.directSendScores(sender, target, cardId, new Map(), skill);
+                const decision = yield* this.ask(sender,
+                    '要發動【封鎖】嗎？傳給' + target.hero + '的' + intelNature(c.color) + '一旦鎖定，對方必收，只能用【截獲】攔下。', [
+                        choice('seal', '鎖定直達', scores.sealed, { skill: '封鎖' }),
+                        choice('unlocked', '不鎖定，可以拒收', scores.open),
+                        choice('cancel', '取消發報', -Infinity)
+                    ]);
+                if (decision === 'cancel') return false;
+                interceptOnly = decision === 'seal';
+            }
+            sender.hand.splice(idx, 1);
             const faceUp = delivery === '文本';
             const blade = this.rulesVersion >= 12 && skill === '亮劍';
             const publicColor = ((this.rulesVersion >= 7 && skill === '換日') || (blade && campColors[this.publicClues[sender.i].confirmed])) ? c.color : null;
             let dir = 1;
             let initialHolder;
-            let forced = false;
+            let forced = interceptOnly;
             if (delivery === '直達') {
                 initialHolder = directTarget;
                 if (skill === '換日') sender.usedTurn.換日 = true;
@@ -4677,11 +4707,12 @@
             this.transit = {
                 cardId: c.id,
                 ...(blade ? { blade: true } : {}),
-                ...(blade && this.rulesVersion >= 26 ? { protectedFromSwap: true } : {}),
+                ...(interceptOnly ? { interceptOnly: true } : {}),
+                ...(interceptOnly || (blade && this.rulesVersion >= 26) ? { protectedFromSwap: true } : {}),
                 sender: sender.i,
                 directTarget,
                 intended: locked?.i ?? initialHolder,
-                lockedAtSend: !!locked,
+                lockedAtSend: interceptOnly || !!locked,
                 holder: initialHolder,
                 visited,
                 dir,
@@ -4696,14 +4727,15 @@
             this.phase = '傳遞';
             if (this.rulesVersion >= 7) {
                 const tr = this.transit, target = this.players[tr.intended];
-                if (this.rulesVersion >= 23 && delivery === '直達') tr.winOrDieReturn = this.couldWinOrDieOnReturn(sender);
+                if (this.rulesVersion >= 23 && delivery === '直達') tr.winOrDieReturn = !interceptOnly && this.couldWinOrDieOnReturn(sender);
                 tr.colorClues = [];
                 tr.sendModel = this.factions.flatMap((role, own) => [true, false].map((ally) =>
                     normalize(this.sendColorWeights(sender, target, this.colorRates[delivery], own, ally, tr.lockedAtSend, delivery, sender.hand.length + 1))));
                 this.transit.choiceEvidence = this.sendChoiceEvidence(this.transit);
                 if (faceUp || publicColor) this.revealIntelChoice(this.transit);
             }
-            const effect = delivery + '傳給' + this.players[initialHolder].hero;
+            const effect = delivery + '傳給' + this.players[initialHolder].hero +
+                (interceptOnly ? '，發動【封鎖】，收件人必收，只可【截獲】' : '');
             this.event(
                 'transmit',
                 sender,
@@ -4719,6 +4751,7 @@
                     ...(this.rulesVersion >= 7 ? { effect } : {}),
                     ...(publicColor ? { publicColor } : {}),
                     ...(locking ? { locked: true, skill: skill || undefined } : skill ? { skill } : {}),
+                    ...(interceptOnly ? { locked: true, interceptOnly: true } : {}),
                     target: initialHolder,
                     targets: [initialHolder]
                 }
@@ -5603,14 +5636,13 @@
                         const target = yield* this.chooseTargetFor(
                             p,
                             this.rulesVersion >= 7 ? '選一人直達傳出' + intelNature(color) + '。' + D.directSendVisibility(skill, this.rulesVersion) +
-                                '對方可以收下，也可以拒收退回給你。' :
+                                (this.hasSkill(p, '封鎖') ? '選好收件人後，可決定是否發動【封鎖】。' : '對方可以收下，也可以拒收退回給你。') :
                                 locking ? '【鎖定直達】點選收件人。這張情報到他面前時必收。' : '【直達情報】請點選要將這份情報直達給哪位角色',
                             others,
                             (q) => this.directSendTargetScore(p, q, cid, routes, skill), this.rulesVersion >= 7 ? color : null
                         );
                         if (!target) continue;
-                        yield* this.transmitIntel(p, cid, target.i, skill);
-                        sentIntel = true;
+                        sentIntel = yield* this.transmitIntel(p, cid, target.i, skill);
                     } else {
                         yield* this.transmitIntel(p, cid, null);
                         sentIntel = true;

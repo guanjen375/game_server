@@ -397,13 +397,15 @@
         name, gender, female: gender === '女', pack: '特殊角色', special: true, stealth: false,
         skills: [skill], i: v32Agents.length + index
     }));
-    const agents = [...v32Agents, ...specialAgents];
+    const v37Agents = [...v32Agents, ...specialAgents];
+    const agents = v37Agents.map(a => a.name === '刀鋒' ? { ...a, skills: [...a.skills, '封鎖'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
     const v16Heroes = Object.fromEntries(v16Agents.map((a) => [a.name, a]));
     const v26Heroes = Object.fromEntries(v26Agents.map(a => [a.name, a]));
     const v32Heroes = Object.fromEntries(v32Agents.map(a => [a.name, a]));
+    const v37Heroes = Object.fromEntries(v37Agents.map(a => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     const lockedSkills = {
@@ -530,10 +532,15 @@
         攻守兼備: '每當你用【截獲】、【調虎離山】、【調包】或【退回】成功干擾情報，你摸兩張牌。自己發出的情報也適用。',
         捷報: '你面前合計有三張真情報時，你的陣營立即獲勝。紅、藍情報可以混搭。'
     };
-    const skills = {
+    const v36Skills = {
         ...v35Skills,
         棄卒保帥: '你傳出的情報每次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，將手牌補至八張。',
         悼亡: '每當一名角色陣亡，你將自己的手牌補至八張。'
+    };
+    const skills = {
+        ...v36Skills,
+        亮劍: '你可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。這份情報無法被【調包】。',
+        封鎖: '傳出直達情報時，你可鎖定收件人，使其無法拒收。爭奪時只能用【截獲】接手，這份情報全程無法被【調包】或【調虎離山】。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -557,6 +564,7 @@
             colorLabel(replacementColor) + '，仍由' + recipient + '待收';
     }
     function contestRestriction(action, tr, seat, holderLocked) {
+        if (tr.interceptOnly && (action === '調虎離山' || action === '調包')) return '這份情報已被【封鎖】，只能用【截獲】攔下';
         if (action === '調包' && tr.protectedFromSwap) return '【亮劍】傳出的情報無法被【調包】';
         if (action === '調包' && tr.swappedBy != null) return '這份情報已被調包過';
         if (action === '截獲') {
@@ -599,13 +607,13 @@
         agents,
         heroes: byName,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
-            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : byName,
+            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
-            version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : skills,
+            version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

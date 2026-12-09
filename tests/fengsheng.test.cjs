@@ -84,6 +84,131 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v38 封鎖 forces receipt and protects ordinary and 亮劍 intel through successive intercepts', () => {
+    for (const conversion of [null, '亮劍']) {
+        const g = factionTable(38, '刀鋒', '老槍', '老鬼', '大美女');
+        const [blade, holder, first, second] = g.players;
+        g.publicClues[blade.i].confirmed = null;
+        const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(38));
+        const sent = card(c => c.name === (conversion ? '試探' : '直達情報') && c.color === '黑');
+        const face = g.sendFace(blade, sent, conversion).id;
+        blade.hand = [sent];
+        const intercepts = [first, second].map(p => {
+            p.hand = ['截獲', '調包', '調虎離山'].map(name => card(c => c.name === name));
+            return p.hand[0];
+        });
+        beginEffect(g, g.transmitIntel(blade, sent, holder.i, conversion));
+        assert.equal(g.prompt.seat, blade.i);
+        assert.deepEqual(g.view(holder.i).options, []);
+        assert.equal(g.view(holder.i).prompt, '');
+        assert.deepEqual(blade.hand, [sent]);
+        choose(g, blade, 'seal');
+        assert.ok(!g.events.some(e => e.kind === 'acceptIntent' || e.kind === 'reject'));
+        assert.match(g.events.find(e => e.kind === 'MustAccept').text, /受【封鎖】影響必須收下/);
+        assert.equal(g.move(holder.i, { key: 'reject' }), false);
+        for (const [i, p] of [first, second].entries()) {
+            const v = g.view(p.i), tr = v.transit;
+            assert.ok(tr.interceptOnly && tr.protectedFromSwap && tr.forced);
+            assert.equal(tr.holder, i === 0 ? holder.i : first.i);
+            assert.equal(tr.cardId, null);
+            assert.equal(tr.publicColor, undefined);
+            assert.equal(tr.nextOnReject, undefined);
+            assert.equal(g.view(blade.i).transit.cardId, face);
+            assert.deepEqual(v.options.map(o => o.key), ['intercept/' + intercepts[i], 'pass']);
+            for (const action of ['調包', '調虎離山']) assert.match(D.contestRestriction(action, tr, p.i, false), /封鎖/);
+            assert.equal(g.move(p.i, { key: 'swap/' + p.hand[1] }), false);
+            assert.equal(g.move(p.i, { key: 'lure/' + p.hand[2] + '/' + tr.holder }), false);
+            g.swapIntel(p, p.hand[1], g.transit).next();
+            choose(g, p, 'intercept/' + intercepts[i]);
+        }
+        assert.deepEqual(second.intel, [face]);
+        assert.deepEqual(holder.intel, []);
+        assert.deepEqual(first.intel, []);
+        assert.ok([first, second].every(p => p.hand.length === 2));
+        assert.equal(g.lockedSeats.size, 0);
+        assert.equal(g.publicClues[blade.i].confirmed, conversion ? blade.role : null);
+    }
+});
+
+test('v38 封鎖 can be declined on each direct and never applies to another sender or a ring', () => {
+    const g = factionTable(38, '刀鋒', '老槍', '大美女');
+    const [blade, holder, other] = g.players;
+    const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(38));
+    const direct = () => card(c => c.name === '直達情報' && c.color === '紅');
+    const first = direct(), printed = direct(), converted = card(c => c.name === '退回');
+    const ring = card(c => c.delivery === '文本');
+    blade.hand = [first, printed, converted, ring];
+    beginEffect(g, g.transmitIntel(blade, first, holder.i));
+    choose(g, blade, 'seal');
+    assert.deepEqual(holder.intel, [first]);
+    assert.equal(g.lockedSeats.size, 0);
+    other.hand = ['調包', '調虎離山'].map(name => card(c => c.name === name));
+    for (const [id, skill] of [[printed, null], [converted, '亮劍']]) {
+        beginEffect(g, g.transmitIntel(blade, id, holder.i, skill));
+        choose(g, blade, 'unlocked');
+        assert.ok(g.view(holder.i).options.some(o => o.key === 'reject'));
+        choose(g, holder, 'accept');
+        const keys = g.view(other.i).options.map(o => o.key);
+        assert.equal(keys.some(k => k.startsWith('swap/')), !skill);
+        assert.ok(keys.some(k => k.startsWith('lure/')));
+        choose(g, other, 'pass');
+    }
+    // Use a fresh position so an earlier third red intel cannot end the ring scenario.
+    for (const ringSend of [true, false]) {
+        const fresh = factionTable(38, '刀鋒', '老槍', '大美女');
+        const sender = fresh.players[ringSend ? 0 : 1], target = fresh.players[2];
+        sender.hand = [ringSend ? ring : first];
+        beginEffect(fresh, fresh.transmitIntel(sender, sender.hand[0], ringSend ? null : target.i));
+        assert.ok(fresh.prompt.options.some(o => o.key === 'reject'));
+        assert.ok(!fresh.transit.interceptOnly);
+    }
+});
+
+test('v38 BOT seals lethal black but keeps a winning return possible on its own color', () => {
+    for (const color of ['黑', '紅']) {
+        const g = factionTable(38, '刀鋒', '老槍', '老鬼');
+        const [blade, , rival] = g.players;
+        const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(38));
+        const sent = card(c => c.name === '直達情報' && c.color === color);
+        (color === '黑' ? rival : blade).intel = [card(c => c.color === color), card(c => c.color === color)];
+        blade.hand = [sent];
+        beginEffect(g, g.transmitIntel(blade, sent, rival.i));
+        const best = g.bot().key;
+        assert.equal(best, color === '黑' ? 'seal' : 'unlocked');
+        assert.equal(g.directSendTargetScore(blade, rival, sent, new Map()), g.prompt.options.find(o => o.key === best).score);
+    }
+});
+
+test('the v38 send, target and lock choices cancel and replay from seed, while v37 keeps its original direct', () => {
+    for (const version of [37, 38]) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, 11, version), blade = g.players[0];
+        assert.ok(g.move(0, { hero: '刀鋒' }));
+        const send = g.prompt.options.find(o => o.mode === 'send' && o.delivery === '直達' && !o.skill);
+        const target = g.players[1];
+        const sendToTarget = () => { choose(g, blade, send.key); choose(g, blade, target.i); };
+        const hand = blade.hand.slice();
+        sendToTarget();
+        if (version === 38) {
+            assert.match(g.prompt.text, /封鎖/);
+            assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+            choose(g, blade, 'cancel');
+            assert.ok(g.prompt.options.some(o => o.key === send.key));
+            assert.deepEqual(blade.hand, hand);
+            assert.equal(g.events.filter(e => e.kind === 'transmit').length, 0);
+            sendToTarget();
+            choose(g, blade, 'seal');
+            assert.ok(g.events.some(e => e.kind === 'transmit' && e.interceptOnly));
+        } else {
+            assert.deepEqual(g.playerSkills(blade), ['亮劍']);
+            assert.ok(g.view(target.i).options.some(o => o.key === 'reject'));
+        }
+        const replay = Match.replay(g.record());
+        assert.deepEqual(replay.view(target.i), g.view(target.i));
+    }
+});
+
 test('v37 leaves a blind direct with the rival who intercepted 九九’s send to 小馬哥', () => {
     let blindScores;
     for (const color of ['黑', '紅']) {
@@ -3087,7 +3212,8 @@ test('v22 removes only the six printed 破譯 cards and keeps earlier decks and 
     assert.deepEqual(D.heroes.職業殺手.skills, ['擊殺']);
     assert.deepEqual(D.heroesForVersion(15).職業殺手.skills, ['連擊']);
     assert.deepEqual(D.heroesForVersion(6).職業殺手.skills, ['預謀', '連擊']);
-    assert.ok(Object.values(D.skills).every((text) => !text.includes('鎖定')));
+    assert.ok(Object.values(D.skillsForVersion(37)).every(text => !text.includes('鎖定')));
+    assert.ok(Object.values(D.skills).every(text => !text.includes('【鎖定】')));
     assert.equal(D.cards.filter((c) => c.name === '調包').length, 14);
     assert.deepEqual(D.cardsForVersion(3).filter((c) => !c.probe), D.legacy.cards.filter((c) => !c.probe));
     for (const color of ['紅', '藍', '黑']) {
