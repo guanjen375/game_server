@@ -22,10 +22,44 @@
         return (roundNo ? '第 ' + roundNo + ' 輪 · ' : '') + '第 ' + turnNo + ' 回合';
     }
 
+    function killCount(intel, cards) {
+        return intel.filter(id => cards[id]?.protectedIntel).length;
+    }
+
+    function blackIntelReport(view, cards, e, text) {
+        const receipt = e.kind === 'intel';
+        const rescue = e.kind === 'skill' && e.skill === '救美';
+        const love = e.kind === 'skill' && e.skill === '愛情';
+        const autoBurn = e.kind === 'receiptResult' && e.burned;
+        const removal = e.kind === 'burn' || love || rescue || autoBurn;
+        const card = cards[e.card];
+        if ((!receipt && !e.placing && !removal) || (!rescue && !love && card?.color !== '黑')) return text;
+        const seat = receipt || autoBurn ? e.seat : e.target;
+        // The board may already be several actions ahead of the report being displayed.
+        const state = view.publicSeatHistory?.[seat]?.findLast(entry => entry.id <= e.id);
+        const burnCard = e.kind === 'burn' && e.effect;
+        const action = burnCard ? '【燒毀】移除黑情報【' + (card.probeTitle || card.name) + '】' :
+            (autoBurn ? text.split('，現有 ')[0] : text).replace(/[。！]$/u, '');
+        if (!state || (!e.placing && state.id !== e.id)) return burnCard ? action + '。' + e.effect + '。' : text;
+
+        const marks = killCount(state.intel, cards);
+        const markedCard = card?.protectedIntel ? 1 : 0;
+        const before = e.placing ? marks : removal ? marks + markedCard : marks - markedCard;
+        const after = e.placing ? marks + markedCard : marks;
+        const breakdown = before || after ? '，其中【擊殺】' + before + ' → ' + after : '';
+        if (!removal) return breakdown ? action + breakdown + '。' : text;
+
+        const hero = state.hero ?? view.players[seat].originalHero ?? view.players[seat].hero;
+        const remaining = state.intel.filter(id => cards[id]?.color === '黑').length;
+        const change = D.intelCountChange(hero, { color: hero === '偽造師' ? '轉色' : '黑',
+            before: remaining + (rescue ? 2 : 1), after: remaining });
+        return action + '。' + change + breakdown + '。';
+    }
+
     // Keep the played card for its animation and the resolution ID for the viewer's updated intel and predictions.
-    function reportEvents(events) {
+    function reportEvents(view, cards) {
         const rows = [];
-        for (const e of events) {
+        for (const e of view.events) {
             const play = rows.at(-1);
             // 攻守兼備 can defer this automatic notice until the next room update.
             // The resolved card keeps the same report row and playback ID across both updates.
@@ -34,11 +68,13 @@
                 rows[rows.length - 1] = { ...play, id: e.id, phase: e.phase };
             } else {
                 // Workers started before this UI update can still send the old repeated intel caption.
-                const text = e.kind === 'transmit' ?
-                    e.text.replace('。當前情報 · 顏色未公開。', '').replace('。當前情報 · ', '。') :
-                    e.text.split('。當前情報 · ')[0].replace('顏色未公開', D.unknownColor);
+                const source = e.reportSource ?? e.text;
+                const caption = e.kind === 'transmit' ?
+                    source.replace('。當前情報 · 顏色未公開。', '').replace('。當前情報 · ', '。') :
+                    source.split('。當前情報 · ')[0].replace('顏色未公開', D.unknownColor);
+                const text = blackIntelReport(view, cards, e, caption);
                 const effect = e.effect?.replace('顏色未公開', D.unknownColor);
-                rows.push(text === e.text && effect === e.effect ? e : { ...e, text, effect });
+                rows.push(text === e.text && effect === e.effect ? e : { ...e, text, effect, reportSource: source });
             }
         }
         return rows;
@@ -249,25 +285,27 @@
         return p.originalHero && p.originalHero !== p.hero ? p.originalHero + '・' + p.hero : p.hero || p.name;
     }
 
-    function intelMeters(p, version) {
+    function intelMeters(p, version, cards) {
         const c = p.counts, wanted = D.campColors[p.role || p.probeResult?.role];
         const pill = (tone, name, value, limit, near) => '<i class="intel-pill ' + tone + (near ? ' is-near' : '') +
             '">' + name + ' ' + value + (limit ? '<span>/' + limit + '</span>' : '') + '</i>';
+        const marks = killCount(p.intel, cards);
+        const breakdown = marks ? '<small class="kill-count">其中擊殺 ' + marks + '</small>' : '';
         if (p.hero === '線報員') {
             const goal = D.victoryThreshold(p.hero, version);
-            return pill('red', '真', c.紅 + c.藍, goal, c.紅 + c.藍 === goal - 1) + pill('black', '黑', c.黑, 3, c.黑 >= 2);
+            return pill('red', '真', c.紅 + c.藍, goal, c.紅 + c.藍 === goal - 1) + pill('black', '黑', c.黑, 3, c.黑 >= 2) + breakdown;
         }
         if (p.hero === '偽造師') {
             const red = wanted === '紅', blue = wanted === '藍';
             return pill('red', red ? '己方' : '紅', c.紅 + (red ? c.己色 : 0), red ? 3 : null, red && c.紅 + c.己色 >= 2) +
                 pill('blue', blue ? '己方' : '藍', c.藍 + (blue ? c.己色 : 0), blue ? 3 : null, blue && c.藍 + c.己色 >= 2) +
-                pill('black', '轉色', c.己色, null, false);
+                pill('black', '轉色', c.己色, null, false) + breakdown;
         }
         return pill('red', '紅', c.紅, 3, wanted === '紅' && c.紅 >= 2) +
-            pill('blue', '藍', c.藍, 3, wanted === '藍' && c.藍 >= 2) + pill('black', '黑', c.黑, 3, c.黑 >= 2);
+            pill('blue', '藍', c.藍, 3, wanted === '藍' && c.藍 >= 2) + pill('black', '黑', c.黑, 3, c.黑 >= 2) + breakdown;
     }
 
-    function seatHtml(p, v, me, isTarget, receiptCount, prediction) {
+    function seatHtml(p, v, me, isTarget, receiptCount, prediction, cards) {
         const h = D.heroes[p.hero];
         const isActive = v.active === p.i && p.alive && !v.over;
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
@@ -330,7 +368,7 @@
             p.handCount +
             '</small></span>' +
             '<span class="intel-meters">' +
-            intelMeters(p, v.rulesVersion) +
+            intelMeters(p, v.rulesVersion, cards) +
             '</span>' +
             (locked || lured
                 ? '<span class="seat-flags">' +
@@ -438,12 +476,12 @@
         }
 
         refresh(v, rejoining = false) {
-            if (v.rulesVersion >= 7) v = { ...v, events: reportEvents(v.events) };
+            this.cards = tableFaces(v);
+            if (v.rulesVersion >= 7) v = { ...v, events: reportEvents(v, this.cards) };
             this.view = v;
             $('predictionBtn').hidden = !v.rolePredictions;
             if (!v.rolePredictions && $('predictionDialog').open) $('predictionDialog').close();
             const version = v.rulesVersion ?? 1;
-            this.cards = tableFaces(v);
             if (this.rulesVersion !== version) {
                 this.rulesVersion = version;
                 this.handLimit = D.handLimitForVersion(version);
@@ -1022,7 +1060,7 @@
             const isTarget = (i) => !playing && (targetChoice(i) || directOpt?.directTargets?.includes(i));
             const probs = this.predictionsAtEvent();
             const renderSeat = (p) => seatHtml(p, v, this.seat, isTarget(p.i),
-                directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount, rolePrediction(probs?.[p.i], p.probeResult));
+                directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount, rolePrediction(probs?.[p.i], p.probeResult), this.cards);
             const n = ps.length;
             const rivalOffsets = Array.from({ length: n - 1 }, (_, k) => n - 1 - k);
             $('field').classList.toggle('is-targeting', ps.some((p) => isTarget(p.i)));
@@ -1302,7 +1340,7 @@
                 (p.concealed ? '潛伏蓋伏中' : '已亮出') +
                 '</small><h3>' +
                 esc(heroCaption(p)) +
-                '</h3><span class="intel-meters">' + intelMeters(p, this.rulesVersion) + '</span><span>手牌 ' +
+                '</h3><span class="intel-meters">' + intelMeters(p, this.rulesVersion, this.cards) + '</span><span>手牌 ' +
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
@@ -1396,7 +1434,7 @@
                             ' ' +
                             roleBadge(p.role) +
                             (p.alive ? '' : ' <small>（陣亡）</small>') +
-                            '</div><span class="intel-meters">' + intelMeters(p, this.rulesVersion) +
+                            '</div><span class="intel-meters">' + intelMeters(p, this.rulesVersion, this.cards) +
                             '</span></li>'
                     )
                     .join('') +

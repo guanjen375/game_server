@@ -160,6 +160,14 @@
             return cardSummary(id, this.cards);
         }
 
+        blackIntelLabel(owner, id) {
+            const blacks = owner.intel.filter(cid => this.cards[cid].color === '黑');
+            const card = this.cards[id];
+            const position = blacks.indexOf(id);
+            if (position < 0) return this.cardSummary(id);
+            return '第 ' + (position + 1) + ' 張黑情報【' + (card.probeTitle || card.name) + '】（' + card.delivery + '，共 ' + blacks.length + ' 張）';
+        }
+
         cardEffectChoice(key, legacyLabel, score, detail, effect) {
             if (this.rulesVersion < 7) return choice(key, legacyLabel, score, detail);
             const card = this.cards[detail.card];
@@ -2822,10 +2830,10 @@
                 } else if (label === '燒毀') {
                     for (const q of this.alivePlayers()) {
                         const blacks = this.burnableIntel(q, '黑');
-                        for (const [i, blackId] of blacks.entries()) {
+                        for (const blackId of blacks) {
                             const claimed = chain.some((play) => play.blackId === blackId);
                             const value = this.intelCount(q, '黑') === 1 || claimed ? 0 : this.burnTargetScore(p, q) - this.handKeepValue(p, id, true) * 0.3;
-                            const which = blacks.length === 1 ? '黑情報' : '第 ' + (i + 1) + ' 張黑情報【' + this.cards[blackId].name + '】';
+                            const which = this.blackIntelLabel(q, blackId);
                             options.push(this.cardEffectChoice('burn/' + id + '/' + q.i + '/' + blackId, '燒毀' + q.hero + '的' + which,
                                 value - 3.5, { card: id, target: q.i, blackId }, q.hero + '面前的' + which + '移入棄牌堆'));
                         }
@@ -3887,7 +3895,7 @@
             if (!blacks.length) return false;
             let blackId = blacks[0];
             if (this.rulesVersion >= 4 && blacks.length > 1) {
-                const opts = blacks.map((id, i) => choice(String(id), '第 ' + (i + 1) + ' 張 · ' + this.cardSummary(id), 0));
+                const opts = blacks.map(id => choice(String(id), this.blackIntelLabel(target, id), 0));
                 opts.push(choice('cancel', '取消出牌', -100));
                 const pick = yield* this.ask(actor, '【燒毀】請指定' + target.hero + '面前的哪張黑情報', opts);
                 if (!pick || pick === 'cancel') return false;
@@ -3898,7 +3906,7 @@
 
         *resolveBurn(actor, cardId, target, blackId) {
             if (this.cards[blackId]?.protectedIntel) return false;
-            const effect = this.rulesVersion >= 7 ? target.hero + '面前的' + this.cardSummary(blackId) + '移入棄牌堆' : null;
+            const effect = this.rulesVersion >= 7 ? target.hero + '面前的' + this.blackIntelLabel(target, blackId) + '移入棄牌堆' : null;
             const text = effect ? actor.hero + '打出【燒毀】，' + effect :
                 actor.hero + '對' + target.hero + '打出【燒毀】' + (this.rulesVersion >= 4 ? '，指定' + this.cardSummary(blackId) : '');
             this.event('card', actor, text, {
@@ -3931,7 +3939,7 @@
             const blacks = this.burnableIntel(target, '黑', '愛情');
             let id = blacks[0];
             if (this.rulesVersion >= 31 && blacks.length > 1) {
-                const options = blacks.map(cid => choice(cid, this.cardSummary(cid), this.cards[cid].protectedIntel ? 1 : 0, { card: cid }));
+                const options = blacks.map(cid => choice(cid, this.blackIntelLabel(target, cid), this.cards[cid].protectedIntel ? 1 : 0, { card: cid }));
                 options.push(choice('cancel', '取消發動', -100));
                 const pick = yield* this.ask(actor, '【愛情】選擇要燒毀' + target.hero + '面前的哪張黑情報', options);
                 if (!pick || pick === 'cancel') return;

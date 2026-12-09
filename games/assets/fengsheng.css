@@ -545,6 +545,14 @@ button:disabled {
 .intel-pill.blue { background: #254f73; color: #e7f5ff; }
 .intel-pill.black { background: #10151b; color: #f2eee6; border-color: #59606a; }
 .intel-pill.is-near { border-color: #ffd781; }
+.intel-meters:has(.kill-count) { flex-wrap: wrap; }
+.kill-count {
+    grid-column: 1 / -1;
+    align-self: center;
+    font: 650 11px/1.3 system-ui, sans-serif;
+    white-space: nowrap;
+}
+.seat .kill-count { color: #f5d69c; }
 .seat-status {
     grid-column: 1 / -1;
     padding: 1px 4px;

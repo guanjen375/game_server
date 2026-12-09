@@ -647,8 +647,98 @@ async function checkRoundBurn(page) {
         els.map(el => el.textContent).filter(text => text.includes('小馬哥【英雄本色】')));
     assert.equal(rows.length, 2);
     assert.match(rows[0], /第 1 輪 · 第 1 回合.*本輪已用過自動燒毀.*現有 1 張黑情報/);
-    assert.match(rows[1], /第 1 輪 · 第 1 回合.*自動燒毀剛收到的.*現有 0 張黑情報/);
+    assert.match(rows[1], /第 1 輪 · 第 1 回合.*自動燒毀剛收到的.*小馬哥：黑 1 → 0/);
     await page.click('#logDialog [data-close]');
+}
+
+async function checkProtectedBurnReport(page) {
+    const result = await page.evaluate(() => {
+        const seats = Array.from({ length: 8 }, (_, i) => ({ ai: i > 0, name: 'P' + i }));
+        const g = new Fengsheng.Match(seats, 53, 35);
+        const lineup = ['職業殺手', '小馬哥', '大美女', '致命香水', '譯電員', '老鬼', '老槍', '怪盜九九'];
+        g.players.forEach((p, i) => g.assignHero(p, lineup[i]));
+        const [killer, receiver, beauty, perfume] = g.players;
+        const marker = FengshengData.killMarkers[perfume.i][0];
+        g.openFreshDeck();
+        const takeCard = test => {
+            const index = g.pile.findIndex(id => test(g.cards[id]));
+            if (index < 0) throw Error('牌庫缺少情境指定的牌');
+            return g.pile.splice(index, 1)[0];
+        };
+        const black = takeCard(c => c.name === '調包' && c.color === '黑');
+        const red = takeCard(c => c.name === '調包' && c.color === '紅');
+        const text = takeCard(c => c.name === '退回' && c.delivery === '文本' && c.color === '黑');
+        const burn = takeCard(c => c.name === '燒毀');
+        g.phase = '佈局';
+        killer.hand = [text];
+        beauty.hand = [red];
+        perfume.hand = [burn];
+        const choose = (p, key) => { if (!g.move(p.i, { key })) throw Error(key); };
+        const placeKill = () => {
+            g.turn = killer.i;
+            g.driver = g.placeBlackIntel(killer, '擊殺');
+            g.resume();
+            choose(killer, String(perfume.i));
+        };
+        placeKill();
+        g.driver = g.receiveIntel(perfume, black);
+        g.resume();
+        const receive = g.events.at(-1).id;
+        g.turn = beauty.i;
+        g.driver = g.playLove(beauty);
+        g.resume();
+        choose(beauty, String(perfume.i));
+        choose(beauty, String(marker));
+        const love = g.events.at(-1).id;
+        const afterLove = perfume.intel.slice();
+        placeKill();
+        const secondKill = g.events.at(-1).id;
+        g.driver = g.transmitIntel(killer, text);
+        g.resume();
+        choose(receiver, 'accept');
+        choose(beauty, 'swap/' + red);
+        const choices = g.prompt.options.filter(o => o.key.startsWith('burn/') && o.target === perfume.i);
+        choose(perfume, 'burn/' + burn + '/' + perfume.i + '/' + black);
+        const normalBurn = g.events.findLast(e => e.kind === 'burn').id;
+        game.reset();
+        game.match = g;
+        game.seat = killer.i;
+        game.refresh(g.view(killer.i), true);
+        game.refresh(game.view, true);
+        const badge = () => document.querySelector('.seat[data-seat="' + perfume.i + '"] .kill-count')?.textContent;
+        const currentBadge = badge();
+        game.running = true;
+        game.presentedId = love;
+        game.renderSeats();
+        const badgeAfterLove = badge();
+        game.running = false;
+        game.refresh(g.view(killer.i), true);
+        game.openHistory();
+        const line = id => document.querySelector('.history-row[data-event-id="' + id + '"]').textContent;
+        return {
+            black, red, marker, afterLove, kept: perfume.intel, received: receiver.intel,
+            targets: choices.map(o => o.blackId), choice: choices[0].label, currentBadge, badgeAfterLove,
+            receive: line(receive), love: line(love), secondKill: line(secondKill), normalBurn: line(normalBurn)
+        };
+    });
+    assert.deepEqual(result.targets, [result.black]);
+    assert.match(result.choice, /第 1 張黑情報【調包】（(?:文本|直達|密電)，共 2 張）/);
+    assert.deepEqual(result.afterLove, [result.black]);
+    assert.deepEqual(result.kept, [result.marker]);
+    assert.deepEqual(result.received, [result.red]);
+    assert.equal(result.currentBadge, '其中擊殺 1');
+    assert.equal(result.badgeAfterLove, undefined);
+    assert.match(result.receive, /收下黑情報（假情報）【調包】。致命香水：黑 1 → 2，其中【擊殺】1 → 1。$/);
+    assert.match(result.love, /【愛情】.*【擊殺】.*致命香水：黑 2 → 1，其中【擊殺】1 → 0。$/);
+    assert.match(result.secondKill, /收下黑情報（假情報）【擊殺】。致命香水：黑 1 → 2，其中【擊殺】0 → 1。$/);
+    assert.match(result.normalBurn, /【燒毀】移除黑情報【調包】。致命香水：黑 2 → 1，其中【擊殺】1 → 1。$/);
+    await page.click('#logDialog [data-close]');
+    const viewport = page.viewport();
+    for (const [width, height] of [[320, 568], [390, 844], [1746, 814]]) {
+        await page.setViewport({ ...viewport, width, height });
+        await checkViewport(page, ['.seat[data-seat="3"] .kill-count']);
+    }
+    await page.setViewport(viewport);
 }
 
 async function checkSniperUses(page) {
@@ -1177,6 +1267,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkSpentSkill(b);
         await checkLove(b);
         await checkRoundBurn(b);
+        await checkProtectedBurnReport(b);
         await checkInquiry(b);
         await checkSniperUses(b);
         await checkJinGift(b);
