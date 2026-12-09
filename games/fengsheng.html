@@ -246,11 +246,14 @@
                 </table>
             </div>
         </dialog>
-        <dialog id="logDialog" data-live-report>
+        <dialog id="logDialog" aria-labelledby="historyTitle" data-live-report>
             <div class="modal-head">
-                <h2>電報戰報</h2>
+                <h2 id="historyTitle">電報戰報</h2>
+                <span id="historyCopyStatus" role="status"></span>
+                <button id="copyHistory" type="button" class="quiet">複製全部</button>
                 <button data-close aria-label="關閉">×</button>
             </div>
+            <textarea id="historyClipboard" aria-label="完整戰報，按 Ctrl+C 或 ⌘C 複製" rows="2" readonly hidden></textarea>
             <div id="history" class="modal-body"></div>
         </dialog>
         <dialog id="scoreDialog">

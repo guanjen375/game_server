@@ -62,6 +62,52 @@ async function revealPage(frame, selector) {
     throw Error('Could not reach ' + selector);
 }
 
+// Measure text against its actual solid panel, including inherited colors from tables.css.
+async function checkThemeText(page, selectors) {
+    const issues = await page.evaluate(selectors => {
+        const picker = document.querySelector('.game-theme-setting select');
+        const original = picker.value;
+        const apply = value => {
+            picker.value = value;
+            picker.dispatchEvent(new Event('change'));
+        };
+        const luminance = rgb => {
+            const [r, g, b] = rgb.match(/[\d.]+/g).map(Number).map(n => {
+                const v = n / 255;
+                return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+            });
+            return .2126 * r + .7152 * g + .0722 * b;
+        };
+        const issues = [];
+        try {
+            if (picker.options.length !== 7) throw Error('Expected the seven lobby themes');
+            for (const option of picker.options) {
+                apply(option.value);
+                for (const selector of selectors) {
+                    const el = document.querySelector(selector);
+                    if (!el) throw Error('Missing contrast sample ' + selector);
+                    let panel = el;
+                    while (getComputedStyle(panel).backgroundColor === 'rgba(0, 0, 0, 0)') panel = panel.parentElement;
+                    const fg = luminance(getComputedStyle(el).color), bg = luminance(getComputedStyle(panel).backgroundColor);
+                    const ratio = (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05);
+                    if (ratio < 4.5) issues.push(option.value + ' ' + selector + ' ' + ratio.toFixed(2));
+                }
+            }
+        } finally { apply(original); }
+        return issues;
+    }, selectors);
+    assert.deepEqual(issues, []);
+}
+
+async function copyReport(page, table = page) {
+    await page.bringToFront();
+    await page.browserContext().overridePermissions(new URL(page.url()).origin,
+        ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
+    await table.click('#copyHistory');
+    await table.waitForFunction(() => document.getElementById('historyCopyStatus').textContent === '已複製');
+    return page.evaluate(() => navigator.clipboard.readText());
+}
+
 async function draft(frame, hero) {
     await frame.waitForSelector('[data-hero="' + hero + '"]:enabled');
     const overlappingRows = await frame.$$eval('#generals .hero-tile', tiles => {
@@ -320,18 +366,32 @@ async function checkFactionProbe(page) {
     assert.match(await page.$eval('#decision', el => el.textContent), /只有你會得知他的陣營/);
     await page.click('#rivals .seat.target[data-seat="' + target + '"]');
     await page.waitForFunction(() => !game.running && !game.items.length);
+    await page.evaluate(() => game.openHistory());
+    const privateReport = await copyReport(page);
+    await page.click('#logDialog [data-close]');
+    await page.evaluate(() => {
+        game.presentedId = game.view.events.find(e => e.kind === 'probe').id - 1;
+        game.openHistory();
+    });
+    const beforeResult = await copyReport(page);
+    await page.click('#logDialog [data-close]');
     const result = await page.evaluate(({ target, observer }) => {
         const badge = () => document.querySelector('#rivals [data-seat="' + target + '"] .identity').textContent;
         const result = () => game.view.events.find(e => e.kind === 'probe').text;
         const mine = [badge(), result()];
         game.syncRoom({ ...game.match.view(observer), round: 91 }, observer);
         clearTimeout(game.botTimer);
+        game.openHistory();
         return { mine, other: [badge(), result()] };
     }, { target, observer });
     assert.match(result.mine[0], /私查確認/);
     assert.match(result.mine[1], /僅你可見.*陣營是【打醬油】/);
     assert.doesNotMatch(result.other[0], /私查確認|已公開/);
     assert.match(result.other[1], /^對.+的【試探】已結算$/);
+    const publicReport = await copyReport(page);
+    assert.ok(privateReport.includes(result.mine[1]) && !beforeResult.includes(result.mine[1]));
+    assert.ok(publicReport.includes(result.other[1]) && !publicReport.includes(result.mine[1]));
+    await page.click('#logDialog [data-close]');
 }
 
 async function checkBurnRescue(page, selfRescue = false) {
@@ -1067,6 +1127,18 @@ async function checkWideTable(page) {
     const previous = page.viewport();
     await page.setViewport({ width: 1746, height: 814, deviceScaleFactor: 1 });
     try {
+        await checkThemeText(page, ['#statusLine', '#agentRosterTitle', '#roleHeading', '#roleGoal', '#heroMeta',
+            '#heroDetail b', '.secret-role-banner > span', '#filters [aria-pressed="true"]', '#confirmDraft']);
+        await page.click('#rulesBtn');
+        await checkThemeText(page, ['#rulesDialog h2', '#rulesDialog .modal-body p', '.game-theme-setting',
+            '.game-theme-setting select', '#majorActionSeconds']);
+        await page.click('#rulesDialog [data-close]');
+        await page.click('#draft [data-choose-art]');
+        await checkThemeText(page, ['.art-choice:has(:checked) > span:last-child', '#artNote']);
+        await page.click('#artDialog [data-close]');
+        await page.evaluate(() => game.openHistory());
+        assert.equal(await page.$eval('#copyHistory', el => el.disabled), true);
+        await page.click('#logDialog [data-close]');
         await page.evaluate(() => {
             game.start(11);
             const g = game.match;
@@ -1077,6 +1149,12 @@ async function checkWideTable(page) {
         });
         await page.waitForFunction(() => game.boardReady && !game.running);
         await checkViewport(page, ['.seat', '#hand [data-card]', '#decision', '#recentNotices li']);
+        await checkThemeText(page, ['#round', '.is-phase-active', '.seat-title strong', '.seat-title small', '#phaseTag',
+            '#decision', '#notice', '#recentNotices li', '.hand-heading h2', '#myRole', '#hand .fs-card-foot']);
+        await page.click('#predictionBtn');
+        await checkThemeText(page, ['#predictionPerspective', '.prediction-status', '.prediction-table thead th:nth-child(2)',
+            '.prediction-table thead th:nth-child(3)', '#predictionRows td', '#predictionDialog [data-close]']);
+        await page.click('#predictionDialog [data-close]');
         const layout = await page.evaluate(() => {
             const rect = id => document.getElementById(id).getBoundingClientRect();
             const hand = [...document.querySelectorAll('#hand [data-card]')].map(e => e.getBoundingClientRect());
@@ -1167,10 +1245,11 @@ async function checkPagedScreens(page) {
             game.openHistory();
         });
         const jump = '#logDialog input[aria-label="戰報頁碼"]';
+        await checkThemeText(page, ['#historyTitle', '#history .history-row', '#history small', '#copyHistory', jump]);
         for (const [width, height] of [[1746, 814], [1366, 650], [844, 390], [320, 568]]) {
             await page.setViewport({ width, height, deviceScaleFactor: 1 });
             await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-            await checkViewport(page, [jump, '#logDialog [data-close]']);
+            await checkViewport(page, [jump, '#copyHistory', '#logDialog [data-close]']);
             const last = await page.$eval(jump, input => Number(input.max));
             assert.ok(last > 2);
             await page.click(jump, {clickCount: 3});
@@ -1182,6 +1261,32 @@ async function checkPagedScreens(page) {
             await page.click('#logDialog [data-prev]');
             assert.equal(await page.$eval(jump, input => Number(input.value)), last - 1);
         }
+        const expected = await page.$$eval('#history .history-row', rows =>
+            rows.map(row => row.firstChild.textContent + '\n' + row.lastChild.textContent).join('\n'));
+        assert.ok(expected.includes('\n開局\n') && expected.split('\n').length > 20);
+        const currentPage = await page.$eval(jump, el => el.value);
+        assert.equal(await copyReport(page), expected);
+        assert.equal(await page.$eval(jump, el => el.value), currentPage);
+        // LAN tables and restrictive browser settings fall back to a selection inside the open dialog.
+        await page.evaluate(() => {
+            Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true,
+                value: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')) });
+            document.getElementById('historyCopyStatus').textContent = '';
+        });
+        try {
+            assert.equal(await copyReport(page), expected);
+            assert.equal(await page.$eval(jump, el => el.value), currentPage);
+            await page.evaluate(() => { document.execCommand = () => false; });
+            await page.click('#copyHistory');
+            assert.equal(await page.$eval('#historyClipboard', el =>
+                el === document.activeElement && !el.hidden && el.value.slice(el.selectionStart, el.selectionEnd)), expected);
+            assert.equal(await page.$eval('#historyCopyStatus', el => el.textContent), '請手動複製');
+            await page.click('#logDialog [data-close]');
+            await page.evaluate(() => game.openHistory());
+        } finally {
+            await page.evaluate(() => { delete navigator.clipboard.writeText; delete document.execCommand; });
+        }
+        await page.click('#logDialog [data-next]');
         // A live prepend must preserve the message being read on an older page.
         const anchorId = await page.evaluate(() => {
             const pages = game.dialogPages.get(document.getElementById('logDialog'));
@@ -1192,6 +1297,9 @@ async function checkPagedScreens(page) {
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         await checkViewport(page, ['#history [data-event-id="' + anchorId + '"]']);
         await page.click('#logDialog [data-close]');
+        await page.evaluate(() => game.score());
+        await checkThemeText(page, ['.score-banner strong', '.score-banner p', '.score-list li', '#nextBtn']);
+        await page.click('#scoreDialog [data-close]');
     } finally {
         await page.setViewport(previous);
     }
@@ -1515,7 +1623,7 @@ async function checkCardFaces(frame, regularColumns) {
         }
         assert.match(await guest.$eval('#self .agent-portrait', el => getComputedStyle(el).backgroundImage), /fengsheng-return-agents\.webp/);
 
-        for (const frame of [host, guest]) {
+        for (const [page, frame] of [[a, host], [b, guest]]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 8);
             assert.equal(await frame.evaluate(() => game.view.events.find((e) => e.kind === 'turn').seat), starter);
             await checkViewport(frame, ['.seat', '#hand [data-card]']);
@@ -1526,6 +1634,9 @@ async function checkCardFaces(frame, regularColumns) {
             assert.equal(rivalBadges.length, 7);
             assert.ok(rivalBadges.every(({ badge, role }) => role ? badge === role : /偏|尚難判定|推算確定/.test(badge)));
             assert.ok(['潛伏戰線', '軍情處'].includes(myBadge));
+            const opening = await frame.evaluate(() => { game.openHistory(); return game.view.events[0].text; });
+            assert.ok((await copyReport(page, frame)).includes('\n' + opening));
+            await frame.click('#logDialog [data-close]');
         }
         assert.equal(await host.evaluate(() => game.view.players.find((p) => p.hero === '黑玫瑰').i), 0);
         assert.ok(await guest.evaluate(() => game.view.players.some((p) => !p.ai && p.hero === '六姐') &&

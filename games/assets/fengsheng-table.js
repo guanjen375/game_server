@@ -459,7 +459,7 @@
         }
 
         syncRoom(view, seat) {
-            const fresh = this.roomRound !== view.round;
+            const fresh = this.roomRound !== view.round || this.seat !== seat;
             if (fresh) {
                 this.reset();
                 this.roomRound = view.round;
@@ -860,6 +860,7 @@
                 history.querySelector('[aria-current]')?.removeAttribute('aria-current');
                 if (!history.querySelector('.history-row')) history.replaceChildren();
                 history.prepend(this.historyRow(e));
+                $('copyHistory').disabled = false;
             }
         }
 
@@ -1383,26 +1384,74 @@
             this.open('detailDialog');
         }
 
+        historyEvents() {
+            return (this.view?.events || []).filter(e => e.id <= this.presentedId).reverse();
+        }
+
+        historyStamp(e) {
+            const seconds = this.intervals.get(e.id);
+            return seconds == null ? turnLabel(e) : turnLabel(e) + ' · 距上個動作 ' + seconds.toFixed(1) + ' 秒';
+        }
+
         historyRow(e) {
             const row = document.createElement('div');
             row.className = 'history-row';
             row.dataset.eventId = e.id;
             if (e.id === this.presentedId) row.setAttribute('aria-current', 'step');
             const meta = document.createElement('small');
-            const seconds = this.intervals.get(e.id);
-            meta.textContent = [turnLabel(e), seconds == null ? '' : '距上個動作 ' + seconds.toFixed(1) + ' 秒']
-                .filter(Boolean)
-                .join(' · ');
+            meta.textContent = this.historyStamp(e);
             row.append(meta, document.createTextNode(e.text));
             return row;
         }
 
         openHistory() {
             const history = $('history');
-            const events = (this.view?.events || []).filter((e) => e.id <= this.presentedId);
-            history.replaceChildren(...events.reverse().map((e) => this.historyRow(e)));
+            const events = this.historyEvents();
+            history.replaceChildren(...events.map(e => this.historyRow(e)));
             if (!events.length) history.textContent = '等待派遣特工。';
+            $('copyHistory').disabled = !events.length;
+            $('historyCopyStatus').textContent = '';
+            $('historyClipboard').hidden = true;
+            $('historyClipboard').value = '';
             this.open('logDialog');
+        }
+
+        async copyHistory() {
+            const events = this.historyEvents();
+            if (!events.length) return;
+            const text = events.map(e => this.historyStamp(e) + '\n' + e.text).join('\n');
+            const status = $('historyCopyStatus');
+            const field = $('historyClipboard');
+            const epoch = this.epoch;
+            status.textContent = '';
+            field.hidden = true;
+            if (navigator.clipboard?.writeText) {
+                try {
+                    await navigator.clipboard.writeText(text);
+                    if (this.epoch === epoch) status.textContent = '已複製';
+                    return;
+                } catch {
+                    // A browser or an embedded table can deny direct clipboard access.
+                }
+            }
+            if (this.epoch !== epoch || !$('logDialog').open) return;
+            // HTTP tables need a selectable field inside the active modal.
+            field.value = text;
+            field.classList.remove('manual-copy');
+            field.hidden = false;
+            field.focus({ preventScroll: true });
+            field.select();
+            try {
+                if (document.execCommand('copy')) {
+                    field.value = '';
+                    field.hidden = true;
+                    $('copyHistory').focus({ preventScroll: true });
+                    status.textContent = '已複製';
+                    return;
+                }
+            } catch {}
+            field.classList.add('manual-copy');
+            status.textContent = '請手動複製';
         }
 
         renderPredictions() {
@@ -1648,6 +1697,12 @@
                 }
             };
             $('logBtn').onclick = () => this.openHistory();
+            $('copyHistory').onclick = () => this.copyHistory();
+            $('logDialog').addEventListener('close', () => {
+                if ($('logDialog').open) return;
+                $('historyClipboard').value = '';
+                $('historyClipboard').hidden = true;
+            });
             $('majorActionSeconds').onchange = (e) => {
                 const seconds = Number(e.target.value);
                 if (!majorActionSeconds.includes(seconds)) return;
