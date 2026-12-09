@@ -38,7 +38,8 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 36;
+    const currentRulesVersion = 37;
+    const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
@@ -71,6 +72,7 @@
             this.decryptRate = deck.filter((c) => c.name === '破譯').length / deck.length;
             this.returnRate = deck.filter((c) => c.name === '退回').length / deck.length;
             this.lureRate = deck.filter((c) => c.name === '調虎離山').length / deck.length;
+            this.contestCardRate = deck.filter((c) => changesRecipient(c.name)).length / deck.length;
             this.blackCipherReceipts = { total: 0, returned: 0 };
             const swaps = deck.filter((c) => c.name === '調包');
             this.swapColorRates = colors.map((color) => swaps.filter((c) => c.color === color).length / (swaps.length || 1));
@@ -951,9 +953,18 @@
             return 0;
         }
 
+        contestCardReserve(p) {
+            // Price the last way to change the recipient at one ordinary friendly intel.
+            // A policy observer knows the card just played and the number of other cards.
+            const count = p.hand ? p.hand.filter(id => changesRecipient(this.cards[id].name)).length :
+                1 + Math.max(0, p.publicHandSize - 1) * this.contestCardRate;
+            return campProgressValue(true, 0) / Math.max(1, count);
+        }
+
         handKeepValue(p, cardId, forAction = false) {
             const c = this.cards[cardId];
             let keep = 0;
+            if (this.rulesVersion >= 37 && changesRecipient(c.name)) keep += this.contestCardReserve(p);
             if (this.rulesVersion < 15 && p.role === '打醬油') {
                 if (p.hero === '怪盜九九' && forAction) {
                     keep += p.hand.length >= 5 ? 3.6 : 1.8;
@@ -1258,7 +1269,8 @@
 
         settledIntelValue(viewer, target, color, sender, givenRole) {
             if (this.specialScoringColor(target, color)) return this.specialIntelValue(viewer, target, color, givenRole);
-            if (this.rulesVersion >= 23 && !this.isBlocker(viewer) && color !== '黑' && this.intelCount(target, color) === 2) {
+            if (this.rulesVersion >= 23 && (!this.isBlocker(viewer) || this.rulesVersion >= 37) &&
+                color !== '黑' && this.intelCount(target, color) === 2) {
                 const camp = campRoles[colors.indexOf(color)];
                 const chance = givenRole ? Number(givenRole === camp) : this.roleProbs(viewer)[target.i][camp];
                 return (viewer.role === camp ? factionWinValue : -factionWinValue) * chance;
@@ -1546,10 +1558,10 @@
             const known = tr.faceUp || !!tr.publicColor || tr.knownTo.includes(actor.i);
             const seen = policy.measure(this, actor, [holder, sender], model => {
                 const gains = this.transitActionChanges(model, model, action, known);
-                const locked = this.transitRoute(tr).find(q => this.lockedSeats.has(q.i));
-                const margins = known ? gains : [meanValue(this.hiddenColorWeights(model, sender, tr.delivery, locked, this.players[tr.directTarget]), gains)];
+                const margins = known ? gains : [this.blindTransitActionValue(model, action, gains)];
                 const draw = this.interferenceDrawValue(model, tr, action);
-                return margins.map(m => this.scoredPlayChance(action, m + draw));
+                const reserve = this.rulesVersion >= 37 && changesRecipient(action) ? this.contestCardReserve(model) : 0;
+                return margins.map(m => this.scoredPlayChance(action, m + draw - reserve));
             });
             this.observeColorDecision(tr, actor, seen, known);
         }
@@ -1762,22 +1774,40 @@
             return weights.map((w) => w / total);
         }
 
-        routeValues(viewer, sender, outcomes, extraSteps = 0, knowsColor = true) {
+        routeValues(viewer, sender, outcomes, extraSteps = 0, knowsColor = true, settled = false) {
             const values = [0, 0, 0];
             for (const [index, { player, chance }] of outcomes.entries()) {
-                // Prefer an earlier delivery when comparing expected outcomes.
-                const discount = 0.9 ** (outcomes.length - 1 - index + extraSteps);
+                // A longer route delays a delivery, but cannot discount a deciding receipt.
+                const discount = settled ? 1 : 0.9 ** (outcomes.length - 1 - index + extraSteps);
                 for (let i = 0; i < colors.length; i++) {
                     if (!chance[i]) continue;
-                    const value = this.recipientOutcomeValue(viewer, player, colors[i], sender);
+                    const value = settled ? this.settledIntelValue(viewer, player, colors[i], sender) :
+                        this.recipientOutcomeValue(viewer, player, colors[i], sender);
                     values[i] += discount * chance[i] * value;
                 }
             }
-            return knowsColor ? this.knownRouteValues(viewer, sender, outcomes, values) : values;
+            return knowsColor ? this.knownRouteValues(viewer, sender, outcomes, values, settled) : values;
         }
 
-        knownRouteValues(viewer, sender, outcomes, expected) {
+        knownRouteValues(viewer, sender, outcomes, expected, settled = false) {
             if (this.rulesVersion < 6) return expected;
+            if (settled) {
+                if (outcomes.length === 1) return expected;
+                const values = expected.slice(), reach = [0, 0, 0];
+                for (const { player, chance } of outcomes) {
+                    const visible = this.transit?.faceUp || this.transit?.publicColor || this.transit?.knownTo?.includes(player.i);
+                    for (const [i, color] of colors.entries()) {
+                        reach[i] += chance[i];
+                        // A rival who sees a winning card can claim it if it reaches them.
+                        if (visible && reach[i] && campRoles.some(role => role !== viewer.role && this.advancesFaction(player, role, color) &&
+                            this.winningProgress(player, role) === this.victoryThreshold(player) - 1)) {
+                            const claim = this.settledIntelValue(viewer, player, color, sender);
+                            if (claim < 0) values[i] = Math.min(values[i], reach[i] * claim);
+                        }
+                    }
+                }
+                return values;
+            }
             if (this.isBlocker(viewer)) {
                 const values = expected.slice();
                 for (const { player, chance } of outcomes) {
@@ -2156,44 +2186,57 @@
             const tr = this.transit;
             const sender = this.players[tr.sender];
             const holder = this.players[tr.holder];
-            if (this.rulesVersion >= 24 && !this.isBlocker(viewer) && tr.delivery === '直達' &&
-                (actionLabel === '調虎離山' || actionLabel === '截獲')) {
+            const settled = this.rulesVersion >= 37 && changesRecipient(actionLabel);
+            if (this.rulesVersion >= 24 && (!this.isBlocker(viewer) || settled) && tr.delivery === '直達' &&
+                changesRecipient(actionLabel)) {
                 // Passing leaves the direct with the current claimant. A lure returns it
                 // straight to the sender, including after an intercept changed the claimant.
                 const address = this.players[tr.intended] || this.players[tr.directTarget];
                 const locked = tr.lockedAtSend ? address : null;
                 const before = this.directDeliveryValues(viewer, sender, holder, address, locked).values;
                 const intercept = actionLabel === '截獲';
-                const after = this.directDeliveryValues(viewer, sender, intercept ? actor : sender, address, locked, intercept ? 1 : 0.9).values;
+                const after = this.directDeliveryValues(viewer, sender, intercept ? actor : sender, address, locked, intercept || settled ? 1 : 0.9).values;
                 return after.map((value, i) => value - before[i]);
             }
             const route = this.transitRoute(tr);
-            const original = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, route, tr.knownTo), 0, knowsColor);
+            const original = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, route, tr.knownTo), 0, knowsColor, settled);
             let after;
             if (actionLabel === '截獲') {
-                after = colors.map((col) => this.recipientOutcomeValue(viewer, actor, col, sender));
+                after = colors.map((col) => settled ? this.settledIntelValue(viewer, actor, col, sender) :
+                    this.recipientOutcomeValue(viewer, actor, col, sender));
             } else {
                 const reverse = actionLabel === '退回';
                 const rest = this.routeAfter(sender, holder, tr.delivery, reverse ? -tr.dir : tr.dir, reverse ? undefined : tr.visited);
-                if (this.rulesVersion >= 8 && !reverse && actor.i === viewer.i && rest[0].i === actor.i && rest.length > 1) {
+                if (!settled && this.rulesVersion >= 8 && !reverse && actor.i === viewer.i && rest[0].i === actor.i && rest.length > 1) {
                     // Buying the next receipt for myself must be worth taking, including
                     // against my option of declining once the intel reaches me.
                     const onward = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, rest.slice(1), tr.knownTo), 1, knowsColor);
                     return colors.map((color, i) => this.recipientOutcomeValue(viewer, actor, color, sender) - Math.max(original[i], onward[i]));
                 }
-                after = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, rest, tr.knownTo), 1, knowsColor);
+                after = this.routeValues(viewer, sender, this.routeOutcomes(viewer, sender, tr.delivery, rest, tr.knownTo), 1, knowsColor, settled);
             }
             return after.map((v, i) => v - original[i]);
         }
 
         transitActionValue(viewer, actor, actionLabel) {
             const tr = this.transit;
-            const sender = this.players[tr.sender];
             const knowsColor = tr.faceUp || !!tr.publicColor || tr.knownTo.includes(viewer.i);
             const change = this.transitActionChanges(viewer, actor, actionLabel, knowsColor);
             if (knowsColor) return change[colors.indexOf(this.cards[tr.cardId].color)];
+            return this.blindTransitActionValue(viewer, actionLabel, change);
+        }
+
+        blindTransitActionValue(viewer, action, change) {
+            const tr = this.transit, sender = this.players[tr.sender];
             const locked = this.transitRoute(tr).find((q) => this.lockedSeats.has(q.i));
-            return meanValue(this.hiddenColorWeights(viewer, sender, tr.delivery, locked, this.players[tr.directTarget]), change);
+            const prior = this.hiddenColorWeights(viewer, sender, tr.delivery, locked, this.players[tr.directTarget]);
+            const expected = meanValue(prior, change);
+            if (this.rulesVersion < 37 || !tr.intercepted || !changesRecipient(action) || (tr.blade && tr.swappedBy == null)) return expected;
+            // A previous intercept commits its owner even if the table's color read is wrong.
+            // Only take that commitment away if the move also pays at the printed color mix.
+            const printed = tr.swappedBy != null ? this.swapColorRates : this.colorRates[tr.delivery];
+            const possible = printed.map((weight, i) => prior[i] > 0 ? weight : 0);
+            return possible.some(Boolean) ? Math.min(expected, meanValue(normalize(possible), change)) : expected;
         }
 
         recordMoveColorClue(tr, actor, label) {

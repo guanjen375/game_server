@@ -227,6 +227,14 @@ class ObservedMatch extends Match {
         const p = this.players[this.prompt.seat], sender = this.players[tr.sender], holder = this.players[tr.holder];
         const color = this.cards[tr.cardId].color, own = campColors[p.role];
         const known = tr.faceUp || tr.publicColor || tr.knownTo.includes(p.i);
+        if (options.some(o => o.key.startsWith('intercept/')) && relation(p, holder) === 'opponent') {
+            if (tr.intercepted && !known && color === '黑' && !rewardsBlack(p))
+                choice('blindBlackAfterRivalIntercept', key.split('/')[0]);
+            if (known && this.advancesFaction(holder, holder.role, color) &&
+                this.winningProgress(holder, holder.role) === this.victoryThreshold(holder) - 1 &&
+                this.roleProbs(p)[holder.i][holder.role] >= 0.8)
+                choice('knownWinningClaimWithIntercept', key.split('/')[0]);
+        }
         if (tr.delivery === '直達' && tr.intercepted && relation(p, sender) === 'opponent' &&
             this.intelCount(sender, campColors[sender.role]) === 2 && options.some((o) => o.key.startsWith('lure/')))
             count('directLuresAfterIntercept', 'decisionsWithLure');

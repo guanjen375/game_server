@@ -84,6 +84,128 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v37 leaves a blind direct with the rival who intercepted 九九’s send to 小馬哥', () => {
+    let blindScores;
+    for (const color of ['黑', '紅']) {
+        const g = factionTable(37, '怪盜九九', '小馬哥', '刀鋒', '老鬼', '老金', '閃靈');
+        const [sender, ally, rival, , , defender] = g.players;
+        const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(37));
+        const sent = card(c => c.name === '直達情報' && c.color === color);
+        const first = card(c => c.name === '截獲'), second = card(c => c.name === '截獲');
+        sender.hand = [sent];
+        rival.hand = [first];
+        rival.intel = [card(c => c.color === '黑'), card(c => c.color === '藍')];
+        defender.hand = [second];
+        defender.intel = [card(c => c.color === '紅')];
+        beginEffect(g, g.transmitIntel(sender, sent, ally.i));
+        choose(g, sender, 'pass');
+        choose(g, ally, 'accept');
+        choose(g, rival, 'intercept/' + first);
+        assert.equal(g.prompt.seat, defender.i);
+        assert.equal(g.transitColor(g.transit, defender.i), null);
+        const scores = g.prompt.options.map(o => [o.key, o.score]);
+        if (blindScores) assert.deepEqual(scores, blindScores);
+        blindScores = scores;
+        assert.equal(g.bot().key, 'pass');
+        choose(g, defender, g.bot().key);
+        assert.ok(rival.intel.includes(sent));
+        assert.deepEqual(defender.hand, [second]);
+    }
+});
+
+test('v37 saves its last 截獲 or 調虎離山 on a routine text and uses it against the rival’s third intel', () => {
+    for (const action of ['截獲', '調虎離山']) {
+        const g = factionTable(37, '老鬼', '老槍', '刀鋒', '情報處長');
+        const [defender, sender, rival, next] = g.players;
+        const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(37));
+        const defense = card(c => c.name === action);
+        const ordinary = card(c => c.delivery === '文本' && c.color === '紅');
+        const winning = card(c => c.delivery === '文本' && c.color === '藍');
+        sender.hand = [ordinary];
+        defender.hand = [defense];
+
+        beginEffect(g, g.transmitIntel(sender, ordinary));
+        choose(g, rival, 'accept');
+        assert.equal(g.prompt.seat, defender.i);
+        assert.equal(g.bot().key, 'pass');
+        choose(g, defender, g.bot().key);
+        assert.deepEqual(defender.hand, [defense]);
+        assert.ok(rival.intel.includes(ordinary));
+
+        rival.intel.push(card(c => c.color === '藍'), card(c => c.color === '藍'));
+        sender.hand.push(winning);
+        beginEffect(g, g.transmitIntel(sender, winning));
+        choose(g, rival, 'accept');
+        assert.equal(g.prompt.seat, defender.i);
+        const expected = action === '截獲' ? 'intercept/' + defense : 'lure/' + defense + '/' + rival.i;
+        assert.equal(g.bot().key, expected);
+        choose(g, defender, g.bot().key);
+        if (action === '調虎離山') choose(g, next, 'accept');
+        assert.ok((action === '截獲' ? defender : next).intel.includes(winning));
+        assert.equal(g.intelCount(rival, '藍'), 2);
+        assert.equal(g.winner, null);
+    }
+});
+
+test('v37 intercepts a potentially winning hidden send even at two black, but never lures it to a second winning rival', () => {
+    for (const delivery of ['直達', '密電', '文本']) {
+        let blindScores;
+        for (const color of (delivery === '文本' ? ['藍'] : ['黑', '藍'])) {
+            const g = factionTable(37, '六姐', '老鬼', '老槍', '刀鋒', '貝雷帽', '情報處長');
+            const [, , sender, rival, , defender] = g.players;
+            const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(37));
+            const sent = card(c => c.delivery === delivery && c.color === color && !c.locksOnSend);
+            const intercept = card(c => c.name === '截獲'), lure = card(c => c.name === '調虎離山');
+            for (const q of [sender, rival]) q.intel = [card(c => c.color === '藍'), card(c => c.color === '藍')];
+            defender.intel = [card(c => c.color === '黑'), card(c => c.color === '黑')];
+            defender.hand = [intercept, lure];
+            sender.hand = [sent];
+            // On the ring, all seats after this claimant have already been skipped.
+            if (delivery !== '直達') for (const p of g.players) if (p !== sender && p !== rival) g.luredSeats.add(p.i);
+            beginEffect(g, g.transmitIntel(sender, sent, delivery === '直達' ? rival.i : null));
+            choose(g, rival, 'accept');
+            assert.equal(g.prompt.seat, defender.i);
+            const opts = g.prompt.options, scores = opts.map(o => [o.key, o.score]);
+            if (blindScores) assert.deepEqual(scores, blindScores);
+            blindScores = scores;
+            assert.ok(opts.find(o => o.key.startsWith('lure/')).score < 0);
+            assert.equal(g.bot().key, 'intercept/' + intercept);
+            choose(g, defender, g.bot().key);
+            assert.ok(g.events.some(e => e.kind === 'intel' && e.seat === defender.i && e.card === sent));
+            assert.equal(g.winner, null);
+        }
+    }
+});
+
+test('v37 counter-intercepts for an enemy’s winning third or an ally’s lethal black, and lets an ally win', () => {
+    for (const situation of ['rival wins', 'ally dies', 'ally wins']) {
+        const g = factionTable(37, '貝雷帽', '老槍', '刀鋒', '六姐', '情報處長', '閃靈');
+        const [sender, ally, rival, , , defender] = g.players;
+        const claimant = situation === 'rival wins' ? rival : ally;
+        const address = claimant === rival ? ally : rival;
+        const color = situation === 'ally dies' ? '黑' : D.campColors[claimant.role];
+        const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(37));
+        const first = card(c => c.name === '截獲'), second = card(c => c.name === '截獲');
+        const skill = situation === 'ally dies' ? '換日' : null;
+        const sent = card(c => c.delivery === (skill ? '文本' : '直達') && c.color === color && !c.locksOnSend);
+        claimant.hand = [first];
+        claimant.intel = [card(c => c.color === color), card(c => c.color === color)];
+        defender.hand = [second];
+        sender.hand = [sent];
+        beginEffect(g, g.transmitIntel(sender, sent, address.i, skill));
+        choose(g, address, 'accept');
+        if (g.prompt.seat === defender.i) choose(g, defender, 'pass');
+        choose(g, claimant, 'intercept/' + first);
+        assert.equal(g.prompt.seat, defender.i);
+        assert.equal(g.transitColor(g.transit, defender.i), skill ? '黑' : null);
+        assert.equal(g.bot().key, situation === 'ally wins' ? 'pass' : 'intercept/' + second);
+        choose(g, defender, g.bot().key);
+        assert.ok((situation === 'ally wins' ? ally : defender).intel.includes(sent));
+        assert.ok(ally.alive);
+        assert.equal(g.winner, situation === 'ally wins' ? ally.role : null);
+    }
+});
+
 test('v36 draws and transfers use the eighth slot and preserve the source when full', () => {
     const g = skillTable(36, '老槍'), [player, other] = g.players;
     g.draw(player, 6);
@@ -2763,7 +2885,7 @@ test('v16 refusing, decrypting and changing one’s own send do not trigger inte
 });
 
 test('seeded eight-seat games conserve every physical card and replay both recycled and newly issued decks', () => {
-    for (const [version, seed] of [[16, 4], [34, 17], [35, 4], [35, 17], [36, 4], [36, 17]]) {
+    for (const [version, seed] of [[16, 4], [34, 17], [35, 4], [35, 17], [36, 4], [36, 17], [37, 4], [37, 17]]) {
         const g = new Match(botSeats(8), seed, version);
         while (!g.winner) {
             assert.ok(g.prompt && g.actions.length < 1200);
