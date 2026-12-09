@@ -106,6 +106,16 @@ button:disabled {
     color: #cfc4aa;
     font-size: 14px;
 }
+.draft-faction-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    color: #f5e6c5;
+    font-size: 14px;
+    cursor: pointer;
+}
+.draft-faction-option input { margin: 0; accent-color: #dfb968; }
 .draft-seats {
     list-style: none;
     display: flex;

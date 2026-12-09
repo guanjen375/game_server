@@ -518,13 +518,19 @@
             '置入時不觸發收黑技能。若是第三張黑情報，該角色直接陣亡。'
     };
     const v32Skills = { ...v31Skills, 隔牆有耳: '每個回合第一次有【試探】結算後，你摸一張牌。' };
-    const skills = {
+    const v33Skills = {
         ...v32Skills,
         復寫: '限定技。自己的回合中，可選一名其他存活角色，以對方面前所有情報的副本取代自己的情報。此後雙方的情報各自結算。',
         以假亂真: '你面前的黑情報視為己方真情報，也不計入瀕死張數。湊齊三張己方情報時，你的陣營獲勝。',
         捷報: '你面前合計有兩張真情報時，你的陣營立即獲勝。紅、藍情報可以混搭。',
         易容: '每輪限一次。自己的回合中，可化身為一名其他存活角色，直到下次易容。保留自己的手牌、情報與陣營，並以新角色的起始狀態和技能次數上場。'
     };
+    const skills = {
+        ...v33Skills,
+        攻守兼備: '每當你用【截獲】、【調虎離山】、【調包】或【退回】成功干擾情報，你摸兩張牌。自己發出的情報也適用。',
+        捷報: '你面前合計有三張真情報時，你的陣營立即獲勝。紅、藍情報可以混搭。'
+    };
+    const victoryThreshold = (hero, version) => hero === '線報員' && version < 35 ? 2 : 3;
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
@@ -579,6 +585,7 @@
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
+        victoryThreshold,
         blackMarkers,
         killMarkers,
         agents,
@@ -589,7 +596,8 @@
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
-            version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills : version < 33 ? v32Skills : skills,
+            version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
+            version < 33 ? v32Skills : version < 35 ? v33Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

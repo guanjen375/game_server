@@ -84,6 +84,148 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v35 攻守兼備 draws on each successful interference with either sender, including the owner’s turn', () => {
+    for (const version of [34, 35]) {
+        const g = skillTable(version, '致命香水', '黑玫瑰');
+        const [perfume, holder] = g.players;
+        const direct = findCard(c => c.name === '直達情報');
+        const swap = findCard(c => c.name === '調包');
+        const lure = findCard(c => c.name === '調虎離山');
+        g.turn = perfume.i;
+        perfume.hand = [direct, lure, swap];
+        beginEffect(g, g.transmitIntel(perfume, direct, holder.i));
+        choose(g, holder, 'accept');
+        assert.equal(g.interferenceDrawValue(perfume, g.transit, '調包'), version === 35 ? 6 : 0);
+        choose(g, perfume, 'lure/' + lure + '/' + holder.i);
+        choose(g, perfume, 'swap/' + swap);
+        const draws = g.events.filter(e => e.kind === 'draw' && e.seat === perfume.i).map(e => e.count);
+        assert.deepEqual(draws, version === 35 ? [2, 2] : []);
+        assert.deepEqual(perfume.intel, [swap]);
+    }
+    const g = skillTable(35, '老金', '致命香水', '黑玫瑰');
+    const [sender, perfume, holder] = g.players;
+    const direct = findCard(c => c.name === '直達情報'), swap = findCard(c => c.name === '調包');
+    g.turn = sender.i; sender.hand = [direct]; perfume.hand = [swap];
+    beginEffect(g, g.transmitIntel(sender, direct, holder.i));
+    choose(g, holder, 'accept');
+    choose(g, perfume, 'swap/' + swap);
+    assert.equal(perfume.hand.length, 2);
+    assert.equal(sender.hand.length, 6);
+    assert.deepEqual(g.events.filter(e => e.kind === 'skill').map(e => e.skill), ['攻守兼備', '棄卒保帥']);
+});
+
+test('v35 捷報 wins on the third true intel, with mixed colors, matching previews and BOT threat estimates', () => {
+    for (const colors of [['紅', '藍', '紅'], ['藍', '藍', '藍'], ['紅', '紅', '紅']]) {
+        const g = factionTable(35, '線報員', '老鬼', '職業殺手');
+        const [courier, ally, enemy] = g.players, used = new Set();
+        const card = color => findCard(c => c.color === color, used, D.cards);
+        courier.intel = [card('黑'), card(colors[0])];
+        assert.equal(g.receiptCount(courier, colors[1], courier.i).consequence, '');
+        assert.ok(!g.rivalCollectors(enemy).includes(courier));
+        beginEffect(g, g.receiveIntel(courier, card(colors[1]), enemy));
+        assert.equal(g.winner, null);
+        assert.equal(g.intelCount(courier, '黑'), 1);
+        assert.ok(g.rivalCollectors(enemy).includes(courier));
+        assert.equal(g.blockerProgress(courier), 2);
+        assert.ok(g.settledIntelValue(enemy, courier, colors[2]) <= -1000);
+        assert.ok(g.settledIntelValue(ally, courier, colors[2]) >= 1000);
+        assert.match(g.receiptCount(courier, colors[2], courier.i).consequence, /獲勝/);
+        beginEffect(g, g.receiveIntel(courier, card(colors[2]), enemy));
+        assert.equal(g.winner, courier.role);
+        assert.match(g.winReason, /3 張真情報/);
+    }
+    assert.match(D.skillsForVersion(34).捷報, /兩張/);
+    assert.match(D.skillsForVersion(35).捷報, /三張/);
+});
+
+test('v35 draft faction display is private to the opt-in seat and replays without changing BOT choices', () => {
+    const seats = botSeats(8).map((s, i) => ({ ...s, ai: i >= 2 }));
+    const g = new Match(seats, 37, 35), hidden = new Match(seats, 37, 35);
+    const visible = (game, seat) => game.view(seat).players.filter(p => p.role).length;
+    assert.equal(visible(g, 0), 1);
+    assert.equal(new Match(seats, 37, 34).move(0, { showAllFactions: true }), false);
+    assert.equal(g.move(1, { showAllFactions: true }), false);
+    for (const show of [true, false, true]) {
+        assert.ok(g.move(0, { showAllFactions: show }));
+        assert.equal(visible(g, 0), show ? 8 : 1);
+        assert.equal(visible(g, 1), 1);
+        assert.equal(g.draftSeat, 0);
+    }
+    for (const game of [g, hidden]) {
+        assert.ok(game.move(0, { hero: '線報員' }));
+        assert.ok(game.move(1, { hero: '攝影師' }));
+    }
+    assert.ok(g.view(0).players.every((p, i) => p.role === g.players[i].role && p.camp === g.players[i].camp));
+    assert.ok(g.view(0).players.slice(1).every(p => !('hand' in p)));
+    assert.equal(g.move(0, { showAllFactions: false }), false);
+    for (let i = 0; i < 25 && g.prompt; i++) {
+        assert.equal(g.bot().key, hidden.bot().key);
+        for (const game of [g, hidden]) choose(game, game.players[game.prompt.seat], game.bot().key);
+    }
+    assert.deepEqual(g.events, hidden.events);
+    assert.deepEqual(g.view(0).roleProbs, hidden.view(0).roleProbs);
+    assert.deepEqual(g.view(1), hidden.view(1));
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+});
+
+test('v35 each exhausted 69-card deck opens a complete independent deck with working 亮劍 and 復寫 faces', () => {
+    const seats = botSeats(8); seats[0].ai = false;
+    const g = new Match(seats, 81, 35), base = D.cards.map(c => c.id);
+    const held = g.takeFromPile(), field = g.takeFromPile();
+    g.players[0].hand = [held];
+    g.players[1].intel = [field];
+    const copy = g.copyCard(field);
+    g.players[2].intel = [copy];
+    while (g.pile.length > 1) g.discard.push(g.takeFromPile());
+    const discarded = g.discard.slice(), last = g.pile[0];
+    const drawn = g.draw(g.players[0], 2, true);
+    assert.equal(drawn[0], last);
+    assert.ok(!base.includes(drawn[1]));
+    assert.equal(g.pile.length, 68);
+    assert.deepEqual(g.discard, discarded);
+    const secondDeck = [drawn[1], ...g.pile];
+    assert.deepEqual(secondDeck.map(id => g.cards[id].originalFace).sort((a, b) => a - b), base);
+    for (const id of secondDeck.filter(id => ['試探', '退回'].includes(g.cards[id].name))) {
+        const owner = g.players[0];
+        const face = g.sendFace(owner, id, '亮劍');
+        assert.equal(face.printedId, id);
+        const mirror = g.copyCard(face.id);
+        assert.equal(g.cards[mirror].color, face.color);
+        assert.notEqual(g.cards[mirror].printedId, id);
+    }
+    for (let i = 0; i < 68; i++) g.discard.push(g.takeFromPile());
+    assert.equal(g.pile.length, 69);
+    const all = [...base, copy, ...secondDeck, ...g.pile];
+    assert.equal(new Set(all).size, all.length);
+    assert.deepEqual(g.players[1].intel, [field]);
+    assert.ok(g.players[0].hand.includes(held) && g.players[2].intel.includes(copy));
+    assert.equal(g.events.filter(e => e.kind === 'shuffle').length, 2);
+    const rebuilt = D.facesForVersion(35).slice();
+    for (const original of g.view(0).intelCopies) D.appendIntelCopy(rebuilt, original);
+    assert.deepEqual(rebuilt, g.cards);
+    const old = new Match(seats, 81, 34);
+    old.pile = [];
+    old.discard = [held];
+    assert.equal(old.takeFromPile(), held);
+    assert.deepEqual(old.discard, []);
+    assert.equal(old.takeFromPile(), null);
+});
+
+test('v35 真偽莫辨 deals to all eight seats across an empty discard and the last card of a deck', () => {
+    const g = skillTable(35, '老槍', '老鬼', '六姐', '閃靈', '刀鋒', '大美女', '情報處長', '老金');
+    const last = D.cards.find(c => c.name === '直達情報').id;
+    g.pile = [last];
+    const used = D.cards.find(c => c.name === '真偽莫辨').id;
+    beginEffect(g, g.resolveZhenwei(g.players[0], used));
+    assert.ok(g.players.every(p => p.intel.length === 1));
+    const dealt = g.players.map(p => p.intel[0]);
+    assert.ok(dealt.includes(last));
+    assert.equal(dealt.filter(id => g.cards[id].originalFace != null).length, 7);
+    assert.equal(new Set(dealt).size, 8);
+    assert.equal(g.pile.length, 62);
+    assert.deepEqual(g.discard, []);
+});
+
 test('v34 英雄本色 leaves an empty 線報員 alone and still acts when one true intel puts them at match point', () => {
     for (const version of [33, 34]) {
         for (const hasTrueIntel of [false, true]) {
@@ -2574,9 +2716,9 @@ test('v16 refusing, decrypting and changing one’s own send do not trigger inte
     }
 });
 
-test('v16 seeded eight-seat games conserve printed cards and replay opening choices, public events and the result', () => {
-    for (const seed of [4, 17]) {
-        const g = new Match(botSeats(8), seed);
+test('seeded eight-seat games conserve every physical card and replay both recycled and newly issued decks', () => {
+    for (const [version, seed] of [[16, 4], [34, 17], [35, 4], [35, 17]]) {
+        const g = new Match(botSeats(8), seed, version);
         while (!g.winner) {
             assert.ok(g.prompt && g.actions.length < 1200);
             assert.ok(g.prompt.options.every((o) => !Number.isNaN(o.score)));
@@ -2587,8 +2729,14 @@ test('v16 seeded eight-seat games conserve printed cards and replay opening choi
         assert.equal(new Set(intel).size, intel.length);
         const printed = intel.filter((id) => !g.cards[id].marker).map((id) => g.cards[id].printedId ?? id);
         const cards = [...g.pile, ...g.discard, ...g.players.flatMap((p) => p.hand), ...printed];
-        assert.deepEqual(cards.sort((a, b) => a - b), D.cards.map((c) => c.id));
-        assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+        const base = D.cardsForVersion(version);
+        const extra = g.cards.slice(D.facesForVersion(version).length).filter(c => !c.marker && c.printedId == null);
+        const issued = version >= 35 ? 1 + g.events.filter(e => e.kind === 'shuffle').length : 1;
+        assert.equal(cards.length, base.length * issued);
+        assert.deepEqual(cards.sort((a, b) => a - b), [...base, ...extra].map(c => c.id));
+        const replay = Match.replay(g.record());
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.deepEqual(replay.cards, g.cards);
     }
 });
 

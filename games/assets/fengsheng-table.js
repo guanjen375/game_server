@@ -249,12 +249,14 @@
         return p.originalHero && p.originalHero !== p.hero ? p.originalHero + '・' + p.hero : p.hero || p.name;
     }
 
-    function intelMeters(p) {
+    function intelMeters(p, version) {
         const c = p.counts, wanted = D.campColors[p.role || p.probeResult?.role];
         const pill = (tone, name, value, limit, near) => '<i class="intel-pill ' + tone + (near ? ' is-near' : '') +
             '">' + name + ' ' + value + (limit ? '<span>/' + limit + '</span>' : '') + '</i>';
-        if (p.hero === '線報員') return pill('red', '真', c.紅 + c.藍, 2, c.紅 + c.藍 === 1) +
-            pill('black', '黑', c.黑, 3, c.黑 >= 2);
+        if (p.hero === '線報員') {
+            const goal = D.victoryThreshold(p.hero, version);
+            return pill('red', '真', c.紅 + c.藍, goal, c.紅 + c.藍 === goal - 1) + pill('black', '黑', c.黑, 3, c.黑 >= 2);
+        }
         if (p.hero === '偽造師') {
             const red = wanted === '紅', blue = wanted === '藍';
             return pill('red', red ? '己方' : '紅', c.紅 + (red ? c.己色 : 0), red ? 3 : null, red && c.紅 + c.己色 >= 2) +
@@ -328,7 +330,7 @@
             p.handCount +
             '</small></span>' +
             '<span class="intel-meters">' +
-            intelMeters(p) +
+            intelMeters(p, v.rulesVersion) +
             '</span>' +
             (locked || lured
                 ? '<span class="seat-flags">' +
@@ -458,6 +460,7 @@
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
                 $('specialRules').hidden = version < 33;
+                $('courierGoal').textContent = version >= 35 ? '三' : '兩';
                 if (version < 33 && this.pack === '特殊角色') this.pack = '全部';
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
@@ -472,7 +475,8 @@
                 $('neutralPrediction').hidden = !eight;
                 this.tableTitle = (eight ? '八人' : legacy ? '五人' : '六人') + '暗身分局';
                 document.title = '風聲｜' + this.tableTitle;
-                $('roleHeading').textContent = '你的秘密身分（' + (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
+                $('roleHeading').textContent = (version >= 35 ? '你的陣營（' : '你的秘密身分（') +
+                    (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
                 const firstTurnRule = version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
                 $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，' + firstTurnRule +
                     '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。' : legacy
@@ -503,7 +507,8 @@
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
                 const colors = ['紅', '藍', '黑'].map((c) => c + ' ' + count('color', c)).join('、');
                 $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors +
-                    '），其中有 ' + count('name', '試探') + ' 張【試探】。';
+                    '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
+                    (version >= 35 ? '抽完即換上一副洗好的 69 張新牌，棄牌留在棄牌堆。' : '');
             }
             this.pending = false;
             this.selected = null;
@@ -855,6 +860,9 @@
                 humans = v.players.filter((p) => !p.ai).length;
             $('draft').hidden = false;
             $('battle').hidden = true;
+            $('factionDisplayOption').hidden = this.rulesVersion < 35;
+            $('showAllFactions').checked = !!v.showAllFactions;
+            $('showAllFactions').disabled = !mine || this.pending;
             $('statusLine').textContent = this.tableTitle + ' · 挑選特工';
             $('draftSeats').innerHTML = v.players
                 .map((p) => {
@@ -893,13 +901,13 @@
             $('roles').innerHTML =
                 '<div class="secret-role-banner" data-camp="' +
                 esc(me.camp || '') +
-                '"><span>本局暗發給你的身分（僅你可見）：</span>' +
+                '"><span>' + (this.rulesVersion >= 35 ? '本局分配給你的陣營' : '本局暗發給你的身分（僅你可見）：') + '</span>' +
                 roleBadge(me.role) +
                 '</div>';
             $('roleGoal').textContent = me.role === '打醬油'
                 ? (this.legacy ? '達成所選特工的機密任務即可獨自獲勝。' : '留意各座位已收的紅、藍情報，優先攔阻差一張就集滿的座位。')
                 : '你是' + me.camp + '。任一存活隊員集齊 3 張' + D.campColors[me.role] + '情報，或敵對勢力全員陣亡，即可獲勝。';
-            if (this.hero === '線報員') $('roleGoal').textContent = '你是' + me.camp + '。你面前只要有兩張真情報，你的陣營就獲勝。';
+            if (this.hero === '線報員') $('roleGoal').textContent = '你是' + me.camp + '。' + this.skillDescriptions.捷報;
             if (this.hero === '偽造師') $('roleGoal').textContent = '你是' + me.camp + '。你面前的黑情報與' +
                 D.campColors[me.role] + '情報合計三張，你的陣營就獲勝。';
             $('filters').innerHTML = (specialEdition ? [...draftPacks, '特殊角色'] : draftPacks)
@@ -967,7 +975,7 @@
             const probeResult = this.probeAtEvent(p);
             if (!state) return { ...p, probeResult };
             const hero = state.hero ?? p.originalHero ?? p.hero;
-            const role = p.i === this.seat ? p.role : state.role;
+            const role = p.i === this.seat || this.view.showAllFactions ? p.role : state.role;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
             if (hero === '偽造師') {
@@ -1276,7 +1284,7 @@
                 (p.concealed ? '潛伏蓋伏中' : '已亮出') +
                 '</small><h3>' +
                 esc(heroCaption(p)) +
-                '</h3><span class="intel-meters">' + intelMeters(p) + '</span><span>手牌 ' +
+                '</h3><span class="intel-meters">' + intelMeters(p, this.rulesVersion) + '</span><span>手牌 ' +
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
@@ -1328,15 +1336,16 @@
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
             $('predictionPerspective').textContent = (this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
-                '和目前播到的公開戰報推算。' + (this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');
+                '和目前播到的公開戰報推算。' + (v.showAllFactions ? '各席同時標示實際陣營，百分比為推算結果。' :
+                    this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
                 const row = probs[p.i];
                 const roles = Object.keys(row);
-                const publicRole = caughtUp ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
+                const publicRole = caughtUp || v.showAllFactions ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
                 const probe = this.probeAtEvent(p);
-                const status = publicRole ? '已公開・' + D.camps[publicRole] : rolePrediction(row, probe).status;
+                const status = publicRole ? (v.showAllFactions ? '實際陣營・' : '已公開・') + D.camps[publicRole] : rolePrediction(row, probe).status;
                 return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(p.hero || p.name) + '</span>' +
                     '<span class="prediction-status">' + status + '</span></th>' +
                     roles.map((role) => '<td>' + format(row[role], roles.reduce((s, r) => s + (r === role ? 0 : row[r]), 0)) + '</td>').join('') + '</tr>';
@@ -1369,7 +1378,7 @@
                             ' ' +
                             roleBadge(p.role) +
                             (p.alive ? '' : ' <small>（陣亡）</small>') +
-                            '</div><span class="intel-meters">' + intelMeters(p) +
+                            '</div><span class="intel-meters">' + intelMeters(p, this.rulesVersion) +
                             '</span></li>'
                     )
                     .join('') +
@@ -1428,6 +1437,7 @@
             $('restart').onclick = () => this.start();
             $('nextBtn').onclick = () => (this.online ? window.RoomTable.next() : this.start());
             $('confirmDraft').onclick = () => this.choose({ hero: this.hero });
+            $('showAllFactions').onchange = (e) => this.choose({ showAllFactions: e.target.checked });
             $('generals').onclick = (e) => {
                 const b = e.target.closest('[data-hero]');
                 if (!b || b.disabled) return;

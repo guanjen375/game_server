@@ -80,7 +80,7 @@ async function checkPredictions(frame) {
             expectedLabels: others.map((p) => (p.i + 1) + ' 號 · ' + (p.hero || p.name)),
             status: [...dialog.querySelectorAll('.prediction-status')].map((el) => el.textContent),
             expectedStatus: others.map((p) => {
-                if (p.role) return '已公開・' + p.camp;
+                if (p.role) return (view.showAllFactions ? '實際陣營・' : '已公開・') + p.camp;
                 if (p.probeResult?.role) return '私查確認・' + FengshengData.camps[p.probeResult.role];
                 const row = probs[p.i];
                 const [top, next] = Object.keys(row).sort((a, b) => row[b] - row[a]);
@@ -130,7 +130,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 34, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 35, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -1004,6 +1004,8 @@ async function checkCardFaces(frame, columns) {
         await b.reload();
         await b.click('#rulesBtn');
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 20、直達 32、文本 17/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /一副洗好的 69 張新牌/);
+        assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
         assert.match(await b.$eval('#roundBurnRules:not([hidden])', el => el.textContent), /每人每輪最多自動燒毀一張/);
@@ -1017,15 +1019,39 @@ async function checkCardFaces(frame, columns) {
         await checkDurations(b, 5);
         await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');
+        const freshCard = await b.evaluate(() => {
+            game.start(11);
+            const g = game.match, owner = g.players[0];
+            g.discard.push(...g.pile.splice(0, g.pile.length - 1));
+            g.move(0, { hero: '線報員' });
+            game.refresh(g.view(0), true);
+            const id = owner.hand.find(cid => g.cards[cid].originalFace != null);
+            const displayed = document.querySelector('#hand [data-card="' + id + '"] .fs-card-title').textContent;
+            game.inspectCard(id);
+            const inspected = document.querySelector('#detailTitle').textContent;
+            document.querySelector('#detailDialog').close();
+            return { displayed, name: g.cards[id].name, inspected, summary: g.cardSummary(id),
+                meter: document.querySelector('#self .intel-meters').textContent };
+        });
+        assert.equal(freshCard.displayed, freshCard.name);
+        assert.equal(freshCard.inspected, freshCard.summary);
+        assert.match(freshCard.meter, /真 0\/3/);
         await b.evaluate(() => game.start(6));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
         await b.evaluate(() => game.start(11));
+        assert.equal(await b.$eval('#showAllFactions', el => el.checked), false);
+        await b.click('#showAllFactions');
+        assert.deepEqual(await b.$$eval('#draftSeats .identity', els => els.map(el => el.textContent)),
+            await b.evaluate(() => game.match.players.map(p => p.role)));
+        await b.click('#showAllFactions');
+        assert.equal(await b.evaluate(() => game.view.players.filter(p => p.role).length), 1);
         await b.click('[data-pack="特殊角色"]');
         assert.deepEqual(await b.$$eval('#generals [data-hero]', els => els.map(e => e.dataset.hero)),
             ['攝影師', '偽造師', '線報員', '千面人']);
         for (const [hero, skill] of [['攝影師', '復寫'], ['偽造師', '以假亂真'], ['線報員', '捷報'], ['千面人', '易容']]) {
             await b.click('#generals [data-hero="' + hero + '"]');
             assert.match(await b.$eval('#heroDetail', el => el.textContent), new RegExp(skill));
+            if (hero === '線報員') assert.match(await b.$eval('#roleGoal', el => el.textContent), /三張真情報/);
             assert.match(await b.$eval('#draftPortrait', el => getComputedStyle(el).backgroundImage), /fengsheng-special-agents.webp/);
         }
         await b.click('#confirmDraft');
@@ -1134,6 +1160,9 @@ async function checkCardFaces(frame, columns) {
 
         const starter = await host.evaluate(() => game.view.active);
         assert.equal(await guest.evaluate(() => game.view.active), starter);
+        await host.click('#showAllFactions');
+        await host.waitForFunction(() => game.view.showAllFactions && game.view.players.every(p => p.role));
+        assert.equal(await guest.evaluate(() => game.view.players.filter(p => p.role).length), 1);
         await draft(host, '黑玫瑰');
         await guest.waitForFunction(
             () => document.querySelector('[data-draft-seat="0"] .identity')?.textContent === '已選角 · 暗置'
@@ -1142,6 +1171,8 @@ async function checkCardFaces(frame, columns) {
         await guest.waitForFunction(() => game.view.events.some((e) => e.kind === 'turn'));
         await Promise.all([a.reload(), b.reload()]);
         [host, guest] = await Promise.all([a, b].map(roomFrame));
+        assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
+        assert.ok(await guest.evaluate(() => !game.view.showAllFactions));
 
         for (const frame of [host, guest]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 8);
