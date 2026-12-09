@@ -9,6 +9,36 @@
     --blue-camp: #225587;
     --black-intel: #2a2d32;
 }
+:root, .art-choice[data-fengsheng-art="shanghai"] {
+    --agent-portraits: url('fengsheng-agents.webp');
+    --special-portraits: url('fengsheng-special-agents.webp');
+    --card-art: url('fengsheng-cards.webp');
+    --card-back-art: url('fengsheng-back.webp');
+    --table-art: url('fengsheng.webp');
+    --draft-wash: linear-gradient(90deg, #161d24ee, #1d2630e8);
+    --field-wash: linear-gradient(105deg, #18232bf5, #18232bcb 55%, #141c23f5);
+    --back-wash: linear-gradient(#102325bb, #102325dc);
+}
+[data-fengsheng-art="classic"] {
+    --agent-portraits: url('fengsheng-classic-agents.webp');
+    --special-portraits: url('fengsheng-classic-special.webp');
+    --card-art: url('fengsheng-classic-cards.webp');
+    --card-back-art: url('fengsheng-classic-back.webp');
+    --table-art: url('fengsheng-classic-table.webp');
+    --draft-wash: linear-gradient(90deg, #151f23e8, #28251bd4);
+    --field-wash: linear-gradient(105deg, #122020ee, #212820c9 55%, #1b211de6);
+    --back-wash: linear-gradient(#17212494, #172124bf);
+}
+[data-fengsheng-art="noir"] {
+    --agent-portraits: url('fengsheng-noir-agents.webp');
+    --special-portraits: url('fengsheng-noir-special.webp');
+    --card-art: url('fengsheng-noir-cards.webp');
+    --card-back-art: url('fengsheng-noir-back.webp');
+    --table-art: url('fengsheng-noir-table.webp');
+    --draft-wash: linear-gradient(90deg, #151616e6, #202020bc);
+    --field-wash: linear-gradient(105deg, #121313eb, #1d1e1ebd 55%, #101111ed);
+    --back-wash: linear-gradient(#17171788, #171717b8);
+}
 *,
 *::before,
 *::after {
@@ -85,9 +115,7 @@ button:disabled {
     flex-direction: column;
     margin: 0 auto;
     padding: clamp(14px, 2.4vw, 28px);
-    background:
-        linear-gradient(90deg, #161d24ee, #1d2630e8),
-        url('fengsheng.webp') center / cover;
+    background: var(--draft-wash), var(--table-art) center / cover;
 }
 .draft-head {
     display: flex;
@@ -214,8 +242,7 @@ button:disabled {
     padding: 2px;
 }
 .agent-portrait {
-    --special-portraits: url('fengsheng-special-agents.webp');
-    background-image: var(--atlas, url('fengsheng-agents.webp'));
+    background-image: var(--atlas, var(--agent-portraits));
     background-size: var(--atlas-size, 400% 400%);
     background-position: var(--ax, 0%) var(--ay, 0%);
     background-repeat: no-repeat;
@@ -446,7 +473,7 @@ button:disabled {
     isolation: isolate;
     border: 1px solid #756447;
     border-radius: 9px;
-    background: linear-gradient(105deg, #18232bf5, #18232bcb 55%, #141c23f5), url('fengsheng.webp') center / cover;
+    background: var(--field-wash), var(--table-art) center / cover;
     box-shadow: 0 8px 28px #0006;
 }
 .table-meta {
@@ -649,7 +676,7 @@ button:disabled {
     display: block;
     width: 100%;
     aspect-ratio: 432 / 174;
-    background: #c9bda4 url('fengsheng-cards.webp') var(--art-pos) / 300% 300% no-repeat;
+    background: #c9bda4 var(--card-art) var(--art-pos) / 300% 300% no-repeat;
     border-bottom: 1px solid #b2a486;
 }
 .fs-card[data-action='鎖定'],
@@ -785,7 +812,7 @@ button:disabled {
     place-content: center;
     min-height: 62px;
     text-align: center;
-    background: linear-gradient(#102325bb,#102325dc), url('fengsheng-back.webp') center 40% / cover;
+    background: var(--back-wash), var(--card-back-art) center 40% / cover;
     border-color: #9f9277;
     color: #fff0cf;
 }
@@ -1038,6 +1065,30 @@ dialog::backdrop {
     padding: 14px 16px;
     line-height: 1.55;
 }
+.roster-heading [data-choose-art] { padding: 2px 8px; font-size: 13px; }
+.art-choices {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(5px, 1.5vw, 12px);
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+.art-choice {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 5px 3px;
+    border: 2px solid transparent;
+    border-radius: 5px;
+    cursor: pointer;
+}
+.art-choice:has(:checked) { border-color: #846126; background: #e3d7bc; color: #31271a; }
+.art-choice:focus-within { outline: 2px solid var(--blue-camp); outline-offset: 1px; }
+.art-choice .agent-portrait { width: min(100%, 25dvh); aspect-ratio: 1; border-radius: 2px; }
+.art-choice > span:last-child { display: flex; align-items: center; gap: 4px; font-size: clamp(12px, 2.8vw, 15px); }
+.art-choice input { margin: 0; accent-color: #785924; }
 .page-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .page-window { min-width: 0; min-height: 0; overflow: clip; }
 .page-flow { display: flow-root; }

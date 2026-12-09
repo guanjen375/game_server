@@ -41,6 +41,7 @@
                         <i class="ui-icon i-three-dots" aria-hidden="true"></i>選單
                     </summary>
                     <div class="menu-panel">
+                        <button class="table-tool" type="button" data-choose-art aria-haspopup="dialog" aria-controls="artDialog">切換畫風</button>
                         <button id="logBtn" class="table-tool" type="button">電報戰報</button>
                         <button id="newBtn" class="table-tool" type="button">開新局</button>
                     </div>
@@ -67,6 +68,7 @@
                     <section class="roster">
                         <div class="roster-heading">
                             <h3 id="agentRosterTitle">特工檔案</h3>
+                            <button class="quiet" type="button" data-choose-art aria-haspopup="dialog" aria-controls="artDialog">畫風 · <span id="artName">上海畫報</span></button>
                         </div>
                         <div id="filters" class="filters" aria-label="特工類型"></div>
                         <div id="generals" class="generals"></div>
@@ -148,6 +150,28 @@
                 </div>
             </section>
         </main>
+        <dialog id="artDialog" aria-labelledby="artTitle">
+            <div class="modal-head">
+                <h2 id="artTitle">風聲畫風</h2>
+                <button type="button" data-close aria-label="關閉">×</button>
+            </div>
+            <div class="modal-body">
+                <fieldset class="art-choices" aria-labelledby="artTitle">
+                    <label class="art-choice" data-fengsheng-art="shanghai">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="shanghai" checked />上海畫報</span>
+                    </label>
+                    <label class="art-choice" data-fengsheng-art="classic">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="classic" />經典諜影</span>
+                    </label>
+                    <label class="art-choice" data-fengsheng-art="noir">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="noir" />黑白漫畫</span>
+                    </label>
+                </fieldset>
+            </div>
+        </dialog>
         <dialog id="rulesDialog">
             <div class="modal-head">
                 <h2>規則與設定</h2>

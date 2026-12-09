@@ -1552,6 +1552,12 @@
                 if (b) this.inspectCard(Number(b.dataset.inspectCard));
             };
             $('rulesBtn').onclick = () => this.open('rulesDialog');
+            for (const button of document.querySelectorAll('[data-choose-art]')) {
+                button.onclick = () => {
+                    this.open('artDialog');
+                    $('artDialog').querySelector(':checked').focus();
+                };
+            }
             $('predictionBtn').onclick = () => {
                 this.renderPredictions();
                 this.open('predictionDialog');

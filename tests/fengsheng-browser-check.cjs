@@ -76,6 +76,52 @@ async function draft(frame, hero) {
     await frame.click('#confirmDraft');
 }
 
+async function checkArtStyles(page) {
+    const style = () => page.evaluate(() => document.documentElement.dataset.fengshengArt);
+    assert.equal(await style(), 'shanghai');
+    await page.click('[data-pack="特殊角色"]');
+    await page.click('[data-hero="攝影師"]');
+    const before = await page.evaluate(() => [game.hero, game.match.actions.length, game.view.decision]);
+    await page.click('#draft [data-choose-art]');
+    const viewport = page.viewport();
+    for (const [width, height] of [[320, 568], [568, 320], [1366, 650]]) {
+        await page.setViewport({...viewport, width, height, deviceScaleFactor: 1});
+        await checkViewport(page, ['#artDialog .art-choice', '#artDialog [data-close]']);
+    }
+    await page.setViewport(viewport);
+    for (const art of ['shanghai', 'classic', 'noir']) {
+        await page.click('#artDialog label[data-fengsheng-art="' + art + '"]');
+        const result = await page.evaluate(async () => {
+            const root = document.documentElement, checked = document.querySelector('#artDialog :checked');
+            const css = getComputedStyle(root);
+            const base = document.querySelector('link[href$="fengsheng.css"]').href;
+            const files = await Promise.all(['--agent-portraits', '--special-portraits', '--card-art', '--card-back-art', '--table-art'].map(async key => {
+                const file = css.getPropertyValue(key).match(/url\(["']?([^"')]+)["']?\)/)[1];
+                const img = new Image();
+                img.src = new URL(file, base);
+                await img.decode();
+                return new URL(img.src).pathname.split('/').pop();
+            }));
+            return {files, selected: checked.value, preview: getComputedStyle(checked.closest('label').firstElementChild).backgroundImage,
+                special: getComputedStyle(document.querySelector('#draftPortrait')).backgroundImage,
+                scene: getComputedStyle(document.querySelector('#draft')).backgroundImage,
+                label: document.querySelector('#artName').textContent === checked.labels[0].textContent.trim()};
+        });
+        const files = art === 'shanghai' ? ['fengsheng-agents.webp', 'fengsheng-special-agents.webp', 'fengsheng-cards.webp', 'fengsheng-back.webp', 'fengsheng.webp'] :
+            ['agents', 'special', 'cards', 'back', 'table'].map(asset => 'fengsheng-' + art + '-' + asset + '.webp');
+        assert.deepEqual(result.files, files);
+        assert.equal(await style(), art);
+        assert.equal(result.selected, art);
+        assert.ok(result.label && result.preview.includes(files[0]) && result.special.includes(files[1]) && result.scene.includes(files[4]));
+    }
+    assert.deepEqual(await page.evaluate(() => [game.hero, game.match.actions.length, game.view.decision]), before);
+    await page.reload();
+    assert.equal(await style(), 'noir');
+    await page.evaluate(() => localStorage.setItem('fengsheng-art-style', 'unknown'));
+    await page.reload();
+    assert.equal(await style(), 'shanghai');
+}
+
 async function checkRivals(frame, columns) {
     const layout = await frame.$eval('#rivals', (rivals) => {
         // Room playback can replace the seat nodes between browser calls.
@@ -1254,6 +1300,7 @@ async function checkCardFaces(frame, regularColumns) {
 
         // 2. Solo eight-seat mode + mobile layout + hidden identities + direct card-play flow
         await b.goto(base + '/fengsheng?solo=1');
+        await checkArtStyles(b);
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
         await b.click('#rulesBtn');
@@ -1428,6 +1475,11 @@ async function checkCardFaces(frame, regularColumns) {
         await checkViewport(a, ['#roomTableFrame']);
         await checkViewport(b, ['#roomTableFrame']);
 
+        await guest.click('#draft [data-choose-art]');
+        await guest.click('#artDialog [value="noir"]');
+        await guest.click('#artDialog [data-close]');
+        assert.equal(await host.evaluate(() => document.documentElement.dataset.fengshengArt), 'shanghai');
+        await b.waitForSelector('.room-cover img[src="/assets/fengsheng-noir-table.webp"]');
         const starter = await host.evaluate(() => game.view.active);
         assert.equal(await guest.evaluate(() => game.view.active), starter);
         await host.click('#showAllFactions');
@@ -1443,6 +1495,14 @@ async function checkCardFaces(frame, regularColumns) {
         [host, guest] = await Promise.all([a, b].map(roomFrame));
         assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
         assert.ok(await guest.evaluate(() => !game.view.showAllFactions));
+        assert.equal(await guest.evaluate(() => document.documentElement.dataset.fengshengArt), 'noir');
+        await host.click('.table-menu summary');
+        await host.click('.menu-panel [data-choose-art]');
+        await host.click('#artDialog [value="classic"]');
+        await host.click('#artDialog [data-close]');
+        await host.waitForSelector('#hand .fs-art');
+        assert.match(await host.$eval('#hand .fs-art', el => getComputedStyle(el).backgroundImage), /fengsheng-classic-cards\.webp/);
+        assert.match(await guest.$eval('#self .agent-portrait', el => getComputedStyle(el).backgroundImage), /fengsheng-noir-agents\.webp/);
 
         for (const frame of [host, guest]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 8);

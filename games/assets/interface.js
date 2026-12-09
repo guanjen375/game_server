@@ -70,6 +70,43 @@
         });
     }
 
+    function setupFengshengArt() {
+        const table = root.dataset.game === 'fengsheng';
+        const covers = document.querySelectorAll('a.game-card[href="/fengsheng"] img, .room-main[data-game="fengsheng"] .room-cover img');
+        if (!table && !covers.length) return;
+        const key = 'fengsheng-art-style';
+        const coverFiles = { shanghai: 'fengsheng.webp', classic: 'fengsheng-classic-table.webp', noir: 'fengsheng-noir-table.webp' };
+        const radios = [...document.querySelectorAll('input[name="fengsheng-art"]')];
+        function apply(value) {
+            const art = Object.hasOwn(coverFiles, value) ? value : 'shanghai';
+            if (table) {
+                root.dataset.fengshengArt = art;
+                const selected = radios.find(radio => radio.value === art);
+                if (selected) {
+                    selected.checked = true;
+                    document.getElementById('artName').textContent = selected.labels[0].textContent.trim();
+                }
+            }
+            const src = '/assets/' + coverFiles[art];
+            for (const cover of covers) if (cover.getAttribute('src') !== src) cover.src = src;
+        }
+        function restore() {
+            let value = root.dataset.fengshengArt;
+            try { value = localStorage.getItem(key); } catch {}
+            apply(value);
+        }
+        restore();
+        for (const radio of radios) radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            apply(radio.value);
+            try { localStorage.setItem(key, radio.value); } catch {}
+        });
+        window.addEventListener('storage', event => {
+            if (event.key === key || event.key === null) restore();
+        });
+        window.addEventListener('pageshow', event => { if (event.persisted) restore(); });
+    }
+
     function setupFavorites() {
         const grid = document.querySelector('.library-grid');
         if (!grid) return;
@@ -422,6 +459,9 @@
             }
         }, true);
     }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupFengshengArt, { once: true });
+    else setupFengshengArt();
 
     document.addEventListener('DOMContentLoaded', () => {
         setupInputMode();
