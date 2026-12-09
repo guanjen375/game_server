@@ -97,3 +97,67 @@ body.native-room { overflow: hidden; }
 #roomTableFrame.ready { visibility: visible; }
 #roomLoading { position: fixed; inset: 45% 0 auto; text-align: center; color: var(--pencil); }
 .native-room #roomError:not(:empty) { position: fixed; z-index: 1; bottom: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; box-shadow: 0 3px 14px #0003; }
+
+/* Eight seats and the start controls share the Fengsheng waiting room. */
+.room-main[data-game="fengsheng"]:has(.roster) { max-width: 1080px; padding-block: clamp(8px, 2.5vh, 24px); }
+.room-main[data-game="fengsheng"] .room-card:has(.roster) { grid-template-columns: minmax(140px, .38fr) minmax(0, 1fr); }
+.room-main[data-game="fengsheng"] .room-content:has(.roster) { padding: clamp(12px, 2.4vw, 28px); }
+.room-main[data-game="fengsheng"] .roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+.room-main[data-game="fengsheng"] .roster li { gap: 6px; padding-block: 5px; }
+.room-main[data-game="fengsheng"] .roster li:nth-child(2) { border-top: 0; }
+.room-main[data-game="fengsheng"] .roster button { min-height: 34px; padding: 4px 8px; }
+.room-main[data-game="fengsheng"] .invite input { width: auto; min-width: 0; flex: 1; }
+
+@media (max-width: 640px), (max-height: 640px) {
+    .room-main[data-game="fengsheng"] { width: min(960px, calc(100% - 16px)); padding-block: 5px; }
+    .room-main[data-game="fengsheng"] .room-card:has(.roster) { grid-template-columns: minmax(0, 1fr); }
+    .room-main[data-game="fengsheng"] .room-card:has(.roster) .room-cover { display: none; }
+    .room-main[data-game="fengsheng"] .room-card .room-content { padding: 8px 12px; }
+    .room-main[data-game="fengsheng"] .room-content h1 { font-size: 24px; margin-bottom: 4px; }
+    .room-main[data-game="fengsheng"] .room-form { gap: 6px; }
+    .room-main[data-game="fengsheng"] .join-by-code { margin-top: 10px; padding-top: 8px; }
+    .room-main[data-game="fengsheng"] :is(button, select) { padding: 4px 8px; min-height: 32px; }
+    .room-main[data-game="fengsheng"] .roster { margin-block: 4px; gap: 0 8px; }
+    .room-main[data-game="fengsheng"] .roster li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 4px; }
+    .room-main[data-game="fengsheng"] .roster li button { grid-column: 1 / -1; width: 100%; }
+    .room-main[data-game="fengsheng"] .seat-index { width: 20px; height: 20px; }
+    .room-main[data-game="fengsheng"] .room-actions { margin-top: 4px; }
+    .room-main[data-game="fengsheng"] .invite { margin-bottom: 4px; }
+}
+@media (max-width: 640px) and (max-height: 650px) {
+    .room-main[data-game="fengsheng"] .room-cover { height: 10vh; min-height: 0; }
+    .room-main[data-game="fengsheng"] .roster small { display: inline; font-size: 12px; }
+    .room-main[data-game="fengsheng"] .roster li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; }
+}
+@media (min-width: 641px) and (max-height: 640px), (max-height: 500px) and (orientation: landscape) {
+    .room-main[data-game="fengsheng"] .room-cover { min-height: 0; }
+    .room-main[data-game="fengsheng"] .roster { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .room-main[data-game="fengsheng"] .roster li:nth-child(-n+4) { border-top: 0; }
+    .room-main[data-game="fengsheng"] .roster li { grid-template-columns: auto minmax(0,1fr) auto; }
+    .room-main[data-game="fengsheng"] .roster li button { grid-column: auto; width: auto; }
+    .room-main[data-game="fengsheng"] #roomPanel:has(.roster) {
+        display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 12px; align-items: center;
+        grid-template-areas: 'heading heading' 'seats seats' 'settings settings' 'invite actions' 'help help';
+    }
+    .room-main[data-game="fengsheng"] .roster-head { grid-area: heading; }
+    .room-main[data-game="fengsheng"] .roster { grid-area: seats; }
+    .room-main[data-game="fengsheng"] #roomBotSetting { grid-area: settings; }
+    .room-main[data-game="fengsheng"] .invite { grid-area: invite; margin: 0; }
+    .room-main[data-game="fengsheng"] .room-actions { grid-area: actions; margin: 0; }
+    .room-main[data-game="fengsheng"] #roomPanel > .room-help { grid-area: help; }
+}
+@media (max-width: 800px) and (max-height: 500px) and (orientation: landscape) {
+    body:has(.room-main[data-game="fengsheng"]) .mast-inner { min-height: 40px; }
+    .room-main[data-game="fengsheng"] .room-card { grid-template-columns: minmax(0, 1fr); }
+    .room-main[data-game="fengsheng"] .room-cover { display: none; }
+    .room-main[data-game="fengsheng"] .roster li { grid-template-columns: auto minmax(0, 1fr); gap: 1px 4px; padding-block: 2px; }
+    .room-main[data-game="fengsheng"] .roster li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; }
+    .room-main[data-game="fengsheng"] .roster li button { grid-column: 1 / -1; width: 100%; min-height: 28px; }
+}
+@media (max-width: 640px) and (max-height: 420px) and (orientation: landscape) {
+    .room-main[data-game="fengsheng"] .room-content:has(.roster) { position: relative; padding: 4px 8px; }
+    .room-main[data-game="fengsheng"] .room-content:has(.roster) h1 { position: absolute; top: 5px; left: 8px; font-size: 18px; }
+    .room-main[data-game="fengsheng"] .roster-head { padding-inline-start: 48px; }
+    .room-main[data-game="fengsheng"] .roster li { font-size: 14px; line-height: 1.15; }
+    .room-main[data-game="fengsheng"] .roster li button { min-height: 26px; padding: 2px 4px; }
+}

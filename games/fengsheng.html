@@ -14,6 +14,7 @@
         <script src="assets/fengsheng-policy-counts-v32.js" defer></script>
         <script src="assets/fengsheng-policy.js" defer></script>
         <script src="assets/fengsheng.js" defer></script>
+        <script src="assets/fengsheng-pages.js" defer></script>
         <script src="assets/fengsheng-table.js" defer></script>
     </head>
     <body>
@@ -54,7 +55,13 @@
                         <p id="draftStatus" aria-live="polite"></p>
                         <label id="factionDisplayOption" class="draft-faction-option" hidden><input id="showAllFactions" type="checkbox" />顯示所有人陣營</label>
                     </div>
-                    <ul id="draftSeats" class="draft-seats" aria-label="各座位狀態" aria-live="polite"></ul>
+                    <div class="draft-presence">
+                        <button id="draftSeatsBtn" class="quiet" type="button" popovertarget="draftSeatPanel">座位狀態</button>
+                        <div id="draftSeatPanel">
+                            <button class="draft-file-close quiet" type="button" popovertarget="draftSeatPanel" popovertargetaction="hide">關閉座位</button>
+                            <ul id="draftSeats" class="draft-seats" aria-label="各座位狀態" aria-live="polite"></ul>
+                        </div>
+                    </div>
                 </div>
                 <div class="draft-grid">
                     <section class="roster">
@@ -65,20 +72,24 @@
                         <div id="generals" class="generals"></div>
                     </section>
                     <section class="enlist">
-                        <div class="draft-details">
-                            <h3 id="roleHeading">你的秘密身分（三紅、三藍、兩名打醬油）</h3>
-                            <div id="roles" class="roles"></div>
-                            <p id="roleGoal"></p>
-                            <div class="hero-panel">
-                                <div id="draftPortrait" class="large-portrait"></div>
-                                <div>
-                                    <small id="heroOrigin"></small>
-                                    <h3 id="heroName"></h3>
-                                    <span id="heroMeta"></span>
+                        <div id="draftFile" class="draft-file">
+                            <button class="draft-file-close quiet" type="button" popovertarget="draftFile" popovertargetaction="hide">回到選角</button>
+                            <div class="draft-details">
+                                <h3 id="roleHeading">你的秘密身分（三紅、三藍、兩名打醬油）</h3>
+                                <div id="roles" class="roles"></div>
+                                <p id="roleGoal"></p>
+                                <div class="hero-panel">
+                                    <div id="draftPortrait" class="large-portrait"></div>
+                                    <div>
+                                        <small id="heroOrigin"></small>
+                                        <h3 id="heroName"></h3>
+                                        <span id="heroMeta"></span>
+                                    </div>
                                 </div>
+                                <div id="heroDetail" class="skill-list"></div>
                             </div>
-                            <div id="heroDetail" class="skill-list"></div>
                         </div>
+                        <button id="draftFileBtn" class="quiet" type="button" popovertarget="draftFile"></button>
                         <button id="confirmDraft" type="button" class="gold primary">確認潛入</button>
                     </section>
                 </div>
@@ -100,16 +111,20 @@
                     <div class="play-zone">
                         <div id="deskZone" class="desk-zone">
                             <button class="desk-close quiet" type="button" popovertarget="deskZone" popovertargetaction="hide">關閉情報</button>
-                            <div id="transitPanel" class="transit-panel" role="region" aria-label="當前情報" hidden aria-live="polite"></div>
-                            <div id="center" class="card-lane" aria-label="桌面情報與行動軌"></div>
+                            <div id="deskContent">
+                                <div id="transitPanel" class="transit-panel" role="region" aria-label="當前情報" hidden aria-live="polite"></div>
+                                <div id="center" class="card-lane" aria-label="桌面情報與行動軌"></div>
+                            </div>
                         </div>
                         <div class="decision-bar">
                             <span id="eventProgress" aria-hidden="true"></span>
-                            <div class="decision-line">
-                                <span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong>
+                            <div id="commands">
+                                <div class="decision-line">
+                                    <span id="phaseTag"></span><strong id="decision" aria-live="polite"></strong>
+                                </div>
+                                <div id="responseOrder" hidden aria-live="polite"></div>
+                                <div id="actions" class="actions"></div>
                             </div>
-                            <div id="responseOrder" hidden aria-live="polite"></div>
-                            <div id="actions" class="actions"></div>
                             <div class="action-feed">
                                 <div id="currentUse" hidden><span>目前行動</span><strong id="useText"></strong></div>
                                 <div class="current-action">
@@ -124,6 +139,7 @@
                         <div class="hand-heading">
                             <h2>我的手牌 <small id="handCount"></small></h2>
                             <span id="myRole"></span>
+                            <button id="commandHelp" class="quiet" type="button" aria-haspopup="dialog">操作說明</button>
                             <button id="inspectBtn" type="button" class="quiet" aria-haspopup="dialog">特工檔案</button>
                         </div>
                         <div id="hand" class="hand" aria-label="我的手牌"></div>
@@ -192,13 +208,13 @@
                 <h2 id="predictionTitle">當前預測身分</h2>
                 <button data-close aria-label="關閉">×</button>
             </div>
+            <label class="prediction-precision"><input id="rawPredictions" type="checkbox" />顯示原始機率（0–1）</label>
             <div class="modal-body">
                 <p id="predictionPerspective"></p>
                 <table class="prediction-table" aria-labelledby="predictionTitle">
                     <thead><tr><th scope="col">座位</th><th scope="col">潛伏戰線（紅）</th><th scope="col">軍情處（藍）</th><th scope="col" id="neutralPrediction">打醬油</th></tr></thead>
                     <tbody id="predictionRows"></tbody>
                 </table>
-                <label class="prediction-precision"><input id="rawPredictions" type="checkbox" />顯示原始機率（0–1）</label>
             </div>
         </dialog>
         <dialog id="logDialog" data-live-report>

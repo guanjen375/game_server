@@ -9,12 +9,22 @@ const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
 const root = path.resolve(__dirname, '..');
 
 async function checkViewport(frame, selectors) {
+    await frame.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const problems = await frame.evaluate((selectors) => {
         const issues = [];
         const root = document.scrollingElement;
         window.scrollTo(0, root.scrollHeight);
         if (root.scrollHeight > root.clientHeight || root.scrollWidth > root.clientWidth || window.scrollY) {
             issues.push('document ' + root.scrollWidth + '×' + root.scrollHeight);
+        }
+        const scope = document.querySelector('dialog[open]') || document;
+        for (const el of scope.querySelectorAll('*')) {
+            if (!el.clientWidth || !el.clientHeight) continue;
+            const css = getComputedStyle(el);
+            if ((/^(auto|scroll)$/.test(css.overflowY) && el.scrollHeight > el.clientHeight + 1) ||
+                (/^(auto|scroll)$/.test(css.overflowX) && el.scrollWidth > el.clientWidth + 1)) {
+                issues.push('scrollbar on ' + (el.id || el.className || el.tagName));
+            }
         }
         for (const selector of selectors) {
             const elements = document.querySelectorAll(selector);
@@ -34,6 +44,24 @@ async function checkViewport(frame, selectors) {
     assert.deepEqual(problems, []);
 }
 
+async function revealPage(frame, selector) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+        const button = await frame.$eval(selector, el => {
+            const win = el.closest('.page-window');
+            if (!win) return null;
+            const box = win.getBoundingClientRect(), r = el.getBoundingClientRect();
+            const side = r.left < box.left - 1 ? 'prev' : r.right > box.right + 1 ? 'next' : null;
+            if (!side) return null;
+            const nav = win.nextElementSibling;
+            if (nav.hidden || nav.querySelector('[data-' + side + ']').disabled) throw Error('Missing page for ' + el.textContent);
+            return [nav.getAttribute('aria-label'), side];
+        });
+        if (!button) return;
+        await frame.click('nav[aria-label="' + button[0] + '"] [data-' + button[1] + ']');
+    }
+    throw Error('Could not reach ' + selector);
+}
+
 async function draft(frame, hero) {
     await frame.waitForSelector('[data-hero="' + hero + '"]:enabled');
     const overlappingRows = await frame.$$eval('#generals .hero-tile', tiles => {
@@ -41,8 +69,9 @@ async function draft(frame, hero) {
         return boxes.some((box, i) => i > 0 && box.top > boxes[i - 1].top + 1 && box.top < boxes[i - 1].bottom - 1);
     });
     assert.ok(!overlappingRows, 'portrait rows must leave each agent name visible');
-    await frame.$eval('#generals [data-hero]:last-child', (el) => el.scrollIntoView({ block: 'nearest' }));
+    await revealPage(frame, '#generals [data-hero]:last-child');
     await checkViewport(frame, ['#confirmDraft', '#generals [data-hero]:last-child']);
+    await revealPage(frame, '[data-hero="' + hero + '"]');
     await frame.click('[data-hero="' + hero + '"]');
     await frame.click('#confirmDraft');
 }
@@ -1015,6 +1044,7 @@ async function checkWideTable(page) {
         assert.equal(layout.rows, 1);
         await page.click('#hand [data-card]:last-child');
         assert.ok(await page.$('#hand [data-card]:last-child[aria-pressed=true]'));
+        await checkViewport(page, ['#hand [data-card]', '#actions button']);
         for (const [width, height] of [[390, 844], [320, 568]]) {
             await page.setViewport({ width, height, deviceScaleFactor: 1 });
             await page.waitForSelector('#deskZone[popover]');
@@ -1022,6 +1052,94 @@ async function checkWideTable(page) {
             const rows = await page.$$eval('#hand [data-card]', cards => new Set(cards.map(c => c.getBoundingClientRect().top)).size);
             assert.equal(rows, 2);
         }
+    } finally {
+        await page.setViewport(previous);
+    }
+}
+
+async function checkPagedScreens(page) {
+    const previous = page.viewport();
+    try {
+        await page.setViewport({ width: 320, height: 568, deviceScaleFactor: 1 });
+        await page.evaluate(() => game.start(11));
+        await page.click('#draftSeatsBtn');
+        await checkViewport(page, ['#draftSeats li', '#draftSeatPanel .draft-file-close']);
+        await page.click('#draftSeatPanel .draft-file-close');
+        await page.click('#draftFileBtn');
+        await revealPage(page, '#heroDetail p:last-child');
+        await checkViewport(page, ['#heroDetail p:last-child', '#draftFile .draft-file-close']);
+        await page.click('#draftFile .draft-file-close');
+        await page.click('#rulesBtn');
+        await revealPage(page, '#majorActionSeconds');
+        await checkViewport(page, ['#majorActionSeconds', '#rulesDialog [data-close]']);
+        await page.click('#rulesDialog [data-close]');
+
+        // One holder can legally accumulate many true cards of the opposite colour.
+        // Every Sniper choice must remain clickable even with a full eight-card hand.
+        const cards = await page.evaluate(() => {
+            const g = game.match;
+            g.move(0, { hero: '閃靈' });
+            const me = g.players[0], target = g.players[1];
+            g.draw(me, g.handSpace(me));
+            const colour = target.role === '潛伏戰線' ? '藍' : '紅';
+            const cards = g.pile.filter(id => g.cards[id].color === colour).slice(0, 12);
+            g.pile = g.pile.filter(id => !cards.includes(id));
+            target.intel.push(...cards);
+            g.prompt.options = g.buildPlayOptions(me);
+            g.move(0, { key: 'skill/狙擊' });
+            g.move(0, { key: String(target.i) });
+            game.refresh(g.view(0), true);
+            return cards;
+        });
+        assert.ok(cards.length >= 8);
+        await page.waitForSelector('nav[aria-label="桌面操作分頁"]:not([hidden])');
+        for (const [width, height] of [[320, 568], [568, 320], [1280, 600], [1746, 814]]) {
+            await page.setViewport({ width, height, deviceScaleFactor: 1 });
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            for (const id of [cards[0], cards.at(-1)]) {
+                const option = '#actions [data-choice="' + id + '"]';
+                await revealPage(page, option);
+                await checkViewport(page, [option, '#hand [data-card]']);
+            }
+        }
+        await page.click('#actions [data-choice="' + cards.at(-1) + '"]');
+        assert.ok(await page.evaluate(id => !game.match.players[1].intel.includes(id), cards.at(-1)));
+
+        await page.evaluate(() => {
+            const g = game.match;
+            for (let i = 0; i < 180 && g.prompt && !g.winner; i++) g.move(g.prompt.seat, g.bot());
+            game.clearPlayback();
+            game.refresh(g.view(0), true);
+            clearTimeout(game.botTimer);
+            if (document.querySelector('dialog[open]')) document.querySelector('dialog[open]').close();
+            game.openHistory();
+        });
+        const jump = '#logDialog input[aria-label="戰報頁碼"]';
+        for (const [width, height] of [[1746, 814], [1366, 650], [844, 390], [320, 568]]) {
+            await page.setViewport({ width, height, deviceScaleFactor: 1 });
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            await checkViewport(page, [jump, '#logDialog [data-close]']);
+            const last = await page.$eval(jump, input => Number(input.max));
+            assert.ok(last > 2);
+            await page.click(jump, {clickCount: 3});
+            await page.keyboard.type(String(last));
+            await page.keyboard.press('Enter');
+            await checkViewport(page, ['#history .history-row:last-child']);
+            await page.mouse.wheel({ deltaY: -600 });
+            assert.equal(await page.$eval(jump, input => Number(input.value)), last);
+            await page.click('#logDialog [data-prev]');
+            assert.equal(await page.$eval(jump, input => Number(input.value)), last - 1);
+        }
+        // A live prepend must preserve the message being read on an older page.
+        const anchorId = await page.evaluate(() => {
+            const pages = game.dialogPages.get(document.getElementById('logDialog'));
+            const anchor = pages.anchor;
+            pages.content.prepend(game.historyRow({ id: game.presentedId + 1, text: '下一份電報' }));
+            return anchor.dataset.eventId;
+        });
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        await checkViewport(page, ['#history [data-event-id="' + anchorId + '"]']);
+        await page.click('#logDialog [data-close]');
     } finally {
         await page.setViewport(previous);
     }
@@ -1216,6 +1334,7 @@ async function checkCardFaces(frame, regularColumns) {
             if (hero === '職業殺手') assert.doesNotMatch(detail, /第一輪|盲打|BOT/);
             if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /每次獲得.*自動燒毀你剛收到的黑情報，每輪最多燒毀一張/);
         }
+        await revealPage(b, '[data-hero="譯電員"]');
         await b.click('[data-hero="譯電員"]');
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸一張牌/);
         await draft(b, '黑玫瑰');
@@ -1285,10 +1404,20 @@ async function checkCardFaces(frame, regularColumns) {
         // 3. Eight-seat room (2 humans + 6 BOTs) with hidden identities and free character choice
         await a.goto(base + '/fengsheng?solo=1');
         await checkWideTable(a);
+        await checkPagedScreens(a);
         await a.goto(base + '/fengsheng');
         assert.deepEqual(await a.$$eval('#humanCount option', (opts) => opts.map((o) => o.value)), ['1', '2', '3', '4', '5', '6']);
+        const hostSize = a.viewport();
+        await a.setViewport({ width: 320, height: 568, deviceScaleFactor: 1 });
+        await checkViewport(a, ['#humanCount', '#createRoom button', '.join-by-code button']);
         await a.select('#humanCount', '2');
         await Promise.all([a.waitForNavigation(), a.click('#createRoom button')]);
+        await a.waitForSelector('#copyInvite');
+        for (const [width, height] of [[320, 568], [568, 320], [844, 390], [1366, 650], [1746, 814]]) {
+            await a.setViewport({ width, height, deviceScaleFactor: 1 });
+            await checkViewport(a, ['.roster li', '.roster button', '#startRoom', '#copyInvite']);
+        }
+        await a.setViewport(hostSize);
         await b.goto(a.url());
         await b.waitForSelector('#joinRoom:enabled');
         await b.click('#joinRoom');

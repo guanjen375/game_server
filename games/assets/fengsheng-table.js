@@ -418,6 +418,9 @@
 
         reset() {
             this.clearPlayback();
+            this.rosterPages.show(0);
+            this.draftPages.show(0);
+            this.commandPages.show(0);
             this.lastId = 0;
             this.presentedId = 0;
             this.lastShownAt = null;
@@ -440,6 +443,7 @@
             this.view = null;
             this.undoStack = [];
             if ($('undoBtn')) $('undoBtn').disabled = true;
+            document.querySelectorAll('[popover]').forEach(el => el.hidePopover?.());
             document.querySelectorAll('dialog[open]').forEach((d) => d.close());
         }
 
@@ -999,6 +1003,7 @@
             $('draftPortrait').style = h ? agentArt(h) : '';
             $('heroOrigin').textContent = h ? h.pack + ' · ' + h.gender + (h.special ? ' · 真人專用' : '') : '';
             $('heroName').textContent = h?.name || '等候派遣';
+            $('draftFileBtn').textContent = [me.role, h?.name, '詳情'].filter(Boolean).join(' · ');
             $('heroMeta').textContent = h
                 ? h.stealth
                     ? (this.rulesVersion >= 12 ? '開局蓋伏，首次發動角色技能時亮出' : '開局蓋伏潛伏，發動潛伏技時翻開亮出')
@@ -1187,7 +1192,25 @@
                 if (tr.count.before === 2) count.classList.add('third-intel');
             }
             info.append(status, facts);
-            if (trail) info.append(trail);
+            if (trail) {
+                info.append(trail);
+                if (trail.childElementCount > 2) {
+                    trail.classList.add('has-more');
+                    const more = document.createElement('button');
+                    more.type = 'button';
+                    more.className = 'trail-more';
+                    more.textContent = '完整傳遞經過（' + trail.childElementCount + '）';
+                    more.onclick = () => {
+                        const full = trail.cloneNode(true);
+                        full.classList.remove('has-more');
+                        this.detailSeat = null;
+                        $('detailTitle').textContent = '情報傳遞經過';
+                        $('detail').replaceChildren(full);
+                        this.open('detailDialog');
+                    };
+                    info.append(more);
+                }
+            }
             if (tr.nextOnReject != null && !preview) {
                 const next = document.createElement('small');
                 next.textContent = '若拒收，收件人改為' + name(tr.nextOnReject) + (tr.nextOnReject === tr.sender ? '（發報者）' : '') + '。';
@@ -1201,7 +1224,6 @@
             if (!v || v.phase === '選將') return;
             if ($('undoBtn')) $('undoBtn').disabled = this.online || !this.undoStack?.length;
             const me = v.players[this.seat];
-            this.fitDesk?.();
             this.renderSeats();
             this.renderTransit();
             if (!this.running && !this.items.length) {
@@ -1239,6 +1261,7 @@
             );
             if (focused) hand.querySelector('[data-card="' + focused + '"]')?.focus({ preventScroll: true });
             this.renderActions();
+            this.fitDesk();
         }
 
         renderActions() {
@@ -1273,6 +1296,9 @@
             }
 
             const host = $('actions');
+            const decision = [v.decision, this.selected].join('/');
+            if (this.lastCommand !== decision) this.commandPages.show(0);
+            this.lastCommand = decision;
             host.replaceChildren();
             if (this.running || this.pending || !v.turn.includes(this.seat) || v.over) {
                 if (v.over && !this.running) host.innerHTML = '<button type="button" data-score>查看結算</button>';
@@ -1378,7 +1404,6 @@
             history.replaceChildren(...events.reverse().map((e) => this.historyRow(e)));
             if (!events.length) history.textContent = '等待派遣特工。';
             this.open('logDialog');
-            history.scrollTop = 0;
         }
 
         renderPredictions() {
@@ -1448,7 +1473,10 @@
             const d = $(id);
             if (d && !d.open) {
                 if (!d.hasAttribute('data-live-report')) clearTimeout(this.botTimer);
+                const pages = this.dialogPages.get(d);
+                pages.show(0);
                 d.showModal();
+                pages.fit();
             }
         }
 
@@ -1470,16 +1498,55 @@
         }
 
         bind() {
+            this.dialogPages = new Map(Array.from(document.querySelectorAll('dialog'), dialog =>
+                [dialog, new FengshengPages(dialog.querySelector('.modal-body'), dialog.querySelector('h2').textContent)]));
+            this.rosterPages = new FengshengPages($('generals'), '特工名單');
+            this.draftPages = new FengshengPages(document.querySelector('.draft-details'), '選角資料');
+            this.commandPages = new FengshengPages($('commands'), '桌面操作');
+            const draftFile = $('draftFile');
+            const supportsPopover = 'showPopover' in draftFile;
+            const compactDraft = matchMedia('(max-width: 670px), (max-height: 500px)');
+            const fitDraft = () => {
+                draftFile.toggleAttribute('popover', supportsPopover && compactDraft.matches);
+                $('draftSeatPanel').toggleAttribute('popover', supportsPopover && compactDraft.matches);
+            };
+            fitDraft();
+            compactDraft.addEventListener('change', fitDraft);
+            draftFile.addEventListener('toggle', e => { if (e.newState === 'open') this.draftPages.fit(); });
             const desk = $('deskZone');
-            if ('showPopover' in desk) {
-                const shortTable = window.matchMedia('(max-width: 670px) and (max-height: 700px), (max-height: 480px)');
-                const narrowTable = window.matchMedia('(max-width: 670px) and (orientation: portrait)');
-                this.fitDesk = () => desk.toggleAttribute('popover', shortTable.matches ||
-                    (narrowTable.matches && this.view?.players[this.seat]?.handCount > 6));
-                this.fitDesk();
-                shortTable.addEventListener('change', this.fitDesk);
-                narrowTable.addEventListener('change', this.fitDesk);
-            }
+            const deskPages = new FengshengPages($('deskContent'), '情報詳情');
+            const field = $('field'), play = field.querySelector('.play-zone');
+            const short = matchMedia('(max-width: 670px) and (max-height: 700px), (max-height: 480px)');
+            const narrow = matchMedia('(max-width: 670px) and (orientation: portrait)');
+            this.fitDesk = () => {
+                if ($('battle').hidden) return;
+                const open = supportsPopover && desk.matches(':popover-open');
+                if (!open) desk.toggleAttribute('popover', supportsPopover && (short.matches || (narrow.matches && this.view?.players[this.seat]?.handCount > 6)));
+                field.classList.remove('tight-table', 'compact-hand', 'brief-commands');
+                this.commandPages.unpage();
+                if (!open) deskPages.unpage();
+                if (play.clientHeight < 160 || deskPages.overflows() || this.commandPages.overflows())
+                    field.classList.add('tight-table');
+                if (play.clientHeight < 125) field.classList.add('compact-hand');
+                if (supportsPopover && !open && deskPages.overflows())
+                    desk.setAttribute('popover', '');
+                if ($('actions').childElementCount && play.clientHeight < 150 &&
+                    $('commands').scrollHeight > field.querySelector('.decision-bar').clientHeight - 12)
+                    field.classList.add('brief-commands');
+                this.commandPages.fit();
+            };
+            let pendingFit = 0;
+            const queueFit = () => {
+                if (!pendingFit) pendingFit = requestAnimationFrame(() => { pendingFit = 0; this.fitDesk(); });
+            };
+            new ResizeObserver(queueFit).observe($('battle'));
+            const changed = new MutationObserver(queueFit);
+            for (const area of [$('commands'), $('center'), $('transitPanel')])
+                changed.observe(area, { childList: true, subtree: true });
+            desk.addEventListener('toggle', e => {
+                if (e.newState === 'open') { deskPages.show(0); deskPages.fit(); }
+                else queueFit();
+            });
             desk.onclick = (e) => {
                 const b = e.target.closest('[data-inspect-card]');
                 if (b) this.inspectCard(Number(b.dataset.inspectCard));
@@ -1501,12 +1568,15 @@
                 const b = e.target.closest('[data-hero]');
                 if (!b || b.disabled) return;
                 this.hero = b.dataset.hero;
+                this.draftPages.show(0);
                 this.renderDraft();
             };
             $('filters').onclick = (e) => {
                 const b = e.target.closest('[data-pack]');
                 if (!b) return;
                 this.pack = b.dataset.pack;
+                this.rosterPages.show(0);
+                this.draftPages.show(0);
                 this.renderDraft();
             };
             $('hand').onclick = (e) => {
@@ -1551,6 +1621,16 @@
             $('rivals').onclick = clickSeat;
             $('self').onclick = clickSeat;
             $('inspectBtn').onclick = () => this.selected != null ? this.inspectCard(this.selected) : this.detail(this.seat);
+            $('commandHelp').onclick = () => {
+                this.detailSeat = null;
+                $('detailTitle').textContent = '操作說明';
+                $('detail').replaceChildren(...[$('decision'), $('responseOrder')].filter(el => !el.hidden).map(el => {
+                    const p = document.createElement('p');
+                    p.textContent = el.textContent;
+                    return p;
+                }));
+                this.open('detailDialog');
+            };
             $('actions').onclick = (e) => {
                 const b = e.target.closest('button');
                 if (!b) return;
