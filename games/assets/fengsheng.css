@@ -404,9 +404,7 @@ button:disabled {
 
 /* Battle table */
 #battle {
-    max-width: 1500px;
     height: 100%;
-    margin: auto;
     padding: clamp(3px, 1dvh, 12px) clamp(4px, 1.2vw, 18px);
 }
 .field {
@@ -465,6 +463,7 @@ button:disabled {
     position: relative;
     display: grid;
     grid-template-columns: clamp(36px, 4.2vw, 64px) minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
     align-items: stretch;
     width: 100%;
     min-width: 0;
@@ -555,6 +554,7 @@ button:disabled {
     font-size: 11px;
 }
 .seat.active, .seat.responding { border-color: #8cbba3; }
+.seat.active { background: #263d36; }
 .seat.target { outline: 2px solid #f8cd72; outline-offset: 1px; }
 .seat.target .seat-status { color: #2c2011; background: #ead1a0; font-size: 13px; }
 .seat.dead .seat-avatar { filter: grayscale(1); }
@@ -774,10 +774,12 @@ button:disabled {
 #myRole { font-size: 13px; color: #ddd0b3; }
 .hand {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--hand-columns, 6), minmax(0, 1fr));
     gap: clamp(4px, 0.6vw, 9px);
     padding: 5px 4px 7px;
 }
+.hand:has(> :nth-child(7)) { --hand-columns: 7; }
+.hand:has(> :nth-child(8)) { --hand-columns: 8; }
 .hand .fs-card { width: 100%; }
 .hand .fs-art { max-height: 7dvh; }
 .hand .fs-card:not(.inactive):hover { border-color: #e8cc8b; }
@@ -883,6 +885,40 @@ button:disabled {
 .action-feed span {
     color: #9f947c;
     margin-right: 6px;
+}
+#recentNotices { display: none; }
+@media (min-width: 901px) and (min-height: 541px) {
+    .desk-zone:not([popover]):has(> .transit-panel[hidden] + .card-lane:empty) { display: none; }
+    .desk-zone:has(> .transit-panel[hidden] + .card-lane:empty) + .decision-bar {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-content: safe center;
+        gap: 4px clamp(14px, 2vw, 34px);
+    }
+    .decision-bar > :is(.decision-line, #responseOrder, .actions) { grid-column: 1; }
+    .desk-zone:has(> .transit-panel[hidden] + .card-lane:empty) + .decision-bar .action-feed {
+        grid-area: 1 / 2 / span 3;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        margin: 0;
+        padding: 2px 0 2px clamp(14px, 2vw, 34px);
+        border-top: 0;
+        border-inline-start: 1px solid #796a4b80;
+    }
+    .desk-zone:has(> .transit-panel[hidden] + .card-lane:empty) + .decision-bar #recentNotices:not(:empty) {
+        display: grid;
+        gap: 2px;
+        margin: 0;
+        padding-inline-start: 1.3em;
+        color: #d0c5b1;
+    }
+    .player-zone { max-height: 54dvh; }
+}
+@media (min-width: 1141px) and (min-height: 721px) {
+    .field { grid-template-rows: auto minmax(max-content, clamp(145px, 21dvh, 210px)) minmax(0, 1fr) auto; }
+    .hand .fs-art { max-height: 13dvh; }
 }
 #actionInterval {
     margin-left: 8px;
@@ -1057,6 +1093,15 @@ dialog::backdrop {
 @media (max-width: 820px) and (orientation: portrait) {
     .seat-grid { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+@media (min-width: 1141px) and (max-width: 1500px) {
+    .hand:has(> :nth-child(7)) .fs-card-head { padding: 4px 6px; }
+    .hand:has(> :nth-child(7)) .fs-card-head small { display: none; }
+    .hand:has(> :nth-child(7)) :is(.fs-color-name, .fs-delivery-badge) { font-size: 15px; white-space: nowrap; }
+    .hand:has(> :nth-child(7)) .fs-art { max-height: 6dvh; }
+    .hand:has(> :nth-child(7)) .fs-card-body { gap: 3px 5px; padding: 5px 6px; }
+    .hand:has(> :nth-child(7)) .fs-card-title { font-size: 19px; }
+    .hand:has(> :nth-child(7)) .fs-card-sub { line-height: 1.35; }
+}
 @media (min-width: 901px) and (max-height: 620px) {
     .hand .fs-art { display: none; }
     .hand .fs-card-head small { display: none; }
@@ -1097,9 +1142,10 @@ dialog::backdrop {
     .transit-panel:has(.intel-facts) > .compact-card { flex-basis: 66px; min-width: 0; }
     .intel-facts { gap: 2px 6px; }
     .hand { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .hand:has(> :nth-child(7)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-/* Keep all six hand choices visible. The selected card's full face opens from the hand heading. */
-@media (max-width: 900px), (max-width: 1140px) and (max-height: 640px), (max-height: 540px) {
+/* Keep every hand choice visible. The selected card's full face opens from the hand heading. */
+@media (max-width: 1140px), (max-height: 540px) {
     .hand .fs-card {
         display: grid;
         grid-template: 'head head' auto 'art body' 1fr 'foot foot' auto / 23% minmax(0, 1fr);
@@ -1117,6 +1163,14 @@ dialog::backdrop {
     .player-zone { padding: 3px 4px; }
     .hand-heading { margin-bottom: 0; }
     .action-feed { display: none; } /* The full live feed is available in 電報戰報. */
+}
+@media (min-width: 901px) and (max-width: 1140px) and (min-height: 641px) {
+    .hand:has(> :nth-child(7)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .hand:has(> :nth-child(7)) .fs-card {
+        grid-template: 'head head' auto 'art body' 1fr 'foot foot' auto / 16% minmax(0, 1fr);
+    }
+    .hand:has(> :nth-child(7)) .fs-card-body { align-self: start; }
+    .hand:has(> :nth-child(7)) .fs-card-sub { display: block; line-height: 1.32; }
 }
 @media (max-width: 670px) and (max-height: 740px), (max-height: 500px) and (orientation: landscape) {
     .seat-grid { gap: 3px; padding: 3px; }
@@ -1177,6 +1231,8 @@ dialog::backdrop {
 @media (max-width: 440px) {
     .phase-strip { gap: 0; font-size: 12px; }
     .phase-strip > span { padding-inline: 1px; }
+    .hand:has(> :nth-child(7)) .fs-card-head { gap: 1px; padding: 2px; }
+    .hand:has(> :nth-child(7)) :is(.fs-color-name, .fs-delivery-badge) { font-size: clamp(12px, 3.4vw, 14px); white-space: nowrap; }
 }
 .play-zone:has(> .desk-zone[popover]) { display: flex; flex-direction: column; }
 .play-zone:has(> .desk-zone[popover]) > .decision-bar { flex: 1; }
@@ -1206,6 +1262,13 @@ dialog::backdrop {
     .eight-seats .hero-tile { aspect-ratio: 1.15; }
     .generals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .decision-bar:has(#actions:not(:empty)) .decision-line { order: 1; }
+    .seat-main { padding-inline: 2px; }
+    .seat-title strong { font-size: 13px; }
+    .seat-top .identity { font-size: 10px; padding-inline: 2px; }
+    .intel-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; }
+    .intel-pill { padding: 0; font-size: 10px; text-align: center; }
+    .actions button { padding: 3px 4px; font-size: 13px; line-height: 1.25; }
+    .hand .fs-card-title { font-size: 14px; }
 }
 .desk-zone[popover]:popover-open {
     display: flex;

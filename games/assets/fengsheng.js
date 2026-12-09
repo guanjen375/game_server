@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 35;
+    const currentRulesVersion = 36;
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
@@ -79,6 +79,7 @@
             this.intelChoiceEvidence = new Map();
             this.seed = seed >>> 0;
             this.rulesVersion = rulesVersion;
+            this.handLimit = D.handLimitForVersion(rulesVersion);
             this.perfumeDrawCount = rulesVersion >= 12 && rulesVersion < 18 ? 3 : 2;
             this.interrogationDrawCount = rulesVersion >= 26 ? 3 : 2;
             this.rng = this.seed || 1;
@@ -1304,7 +1305,7 @@
             const castle = this.hasSkill(target, '城府') ? this.drawableCount(target, 2) : 0;
             const hand = target.hand.length + castle;
             const stock = this.drawStock - castle;
-            const draws = hand < D.handLimit && stock > 0;
+            const draws = hand < this.handLimit && stock > 0;
             const discard = hand ? 4.5 + (hand <= 2 ? 2 : 0) : 0;
             if (viewer.i === actor.i && this.isBlocker(viewer)) {
                 // Everyone discards for a neutral actor. 城府 may first replenish the target's hand.
@@ -1552,7 +1553,7 @@
             }
             const ally = this.allyProb(actor, q);
             const need = handSize <= 1 ? 14 : handSize <= 3 ? 10 : 7;
-            const gain = this.rulesVersion >= 5 ? Math.min(count, Math.max(0, D.handLimit - handSize), this.drawStock) : count;
+            const gain = this.rulesVersion >= 5 ? Math.min(count, Math.max(0, this.handLimit - handSize), this.drawStock) : count;
             return (2 * ally - 1) * need * (gain / 2);
         }
 
@@ -2490,7 +2491,7 @@
             }
             if (!silent && (got.length || limit < count)) {
                 const text = got.length ? p.hero + '摸了 ' + got.length + ' 張牌' : p.hero + '本次未摸牌';
-                this.event('draw', p, text + (limit < count && !this.handSpace(p) ? '（手牌已滿六張）' : ''), { count: got.length });
+                this.event('draw', p, text + (limit < count && !this.handSpace(p) ? '（手牌已滿' + D.handLimitLabel(this.handLimit) + '）' : ''), { count: got.length });
                 this.checkVictory();
             }
             return got;
@@ -2503,7 +2504,7 @@
         }
 
         handSpace(p) {
-            return this.rulesVersion >= 5 ? Math.max(0, D.handLimit - (p.publicHandSize ?? p.hand.length)) : Infinity;
+            return this.rulesVersion >= 5 ? Math.max(0, this.handLimit - (p.publicHandSize ?? p.hand.length)) : Infinity;
         }
 
         drawableCount(p, count) {
@@ -3019,7 +3020,7 @@
 
         *triggerQizu(actor, reason) {
             if (this.rulesVersion >= 16) {
-                if (this.hasSkill(actor, '棄卒保帥')) this.drawForSkill(actor, '棄卒保帥', D.handLimit);
+                if (this.hasSkill(actor, '棄卒保帥')) this.drawForSkill(actor, '棄卒保帥', this.handLimit);
                 return;
             }
             if (this.rulesVersion >= 12) {
@@ -4222,7 +4223,7 @@
                 const draws = unified ? actor.role !== '打醬油' && target.role === actor.role : spec.effect === 'draw';
                 if (draws) {
                     const got = this.draw(target, 1, privateProbe);
-                    const result = this.rulesVersion < 5 || got.length ? '摸了 1 張牌' : this.handSpace(target) ? '牌庫已空' : '手牌已滿六張';
+                    const result = this.rulesVersion < 5 || got.length ? '摸了 1 張牌' : this.handSpace(target) ? '牌庫已空' : '手牌已滿' + D.handLimitLabel(this.handLimit);
                     this.probeEvent('probe', actor, target, resultPrefix + result, {
                         target: target.i
                     }, null, history);

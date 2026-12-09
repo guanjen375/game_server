@@ -386,6 +386,7 @@
             this.intervals = new Map();
             this.lane = [];
             $('notice').textContent = '';
+            $('recentNotices').replaceChildren();
             $('actionInterval').hidden = true;
             $('currentUse').hidden = true;
             $('history').replaceChildren();
@@ -445,12 +446,14 @@
             this.cards = tableFaces(v);
             if (this.rulesVersion !== version) {
                 this.rulesVersion = version;
+                this.handLimit = D.handLimitForVersion(version);
                 const legacy = version < 3;
                 this.legacy = legacy;
                 this.heroes = D.heroesForVersion(version);
                 this.skillDescriptions = D.skillsForVersion(version);
                 $('cardOrderRules').hidden = version !== 4;
                 $('simpleCardRules').hidden = version < 5;
+                if (version >= 5) $('handLimitRule').textContent = '手牌上限' + D.handLimitLabel(this.handLimit) + '。';
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
@@ -488,7 +491,8 @@
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
                 $('privateProbeRules').textContent = version >= 32
-                    ? '【試探】' + D.actionDescriptions.試探 + '任一方是打醬油時，目標也要棄牌。棄哪張由目標決定，無牌可棄時略過。手牌已滿六張時略過摸牌。' +
+                    ? '【試探】' + D.actionDescriptions.試探 + '任一方是打醬油時，目標也要棄牌。棄哪張由目標決定，無牌可棄時略過。手牌已滿' +
+                        D.handLimitLabel(this.handLimit) + '時略過摸牌。' +
                         '其他人只看到試探已結算。每個回合僅第一張結算的【試探】會觸發【隔牆有耳】。'
                     : eight
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
@@ -534,7 +538,7 @@
                 this.renderLane();
                 const latest = v.events.at(-1);
                 this.presentedId = latest?.id || 0;
-                $('notice').textContent = latest?.text || '';
+                this.renderNotice(latest);
             } else {
                 this.items.push(...freshEvents);
             }
@@ -801,7 +805,7 @@
             }
             renderResponseOrder(e.responseOrder);
             if (e.phase) renderPhases(e.phase, e.responsePhase, this.rulesVersion);
-            $('notice').textContent = e.text;
+            this.renderNotice(e);
             $('decision').textContent = e.text;
             if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response' || e.kind === 'swap') {
                 $('currentUse').hidden = false;
@@ -816,6 +820,18 @@
                 if (!history.querySelector('.history-row')) history.replaceChildren();
                 history.prepend(this.historyRow(e));
             }
+        }
+
+        renderNotice(event) {
+            $('notice').textContent = event?.text || '';
+            const events = this.view.events;
+            const index = event ? events.findLastIndex(e => e.id === event.id) : 0;
+            const recent = events.slice(Math.max(0, index - 2), Math.max(0, index)).reverse();
+            $('recentNotices').replaceChildren(...recent.map(e => {
+                const row = document.createElement('li');
+                row.textContent = e.text;
+                return row;
+            }));
         }
 
         pushLane(e) {
@@ -1147,6 +1163,7 @@
             if (!v || v.phase === '選將') return;
             if ($('undoBtn')) $('undoBtn').disabled = this.online || !this.undoStack?.length;
             const me = v.players[this.seat];
+            this.fitDesk?.();
             this.renderSeats();
             this.renderTransit();
             if (!this.running && !this.items.length) {
@@ -1162,7 +1179,7 @@
                 ' · 你的身分：' +
                 (me.role || '未知') +
                 (me.role === '打醬油' && me.secretMission ? '（任務：' + me.secretMission + '）' : '');
-            $('handCount').textContent = me.handCount + (this.rulesVersion >= 5 ? ' / ' + D.handLimit + ' 張' : ' 張');
+            $('handCount').textContent = me.handCount + (Number.isFinite(this.handLimit) ? ' / ' + this.handLimit + ' 張' : ' 張');
 
             const hand = $('hand');
             const focused = document.activeElement.closest('#hand [data-card]')?.dataset.card;
@@ -1244,7 +1261,8 @@
                 b.dataset.choice = o.key;
                 const color = this.cards[o.card]?.color;
                 const distinguish = o.effect && opts.some((other) => other.label === o.label && this.cards[other.card]?.color !== color);
-                b.textContent = (distinguish ? '用' + color + '牌 · ' : '') + o.label;
+                const label = this.rulesVersion >= 36 && o.key === 'use/試探/' + this.selected ? '使用【試探】查驗陣營' : o.label;
+                b.textContent = (distinguish ? '用' + color + '牌 · ' : '') + label;
                 if (o.mode === 'action' || o.skill) b.className = 'action-play';
                 if (o.mode === 'send' || o.key === 'accept' || o.key === 'yes') b.className = 'confirm';
                 frag.append(b);
@@ -1417,9 +1435,12 @@
             const desk = $('deskZone');
             if ('showPopover' in desk) {
                 const shortTable = window.matchMedia('(max-width: 670px) and (max-height: 700px), (max-height: 480px)');
-                const fitDesk = () => desk.toggleAttribute('popover', shortTable.matches);
-                fitDesk();
-                shortTable.addEventListener('change', fitDesk);
+                const narrowTable = window.matchMedia('(max-width: 670px) and (orientation: portrait)');
+                this.fitDesk = () => desk.toggleAttribute('popover', shortTable.matches ||
+                    (narrowTable.matches && this.view?.players[this.seat]?.handCount > 6));
+                this.fitDesk();
+                shortTable.addEventListener('change', this.fitDesk);
+                narrowTable.addEventListener('change', this.fitDesk);
             }
             desk.onclick = (e) => {
                 const b = e.target.closest('[data-inspect-card]');

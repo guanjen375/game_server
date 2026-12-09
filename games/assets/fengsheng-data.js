@@ -525,11 +525,19 @@
         捷報: '你面前合計有兩張真情報時，你的陣營立即獲勝。紅、藍情報可以混搭。',
         易容: '每輪限一次。自己的回合中，可化身為一名其他存活角色，直到下次易容。保留自己的手牌、情報與陣營，並以新角色的起始狀態和技能次數上場。'
     };
-    const skills = {
+    const v35Skills = {
         ...v33Skills,
         攻守兼備: '每當你用【截獲】、【調虎離山】、【調包】或【退回】成功干擾情報，你摸兩張牌。自己發出的情報也適用。',
         捷報: '你面前合計有三張真情報時，你的陣營立即獲勝。紅、藍情報可以混搭。'
     };
+    const skills = {
+        ...v35Skills,
+        棄卒保帥: '你傳出的情報每次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，將手牌補至八張。',
+        悼亡: '每當一名角色陣亡，你將自己的手牌補至八張。'
+    };
+    const handLimit = 8;
+    const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
+    const handLimitLabel = limit => ({ 6: '六張', 8: '八張' })[limit];
     const victoryThreshold = (hero, version) => hero === '線報員' && version < 35 ? 2 : 3;
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -566,7 +574,7 @@
         (count.consequence ? '（' + count.consequence + '）' : '');
 
     const exported = {
-        handLimit: 6,
+        handLimit, handLimitForVersion, handLimitLabel,
         blackReceiptBurnHint,
         unknownColor,
         contestRestriction,
@@ -597,7 +605,7 @@
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
-            version < 33 ? v32Skills : version < 35 ? v33Skills : skills,
+            version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

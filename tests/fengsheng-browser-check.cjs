@@ -130,7 +130,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 35, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 36, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -892,15 +892,61 @@ async function checkRoomPlayback(frame) {
     console.log('Room playback intervals in milliseconds:', samples.map((s) => Math.round(s.ms)).join(', '));
 }
 
-async function checkCardFaces(frame, columns) {
+async function checkWideTable(page) {
+    const previous = page.viewport();
+    await page.setViewport({ width: 1746, height: 814, deviceScaleFactor: 1 });
+    try {
+        await page.evaluate(() => {
+            game.start(11);
+            const g = game.match;
+            g.move(0, { hero: '大美女' });
+            g.draw(g.players[0], g.handSpace(g.players[0]));
+            g.prompt.options = g.buildPlayOptions(g.players[0]);
+            game.refresh(g.view(0), true);
+        });
+        await page.waitForFunction(() => game.boardReady && !game.running);
+        await checkViewport(page, ['.seat', '#hand [data-card]', '#decision', '#recentNotices li']);
+        const layout = await page.evaluate(() => {
+            const rect = id => document.getElementById(id).getBoundingClientRect();
+            const hand = [...document.querySelectorAll('#hand [data-card]')].map(e => e.getBoundingClientRect());
+            const notice = document.getElementById('notice').closest('.action-feed').getBoundingClientRect();
+            return {
+                margins: [rect('field').left, innerWidth - rect('field').right],
+                emptyDesk: rect('deskZone').width,
+                adjacent: rect('decision').right <= notice.left && rect('decision').top < notice.bottom,
+                count: hand.length,
+                rows: new Set(hand.map(r => r.y)).size
+            };
+        });
+        assert.ok(layout.margins.every(n => n >= 0 && n <= 20));
+        assert.equal(layout.emptyDesk, 0);
+        assert.ok(layout.adjacent);
+        assert.equal(layout.count, 8);
+        assert.equal(layout.rows, 1);
+        await page.click('#hand [data-card]:last-child');
+        assert.ok(await page.$('#hand [data-card]:last-child[aria-pressed=true]'));
+        for (const [width, height] of [[390, 844], [320, 568]]) {
+            await page.setViewport({ width, height, deviceScaleFactor: 1 });
+            await page.waitForSelector('#deskZone[popover]');
+            await checkViewport(page, ['#hand [data-card]', '#actions [data-clear]']);
+            const rows = await page.$$eval('#hand [data-card]', cards => new Set(cards.map(c => c.getBoundingClientRect().top)).size);
+            assert.equal(rows, 2);
+        }
+    } finally {
+        await page.setViewport(previous);
+    }
+}
+
+async function checkCardFaces(frame, regularColumns) {
     await frame.waitForFunction(() => game.boardReady && !game.running);
-    const problems = await frame.evaluate((columns) => {
+    const problems = await frame.evaluate((regularColumns) => {
         const original = game.view;
         const { cards, colorLabel, handLimit } = FengshengData;
         const problems = [];
         try {
             for (let start = 0; start < cards.length; start += handLimit) {
                 const hand = cards.slice(start, start + handLimit).map((c) => c.id);
+                const columns = hand.length <= 6 ? regularColumns : regularColumns === 3 ? 4 : hand.length;
                 game.view = {
                     ...original, options: [],
                     players: original.players.map((p) => p.i === game.seat ? { ...p, hand, handCount: hand.length } : p)
@@ -909,7 +955,7 @@ async function checkCardFaces(frame, columns) {
                 const shelf = document.getElementById('hand');
                 const faces = [...shelf.querySelectorAll('[data-card]')];
                 if (document.querySelector('#handNav, #prevHand, #nextHand') || shelf.scrollWidth > shelf.clientWidth ||
-                    faces.length !== hand.length || document.getElementById('handCount').textContent !== hand.length + ' / 6 張') {
+                    faces.length !== hand.length || document.getElementById('handCount').textContent !== hand.length + ' / 8 張') {
                     problems.push('hand layout or count at ' + start);
                 }
                 const bounds = faces.map((face) => face.getBoundingClientRect());
@@ -950,7 +996,7 @@ async function checkCardFaces(frame, columns) {
             game.renderBoard();
         }
         return problems;
-    }, columns);
+    }, regularColumns);
     assert.deepEqual(problems, []);
 }
 
@@ -1005,6 +1051,7 @@ async function checkCardFaces(frame, columns) {
         await b.click('#rulesBtn');
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 20、直達 32、文本 17/);
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /一副洗好的 69 張新牌/);
+        assert.match(await b.$eval('#handLimitRule', el => el.textContent), /上限八張/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
@@ -1067,7 +1114,8 @@ async function checkCardFaces(frame, columns) {
         await b.evaluate(() => game.start(6));
         for (const [hero, rule] of [
             ['小馬哥', /獲得一張黑情報/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
-            ['禮服蒙面人', /悼亡.*陣亡.*補至六張/], ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
+            ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
+            ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
             ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
             ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次.*【擊殺】放置的黑情報/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
@@ -1144,6 +1192,8 @@ async function checkCardFaces(frame, columns) {
         console.log('Solo eight-seat mobile layout, hidden identities and intel transmission verified');
 
         // 3. Eight-seat room (2 humans + 6 BOTs) with hidden identities and free character choice
+        await a.goto(base + '/fengsheng?solo=1');
+        await checkWideTable(a);
         await a.goto(base + '/fengsheng');
         assert.deepEqual(await a.$$eval('#humanCount option', (opts) => opts.map((o) => o.value)), ['1', '2', '3', '4', '5', '6']);
         await a.select('#humanCount', '2');

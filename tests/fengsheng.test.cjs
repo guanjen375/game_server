@@ -84,6 +84,52 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v36 draws and transfers use the eighth slot and preserve the source when full', () => {
+    const g = skillTable(36, '老槍'), [player, other] = g.players;
+    g.draw(player, 6);
+    const hand = player.hand.slice();
+    assert.equal(g.drawableCount(player, 3), 2);
+    assert.equal(g.draw(player, 3).length, 2);
+    assert.equal(player.hand.length, 8);
+    assert.match(g.events.at(-1).text, /摸了 2 張牌（手牌已滿八張）/);
+    const stock = g.pile.slice();
+    assert.deepEqual(g.draw(player, 1), []);
+    assert.deepEqual(g.pile, stock);
+    g.draw(other, 2);
+    other.intel.push(other.hand.pop());
+    for (const source of [other.hand, other.intel]) {
+        const before = source.slice();
+        assert.equal(g.moveToHand(player, source, before[0]), false);
+        assert.deepEqual(source, before);
+        assert.ok(g.discardHandCard(player, hand.shift()));
+        assert.ok(g.moveToHand(player, source, before[0]));
+        assert.equal(player.hand.length, 8);
+        assert.ok(!source.includes(before[0]));
+    }
+});
+
+test('v36 棄卒保帥 and 悼亡 refill to eight while v35 refills to six', () => {
+    for (const [version, limit, label] of [[35, 6, '六張'], [36, 8, '八張']]) {
+        const g = skillTable(version, '老金', '致命香水', '黑玫瑰', '禮服蒙面人', '職業殺手');
+        const [jin, perfume, victim, mask, killer] = g.players;
+        const direct = findCard(c => c.name === '直達情報'), swap = findCard(c => c.name === '調包');
+        jin.hand = [direct];
+        perfume.hand = [swap];
+        g.draw(mask, 2);
+        beginEffect(g, g.transmitIntel(jin, direct, victim.i));
+        choose(g, victim, 'accept');
+        choose(g, perfume, 'swap/' + swap);
+        assert.equal(jin.hand.length, limit);
+        victim.intel = D.cards.filter(c => c.color === '黑').slice(0, 2).map(c => c.id);
+        beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+        choose(g, killer, victim.i);
+        assert.equal(victim.alive, false);
+        assert.equal(mask.hand.length, limit);
+        assert.equal(g.events.findLast(e => e.kind === 'draw' && e.seat === mask.i).count, limit - 2);
+        for (const skill of ['棄卒保帥', '悼亡']) assert.ok(D.skillsForVersion(version)[skill].endsWith('補至' + label + '。'));
+    }
+});
+
 test('v35 攻守兼備 draws on each successful interference with either sender, including the owner’s turn', () => {
     for (const version of [34, 35]) {
         const g = skillTable(version, '致命香水', '黑玫瑰');
@@ -2717,13 +2763,13 @@ test('v16 refusing, decrypting and changing one’s own send do not trigger inte
 });
 
 test('seeded eight-seat games conserve every physical card and replay both recycled and newly issued decks', () => {
-    for (const [version, seed] of [[16, 4], [34, 17], [35, 4], [35, 17]]) {
+    for (const [version, seed] of [[16, 4], [34, 17], [35, 4], [35, 17], [36, 4], [36, 17]]) {
         const g = new Match(botSeats(8), seed, version);
         while (!g.winner) {
             assert.ok(g.prompt && g.actions.length < 1200);
             assert.ok(g.prompt.options.every((o) => !Number.isNaN(o.score)));
             choose(g, g.players[g.prompt.seat], g.bot().key);
-            assert.ok(g.players.every((p) => p.hand.length <= D.handLimit));
+            assert.ok(g.players.every((p) => p.hand.length <= D.handLimitForVersion(version)));
         }
         const intel = g.players.flatMap((p) => p.intel);
         assert.equal(new Set(intel).size, intel.length);
@@ -3486,7 +3532,7 @@ test('hands stop at six during draws and transfers, without touching undrawn or 
     p.hand = [0, 1, 2, 3, 4];
     g.pile = [10, 11];
     assert.deepEqual(g.draw(p, 5), [11]);
-    assert.equal(p.hand.length, D.handLimit);
+    assert.equal(p.hand.length, 6);
     assert.deepEqual(g.pile, [10]);
     assert.match(g.events.at(-1).text, /摸了 1 張.*已滿六張/);
     g.pile = [];
@@ -3506,7 +3552,7 @@ test('hands stop at six during draws and transfers, without touching undrawn or 
     assert.deepEqual(other.hand, [14]);
     assert.ok(g.discardHandCard(p, 0));
     assert.ok(g.moveToHand(p, other.intel, 15));
-    assert.equal(p.hand.length, D.handLimit);
+    assert.equal(p.hand.length, 6);
     assert.deepEqual(other.intel, []);
     const old = chainTable();
     old.players[0].hand = [0, 1, 2, 3, 4, 5];
@@ -3524,7 +3570,7 @@ test('only the active player can discard zero to all hand cards after receipt; p
     assert.equal(g.transit, null);
     assert.ok(g.events.some((e) => e.kind === 'intel'));
     const hand = g.players[0].hand.slice(), pile = g.pile.slice();
-    assert.ok(hand.length >= 3 && hand.length < D.handLimit);
+    assert.ok(hand.length >= 3 && hand.length < 6);
     const prefix = structuredClone(g.record());
     const keepAll = Match.replay(prefix);
     assert.ok(keepAll.move(0, { key: 'pass' }));
@@ -4014,7 +4060,7 @@ test('all 14 BOT-eligible agents play complete seeded six-player matches, both c
             assert.ok(g.prompt, 'active prompt expected');
             assert.equal(g.lockedSeats.size, 0);
             assert.equal(g.move(g.prompt.seat, g.bot()), true);
-            assert.ok(g.players.every((p) => p.hand.length <= D.handLimit), 'hand limit at seed ' + seed + ', step ' + steps);
+            assert.ok(g.players.every((p) => p.hand.length <= 6), 'hand limit at seed ' + seed + ', step ' + steps);
         }
         const offBoard = [...g.pile, ...g.discard, ...g.players.flatMap((p) => p.hand)];
         const printedIds = D.cardsForVersion(g.rulesVersion).map((c) => c.id);
