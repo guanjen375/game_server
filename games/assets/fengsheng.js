@@ -2109,7 +2109,7 @@
             const canSwap = considerContest && !protectedFromSwap && p.hand.some((id) => id !== cardId && this.cards[id].name === '調包' &&
                 (this.cards[id].color === '黑' || this.cards[id].color === this.ownColor(p)));
             const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '') + (canLure ? '/移' : '') + (canSwap ? '/換' : '') +
-                (interceptOnly ? '/封鎖' : protectedFromSwap ? '/防調包' : '');
+                (interceptOnly ? '/密令' : protectedFromSwap ? '/防調包' : '');
             let values = cache?.get(key);
             if (!values) {
                 const knownTo = colorIsPublic ? route.map((q) => q.i) : [];
@@ -2168,7 +2168,7 @@
             const blade = this.rulesVersion >= 38 && skill === '亮劍';
             const publicColor = skill === '換日' || (blade && !!campColors[this.publicClues[p.i].confirmed]);
             const open = this.sendScore(p, cardId, [q, p], cache, '直達', publicColor, color, { protectedFromSwap: blade });
-            const sealed = this.hasSkill(p, '封鎖')
+            const sealed = this.hasSkill(p, '密令')
                 ? this.sendScore(p, cardId, [q], cache, '直達', publicColor, color, { interceptOnly: true })
                 : -Infinity;
             return { open, sealed };
@@ -4636,7 +4636,7 @@
                 const reason = tr.intercepted ? '截獲強制收下' :
                     holder.i !== sender.i && this.lockedSeats.has(holder.i) ? '受【鎖定】影響必須收下' : '退回原主強制收下';
                 const notice = this.rulesVersion >= 7 ?
-                    (tr.intercepted ? holder.hero + '已截獲，' : tr.interceptOnly ? holder.hero + '受【封鎖】影響必須收下，' :
+                    (tr.intercepted ? holder.hero + '已截獲，' : tr.interceptOnly ? holder.hero + '接到【密令】，不能拒收，' :
                         '情報已退回發報者' + holder.hero + '面前，') + '進入爭奪' :
                     holder.hero + reason + '該情報';
                 if (this.rulesVersion >= 7) this.phase = '爭奪';
@@ -4666,13 +4666,13 @@
             const locking = c.locksOnSend || (this.rulesVersion < 7 && skill);
             const delivery = skill ? '直達' : c.delivery;
             let interceptOnly = false;
-            if (delivery === '直達' && this.hasSkill(sender, '封鎖')) {
+            if (delivery === '直達' && this.hasSkill(sender, '密令')) {
                 const target = this.players[directTarget];
                 const scores = this.directSendScores(sender, target, cardId, new Map(), skill);
                 const decision = yield* this.ask(sender,
-                    '要發動【封鎖】嗎？傳給' + target.hero + '的' + intelNature(c.color) + '一旦鎖定，對方必收，只能用【截獲】攔下。', [
-                        choice('seal', '鎖定直達', scores.sealed, { skill: '封鎖' }),
-                        choice('unlocked', '不鎖定，可以拒收', scores.open),
+                    '要向' + target.hero + '下達【密令】嗎？下令後，對方不能拒收這份' + intelNature(c.color) + '，其他人仍可用【截獲】接手。', [
+                        choice('seal', D.bladeOrderLabels.seal, scores.sealed, { skill: '密令' }),
+                        choice('unlocked', D.bladeOrderLabels.unlocked, scores.open),
                         choice('cancel', '取消發報', -Infinity)
                     ]);
                 if (decision === 'cancel') return false;
@@ -4735,7 +4735,7 @@
                 if (faceUp || publicColor) this.revealIntelChoice(this.transit);
             }
             const effect = delivery + '傳給' + this.players[initialHolder].hero +
-                (interceptOnly ? '，發動【封鎖】，收件人必收，只可【截獲】' : '');
+                (interceptOnly ? '並下達【密令】，收件人不能拒收，其他人仍可【截獲】' : '');
             this.event(
                 'transmit',
                 sender,
@@ -5636,7 +5636,7 @@
                         const target = yield* this.chooseTargetFor(
                             p,
                             this.rulesVersion >= 7 ? '選一人直達傳出' + intelNature(color) + '。' + D.directSendVisibility(skill, this.rulesVersion) +
-                                (this.hasSkill(p, '封鎖') ? '選好收件人後，可決定是否發動【封鎖】。' : '對方可以收下，也可以拒收退回給你。') :
+                                (this.hasSkill(p, '密令') ? '選好收件人後，可決定是否下達【密令】。' : '對方可以收下，也可以拒收退回給你。') :
                                 locking ? '【鎖定直達】點選收件人。這張情報到他面前時必收。' : '【直達情報】請點選要將這份情報直達給哪位角色',
                             others,
                             (q) => this.directSendTargetScore(p, q, cid, routes, skill), this.rulesVersion >= 7 ? color : null

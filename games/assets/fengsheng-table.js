@@ -68,12 +68,12 @@
                 rows[rows.length - 1] = { ...play, id: e.id, phase: e.phase };
             } else {
                 // Workers started before this UI update can still send the old repeated intel caption.
-                const source = e.reportSource ?? e.text;
+                const source = (e.reportSource ?? e.text).replace('【封鎖】', '【密令】');
                 const caption = e.kind === 'transmit' ?
                     source.replace('。當前情報 · 顏色未公開。', '').replace('。當前情報 · ', '。') :
                     source.split('。當前情報 · ')[0].replace('顏色未公開', D.unknownColor);
                 const text = blackIntelReport(view, cards, e, caption);
-                const effect = e.effect?.replace('顏色未公開', D.unknownColor);
+                const effect = e.effect?.replace('顏色未公開', D.unknownColor).replace('【封鎖】', '【密令】');
                 rows.push(text === e.text && effect === e.effect ? e : { ...e, text, effect, reportSource: source });
             }
         }
@@ -195,7 +195,8 @@
 
     function skillList(names, descriptions, mission = '', highlightMission = false, player = {}) {
         return (
-            names.map((k) => {
+            names.map((name) => {
+                const k = name === '封鎖' ? '密令' : name;
                 const status = skillStatus(player, k);
                 return '<p><b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>' + esc(descriptions[k] || '') + '</p>';
             }).join('') +
@@ -466,6 +467,11 @@
             }
             this.seat = seat;
             // A running room may already have built its choices with the old captions.
+            if (view.prompt?.includes('【封鎖】')) {
+                const options = view.options.map(o => o.key === 'seal' ? { ...o, skill: '密令', label: D.bladeOrderLabels.seal } :
+                    o.key === 'unlocked' ? { ...o, label: D.bladeOrderLabels.unlocked } : o);
+                view = { ...view, prompt: view.prompt.replace('【封鎖】', '【密令】'), options };
+            }
             if (view.rulesVersion >= 7 && view.transit) {
                 const tr = view.transit, cards = tableFaces(view);
                 const options = view.options.map((o) => {
@@ -897,7 +903,7 @@
                 who.textContent = e.seat != null ? ps[e.seat]?.hero || '' : '';
                 const what = document.createElement('small');
                 if (e.effect) what.textContent = (e.kind === 'swap' ? '調包 · ' : '') + e.effect;
-                else if (e.kind === 'transmit') what.textContent = e.locked ? '鎖定直達' : '傳出' + e.delivery;
+                else if (e.kind === 'transmit') what.textContent = e.interceptOnly ? '密令直達' : e.locked ? '鎖定直達' : '傳出' + e.delivery;
                 else if (e.kind === 'swap') what.textContent = '調包換入暗牌';
                 else if (e.kind === 'intel') what.textContent = '收下情報';
                 else if (e.kind === 'burn') what.textContent = '燒毀情報';
@@ -1167,7 +1173,7 @@
             const knowledge = tr.faceUp ? (preview && (preview.mode === 'send' || tr.placing) ? '出牌後公開' : '牌面公開') :
                 tr.publicColor && tr.cardId == null ? '顏色公開，牌面蓋著' :
                 tr.cardId != null ? '你已知牌面' : '暗牌';
-            status.textContent = [state, route, ...(tr.interceptOnly ? ['【封鎖】必收，只可截獲'] : []), knowledge].join(' · ');
+            status.textContent = [state, route, ...(tr.interceptOnly ? ['【密令】不可拒收，可截獲'] : []), knowledge].join(' · ');
             const facts = document.createElement('dl');
             facts.className = 'intel-facts';
             const field = (label, value, key) => {
@@ -1280,7 +1286,7 @@
                 let instruction = '選擇下方的出牌方式';
                 if (directOpt) instruction = directOpt.mode === 'send' && this.rulesVersion >= 7 ?
                     D.directSendVisibility(directOpt.skill, this.rulesVersion) +
-                        (me.skills?.includes('封鎖') ? '點選收件人後，可決定是否發動【封鎖】。' : '點選收件人，他可以收下或拒收。') : this.cards[this.selected].locksOnSend ?
+                        (this.heroes[me.hero]?.skills.includes('密令') ? '點選收件人後，可決定是否下達【密令】。' : '點選收件人，他可以收下或拒收。') : this.cards[this.selected].locksOnSend ?
                         '點選發亮的角色，他必須收下這張情報' : '點選發亮的角色直接送出';
                 else if (selectedUses.some((o) => o.key.startsWith('sendDirect/'))) instruction = '可依牌面傳遞，或用技能改走直達';
                 else if (selectedUses.some((o) => o.key.startsWith('sendLocked/'))) instruction = '可依牌面傳遞，或用技能當作鎖定直達';

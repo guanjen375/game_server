@@ -602,9 +602,10 @@ async function checkBladeSeal(page) {
     });
     const handCard = id => '#hand [data-card="' + id + '"]';
     await page.click(handCard(direct));
-    assert.match(await page.$eval('#decision', el => el.textContent), /點選收件人後.*封鎖/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /點選收件人後.*密令/);
     await page.click('.seat.target[data-seat="1"]');
     assert.deepEqual(await page.$$eval('#actions [data-choice]', els => els.map(el => el.dataset.choice)), ['seal', 'unlocked', 'cancel']);
+    assert.equal(await page.$eval('#actions [data-choice="seal"]', el => el.textContent), '下達密令');
     await page.click('#actions [data-choice="seal"]');
     await page.evaluate(() => {
         game.clearPlayback();
@@ -612,10 +613,10 @@ async function checkBladeSeal(page) {
         game.refresh(game.match.view(2), true);
         clearTimeout(game.botTimer);
     });
-    assert.match(await page.$eval('#transitPanel', el => el.innerText), /【封鎖】必收，只可截獲/);
+    assert.match(await page.$eval('#transitPanel', el => el.innerText), /【密令】不可拒收，可截獲/);
     assert.match(await page.$eval('#transitPanel', el => el.innerText), /暗牌/);
     for (const id of [swap, lure]) {
-        assert.match(await page.$eval(handCard(id) + '.inactive', el => el.textContent), /封鎖/);
+        assert.match(await page.$eval(handCard(id) + '.inactive', el => el.textContent), /密令/);
     }
     assert.ok(await page.$('#actions [data-choice="intercept/' + intercept + '"]'));
 }

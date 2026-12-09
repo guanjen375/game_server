@@ -398,7 +398,7 @@
         skills: [skill], i: v32Agents.length + index
     }));
     const v37Agents = [...v32Agents, ...specialAgents];
-    const agents = v37Agents.map(a => a.name === '刀鋒' ? { ...a, skills: [...a.skills, '封鎖'] } : a);
+    const agents = v37Agents.map(a => a.name === '刀鋒' ? { ...a, skills: [...a.skills, '密令'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
@@ -540,7 +540,7 @@
     const skills = {
         ...v36Skills,
         亮劍: '你可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。這份情報無法被【調包】。',
-        封鎖: '傳出直達情報時，你可鎖定收件人，使其無法拒收。爭奪時只能用【截獲】接手，這份情報全程無法被【調包】或【調虎離山】。'
+        密令: '傳出直達情報時，你可下達密令，指定的收件人不能拒收。其他人仍可用【截獲】接手，這份情報全程不能被【調包】或【調虎離山】。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -548,6 +548,7 @@
     const victoryThreshold = (hero, version) => hero === '線報員' && version < 35 ? 2 : 3;
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
+    const bladeOrderLabels = { seal: '下達密令', unlocked: '照常傳出（可拒收）' };
     const intelNature = (color) => color ? colorLabel(color) + (color === '黑' ? '（假情報）' : '（真情報）') : unknownColor;
     function directSendVisibility(skill, version) {
         if (skill === '換日') return '【換日】會公開顏色，所有人都知道這是黑情報。';
@@ -564,7 +565,7 @@
             colorLabel(replacementColor) + '，仍由' + recipient + '待收';
     }
     function contestRestriction(action, tr, seat, holderLocked) {
-        if (tr.interceptOnly && (action === '調虎離山' || action === '調包')) return '這份情報已被【封鎖】，只能用【截獲】攔下';
+        if (tr.interceptOnly && (action === '調虎離山' || action === '調包')) return '【密令】傳出的情報只能用【截獲】接手';
         if (action === '調包' && tr.protectedFromSwap) return '【亮劍】傳出的情報無法被【調包】';
         if (action === '調包' && tr.swappedBy != null) return '這份情報已被調包過';
         if (action === '截獲') {
@@ -585,6 +586,7 @@
         handLimit, handLimitForVersion, handLimitLabel,
         blackReceiptBurnHint,
         unknownColor,
+        bladeOrderLabels,
         contestRestriction,
         camps,
         campColors,
