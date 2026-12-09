@@ -220,6 +220,8 @@ class ObservedMatch extends Match {
 
     observe(key) {
         const options = this.prompt.options;
+        this.openingPairSeen ||= this.players.some(p => p.alive &&
+            ['紅', '藍', '黑'].some(color => this.intelCount(p, color) >= 2));
         if (options.some((o) => o.label === '略過【偷天】')) count('beret', 'opportunities');
         if (options.some((o) => o.key.startsWith('rescue/'))) choice('rescue', key === 'pass' ? 'passed' : 'saved');
         const tr = this.transit;
@@ -227,9 +229,18 @@ class ObservedMatch extends Match {
         const p = this.players[this.prompt.seat], sender = this.players[tr.sender], holder = this.players[tr.holder];
         const color = this.cards[tr.cardId].color, own = campColors[p.role];
         const known = tr.faceUp || tr.publicColor || tr.knownTo.includes(p.i);
+        if (!this.openingPairSeen) {
+            for (const action of ['intercept', 'lure']) {
+                if (options.some(o => o.key.startsWith(action + '/')))
+                    choice('beforeFirstPair_' + action, key.startsWith(action + '/') ? 'played' : 'saved');
+            }
+        }
         if (options.some(o => o.key.startsWith('intercept/')) && relation(p, holder) === 'opponent') {
-            if (tr.intercepted && !known && color === '黑' && !rewardsBlack(p))
+            if (tr.intercepted && !known && color === '黑' && !rewardsBlack(p)) {
                 choice('blindBlackAfterRivalIntercept', key.split('/')[0]);
+                if ([p, holder].every(q => this.winningProgress(q, q.role) < this.victoryThreshold(q) - 1))
+                    choice('blindBlackAfterRivalInterceptBelowMatchPoint', key.split('/')[0]);
+            }
             if (known && this.advancesFaction(holder, holder.role, color) &&
                 this.winningProgress(holder, holder.role) === this.victoryThreshold(holder) - 1 &&
                 this.roleProbs(p)[holder.i][holder.role] >= 0.8)
