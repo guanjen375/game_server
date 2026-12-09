@@ -84,6 +84,160 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v39 閃靈 saves shots in a quiet contest and spends one to break an opponent’s pair', () => {
+    const g = factionTable(39, '老槍', '閃靈', '老鬼', '大美女', '六姐');
+    const [ally, sniper, rival, , neutral] = g.players;
+    const used = new Set(), card = rule => findCard(rule, used, D.cards);
+    const blue = () => card(c => c.color === '藍');
+    ally.intel = [blue(), card(c => c.color === '黑')];
+    rival.intel = [blue()];
+    neutral.intel = [blue()];
+    g.turn = sniper.i;
+    const sent = card(c => c.name === '直達情報' && c.color === '紅');
+    sniper.hand = [sent];
+    assert.equal(g.sniperOption(sniper).score, -Infinity);
+    beginEffect(g, g.transmitIntel(sniper, sent, ally.i));
+    choose(g, ally, 'accept');
+    assert.equal(g.prompt.seat, sniper.i);
+    assert.ok(g.prompt.options.some(o => o.key === 'skill/狙擊'));
+    assert.equal(g.bot().key, 'pass');
+    choose(g, sniper, 'pass');
+    assert.equal(sniper.sniperUsesLeft, 3);
+    assert.ok(ally.intel.includes(sent));
+
+    rival.intel.push(blue());
+    const scores = [3, 2, 1].map(left => {
+        sniper.sniperUsesLeft = left;
+        return g.sniperOption(sniper).score;
+    });
+    assert.ok(scores[0] > scores[1] && scores[1] > scores[2] && scores[2] > 0);
+    sniper.sniperUsesLeft = 3;
+    beginEffect(g, g.playSniper(sniper));
+    assert.equal(g.bot().key, String(rival.i));
+    choose(g, sniper, rival.i);
+    choose(g, sniper, g.bot().key);
+    assert.equal(g.intelCount(rival, '藍'), 1);
+    assert.equal(sniper.sniperUsesLeft, 2);
+    assert.equal(g.sniperOption(sniper).score, -Infinity);
+});
+
+test('v39 閃靈 can spend the last shot to save a teammate from a visible third black', () => {
+    const g = factionTable(39, '老槍', '閃靈', '老鬼');
+    const [ally, sniper, sender] = g.players;
+    ally.intel = [D.blackMarkers[ally.i][0], D.killMarkers[ally.i][0]];
+    g.turn = sniper.i;
+    sniper.sniperUsesLeft = 1;
+    g.transit = { holder: ally.i, sender: sender.i, cardId: findCard(c => c.color === '黑'), knownTo: [sender.i], faceUp: false };
+    assert.ok(g.sniperOption(sniper).score < 0);
+    g.transit.faceUp = true;
+    assert.ok(g.sniperOption(sniper).score > 0);
+    assert.equal(g.sniperCardBurnScore(sniper, ally, ally.intel[1]), -Infinity);
+});
+
+test('v39 a probed BOT learns from its own draw or discard and keeps the deduction private', () => {
+    const lineup = ['老槍', '閃靈', '致命香水', '老金', '貝雷帽', '大美女', '禮服蒙面人', '怪盜九九'];
+    for (const [actorSeat, targetSeat, handSize, feedback] of [
+        [0, 1, 1, 'draw'], [2, 1, 1, 'discard'], [4, 1, 1, 'discard'],
+        [2, 4, 1, null], [0, 1, 8, null], [2, 1, 0, null], [1, 0, 1, null]
+    ]) {
+        const g = factionTable(39, ...lineup);
+        g.publicClues.forEach(clue => { clue.confirmed = null; });
+        const actor = g.players[actorSeat], target = g.players[targetSeat], spectator = g.players[5];
+        const prior = g.roleProbs(spectator)[actor.i];
+        const deck = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        target.hand = deck.slice(0, handSize);
+        g.pile = deck.slice(handSize);
+        const count = feedback === 'draw' ? 3 : 1;
+        const probes = D.cards.filter(c => c.name === '試探').slice(0, count).map(c => c.id);
+        actor.hand = probes.slice();
+        for (const id of probes) {
+            beginEffect(g, g.useFunctionCard(actor, id, g.resolveProbe(actor, id, target)));
+            if (g.prompt) choose(g, target, target.hand[0]);
+            assert.equal(g.prompt, null);
+        }
+        assert.equal(g.knownRoleOf(actor, target), target.role);
+        const reverse = target.probeResults.get(actor.i);
+        if (feedback === 'draw') {
+            assert.equal(reverse.history.length, 3);
+            assert.equal(g.roleProbs(target)[actor.i][target.role], 1);
+            actor.intel = D.cards.filter(c => c.color === '藍').slice(0, 2).map(c => c.id);
+            g.turn = target.i;
+            assert.equal(g.sniperOption(target).score, -Infinity);
+        } else if (feedback === 'discard') {
+            assert.equal(reverse.role, null);
+            assert.deepEqual(reverse.excluded, [target.role]);
+            const odds = g.roleProbs(target)[actor.i];
+            assert.equal(odds[target.role], 0);
+            assert.ok(odds.軍情處 > 0 && odds.打醬油 > 0);
+        } else {
+            assert.equal(reverse, undefined);
+        }
+        assert.ok(!g.observedProbes[target.i].has(actor.i));
+        assert.deepEqual(g.roleProbs(spectator)[actor.i], prior);
+        assert.equal(g.view(spectator.i).players[actor.i].probeResult, undefined);
+        assert.ok(g.view(target.i).events.filter(e => e.kind === 'probe').every(e => e.text === '對' + target.hero + '的【試探】已結算'));
+    }
+});
+
+test('v39 public predictions model both possible probe outcomes without revealing which one happened', () => {
+    const policy = require('../games/assets/fengsheng-policy.js');
+    const readings = [true, false].map(allied => {
+        const g = factionTable(39, '大美女', '閃靈', '老槍', '致命香水', '黑玫瑰', '貝雷帽', '老金', '小馬哥');
+        const [, target, actor, , , other] = g.players;
+        if (allied) {
+            [actor.role, other.role] = [other.role, actor.role];
+            for (const p of [actor, other]) p.camp = D.camps[p.role];
+        }
+        g.publicClues.forEach(clue => { clue.confirmed = null; });
+        const probe = findCard(c => c.name === '試探');
+        actor.hand = [probe];
+        target.hand = [findCard(c => c.color === '黑' && c.name === '直達情報')];
+        beginEffect(g, g.useFunctionCard(actor, probe, g.resolveProbe(actor, probe, target)));
+        if (!allied) choose(g, target, target.hand[0]);
+        assert.equal(target.probeResults.get(actor.i).role, allied ? target.role : null);
+        const { rows } = policy.measure(g, target, [actor], model => {
+            const clue = model.probeResults?.get(actor.i);
+            return [Number(clue?.role === model.role), Number(!!clue?.excluded?.includes(model.role))];
+        });
+        assert.deepEqual(rows.map(row => row.seat), [target.i]);
+        const chances = rows[0].byRole;
+        for (const camp of [0, 1]) assert.ok(chances[camp].every(p => p > 0 && p < 1));
+        assert.deepEqual(chances[2], [0, 0]);
+        return chances;
+    });
+    assert.deepEqual(readings[0], readings[1]);
+});
+
+test('v39 the opening BOT 擊殺 can pass and uses private or public evidence among eligible BOTs', () => {
+    for (const evidence of ['none', 'ineligible', 'private', 'public']) {
+        const g = factionTable(39, '貝雷帽', '職業殺手', '老槍', '大美女', '老金');
+        const [human, killer, rival, humanRival, neutral, ally] = g.players;
+        g.roundNo = 1;
+        humanRival.ai = false;
+        g.publicClues.forEach(clue => { clue.confirmed = null; });
+        if (evidence === 'ineligible') {
+            g.publicClues[humanRival.i].confirmed = humanRival.role;
+            g.publicClues[neutral.i].confirmed = neutral.role;
+            g.publicClues[ally.i].confirmed = ally.role;
+            humanRival.intel = [D.blackMarkers[humanRival.i][0], D.blackMarkers[humanRival.i][1]];
+            ally.intel = [D.blackMarkers[ally.i][0]];
+            g.players.filter(p => p.ai && p !== killer && p !== ally && p !== neutral).forEach(p => { p.alive = false; });
+        }
+        if (evidence === 'private') killer.probeResults.set(rival.i, { role: rival.role });
+        if (evidence === 'public') g.publicClues[rival.i].confirmed = rival.role;
+        beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+        for (const p of [human, humanRival, killer]) {
+            assert.ok(!g.prompt.options.some(o => o.target === p.i));
+            assert.equal(g.move(killer.i, { key: String(p.i) }), false);
+        }
+        const attacks = evidence === 'private' || evidence === 'public';
+        assert.equal(g.bot().key, attacks ? String(rival.i) : 'pass');
+        choose(g, killer, g.bot().key);
+        assert.deepEqual(rival.intel, attacks ? [D.killMarkers[rival.i][0]] : []);
+        assert.equal(g.events.some(e => e.skill === '擊殺'), attacks);
+    }
+});
+
 test('v38 密令 forces receipt and protects ordinary and 亮劍 intel through successive intercepts', () => {
     for (const conversion of [null, '亮劍']) {
         const g = factionTable(38, '刀鋒', '老槍', '老鬼', '大美女');

@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 38;
+    const currentRulesVersion = 39;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -123,6 +123,7 @@
             if (rulesVersion >= 25) {
                 this.policyLogs = seats.map(() => [0, 0, 0]);
                 this.observedProbes = seats.map(() => new Map());
+                if (rulesVersion >= 39) this.receivedProbes = seats.map(() => new Map());
                 this.probedBehavior = seats.map(() => new Map());
                 this.policyRevision = 0;
             }
@@ -1474,7 +1475,7 @@
             const known = this.publicClues[target.i].confirmed;
             const seen = policy.measure(this, actor, [target], model => {
                 if (helps && (this.isBlocker(model) || (known && model.role !== known))) return [0];
-                // Burning one's faction color scores at most 1.5. 狙擊 requires a target above 2.
+                // A faction sniper has no reason to burn its own ordinary victory color.
                 if (sniper && ordinaryBurn && !helps && this.cards[id].color === campColors[model.role]) return [0];
                 let selected, best;
                 if (sniper) {
@@ -3612,14 +3613,15 @@
             if (this.winner || actor.usedRoundSkill === skill) return;
             const kill = skill === '擊殺';
             const markers = kill ? D.killMarkers : D.blackMarkers;
-            const blind = this.rulesVersion >= 30 && kill && actor.ai && this.roundNo === 1;
+            const openingBotKill = this.rulesVersion >= 30 && kill && actor.ai && this.roundNo === 1;
+            const blind = openingBotKill && this.rulesVersion < 39;
             let target;
             if (blind) {
                 const bots = this.alivePlayers().filter(p => p.ai && p !== actor);
                 if (!bots.length) return;
                 target = bots[Math.floor(this.random() * bots.length)];
             } else {
-                const targets = this.alivePlayers().filter((q) => kill || q !== actor);
+                const targets = this.alivePlayers().filter(q => openingBotKill ? q.ai && q !== actor : kill || q !== actor);
                 if (!targets.length) return;
                 const opts = targets.map(q => {
                     let score = this.attackTargetScore(actor, q, { kill });
@@ -3634,7 +3636,7 @@
                 const needsBurn = !kill && actor.alive && this.intelCount(actor, '黑') === 2 && this.canAutoBurnReceipt(actor);
                 const hold = this.rulesVersion >= 34 && !needsBurn && opts.every(o => o.score <= 0);
                 opts.push(choice('pass', '不置入黑情報', hold ? 1 : 0));
-                const prompt = kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色（可選自己），置入一張只有【愛情】能燒毀的黑情報。' :
+                const prompt = kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色' + (openingBotKill ? '' : '（可選自己）') + '，置入一張只有【愛情】能燒毀的黑情報。' :
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
@@ -4030,6 +4032,18 @@
                 if (target.i !== actor.i) return -12;
                 return (this.intelCount(actor, '黑') === 2 ? 28 : 4) - cost;
             }
+            if (this.rulesVersion >= 39) {
+                // Save scarce shots for a rival approaching victory or a teammate in danger.
+                const reserve = 6 + 4 * (3 - actor.sniperUsesLeft);
+                if (col !== '黑' || target.hero === '偽造師')
+                    return this.trueIntelRemovalValue(actor, target, col, inspectedColor) - reserve;
+                const ally = this.allyProb(actor, target);
+                if (ally < 0.6 || this.intelCount(target, '黑') < 2) return -12;
+                const tr = this.transit;
+                const incoming = inspectedColor === undefined && tr ? this.transitColor(tr, actor.i) : inspectedColor;
+                const lethal = tr?.holder === target.i && incoming === '黑';
+                return (lethal ? blackIntelHarm(2, 0) : 14) * ally - reserve;
+            }
             if (this.specialScoringColor(target, col)) return this.trueIntelRemovalValue(actor, target, col, inspectedColor);
             if (this.isBlocker(actor) && target !== actor) {
                 if (col === '黑') return -12;
@@ -4214,21 +4228,29 @@
             yield* this.triggerPerfume(actor, '鎖定');
         }
 
+        rememberProbeClue(viewer, subject, role, excludedRole) {
+            const prior = viewer.probeResults.get(subject.i);
+            const excluded = [...new Set([...(prior?.excluded || []), ...(excludedRole ? [excludedRole] : [])])];
+            const result = { id: this.sequence + 1, role: role || prior?.role || null, excluded };
+            viewer.probeResults.set(subject.i, { ...result, history: [...(prior?.history || []), result] });
+        }
+
         recordProbeResult(actor, target, missedRole, history) {
             if (this.rulesVersion >= 25 && actor.ai)
                 this.observedProbes[actor.i].set(target.i, history || policy.probeHistory(this, actor, target, this.policyCounts));
-            const prior = actor.probeResults.get(target.i);
-            const excluded = [...new Set([...(prior?.excluded || []), ...(missedRole ? [missedRole] : [])])];
-            const result = { id: this.sequence + 1, role: missedRole ? prior?.role || null : target.role, excluded };
-            actor.probeResults.set(target.i, { ...result, history: [...(prior?.history || []), result] });
+            this.rememberProbeClue(actor, target, missedRole ? null : target.role, missedRole);
         }
 
-        probeEvent(kind, actor, target, text, detail = {}, missedRole = null, history = null) {
+        probeEvent(kind, actor, target, text, detail = {}, missedRole = null, history = null, handEffect = null) {
             const played = kind === 'card';
             const player = played ? actor : target;
             if (this.rulesVersion < 9) return this.event(kind, player, text, detail);
             if (!played && this.rulesVersion >= 15) {
                 this.recordProbeResult(actor, target, missedRole, history);
+                if (this.rulesVersion >= 39 && target.ai && !this.isBlocker(target) && handEffect) {
+                    const same = handEffect === 'draw';
+                    this.rememberProbeClue(target, actor, same ? target.role : null, same ? null : target.role);
+                }
             } else if (!played && !actor.probeResults.has(target.i)) {
                 actor.probeResults.set(target.i, { role: target.role, id: this.sequence + 1 });
             }
@@ -4288,12 +4310,20 @@
                     this.rulesVersion >= 7 ? target.hero + '的身分確認為' + spec.targetRole + '，' :
                     target.hero + '符合【' + spec.targetRole + '】試探條件，';
                 const draws = unified ? actor.role !== '打醬油' && target.role === actor.role : spec.effect === 'draw';
+                if (this.rulesVersion >= 39 && target.ai) {
+                    // Observers can model what the recipient could learn, without seeing which effect happened.
+                    const received = this.receivedProbes[target.i], prior = received.get(actor.i);
+                    received.set(actor.i, {
+                        draw: prior?.draw || this.drawableCount(target, 1) > 0,
+                        discard: prior?.discard || target.hand.length > 0
+                    });
+                }
                 if (draws) {
                     const got = this.draw(target, 1, privateProbe);
                     const result = this.rulesVersion < 5 || got.length ? '摸了 1 張牌' : this.handSpace(target) ? '牌庫已空' : '手牌已滿' + D.handLimitLabel(this.handLimit);
                     this.probeEvent('probe', actor, target, resultPrefix + result, {
                         target: target.i
-                    }, null, history);
+                    }, null, history, got.length ? 'draw' : null);
                 } else if (target.hand.length > 0) {
                     const dOpts = target.hand.map((id) =>
                         choice(
@@ -4307,7 +4337,7 @@
                         yield* this.ask(target, privateProbe ? '請為【試探】棄置一張手牌' : '你身為' + target.role + '，須依試探棄置 1 張手牌', dOpts)
                     );
                     if (this.discardHandCard(target, dropId)) {
-                        this.probeEvent('probe', actor, target, resultPrefix + '棄置了 1 張手牌', { target: target.i }, null, history);
+                        this.probeEvent('probe', actor, target, resultPrefix + '棄置了 1 張手牌', { target: target.i }, null, history, 'discard');
                     }
                 } else {
                     this.probeEvent('probe', actor, target, this.rulesVersion >= 7 ? resultPrefix + '手上無牌可棄' :

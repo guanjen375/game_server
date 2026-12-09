@@ -75,8 +75,18 @@
         return { excluded: [factions[test]] };
     }
 
+    function factionProbeClue(history, side, other) {
+        if (history === true) return { role: factions[other] }; // This seat played the probe.
+        if (side === other) return history.draw ? { role: factions[side] } : null;
+        return history.discard ? { excluded: [factions[side]] } : null;
+    }
+
     function scenarios(game, actor, side, base) {
-        const probes = [...game.observedProbes[actor.i]].filter(([seat]) =>
+        const played = game.observedProbes[actor.i];
+        // A direct reading takes precedence over a deduction from being probed.
+        const received = side < 2 ? game.receivedProbes?.[actor.i] : null;
+        const knowledge = received?.size ? new Map([...received, ...played]) : played;
+        const probes = [...knowledge].filter(([seat]) =>
             game.players[seat].alive && !game.publicClues[seat].confirmed && seat !== actor.i);
         if (!probes.length) return [{ model: base, weight: 1 }];
         const expected = game.inferRoles(base);
@@ -85,9 +95,10 @@
         if (probes.length === 1) {
             const [seat, history] = probes[0];
             for (const [r, role] of factions.entries()) {
-                if (history === true) {
+                if (game.rulesVersion >= 32) {
                     const weight = expected.probs[seat][role];
-                    if (weight) views.push({ model: { ...base, probeResults: new Map([[seat, { role }]]) },
+                    const clue = factionProbeClue(history, side, r);
+                    if (weight) views.push({ model: clue ? { ...base, probeResults: new Map([[seat, clue]]) } : base,
                         weight, roles: { [seat]: r } });
                     continue;
                 }
@@ -112,8 +123,9 @@
             for (const [seat, history] of probes) {
                 const r = factions.indexOf(roster[seat]);
                 roles[seat] = r;
-                if (history === true) {
-                    probeResults.set(seat, { role: roster[seat] });
+                if (game.rulesVersion >= 32) {
+                    const clue = factionProbeClue(history, side, r);
+                    if (clue) probeResults.set(seat, clue);
                     continue;
                 }
                 const v = ((k + 0.5) * 0.61803398875 + (seat + 1) * 0.41421356237) % 1;

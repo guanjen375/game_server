@@ -81,6 +81,8 @@ class ObservedMatch extends Match {
             this.sniperTurns.push(this.turnNo);
             count(group, 'burns');
             count(group, 'burnedOnlyCardOfColor', Number(this.intelCount(this.players[detail.target], color) === 0));
+            if (group === 'factionSniper' && color !== '黑')
+                count('factionSniperTrueTargets', relation(actor, this.players[detail.target]));
             if (actor.sniperUsesLeft === 0) {
                 count(group + 'LastUseTurn', this.turnNo);
                 count(group, 'spentAllInOneTurn', Number(this.sniperTurns[0] === this.turnNo));
@@ -103,6 +105,7 @@ class ObservedMatch extends Match {
             count('factionKiller', 'placements');
             count('factionKiller', 'onIndependent', Number(this.isBlocker(target)));
             count('factionKiller', 'onSuspectedIndependent', Number(this.roleProbs(actor, false)[target.i].打醬油 >= 0.9));
+            if (this.roundNo === 1) count('openingFactionKiller', relation(actor, target));
             if (this.roundNo > 1 && this.alivePlayers().some(p => p.hero === '大美女')) {
                 count('factionKiller', 'placementsWithLivingBeautyAfterOpening');
                 count('factionKiller', 'onBeautyAfterOpening', Number(target.hero === '大美女'));
@@ -120,6 +123,7 @@ class ObservedMatch extends Match {
             count('beret', 'keptWithFourOrMore', Number(dest === actor.i && actor.hand.length - 1 >= 4));
         }
         if (kind === 'turn') {
+            if (this.roundNo === 1 && actor.hero === '職業殺手' && !this.isBlocker(actor)) count('openingFactionKiller', 'turns');
             this.turnSeats ??= new Set();
             if (this.turnSeats.has(actor.i)) this.afterFirstLap = true;
             this.turnSeats.add(actor.i);
