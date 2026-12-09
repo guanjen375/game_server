@@ -167,8 +167,7 @@
 
     function agentArt(h) {
         if (!h) return '';
-        if (h.special) return '--atlas:var(--special-portraits);--atlas-size:200% 200%;--ax:' +
-            (h.i % 2) * 100 + '%;--ay:' + (Math.floor(h.i / 2) % 2) * 100 + '%';
+        if (h.special) return '--atlas:var(--role-back-art);--atlas-size:cover;--ax:50%;--ay:50%';
         const x = ((h.i % 4) * 100) / 3;
         const y = (Math.floor(h.i / 4) * 100) / 3;
         return '--ax:' + x + '%;--ay:' + y + '%';

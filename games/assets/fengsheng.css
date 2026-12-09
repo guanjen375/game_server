@@ -9,35 +9,42 @@
     --blue-camp: #225587;
     --black-intel: #2a2d32;
 }
-:root, .art-choice[data-fengsheng-art="shanghai"] {
+:root, .art-choice[data-fengsheng-art="standard"] {
     --agent-portraits: url('fengsheng-agents.webp');
-    --special-portraits: url('fengsheng-special-agents.webp');
     --card-art: url('fengsheng-cards.webp');
     --card-back-art: url('fengsheng-back.webp');
+    --role-back-art: url('fengsheng-role-back.webp');
     --table-art: url('fengsheng.webp');
-    --draft-wash: linear-gradient(90deg, #161d24ee, #1d2630e8);
+    --draft-wash: linear-gradient(90deg, #161d24ee, #1d2630da);
     --field-wash: linear-gradient(105deg, #18232bf5, #18232bcb 55%, #141c23f5);
-    --back-wash: linear-gradient(#102325bb, #102325dc);
+    --back-wash: linear-gradient(#10232599, #102325bc);
 }
-[data-fengsheng-art="classic"] {
-    --agent-portraits: url('fengsheng-classic-agents.webp');
-    --special-portraits: url('fengsheng-classic-special.webp');
-    --card-art: url('fengsheng-classic-cards.webp');
-    --card-back-art: url('fengsheng-classic-back.webp');
-    --table-art: url('fengsheng-classic-table.webp');
-    --draft-wash: linear-gradient(90deg, #151f23e8, #28251bd4);
-    --field-wash: linear-gradient(105deg, #122020ee, #212820c9 55%, #1b211de6);
-    --back-wash: linear-gradient(#17212494, #172124bf);
+[data-fengsheng-art="blacklist"] {
+    --agent-portraits: url('fengsheng-blacklist-agents.webp');
+    --card-art: url('fengsheng-blacklist-cards.webp');
+    --card-back-art: url('fengsheng-blacklist-back.webp');
+    --role-back-art: url('fengsheng-blacklist-role-back.webp');
+    --table-art: url('fengsheng-blacklist-table.webp');
+    --draft-wash: linear-gradient(90deg, #161d1aee, #25231bdd);
+    --field-wash: linear-gradient(105deg, #122020ee, #212820ce 55%, #1b211de6);
 }
-[data-fengsheng-art="noir"] {
-    --agent-portraits: url('fengsheng-noir-agents.webp');
-    --special-portraits: url('fengsheng-noir-special.webp');
-    --card-art: url('fengsheng-noir-cards.webp');
-    --card-back-art: url('fengsheng-noir-back.webp');
-    --table-art: url('fengsheng-noir-table.webp');
-    --draft-wash: linear-gradient(90deg, #151616e6, #202020bc);
-    --field-wash: linear-gradient(105deg, #121313eb, #1d1e1ebd 55%, #101111ed);
-    --back-wash: linear-gradient(#17171788, #171717b8);
+[data-fengsheng-art="return"] {
+    --agent-portraits: url('fengsheng-return-agents.webp');
+    --card-art: url('fengsheng-return-cards.webp');
+    --card-back-art: url('fengsheng-return-back.webp');
+    --role-back-art: url('fengsheng-return-role-back.webp');
+    --table-art: url('fengsheng-return-table.webp');
+    --draft-wash: linear-gradient(90deg, #141919de, #20231ec0);
+    --field-wash: linear-gradient(105deg, #151c1fee, #222623ba 55%, #141a19e8);
+}
+[data-fengsheng-art="collector"] {
+    --agent-portraits: url('fengsheng-collector-agents.webp');
+    --card-art: url('fengsheng-collector-cards.webp');
+    --card-back-art: url('fengsheng-collector-back.webp');
+    --role-back-art: url('fengsheng-collector-role-back.webp');
+    --table-art: url('fengsheng-collector-table.webp');
+    --draft-wash: linear-gradient(90deg, #172026ee, #272323ce);
+    --field-wash: linear-gradient(105deg, #181f27ef, #272a2bd0 55%, #171a20ed);
 }
 *,
 *::before,
@@ -676,20 +683,20 @@ button:disabled {
     display: block;
     width: 100%;
     aspect-ratio: 432 / 174;
-    background: #c9bda4 var(--card-art) var(--art-pos) / 300% 300% no-repeat;
+    background: #c9bda4 var(--card-art) var(--art-pos) / 500% 200% no-repeat;
     border-bottom: 1px solid #b2a486;
 }
-.fs-card[data-action='鎖定'],
-.fs-card[data-action='直達情報'] { --art-pos: 0% 0%; }
-.fs-card[data-action='調虎離山'] { --art-pos: 50% 0%; }
-.fs-card[data-action='截獲'] { --art-pos: 100% 0%; }
-.fs-card[data-action='破譯'] { --art-pos: 0% 50%; }
-.fs-card[data-action='退回'] { --art-pos: 50% 50%; }
-.fs-card[data-action='試探'] { --art-pos: 100% 50%; }
-.fs-card[data-action='真偽莫辨'] { --art-pos: 0% 100%; }
+.fs-card[data-action='鎖定'] { --art-pos: 0% 0%; }
+.fs-card[data-action='調虎離山'] { --art-pos: 25% 0%; }
+.fs-card[data-action='截獲'] { --art-pos: 50% 0%; }
+.fs-card[data-action='破譯'] { --art-pos: 75% 0%; }
+.fs-card[data-action='退回'] { --art-pos: 100% 0%; }
+.fs-card[data-action='試探'] { --art-pos: 0% 100%; }
+.fs-card[data-action='真偽莫辨'] { --art-pos: 25% 100%; }
 .fs-card[data-action='燒毀'] { --art-pos: 50% 100%; }
-.fs-card[data-action='識破'],
+.fs-card[data-action='識破'] { --art-pos: 75% 100%; }
 .fs-card[data-action='調包'] { --art-pos: 100% 100%; }
+.fs-card[data-action='直達情報'] .fs-art { background: var(--card-back-art) center / cover; }
 .fs-card[data-action='英雄本色'] .fs-art { display: none; }
 .fs-card-body {
     flex: 1;
@@ -1068,7 +1075,7 @@ dialog::backdrop {
 .roster-heading [data-choose-art] { padding: 2px 8px; font-size: 13px; }
 .art-choices {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: clamp(5px, 1.5vw, 12px);
     border: 0;
     margin: 0;
@@ -1089,6 +1096,11 @@ dialog::backdrop {
 .art-choice .agent-portrait { width: min(100%, 25dvh); aspect-ratio: 1; border-radius: 2px; }
 .art-choice > span:last-child { display: flex; align-items: center; gap: 4px; font-size: clamp(12px, 2.8vw, 15px); }
 .art-choice input { margin: 0; accent-color: #785924; }
+.art-note { margin: 10px 0 0; font-size: 13px; line-height: 1.4; }
+@media (max-width: 460px) and (min-height: 420px) {
+    .art-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .art-choice .agent-portrait { width: min(100%, 17dvh); }
+}
 .page-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .page-window { min-width: 0; min-height: 0; overflow: clip; }
 .page-flow { display: flow-root; }

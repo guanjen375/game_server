@@ -68,7 +68,7 @@
                     <section class="roster">
                         <div class="roster-heading">
                             <h3 id="agentRosterTitle">特工檔案</h3>
-                            <button class="quiet" type="button" data-choose-art aria-haspopup="dialog" aria-controls="artDialog">畫風 · <span id="artName">上海畫報</span></button>
+                            <button class="quiet" type="button" data-choose-art aria-haspopup="dialog" aria-controls="artDialog">畫風 · <span id="artName">風聲標準版</span></button>
                         </div>
                         <div id="filters" class="filters" aria-label="特工類型"></div>
                         <div id="generals" class="generals"></div>
@@ -152,24 +152,29 @@
         </main>
         <dialog id="artDialog" aria-labelledby="artTitle">
             <div class="modal-head">
-                <h2 id="artTitle">風聲畫風</h2>
+                <h2 id="artTitle">風聲版本美術</h2>
                 <button type="button" data-close aria-label="關閉">×</button>
             </div>
             <div class="modal-body">
-                <fieldset class="art-choices" aria-labelledby="artTitle">
-                    <label class="art-choice" data-fengsheng-art="shanghai">
+                <fieldset class="art-choices" aria-labelledby="artTitle" aria-describedby="artNote">
+                    <label class="art-choice" data-fengsheng-art="standard">
                         <span class="agent-portrait" aria-hidden="true"></span>
-                        <span><input type="radio" name="fengsheng-art" value="shanghai" checked />上海畫報</span>
+                        <span><input type="radio" name="fengsheng-art" value="standard" checked />風聲標準版</span>
                     </label>
-                    <label class="art-choice" data-fengsheng-art="classic">
+                    <label class="art-choice" data-fengsheng-art="blacklist">
                         <span class="agent-portrait" aria-hidden="true"></span>
-                        <span><input type="radio" name="fengsheng-art" value="classic" />經典諜影</span>
+                        <span><input type="radio" name="fengsheng-art" value="blacklist" />黑名單</span>
                     </label>
-                    <label class="art-choice" data-fengsheng-art="noir">
+                    <label class="art-choice" data-fengsheng-art="return">
                         <span class="agent-portrait" aria-hidden="true"></span>
-                        <span><input type="radio" name="fengsheng-art" value="noir" />黑白漫畫</span>
+                        <span><input type="radio" name="fengsheng-art" value="return" />風聲再臨</span>
+                    </label>
+                    <label class="art-choice" data-fengsheng-art="collector">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="collector" />諜戰典藏版</span>
                     </label>
                 </fieldset>
+                <p id="artNote" class="art-note">預覽為老鬼。典藏版有五名特工採新版人物畫。各版缺圖沿用同名牌圖，自訂角色使用角色牌背。</p>
             </div>
         </dialog>
         <dialog id="rulesDialog">

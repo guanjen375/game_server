@@ -75,10 +75,15 @@
         const covers = document.querySelectorAll('a.game-card[href="/fengsheng"] img, .room-main[data-game="fengsheng"] .room-cover img');
         if (!table && !covers.length) return;
         const key = 'fengsheng-art-style';
-        const coverFiles = { shanghai: 'fengsheng.webp', classic: 'fengsheng-classic-table.webp', noir: 'fengsheng-noir-table.webp' };
+        const coverFiles = {
+            standard: 'fengsheng.webp',
+            blacklist: 'fengsheng-blacklist-table.webp',
+            return: 'fengsheng-return-table.webp',
+            collector: 'fengsheng-collector-table.webp'
+        };
         const radios = [...document.querySelectorAll('input[name="fengsheng-art"]')];
         function apply(value) {
-            const art = Object.hasOwn(coverFiles, value) ? value : 'shanghai';
+            const art = Object.hasOwn(coverFiles, value) ? value : 'standard';
             if (table) {
                 root.dataset.fengshengArt = art;
                 const selected = radios.find(radio => radio.value === art);
