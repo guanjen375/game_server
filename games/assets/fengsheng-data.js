@@ -15,6 +15,50 @@
     const roles = [...sixSeatRoles, '打醬油', '打醬油'];
     const phases = ['摸牌', '佈局', '傳遞', '接收', '結算'];
 
+    // Re-run both unbalanced cohorts when gameplay changes. Keep old snapshots for seeded replays.
+    // Each row is faction victories / appearances, with independent seats excluded.
+    // node tests/fengsheng-draft-sim.cjs 4000 60000 43 2000 random
+    // node tests/fengsheng-draft-sim.cjs 1440 75000 43 2000 human-only
+    const factionWinRate = (wins, games) => 100 * wins / games;
+    const draftProfiles = [{
+        rulesVersion: 44, candidates: 8, finalists: 5,
+        strength: {
+            老鬼: factionWinRate(903, 1685),
+            老槍: factionWinRate(715, 1652),
+            閃靈: factionWinRate(840, 1748),
+            黑玫瑰: factionWinRate(92, 240),
+            禮服蒙面人: factionWinRate(839, 1686),
+            大美女: factionWinRate(883, 1649),
+            小馬哥: factionWinRate(127, 240),
+            刀鋒: factionWinRate(1048, 2021),
+            職業殺手: factionWinRate(1154, 1669),
+            怪盜九九: factionWinRate(921, 1669),
+            貝雷帽: factionWinRate(800, 1700),
+            情報處長: factionWinRate(830, 1685),
+            譯電員: factionWinRate(682, 1687),
+            六姐: factionWinRate(860, 1733),
+            致命香水: factionWinRate(794, 1702),
+            老金: factionWinRate(728, 1708),
+            攝影師: factionWinRate(89, 240),
+            偽造師: factionWinRate(136, 240),
+            線報員: factionWinRate(71, 240),
+            千面人: factionWinRate(101, 240)
+        }
+    }];
+    // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
+    // Add the positive cost once, in win-rate points, if either team matches.
+    const draftRules = [
+        { from: 44, team: { all: ['老鬼'] }, opponent: { none: ['閃靈', '貝雷帽', '職業殺手', '刀鋒'] }, penalty: 5 },
+        { from: 44, team: { all: ['職業殺手'] }, opponent: { none: ['大美女'] }, penalty: 6 },
+        { from: 44, team: { all: ['閃靈', '致命香水', '情報處長'] }, penalty: 8 }
+    ];
+    function draftBalanceForVersion(version = Infinity) {
+        const profile = draftProfiles.findLast(p => p.rulesVersion <= version);
+        if (!profile) return null;
+        const rules = draftRules.filter(({ from, until }) => version >= from && (until == null || version < until));
+        return { ...profile, rules };
+    }
+
     const previousDescriptions = {
         鎖定: '指定一名他人。本回合情報傳到他面前時，他必須收下。',
         調虎離山: '本回合跳過目前收件人。發報者或被鎖定者免疫。',
@@ -604,6 +648,7 @@
         (count.consequence ? '（' + count.consequence + '）' : '');
 
     const exported = {
+        draftBalanceForVersion,
         handLimit, handLimitForVersion, handLimitLabel,
         blackReceiptBurnHint,
         unknownColor,

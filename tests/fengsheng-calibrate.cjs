@@ -28,6 +28,9 @@ class CalibrationMatch extends Match {
     // Use the preceding calibration for self-play so its replacement can be reproduced from these seeds.
     get policyCounts() { return this.rulesVersion >= 43 ? v32Counts : previousCounts; }
 
+    // Estimate action likelihoods on uniform lineups so private draft preferences cannot become evidence.
+    factionBotRoster(shuffled) { return shuffled; }
+
     *resolveProbe(actor, id, target) {
         if (this.rulesVersion < 32) {
             sample(handContext(this, actor, target, 'probe', actor.hand.length + 1),

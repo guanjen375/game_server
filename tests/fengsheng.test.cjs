@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const D = require('../games/assets/fengsheng-data.js');
-const { Match } = require('../games/assets/fengsheng.js');
+const { Match, currentRulesVersion, factionDraftScore } = require('../games/assets/fengsheng.js');
 const { startTable } = require('../multiplayer/table.cjs');
 
 const tacticalRoles = ['潛伏戰線', '軍情處', '潛伏戰線', '軍情處', '軍情處', '潛伏戰線'];
@@ -83,6 +83,160 @@ function factionTable(version, ...heroes) {
     g.pile = [];
     return g;
 }
+
+// Stop just after the opening deal, before a hero's first-turn skill can change a hand.
+class OpeningDeal extends Match {
+    *run() {}
+}
+
+test('v44 scores both complete faction lineups with additive, symmetric matchup penalties', () => {
+    const model = D.draftBalanceForVersion(44);
+    const current = D.draftBalanceForVersion(currentRulesVersion);
+    assert.equal(current?.rulesVersion, currentRulesVersion,
+        'Remeasure faction win rates and retain the previous draft snapshot when the rules change');
+    assert.equal(D.draftBalanceForVersion(43), null);
+    assert.deepEqual(Object.keys(current.strength).sort(), Object.keys(D.heroesForVersion(currentRulesVersion)).sort());
+    assert.ok(Object.values(current.strength).every(p => p >= 0 && p <= 100));
+    assert.ok(current.rules.every(rule => rule.penalty > 0));
+    const red = ['老鬼', '大美女', '線報員'], blue = ['譯電員', '六姐', '老金'];
+    const gap = Math.abs(red.reduce((s, h) => s + model.strength[h], 0) -
+        blue.reduce((s, h) => s + model.strength[h], 0));
+    assert.equal(factionDraftScore(red, blue, model), gap + model.rules[0].penalty);
+    const flat = { ...model, strength: Object.fromEntries(Object.keys(model.strength).map(h => [h, 50])) };
+    const [ghost, killer, trio] = model.rules.map(r => r.penalty);
+    const check = (a, b, expected) => {
+        assert.equal(factionDraftScore(a, b, flat), expected);
+        assert.equal(factionDraftScore(b, a, flat), expected);
+    };
+    check(red, blue, ghost);
+    for (const counter of ['閃靈', '貝雷帽', '職業殺手', '刀鋒']) check(red, [counter, ...blue.slice(1)], 0);
+    check(['老鬼', '職業殺手', '大美女'], blue, ghost + killer);
+    check(['職業殺手', '老槍', '老金'], ['大美女', '六姐', '譯電員'], 0);
+    check(['致命香水', '情報處長', '閃靈'], blue, trio);
+    check(['致命香水', '情報處長', '老槍'], ['閃靈', ...blue.slice(1)], 0);
+});
+
+test('v44 preserves the identity deal, first seat, hands, player choices and random independent heroes', () => {
+    const picks = ['偽造師', '老鬼', '千面人', '黑玫瑰', '小馬哥', '刀鋒'];
+    for (let humans = 0; humans <= 6; humans++) {
+        const seats = botSeats(8).map((s, i) => ({ ...s, ai: i < 1 || i > humans }));
+        for (const seed of [2, 431, 60293]) {
+            const games = [43, 44].map(v => new OpeningDeal(seats, seed, v));
+            for (let seat = 1; seat <= humans; seat++) {
+                assert.deepEqual(games[0].view(seat).draft, games[1].view(seat).draft);
+                for (const g of games) {
+                    assert.ok(g.players.filter(p => p.ai).every(p => p.hero === null));
+                    assert.ok(g.move(seat, { hero: picks[seat - 1] }));
+                }
+            }
+            const [old, game] = games;
+            assert.equal(game.turn, old.turn);
+            assert.equal(game.rng, old.rng);
+            assert.deepEqual(game.pile, old.pile);
+            assert.equal(new Set(game.players.map(p => p.hero)).size, 8);
+            for (const p of game.players) {
+                assert.equal(p.role, old.players[p.i].role);
+                assert.deepEqual(p.hand, old.players[p.i].hand);
+                if (!p.ai) assert.equal(p.hero, picks[p.i - 1]);
+                else assert.ok(!game.heroes[p.hero].special && !D.humanOnlyClassicHeroes(44).includes(p.hero));
+                if (p.role === '打醬油') {
+                    assert.ok(p.ai && p.hero !== '刀鋒');
+                    assert.equal(p.hero, old.players[p.i].hero);
+                }
+            }
+        }
+    }
+});
+
+test('v44 still deals unavoidable matchups and can choose distinct finalists with different scores', () => {
+    const seats = botSeats(8); seats[0].ai = false;
+    const g = new Match(seats, 60429, 44);
+    const red = g.players.filter(p => p.role === '潛伏戰線'), blue = g.players.filter(p => p.role === '軍情處');
+    red.forEach((p, i) => g.assignHero(p, ['職業殺手', '老鬼', '老金'][i]));
+    blue.slice(0, 2).forEach((p, i) => g.assignHero(p, ['線報員', '六姐'][i]));
+    const pool = ['老槍', '禮服蒙面人'];
+    const model = D.draftBalanceForVersion(44);
+    const scores = pool.map(hero => factionDraftScore(red.map(p => p.hero), [blue[0].hero, blue[1].hero, hero], model));
+    assert.notEqual(scores[0], scores[1]);
+    const choices = new Set();
+    for (let seed = 1; seed <= 64; seed++) {
+        g.rng = seed;
+        choices.add(g.factionBotRoster(pool, [blue[2]])[0]);
+        assert.equal(g.rng, seed);
+    }
+    assert.deepEqual(choices, new Set(pool));
+    assert.deepEqual(g.factionBotRoster([pool[0]], [blue[2]]), [pool[0]]);
+    // Only faction seats can supply a counter or contribute strength.
+    const blockers = g.players.filter(p => g.isBlocker(p));
+    const options = [...pool, '怪盜九九', '情報處長', '譯電員', '貝雷帽', '刀鋒'];
+    const before = g.factionBotRoster(options, [blue[2]]);
+    g.assignHero(blockers[0], '大美女');
+    g.assignHero(blockers[1], '閃靈');
+    assert.deepEqual(g.factionBotRoster(options, [blue[2]]), before);
+});
+
+test('v44 seeded openings reduce strength gaps and matchup penalties while allowing rivals to be teammates', () => {
+    const model = D.draftBalanceForVersion(44), seats = botSeats(8);
+    const stats = [43, 44].map(version => ({ version, gap: 0, penalty: 0, same: 0, opposite: 0 }));
+    for (const row of stats) {
+        for (let seed = 81500; seed < 82000; seed++) {
+            const g = new OpeningDeal(seats, seed, row.version);
+            const [red, blue] = ['潛伏戰線', '軍情處'].map(r => g.players.filter(p => p.role === r).map(p => p.hero));
+            const gap = factionDraftScore(red, blue, { ...model, rules: [] });
+            row.gap += gap;
+            row.penalty += factionDraftScore(red, blue, model) - gap;
+            if ([...red, ...blue].includes('職業殺手') && [...red, ...blue].includes('大美女')) {
+                if (red.includes('職業殺手') === red.includes('大美女')) row.same++;
+                else row.opposite++;
+            }
+        }
+    }
+    assert.ok(stats[1].gap < stats[0].gap);
+    assert.ok(stats[1].penalty < stats[0].penalty);
+    assert.ok(stats[1].same > 0 && stats[1].opposite > 0);
+});
+
+test('v44 public views, reports and BOT faction beliefs see only an ordinary deal of the same heroes', () => {
+    const seats = botSeats(8); seats[0].ai = false;
+    const current = new OpeningDeal(seats, 48, 44);
+    assert.ok(current.move(0, { hero: '老鬼' }));
+    class SameLineup extends OpeningDeal {
+        factionBotRoster(_, vacancies) { return vacancies.map(p => current.players[p.i].hero); }
+    }
+    const control = new SameLineup(seats, 48, 43);
+    assert.ok(control.move(0, { hero: '老鬼' }));
+    assert.deepEqual(current.events, control.events);
+    assert.deepEqual(current.record(), { ...control.record(), rulesVersion: 44 });
+    for (const p of current.players) {
+        assert.deepEqual(current.view(p.i), { ...control.view(p.i), rulesVersion: 44 });
+        assert.deepEqual(current.roleProbs(p, false), control.roleProbs(control.players[p.i], false));
+        assert.equal(current.view(p.i).players.filter(q => q.role).length, 1);
+    }
+    assert.deepEqual(current.roleProbs(null), control.roleProbs(null));
+});
+
+test('v44 replays a balanced deal and v43 replays an original recorded opening', () => {
+    const allBots = new OpeningDeal(botSeats(8), 61083, 44);
+    assert.deepEqual(allBots.players.map(p => p.hero), ['貝雷帽', '老槍', '職業殺手', '致命香水', '閃靈', '刀鋒', '六姐', '情報處長']);
+    const seats = botSeats(8); seats[3].ai = false;
+    const players = Object.fromEntries(seats.map((p, i) => [i, p]));
+    const recorded = [[1, 'send/50'], [1, '3'], [3, 'reject'], [2, 'pass'], [3, 'pass'], [5, 'pass'],
+        [6, 'pass'], [7, 'pass'], [1, 'pass'], [1, 'pass'], [2, 'use/試探/71'], [2, '4']];
+    const old = Match.replay({ rulesVersion: 43, seed: 60429, players, actions: [
+        { seat: 3, hero: '攝影師' }, ...recorded.map(([seat, key]) => ({ seat, key }))
+    ] });
+    assert.deepEqual(old.players.map(p => p.hero), ['貝雷帽', '閃靈', '情報處長', '攝影師', '六姐', '老槍', '老鬼', '大美女']);
+    assert.equal(old.prompt.seat, 4);
+    assert.equal(old.prompt.text, '請為【試探】棄置一張手牌');
+    assert.equal(old.rng, 869634024);
+    const game = new Match(seats, 60429, 44);
+    assert.ok(game.move(3, { hero: '攝影師' }));
+    for (let i = 0; i < 65 && game.prompt; i++) assert.ok(game.move(game.prompt.seat, game.bot()));
+    const replay = Match.replay(game.record());
+    assert.deepEqual(replay.record(), game.record());
+    assert.deepEqual(replay.view(3), game.view(3));
+    assert.equal(replay.rng, game.rng);
+});
 
 test('v43 deals and replenishes the same 63 faces, leaving the six printed burns in historical decks', () => {
     const old = D.cardsForVersion(42), current = D.cardsForVersion(43);

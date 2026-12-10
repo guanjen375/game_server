@@ -257,7 +257,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 43, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 44, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -1525,7 +1525,8 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(freshCard.meter, /真 0\/3/);
         await b.evaluate(() => game.start(1));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
-        await b.evaluate(() => game.start(132));
+        // The opening player can copy the independently dealt 職業殺手 in this draft.
+        await b.evaluate(() => game.start(144));
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), false);
         await b.click('#showAllFactions');
         assert.deepEqual(await b.$$eval('#draftSeats .identity', els => els.map(el => el.textContent)),

@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 43;
+    const currentRulesVersion = 44;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -50,6 +50,20 @@
         const c = deck[id];
         return '【' + (c.probeTitle || c.name) + '】(' + colorLabel(c.color) + '·' + c.delivery + ')';
     };
+
+    function factionDraftScore(red, blue, model) {
+        const total = team => team.reduce((sum, hero) => sum + model.strength[hero], 0);
+        const matches = (team, { all = [], none = [] } = {}) =>
+            all.every(hero => team.includes(hero)) && none.every(hero => !team.includes(hero));
+        let score = Math.abs(total(red) - total(blue));
+        for (const rule of model.rules) {
+            if ((matches(red, rule.team) && matches(blue, rule.opponent)) ||
+                (matches(blue, rule.team) && matches(red, rule.opponent))) score += rule.penalty;
+        }
+        return score;
+    }
+
+    const nextRandomState = state => (Math.imul(1664525, state) + 1013904223) >>> 0;
 
     class Match {
         blackIntelHarm(black, stake) {
@@ -185,13 +199,13 @@
         }
 
         random() {
-            this.rng = (Math.imul(1664525, this.rng) + 1013904223) >>> 0;
+            this.rng = nextRandomState(this.rng);
             return this.rng / 4294967296;
         }
 
-        shuffle(xs) {
+        shuffle(xs, random = () => this.random()) {
             for (let i = xs.length - 1; i > 0; i--) {
-                const j = Math.floor(this.random() * (i + 1));
+                const j = Math.floor(random() * (i + 1));
                 [xs[i], xs[j]] = [xs[j], xs[i]];
             }
             return xs;
@@ -216,6 +230,32 @@
             if (this.rulesVersion >= 18 && hero === '閃靈') p.sniperUsesLeft = this.rulesVersion >= 42 ? 2 : 3;
         }
 
+        factionBotRoster(shuffled, vacancies) {
+            const model = D.draftBalanceForVersion(this.rulesVersion);
+            if (!model || !vacancies.length) return shuffled;
+            const fixedLineups = campRoles.map(role => this.players.filter(p => p.role === role && p.hero).map(p => p.hero));
+            const seatTeams = vacancies.map(p => campRoles.indexOf(p.role));
+            // Fork the game seed with a draft-specific tag. Only the final heroes are retained.
+            let state = this.rng ^ 0x64726166; // "draf"
+            const random = () => {
+                state = nextRandomState(state);
+                return state / 4294967296;
+            };
+            const candidates = new Map();
+            for (let i = 0; i < model.candidates; i++) {
+                const pool = i === 0 ? shuffled : this.shuffle(shuffled.slice(), random);
+                const roster = pool.slice(0, vacancies.length);
+                const key = JSON.stringify(roster);
+                if (candidates.has(key)) continue;
+                const lineups = fixedLineups.map(team => team.slice());
+                roster.forEach((hero, slot) => lineups[seatTeams[slot]].push(hero));
+                candidates.set(key, { roster, score: factionDraftScore(lineups[0], lineups[1], model) });
+            }
+            const ranked = [...candidates.values()].sort((a, b) => a.score - b.score);
+            const shortlistSize = Math.max(2, Math.ceil(ranked.length * model.finalists / model.candidates));
+            return ranked[Math.floor(random() * Math.min(ranked.length, shortlistSize))].roster;
+        }
+
         launch() {
             const available = this.available().heroes;
             const humanOnly = D.humanOnlyClassicHeroes(this.rulesVersion);
@@ -228,10 +268,9 @@
                     botHeroes.splice(botHeroes.indexOf(hero), 1);
                 }
             }
-            this.shuffle(botHeroes);
-            for (const p of this.players) {
-                if (!p.hero) this.assignHero(p, botHeroes.pop());
-            }
+            const vacancies = this.players.filter(p => !p.hero);
+            const roster = this.factionBotRoster(this.shuffle(botHeroes).reverse(), vacancies);
+            vacancies.forEach((p, i) => this.assignHero(p, roster[i]));
             const setup = this.rulesVersion >= 15 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。打醬油不屬於紅藍兩方，彼此不相認，不會獲勝，只阻止兩方集滿三張。由 ' + (this.turn + 1) + ' 號先行' :
                 this.rulesVersion < 3 ? '五人暗身分就位（兩紅、兩藍、一醬油）' : '六人暗身分就位（三紅、三藍）';
             this.event('deal', this.players[this.turn], setup + '，每人配發 3 張起始手牌');
@@ -6100,6 +6139,6 @@
     }
 
     const exported = { Match, cardSummary, currentRulesVersion };
-    if (typeof module === 'object') module.exports = exported;
+    if (typeof module === 'object') module.exports = { ...exported, factionDraftScore };
     else window.Fengsheng = exported;
 })();
