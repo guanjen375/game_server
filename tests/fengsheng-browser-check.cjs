@@ -257,7 +257,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 39, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 40, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -1461,7 +1461,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
         assert.match(await b.$eval('#roundBurnRules:not([hidden])', el => el.textContent), /每人每輪最多自動燒毀一張/);
-        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '黑玫瑰與四名特殊角色僅供真人選用。');
+        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '小馬哥、閃靈、黑玫瑰與四名特殊角色僅供真人選用。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -1510,7 +1510,8 @@ async function checkCardFaces(frame, regularColumns) {
         assert.ok(await b.evaluate(() => game.match.players[0].hero === '千面人' && game.match.players.slice(1).every(p => !FengshengData.heroes[p.hero].special)));
         await b.waitForSelector('#actions [data-choice="skill/易容"]');
         await b.click('#actions [data-choice="skill/易容"]');
-        await b.click('#rivals .seat.target[data-seat="1"]');
+        const killerSeat = await b.evaluate(() => game.view.players.find(p => p.hero === '職業殺手').i);
+        await b.click('#rivals .seat.target[data-seat="' + killerSeat + '"]');
         await b.waitForFunction(() => !game.running && !game.items.length && game.view.prompt.includes('【擊殺】'));
         assert.match(await b.$eval('#self .seat-title', el => el.textContent), /千面人・職業殺手/);
         await b.click('#inspectBtn');
@@ -1518,7 +1519,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#detailDialog [data-close]');
         await b.evaluate(() => game.start(6));
         for (const [hero, rule] of [
-            ['小馬哥', /獲得一張黑情報/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
+            ['小馬哥', /獲得一張黑情報/], ['閃靈', /狙擊/], ['黑玫瑰', /血染玫瑰/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
             ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
             ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
@@ -1528,6 +1529,8 @@ async function checkCardFaces(frame, regularColumns) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
             const detail = await b.$eval('#heroDetail', el => el.textContent);
             assert.match(detail, rule);
+            const origin = await b.$eval('#heroOrigin', el => el.textContent);
+            assert.equal(origin.includes('真人專用'), ['小馬哥', '閃靈', '黑玫瑰'].includes(hero));
             if (hero === '職業殺手') assert.doesNotMatch(detail, /第一輪|盲打|BOT/);
             if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /每次獲得.*自動燒毀你剛收到的黑情報，每輪最多燒毀一張/);
         }
@@ -1550,11 +1553,17 @@ async function checkCardFaces(frame, regularColumns) {
         await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        // Rivals show the viewer's opening odds. The viewer sees their own dealt role.
-        assert.deepEqual(
-            await b.$$eval('#rivals .seat .identity', (els) => els.map((e) => e.textContent)),
-            Array(7).fill(myDealtRole === '潛伏戰線' ? '偏藍 42.86%' : '偏紅 42.86%')
-        );
+        // Three of the five remaining faction seats oppose the viewer. 刀鋒 always occupies one.
+        const openingBadges = await b.$$eval('#rivals .seat', seats => seats.map(el => ({
+            hero: game.view.players[Number(el.dataset.seat)].hero, badge: el.querySelector('.identity').textContent
+        })));
+        assert.equal(openingBadges.length, 7);
+        const hasBlade = openingBadges.some(p => p.hero === '刀鋒');
+        const opposing = myDealtRole === '潛伏戰線' ? '偏藍 ' : '偏紅 ';
+        for (const p of openingBadges) {
+            const percent = hasBlade ? (p.hero === '刀鋒' ? '60%' : '40%') : '42.86%';
+            assert.equal(p.badge, opposing + percent);
+        }
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
         await checkRivals(b, 2);
@@ -1677,7 +1686,7 @@ async function checkCardFaces(frame, regularColumns) {
         }
         assert.equal(await host.evaluate(() => game.view.players.find((p) => p.hero === '黑玫瑰').i), 0);
         assert.ok(await guest.evaluate(() => game.view.players.some((p) => !p.ai && p.hero === '六姐') &&
-            game.view.players.every((p) => !p.ai || p.hero !== '黑玫瑰')));
+            game.view.players.every(p => !p.ai || !['小馬哥', '閃靈', '黑玫瑰'].includes(p.hero))));
         await checkRivals(host, 7);
         await checkRivals(guest, 2);
         await checkPredictions(host);

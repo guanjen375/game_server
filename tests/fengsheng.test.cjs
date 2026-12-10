@@ -6038,8 +6038,9 @@ test('v4 識破 prices 潛伏老金 drawing five and returning two, but still st
     assert.match(response(true, '鎖定'), /^shipo\//);
 });
 
-test('黑玫瑰 stays human-only; 六姐 enters the BOT draft pool in v16 and older drafts still replay', () => {
+test('v40 reserves 小馬哥, 閃靈 and 黑玫瑰 for human picks and replays earlier draft pools', () => {
     const bots = botSeats(8);
+    const humanOnly = ['小馬哥', '閃靈', '黑玫瑰'];
     const seen = new Set();
     for (let seed = 1; seed <= 12; seed++) {
         const current = new Match(bots, seed);
@@ -6047,20 +6048,24 @@ test('黑玫瑰 stays human-only; 六姐 enters the BOT draft pool in v16 and ol
         const prior = new Match(bots, seed, 15);
         assert.ok(prior.players.every((p) => !['黑玫瑰', '六姐'].includes(p.hero)));
     }
-    assert.ok(seen.has('六姐') && !seen.has('黑玫瑰'));
+    assert.deepEqual([...seen].sort(), D.agents.filter(a => !a.special && !humanOnly.includes(a.name)).map(a => a.name).sort());
     for (const humans of [1, 2]) {
-        for (const pick of ['黑玫瑰', '六姐', '老槍']) {
+        for (const pick of [...humanOnly, '六姐', '老槍']) {
             const g = new Match(botSeats(8).map((s, i) => ({ ...s, ai: i >= humans })), 23);
             for (let i = 0; i < humans; i++) {
-                assert.ok(['黑玫瑰', '六姐'].every((name) => g.view(i).draft.heroes.includes(name)));
+                assert.ok(humanOnly.every(name => g.view(i).draft.heroes.includes(name)));
                 assert.ok(g.move(i, { hero: i === humans - 1 ? pick : '老鬼' }));
             }
-            assert.ok(g.players.filter((p) => p.ai).every((p) => p.hero !== '黑玫瑰'));
+            assert.ok(g.players.filter(p => p.ai).every(p => !humanOnly.includes(p.hero) && !g.heroes[p.hero].special));
+            assert.equal(new Set(g.players.map(p => p.hero)).size, 8);
             assert.equal(g.players[humans - 1].hero, pick);
             assert.equal(g.turn, g.events.find((e) => e.kind === 'deal').seat);
             assert.deepEqual(Match.replay(g.record()).players, g.players);
         }
     }
+    const previous = new Match(bots, 9, 39);
+    assert.deepEqual(previous.players.map(p => p.hero), ['六姐', '貝雷帽', '閃靈', '致命香水', '怪盜九九', '小馬哥', '老槍', '禮服蒙面人']);
+    assert.deepEqual(Match.replay(previous.record()).players, previous.players);
     const seats = botSeats().slice(0, 5);
     const old = new Match(seats, 3, 2);
     assert.deepEqual(old.players.map((p) => p.hero), ['黑玫瑰', '小馬哥', '致命香水', '貝雷帽', '情報處長']);

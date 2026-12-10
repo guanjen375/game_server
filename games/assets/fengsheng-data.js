@@ -408,6 +408,12 @@
     const v37Heroes = Object.fromEntries(v37Agents.map(a => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
+    function humanOnlyClassicHeroes(version = Infinity) {
+        if (version >= 40) return ['小馬哥', '閃靈', '黑玫瑰'];
+        if (version >= 12 && version < 16) return ['黑玫瑰', '六姐'];
+        return version >= 3 ? ['黑玫瑰'] : [];
+    }
+
     const lockedSkills = {
         ...previousSkills,
         亮劍: '可將手中的【試探】或【退回】當作鎖定直達情報傳出。收件人必收。',
@@ -608,6 +614,7 @@
         killMarkers,
         agents,
         heroes: byName,
+        humanOnlyClassicHeroes,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
             version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : byName,
         skills,

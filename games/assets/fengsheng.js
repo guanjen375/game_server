@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 39;
+    const currentRulesVersion = 40;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -211,9 +211,8 @@
 
         launch() {
             const available = this.available().heroes;
-            // Five-seat replays must shuffle the same pool, including Black Rose.
-            const botHeroes = available.filter((name) => !this.heroes[name].special && (this.rulesVersion < 3 || name !== '黑玫瑰') &&
-                (this.rulesVersion < 12 || this.rulesVersion >= 16 || name !== '六姐'));
+            const humanOnly = D.humanOnlyClassicHeroes(this.rulesVersion);
+            const botHeroes = available.filter(name => !this.heroes[name].special && !humanOnly.includes(name));
             if (this.rulesVersion >= 15) {
                 const eligible = this.shuffle(botHeroes.filter((name) => name !== '刀鋒'));
                 for (const p of this.players.filter((q) => this.isBlocker(q))) {

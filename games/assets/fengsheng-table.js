@@ -506,7 +506,7 @@
                 $('sniperRules').hidden = version < 18;
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28;
-                $('humanOnlyHeroes').textContent = version >= 33 ? '黑玫瑰與四名特殊角色僅供真人選用。' :
+                $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
                 $('specialRules').hidden = version < 33;
@@ -1008,7 +1008,8 @@
             const h = this.heroes[this.hero];
             $('draftPortrait').className = 'large-portrait' + (h ? ' agent-portrait' : '');
             $('draftPortrait').style = h ? agentArt(h) : '';
-            $('heroOrigin').textContent = h ? h.pack + ' · ' + h.gender + (h.special ? ' · 真人專用' : '') : '';
+            const humanOnly = h && (h.special || D.humanOnlyClassicHeroes(this.rulesVersion).includes(h.name));
+            $('heroOrigin').textContent = h ? h.pack + ' · ' + h.gender + (humanOnly ? ' · 真人專用' : '') : '';
             $('heroName').textContent = h?.name || '等候派遣';
             $('draftFileBtn').textContent = [me.role, h?.name, '詳情'].filter(Boolean).join(' · ');
             $('heroMeta').textContent = h
