@@ -409,6 +409,7 @@
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     function humanOnlyClassicHeroes(version = Infinity) {
+        if (version >= 42) return ['小馬哥', '黑玫瑰'];
         if (version >= 40) return ['小馬哥', '閃靈', '黑玫瑰'];
         if (version >= 12 && version < 16) return ['黑玫瑰', '六姐'];
         return version >= 3 ? ['黑玫瑰'] : [];
@@ -548,9 +549,13 @@
         亮劍: '你可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。這份情報無法被【調包】。',
         密令: '傳出直達情報時，你可下達密令，指定的收件人不能拒收。其他人仍可用【截獲】接手，這份情報全程不能被【調包】或【調虎離山】。'
     };
-    const skills = {
+    const v41Skills = {
         ...v40Skills,
         愛情: '自己的佈局階段限一次。選擇一名存活角色（可選自己），燒毀其面前的一張黑情報，或讓該角色摸兩張牌。【擊殺】放置的黑情報也可燒毀。'
+    };
+    const skills = {
+        ...v41Skills,
+        狙擊: '每局可用兩次。自己的佈局或爭奪階段，可燒毀一名存活角色（可選自己）面前的任意一張情報。任何回合收件結算時，也可在情報亮出後、判定勝負或瀕死前發動。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -627,7 +632,7 @@
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
-            version < 41 ? v40Skills : skills,
+            version < 41 ? v40Skills : version < 42 ? v41Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

@@ -504,6 +504,8 @@
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
+                $('sniperRules').textContent = version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或瀕死前出手。【擊殺】置入的黑情報直接結算。' :
+                    '閃靈的【狙擊】每局可用三次，座位會顯示剩餘次數。';
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28;
                 $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :

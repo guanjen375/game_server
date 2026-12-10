@@ -84,6 +84,172 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v42 admits 閃靈 to all three BOT camps while v41 keeps three own-turn shots', () => {
+    const bots = botSeats(8), camps = new Set();
+    for (let seed = 1; seed <= 32; seed++) {
+        const g = new Match(bots, seed, 42);
+        assert.ok(g.players.every(p => !['小馬哥', '黑玫瑰'].includes(p.hero) && !g.heroes[p.hero].special));
+        const sniper = g.players.find(p => p.hero === '閃靈');
+        if (sniper) {
+            assert.equal(sniper.sniperUsesLeft, 2);
+            camps.add(sniper.role);
+        }
+    }
+    assert.deepEqual(camps, new Set(['潛伏戰線', '軍情處', '打醬油']));
+    const old = factionTable(41, '老金', '閃靈', '貝雷帽');
+    old.turn = 0;
+    beginEffect(old, old.receiveIntel(old.players[2], 0));
+    assert.equal(old.prompt, null);
+    assert.equal(old.players[1].sniperUsesLeft, 3);
+    assert.match(D.skillsForVersion(41).狙擊, /每局可用三次/);
+    assert.match(D.skillsForVersion(42).狙擊, /每局可用兩次/);
+});
+
+test('v42 an off-turn sniper can break a revealed winning receipt and shares two shots with her own layout', () => {
+    const g = factionTable(42, '老金', '閃靈', '貝雷帽'), [sender, sniper, rival] = g.players;
+    g.turn = sender.i;
+    const blues = D.cards.filter(c => c.color === '藍' && c.delivery === '直達').slice(0, 5).map(c => c.id);
+    rival.intel = blues.slice(0, 2);
+    sender.hand = [blues[2]];
+    sniper.hand = [findCard(c => c.name === '截獲', new Set(blues), D.cards)];
+    beginEffect(g, g.transmitIntel(sender, blues[2], rival.i));
+    choose(g, rival, 'accept');
+    assert.equal(g.phase, '爭奪');
+    assert.equal(g.move(sniper.i, { key: 'skill/狙擊' }), false);
+    choose(g, sniper, 'pass');
+    assert.equal(g.phase, '結算');
+    assert.equal(g.winner, null);
+    assert.equal(g.intelCount(rival, '藍'), 3);
+    assert.equal(g.bot().key, 'skill/狙擊');
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, 'cancel');
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, rival.i);
+    assert.deepEqual(g.prompt.options.filter(o => o.label.includes('剛收下')).map(o => o.card), [blues[2]]);
+    choose(g, sniper, 'cancel');
+    assert.ok(sniper.concealed);
+    assert.equal(sniper.sniperUsesLeft, 2);
+    choose(g, sniper, g.bot().key);
+    assert.equal(g.bot().key, String(rival.i));
+    choose(g, sniper, rival.i);
+    choose(g, sniper, blues[2]);
+    assert.equal(g.bot().key, 'pass');
+    choose(g, sniper, 'pass');
+    assert.deepEqual(rival.intel, blues.slice(0, 2));
+    assert.equal(g.winner, null);
+    assert.equal(g.publicClues[rival.i].excluded.has(rival.role), false);
+    assert.equal(g.view(sender.i).players[sniper.i].sniperUsesLeft, 1);
+
+    beginEffect(g, g.runTurn(sniper));
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, rival.i);
+    choose(g, sniper, blues[0]);
+    assert.equal(g.move(sniper.i, { key: 'skill/狙擊' }), false);
+    assert.equal(sniper.sniperUsesLeft, 0);
+    beginEffect(g, g.receiveIntel(rival, blues[3], sender));
+    beginEffect(g, g.receiveIntel(rival, blues[4], sender));
+    assert.equal(g.winner, rival.role);
+});
+
+test('v42 狙擊 can save a teammate before a third black settles, while 擊殺 bypasses that window', () => {
+    const g = factionTable(42, '禮服蒙面人', '閃靈', '職業殺手'), [ally, sniper, killer] = g.players;
+    g.turn = killer.i;
+    const oldBlack = D.blackMarkers[ally.i][0], protectedBlack = D.killMarkers[ally.i][0];
+    const incoming = findCard(c => c.color === '黑', new Set(), D.cards);
+    ally.intel = [oldBlack, protectedBlack];
+    beginEffect(g, g.receiveIntel(ally, incoming, killer));
+    assert.equal(g.bot().key, 'skill/狙擊');
+    choose(g, sniper, g.bot().key);
+    choose(g, sniper, ally.i);
+    assert.equal(g.move(sniper.i, { key: String(protectedBlack) }), false);
+    choose(g, sniper, oldBlack);
+    choose(g, sniper, 'pass');
+    assert.match(g.prompt.text, /發動【英雄】/);
+    choose(g, ally, 'yes');
+    assert.deepEqual(ally.intel, [protectedBlack, incoming]);
+    assert.equal(ally.hand.length, 3);
+    assert.ok(!g.events.some(e => e.kind === 'dying'));
+    beginEffect(g, g.placeBlackIntel(killer, '擊殺'));
+    choose(g, killer, ally.i);
+    assert.equal(ally.alive, false);
+    assert.equal(sniper.sniperUsesLeft, 1);
+});
+
+test('v42 two shots in one settlement can burn different seats before a copied sniper and the recipient respond', () => {
+    const g = factionTable(42, '禮服蒙面人', '閃靈', '千面人', '老金'), [hero, sniper, mask, sender] = g.players;
+    g.turn = mask.i;
+    g.roundNo = 1;
+    beginEffect(g, g.playSpecialSkill(mask, '易容'));
+    choose(g, mask, sniper.i);
+    const blacks = D.cards.filter(c => c.color === '黑').slice(0, 2).map(c => c.id);
+    const blue = findCard(c => c.color === '藍', new Set(), D.cards);
+    sender.intel = [blue, D.blackMarkers[sender.i][0]];
+    g.turn = sender.i;
+    beginEffect(g, g.receiveIntel(hero, blacks[0], sender));
+    for (const [target, card] of [[hero, blacks[0]], [sender, blue]]) {
+        choose(g, sniper, 'skill/狙擊');
+        choose(g, sniper, target.i);
+        assert.equal(g.prompt.options.some(o => o.label.includes('剛收下')), target === hero);
+        choose(g, sniper, card);
+    }
+    choose(g, mask, 'pass');
+    choose(g, hero, 'yes');
+    assert.equal(sniper.sniperUsesLeft, 0);
+    assert.equal(mask.sniperUsesLeft, 2);
+    assert.deepEqual(hero.intel, []);
+    assert.equal(hero.hand.length, 3);
+    assert.ok(!hero.usedRoundBurn);
+    assert.equal(g.discard.filter(id => id === blacks[0]).length, 1);
+    beginEffect(g, g.receiveIntel(hero, blacks[1], sender));
+    choose(g, mask, 'pass');
+    choose(g, hero, 'yes');
+    assert.equal(hero.usedRoundBurn, '英雄');
+    assert.deepEqual(hero.intel, []);
+});
+
+test('v42 BOT 狙擊 weighs mixed true intel, wild black and the recipient’s likely camp', () => {
+    for (const [hero, seat, held, color, decision] of [
+        ['線報員', 2, ['紅', '藍'], '紅', 'skill/狙擊'],
+        ['偽造師', 2, ['藍', '黑'], '黑', 'skill/狙擊'],
+        ['線報員', 0, ['紅', '藍'], '紅', 'pass'],
+        ['貝雷帽', 2, ['紅', '紅'], '紅', 'pass'],
+        ['老金', 4, ['藍', '藍'], '藍', 'pass'],
+        ['貝雷帽', 2, [], '藍', 'pass']
+    ]) {
+        const g = factionTable(42, '老槍', '閃靈', '老鬼', '大美女', '六姐');
+        const target = g.players[seat], sniper = g.players[1];
+        g.assignHero(target, hero);
+        g.turn = 3;
+        const used = new Set(), card = color => findCard(c => c.color === color, used, D.cards);
+        target.intel = held.map(card);
+        beginEffect(g, g.receiveIntel(target, card(color)));
+        assert.equal(g.bot().key, decision);
+        choose(g, sniper, 'pass');
+        const wins = target.role !== '打醬油' && g.winningProgress(target, target.role) >= g.victoryThreshold(target);
+        assert.equal(g.winner, wins ? target.role : null);
+    }
+});
+
+test('v42 replay restores an off-turn 狙擊 at the card choice and after the burn', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 6, 42), sniper = g.players[0];
+    assert.ok(g.move(0, { hero: '閃靈' }));
+    while (!(g.phase === '結算' && g.prompt?.options.some(o => o.skill === '狙擊'))) {
+        assert.ok(g.prompt && g.actions.length < 200);
+        choose(g, g.players[g.prompt.seat], g.bot().key);
+    }
+    assert.notEqual(g.turn, sniper.i);
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, g.prompt.options.find(o => o.target != null).target);
+    const replay = Match.replay(g.record()), card = g.prompt.options.find(o => o.card != null).card;
+    assert.deepEqual(replay.view(0), g.view(0));
+    choose(g, sniper, card);
+    choose(replay, replay.players[0], card);
+    assert.equal(sniper.sniperUsesLeft, 1);
+    assert.deepEqual(replay.view(0), g.view(0));
+});
+
 test('v41 愛情 can draw for self or another seat with no black intel, and replays from the target prompt', () => {
     const seats = botSeats(8);
     seats[0].ai = false;
@@ -6153,7 +6319,7 @@ test('v40 reserves 小馬哥, 閃靈 and 黑玫瑰 for human picks and replays e
     const humanOnly = ['小馬哥', '閃靈', '黑玫瑰'];
     const seen = new Set();
     for (let seed = 1; seed <= 12; seed++) {
-        const current = new Match(bots, seed);
+        const current = new Match(bots, seed, 40);
         current.players.forEach((p) => seen.add(p.hero));
         const prior = new Match(bots, seed, 15);
         assert.ok(prior.players.every((p) => !['黑玫瑰', '六姐'].includes(p.hero)));
@@ -6161,7 +6327,7 @@ test('v40 reserves 小馬哥, 閃靈 and 黑玫瑰 for human picks and replays e
     assert.deepEqual([...seen].sort(), D.agents.filter(a => !a.special && !humanOnly.includes(a.name)).map(a => a.name).sort());
     for (const humans of [1, 2]) {
         for (const pick of [...humanOnly, '六姐', '老槍']) {
-            const g = new Match(botSeats(8).map((s, i) => ({ ...s, ai: i >= humans })), 23);
+            const g = new Match(botSeats(8).map((s, i) => ({ ...s, ai: i >= humans })), 23, 40);
             for (let i = 0; i < humans; i++) {
                 assert.ok(humanOnly.every(name => g.view(i).draft.heroes.includes(name)));
                 assert.ok(g.move(i, { hero: i === humans - 1 ? pick : '老鬼' }));
