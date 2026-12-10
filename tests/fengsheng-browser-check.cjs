@@ -257,7 +257,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 40, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 41, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -789,6 +789,26 @@ async function checkLove(page) {
     await page.click(pick);
     await page.waitForFunction(() => !game.running && !game.items.length && game.view.players[0].usedLove);
     assert.deepEqual(await page.evaluate(i => game.view.players[i].intel, target), [ordinary]);
+    assert.equal(await page.$('#actions [data-choice="skill/愛情/摸牌"]'), null);
+
+    const before = await page.evaluate(() => {
+        game.start(11);
+        game.choose({ hero: '大美女' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+        return game.view.players[0].hand.length;
+    });
+    assert.equal(await page.$('#actions [data-choice="skill/愛情"]'), null);
+    await page.click('#actions [data-choice="skill/愛情/摸牌"]');
+    assert.match(await page.$eval('#decision', el => el.textContent), /摸兩張牌（可選自己）/);
+    await page.click('#self .seat.target');
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.players[0].usedLove);
+    assert.equal(await page.evaluate(() => game.view.players[0].hand.length), before + 2);
+    await page.evaluate(() => game.openHistory());
+    const row = await page.$$eval('.history-row', rows => rows.find(el => el.textContent.includes('發動【愛情】')).textContent);
+    assert.match(row, /指定大美女摸兩張牌/);
+    assert.doesNotMatch(row, /黑情報|黑 \d|燒毀/);
+    await page.click('#logDialog [data-close]');
 }
 
 async function checkRoundBurn(page) {
@@ -1523,7 +1543,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
             ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
             ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
-            ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次.*【擊殺】放置的黑情報/],
+            ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次.*可選自己.*燒毀.*摸兩張牌.*【擊殺】放置的黑情報/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());

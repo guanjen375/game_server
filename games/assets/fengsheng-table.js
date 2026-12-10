@@ -29,7 +29,7 @@
     function blackIntelReport(view, cards, e, text) {
         const receipt = e.kind === 'intel';
         const rescue = e.kind === 'skill' && e.skill === '救美';
-        const love = e.kind === 'skill' && e.skill === '愛情';
+        const love = e.kind === 'skill' && e.skill === '愛情' && !e.drawCount;
         const autoBurn = e.kind === 'receiptResult' && e.burned;
         const removal = e.kind === 'burn' || love || rescue || autoBurn;
         const card = cards[e.card];

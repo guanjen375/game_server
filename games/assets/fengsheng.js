@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 40;
+    const currentRulesVersion = 41;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -1466,6 +1466,11 @@
             return ally >= 0.55 ? ally * 10 : -5;
         }
 
+        loveDrawScore(actor, target) {
+            const value = this.conspireDrawValue(actor, target, target.hand.length);
+            return value > 0 ? value : -Infinity;
+        }
+
         observeSupport(actor, target, action, id) {
             const giving = action === '調度', sniper = action === '狙擊';
             const ordinaryBurn = !sniper || !this.specialScoringColor(target, this.cards[id].color);
@@ -1494,6 +1499,11 @@
                 } else if (giving) {
                     selected = this.dispatchTargetScore(model, target);
                     best = Math.max(0, ...this.alivePlayers().filter(q => q.i !== actor.i && this.handSpace(q)).map(q => this.dispatchTargetScore(model, q)));
+                } else if (this.rulesVersion >= 41 && action === '愛情') {
+                    const burn = q => this.burnTargetScore(model, q, '愛情');
+                    const draw = q => this.loveDrawScore(model, q);
+                    selected = id == null ? draw(target) : burn(target);
+                    best = Math.max(0, ...this.alivePlayers().map(q => Math.max(burn(q), draw(q))));
                 } else if (this.intelCount(target, '黑') >= 3) {
                     selected = 35 * (2 * this.allyProb(model, target) - 1);
                     best = Math.max(0, selected);
@@ -3991,8 +4001,24 @@
             }
         }
 
-        *playLove(actor) {
+        *playLove(actor, grantDraw = false) {
             if (this.phase !== '佈局' || !this.canUseLove(actor)) return;
+            if (grantDraw) {
+                if (this.rulesVersion < 41) return;
+                const target = yield* this.chooseTargetFor(actor, '【愛情】指定一名存活角色摸兩張牌（可選自己）。',
+                    this.alivePlayers(), q => this.loveDrawScore(actor, q));
+                if (!target) return;
+                const gain = this.drawableCount(target, 2);
+                if (actor.i !== target.i && gain > 0) {
+                    if (actor.ai) this.observeSupport(actor, target, '愛情');
+                    this.publicClues[actor.i].helpful[target.i] += 0.8 * gain;
+                }
+                actor.usedTurn.愛情 = true;
+                this.event('skill', actor, actor.hero + '發動【愛情】，指定' + target.hero + '摸兩張牌',
+                    { skill: '愛情', target: target.i, targets: [target.i], drawCount: 2 });
+                this.draw(target, 2);
+                return;
+            }
             const target = yield* this.chooseTargetFor(actor, '【愛情】請選擇要燒毀 1 張黑情報的角色',
                 this.blackBurnTargets('愛情'), q => this.burnTargetScore(actor, q, '愛情'));
             if (!target) return;
@@ -4007,7 +4033,7 @@
             }
             if (id == null) return;
             if (actor.i !== target.i) this.publicClues[actor.i].helpful[target.i] += 1.8;
-            if (this.rulesVersion >= 25 && actor.ai) this.observeSupport(actor, target, '愛情');
+            if (this.rulesVersion >= 25 && actor.ai) this.observeSupport(actor, target, '愛情', id);
             if (!this.removeIntelCard(target, id, true, '愛情')) return;
             if (this.rulesVersion >= 26) actor.usedTurn.愛情 = true;
             else actor.usedOnce.愛情 = true;
@@ -5243,13 +5269,17 @@
                     })
                 );
             }
-            const loveTargets = this.canUseLove(p) ? this.blackBurnTargets('愛情') : [];
-            if (loveTargets.length) {
-                const bestLove = Math.max(...loveTargets.map(q => this.burnTargetScore(p, q, '愛情')));
-                opts.push(
-                    choice('skill/愛情', this.rulesVersion >= 26 ? '【愛情】燒毀一張黑情報' : '限定技 · 【愛情】燒毀黑情報',
-                        this.rulesVersion >= 26 || bestLove >= 13 ? bestLove : -3, { skill: '愛情' })
-                );
+            if (this.canUseLove(p)) {
+                const burns = this.blackBurnTargets('愛情');
+                const bestBurn = Math.max(...burns.map(q => this.burnTargetScore(p, q, '愛情')));
+                const bestDraw = this.rulesVersion >= 41 ? Math.max(...this.alivePlayers().map(q => this.loveDrawScore(p, q))) : -Infinity;
+                const best = Math.max(bestBurn, bestDraw);
+                // Sending ends the layout phase. Prefer a useful effect before the send (score 7), keeping the two effects in order.
+                const beforeSend = this.rulesVersion >= 41 && best > 0 ? Math.max(0, 8 - best) : 0;
+                if (burns.length) opts.push(choice('skill/愛情', this.rulesVersion >= 26 ? '【愛情】燒毀一張黑情報' : '限定技 · 【愛情】燒毀黑情報',
+                    this.rulesVersion >= 26 || bestBurn >= 13 ? bestBurn + beforeSend : -3, { skill: '愛情' }));
+                if (this.rulesVersion >= 41) opts.push(choice('skill/愛情/摸牌', '【愛情】指定一人摸兩張牌',
+                    bestDraw + beforeSend, { skill: '愛情' }));
             }
             if (
                 this.rulesVersion < 12 && !p.concealed &&
@@ -5503,8 +5533,8 @@
                     yield* this.playSniper(p);
                     continue;
                 }
-                if (ans === 'skill/愛情') {
-                    yield* this.playLove(p);
+                if (ans === 'skill/愛情' || ans === 'skill/愛情/摸牌') {
+                    yield* this.playLove(p, ans === 'skill/愛情/摸牌');
                     continue;
                 }
                 if (ans === 'skill/血染玫瑰') {

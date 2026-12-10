@@ -543,10 +543,14 @@
         棄卒保帥: '你傳出的情報每次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，將手牌補至八張。',
         悼亡: '每當一名角色陣亡，你將自己的手牌補至八張。'
     };
-    const skills = {
+    const v40Skills = {
         ...v36Skills,
         亮劍: '你可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。這份情報無法被【調包】。',
         密令: '傳出直達情報時，你可下達密令，指定的收件人不能拒收。其他人仍可用【截獲】接手，這份情報全程不能被【調包】或【調虎離山】。'
+    };
+    const skills = {
+        ...v40Skills,
+        愛情: '自己的佈局階段限一次。選擇一名存活角色（可選自己），燒毀其面前的一張黑情報，或讓該角色摸兩張牌。【擊殺】放置的黑情報也可燒毀。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -622,7 +626,8 @@
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
-            version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills : skills,
+            version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
+            version < 41 ? v40Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

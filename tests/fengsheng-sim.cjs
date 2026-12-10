@@ -112,8 +112,11 @@ class ObservedMatch extends Match {
             }
         }
         if (kind === 'skill' && detail.skill === '愛情') {
-            count('beauty', 'burns');
-            count('beauty', 'killerMarkersBurned', Number(!!this.cards[detail.card]?.protectedIntel));
+            if (detail.drawCount) count('beautyDrawTargets', relation(actor, this.players[detail.target]));
+            else {
+                count('beauty', 'burns');
+                count('beauty', 'killerMarkersBurned', Number(!!this.cards[detail.card]?.protectedIntel));
+            }
         }
         if (kind === 'skill' && detail.skill === '偷天' && version >= 16) {
             const [owner, dest] = detail.targets;

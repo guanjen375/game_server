@@ -84,6 +84,116 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v41 愛情 can draw for self or another seat with no black intel, and replays from the target prompt', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const draw = 'skill/愛情/摸牌';
+    for (const targetSeat of [0, 1]) {
+        const g = new Match(seats, 11, 41), beauty = g.players[0], target = g.players[targetSeat];
+        assert.ok(g.move(beauty.i, { hero: '大美女' }));
+        assert.ok(g.players.every(p => !p.intel.length));
+        assert.ok(!g.prompt.options.some(o => o.key === 'skill/愛情'));
+        choose(g, beauty, draw);
+        assert.deepEqual(g.prompt.options.filter(o => o.target != null).map(o => o.target), g.players.map(p => p.i));
+        choose(g, beauty, 'cancel');
+        assert.ok(!beauty.usedTurn.愛情);
+        choose(g, beauty, draw);
+        const replay = Match.replay(g.record());
+        const before = g.players.map(p => p.hand.slice()), top = g.pile.slice(-2).reverse();
+        choose(g, beauty, target.i);
+        choose(replay, replay.players[0], target.i);
+        assert.deepEqual(g.players.map(p => p.hand), before.map((hand, i) => i === targetSeat ? [...hand, ...top] : hand));
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.ok(g.view(0).players[0].usedLove);
+        assert.ok(!g.prompt.options.some(o => o.skill === '愛情'));
+        const use = g.events.find(e => e.skill === '愛情');
+        assert.equal(use.target, targetSeat);
+        assert.equal(use.drawCount, 2);
+        assert.equal(use.card, undefined);
+        assert.equal(g.events.find(e => e.kind === 'draw' && e.id > use.id).count, 2);
+    }
+    const old = new Match(seats, 11, 40);
+    assert.ok(old.move(0, { hero: '大美女' }));
+    assert.equal(old.move(0, { key: draw }), false);
+    assert.doesNotMatch(D.skillsForVersion(40).愛情, /摸兩張/);
+});
+
+test('v41 愛情 shares its use between drawing and burning 擊殺 and respects the eight-card hand limit', () => {
+    for (const handSize of [7, 8]) {
+        const g = factionTable(41, '大美女', '職業殺手', '貝雷帽', '老金');
+        const [beauty, , target, dead] = g.players;
+        const marker = D.killMarkers[target.i][0];
+        target.intel = [marker];
+        target.hand = D.cards.slice(0, handSize).map(c => c.id);
+        dead.alive = false;
+        beginEffect(g, g.runTurn(beauty));
+        choose(g, beauty, 'skill/愛情/摸牌');
+        assert.equal(g.move(beauty.i, { key: String(dead.i) }), false);
+        choose(g, beauty, target.i);
+        const draw = g.events.at(-1);
+        assert.deepEqual([draw.kind, draw.seat, draw.count], ['draw', target.i, 8 - handSize]);
+        assert.equal(target.hand.length, 8);
+        assert.deepEqual(target.intel, [marker]);
+        assert.equal(g.move(beauty.i, { key: 'skill/愛情' }), false);
+        beginEffect(g, g.runTurn(beauty));
+        choose(g, beauty, 'skill/愛情');
+        choose(g, beauty, target.i);
+        assert.deepEqual(target.intel, []);
+        assert.equal(target.hand.length, 8);
+        assert.equal(g.move(beauty.i, { key: 'skill/愛情/摸牌' }), false);
+    }
+});
+
+test('v41 BOT 愛情 compares a teammate’s black danger with the number of cards a recipient can use', () => {
+    for (const urgent of [true, false]) {
+        const g = factionTable(41, '老金', '大美女', '貝雷帽', '職業殺手');
+        const [ally, beauty, rival] = g.players;
+        g.publicClues.forEach((clue, i) => { if (i !== ally.i && i !== rival.i) clue.confirmed = null; });
+        assert.ok(g.roleProbs(null)[beauty.i].打醬油 > 0);
+        const directs = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        beauty.hand = directs.slice(0, 5);
+        g.pile = directs.slice(5);
+        g.players[5].hand = D.cards.filter(c => c.name === '試探').slice(0, 5).map(c => c.id);
+        ally.intel = [D.killMarkers[ally.i][0]];
+        if (urgent) ally.intel.push(D.blackMarkers[ally.i][0]);
+        rival.intel = D.killMarkers[rival.i].slice(0, 2);
+        beginEffect(g, g.runTurn(beauty));
+        assert.equal(beauty.hand.length, 8);
+        assert.equal(g.bot().key, urgent ? 'skill/愛情' : 'skill/愛情/摸牌');
+        choose(g, beauty, g.bot().key);
+        assert.equal(g.bot().key, String(ally.i));
+        choose(g, beauty, g.bot().key);
+        if (urgent) {
+            assert.equal(g.bot().key, String(D.killMarkers[ally.i][0]));
+            choose(g, beauty, g.bot().key);
+            assert.deepEqual(ally.intel, [D.blackMarkers[ally.i][0]]);
+        } else {
+            assert.equal(ally.hand.length, 2);
+            assert.deepEqual(ally.intel, [D.killMarkers[ally.i][0]]);
+        }
+        assert.equal(g.intelCount(rival, '黑'), 2);
+        assert.equal(g.roleProbs(null)[beauty.i][ally.role], 1);
+    }
+});
+
+test('v41 an independent beauty draws her last available card before sending and keeps the skill when only rivals have space', () => {
+    const g = factionTable(41, '老槍', '老鬼', '貝雷帽', '老金', '大美女');
+    const beauty = g.players[4];
+    const directs = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    beauty.hand = directs.slice(0, 4);
+    g.pile = directs.slice(4);
+    beginEffect(g, g.runTurn(beauty));
+    assert.equal(beauty.hand.length, 7);
+    assert.equal(g.bot().key, 'skill/愛情/摸牌');
+    choose(g, beauty, g.bot().key);
+    assert.equal(g.bot().key, String(beauty.i));
+    choose(g, beauty, g.bot().key);
+    assert.equal(beauty.hand.length, 8);
+    beginEffect(g, g.runTurn(beauty));
+    assert.equal(g.prompt.options.find(o => o.key === 'skill/愛情/摸牌').score, -Infinity);
+    assert.match(g.bot().key, /^send\//);
+});
+
 test('v39 閃靈 saves shots in a quiet contest and spends one to break an opponent’s pair', () => {
     const g = factionTable(39, '老槍', '閃靈', '老鬼', '大美女', '六姐');
     const [ally, sniper, rival, , neutral] = g.players;
