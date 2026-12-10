@@ -257,7 +257,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 44, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 45, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -938,6 +938,57 @@ async function checkProtectedBurnReport(page) {
     await page.setViewport(viewport);
 }
 
+async function checkAutomaticTranslation(page) {
+    const intel = await page.evaluate(() => {
+        game.start(132);
+        game.choose({ hero: '譯電員' });
+        game.clearPlayback();
+        const g = game.match, reader = g.players[0];
+        const sender = g.players.find(p => p.ai && !['刀鋒', '怪盜九九'].includes(p.hero));
+        const direct = g.cards.find(c => c.name === '直達情報' && c.color === '藍').id;
+        for (const p of g.players) p.hand = [];
+        reader.hand = [0, 1, 2, 6, 7, 8, 9];
+        sender.hand = [direct];
+        g.pile = [11, 10];
+        g.driver = g.transmitIntel(sender, direct, reader.i);
+        g.resume();
+        game.refresh(g.view(0), true);
+        return direct;
+    });
+    assert.equal(await page.$('#actions [data-choice="suyi"]'), null);
+    assert.ok(await page.$('#actions [data-choice="accept"]'));
+    assert.deepEqual(await page.evaluate(() => [game.view.transit.cardId, game.view.players[0].hand.length]), [intel, 8]);
+    assert.match(await page.$eval('#transitPanel', el => el.innerText), /藍情報/);
+    assert.ok(await page.evaluate(id => game.view.events.some(e => e.skill === '速譯' && e.card === id &&
+        e.text.includes('僅你可見')), intel));
+}
+
+async function checkRoseUses(page) {
+    await page.evaluate(() => {
+        game.start(132);
+        game.choose({ hero: '黑玫瑰' });
+        game.clearPlayback();
+        const g = game.match;
+        g.players[0].hand = [0, 6, 7];
+        g.pile = [11];
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
+        game.refresh(g.view(0), true);
+    });
+    const action = '#actions [data-choice="skill/血染玫瑰"]';
+    assert.match(await page.$eval('#self .skill-uses', el => el.textContent), /血染玫瑰剩 2 次/);
+    await page.click(action);
+    await page.click('.seat.target[data-seat="1"]');
+    await page.waitForSelector('#actions [data-choice="done"]', { visible: true });
+    assert.match(await page.$eval('#decision', el => el.textContent), /至多 2 張黑情報/);
+    await page.click('#actions [data-choice="done"]');
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.phase === '佈局');
+    assert.equal(await page.$(action), null);
+    assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /血染玫瑰剩 1 次/);
+    await page.click('#inspectBtn');
+    assert.match(await page.$eval('#detail .skill-list', el => el.textContent), /血染玫瑰（剩 1 次，本回合已用）/);
+    await page.click('#detailDialog [data-close]');
+}
+
 async function checkSniperUses(page) {
     const cards = await page.evaluate(() => {
         game.start(132);
@@ -959,7 +1010,8 @@ async function checkSniperUses(page) {
         if (index === 1) {
             await page.waitForFunction(() => !game.running && !game.items.length);
             incoming = await page.evaluate(() => {
-                const g = game.match, id = g.pile.pop();
+                const g = game.match;
+                const [id] = g.pile.splice(g.pile.findIndex(card => g.cards[card].color === '紅'), 1);
                 g.turn = 1;
                 g.driver = g.receiveIntel(g.players[2], id, g.players[1]);
                 g.resume();
@@ -1496,7 +1548,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
         assert.match(await b.$eval('#roundBurnRules:not([hidden])', el => el.textContent), /每人每輪最多自動燒毀一張/);
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前/);
-        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '小馬哥、黑玫瑰與四名特殊角色僅供真人選用。');
+        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -1525,7 +1577,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(freshCard.meter, /真 0\/3/);
         await b.evaluate(() => game.start(1));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
-        // The opening player can copy the independently dealt 職業殺手 in this draft.
+        // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => game.start(144));
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), false);
         await b.click('#showAllFactions');
@@ -1546,10 +1598,10 @@ async function checkCardFaces(frame, regularColumns) {
         assert.ok(await b.evaluate(() => game.match.players[0].hero === '千面人' && game.match.players.slice(1).every(p => !FengshengData.heroes[p.hero].special)));
         await b.waitForSelector('#actions [data-choice="skill/易容"]');
         await b.click('#actions [data-choice="skill/易容"]');
-        const killerSeat = await b.evaluate(() => game.view.players.find(p => p.hero === '職業殺手').i);
-        await b.click('#rivals .seat.target[data-seat="' + killerSeat + '"]');
-        await b.waitForFunction(() => !game.running && !game.items.length && game.view.prompt.includes('【擊殺】'));
-        assert.match(await b.$eval('#self .seat-title', el => el.textContent), /千面人・職業殺手/);
+        const copied = await b.evaluate(() => game.view.players.find(p => p.ai));
+        await b.click('#rivals .seat.target[data-seat="' + copied.i + '"]');
+        await b.waitForFunction(hero => !game.running && !game.items.length && game.view.players[0].hero === hero, {}, copied.hero);
+        assert.ok((await b.$eval('#self .seat-title', el => el.textContent)).includes('千面人・' + copied.hero));
         await b.click('#inspectBtn');
         assert.match(await b.$eval('#detail', el => el.textContent), /易容.*本輪已使用/);
         await b.click('#detailDialog [data-close]');
@@ -1559,20 +1611,20 @@ async function checkCardFaces(frame, regularColumns) {
             ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
             ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
             ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
-            ['老槍', /其他存活角色摸三張牌.*自己摸兩張牌/], ['大美女', /愛情.*佈局階段限一次.*可選自己.*燒毀.*摸兩張牌.*【擊殺】放置的黑情報/],
+            ['老槍', /指定自己.*摸三張牌.*指定他人.*摸四張牌/], ['大美女', /愛情.*佈局階段限一次.*可選自己.*燒毀.*摸兩張牌.*【擊殺】放置的黑情報/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
             const detail = await b.$eval('#heroDetail', el => el.textContent);
             assert.match(detail, rule);
             const origin = await b.$eval('#heroOrigin', el => el.textContent);
-            assert.equal(origin.includes('真人專用'), ['小馬哥', '黑玫瑰'].includes(hero));
+            assert.equal(origin.includes('真人專用'), hero === '職業殺手');
             if (hero === '職業殺手') assert.doesNotMatch(detail, /第一輪|盲打|BOT/);
             if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /每次獲得.*自動燒毀你剛收到的黑情報，每輪最多燒毀一張/);
         }
         await revealPage(b, '[data-hero="譯電員"]');
         await b.click('[data-hero="譯電員"]');
-        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸一張牌/);
+        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸兩張牌/);
         await draft(b, '黑玫瑰');
         await b.waitForFunction(() => game.match.actions.some((action) => action.seat === 7 && action.key));
         assert.deepEqual(await b.evaluate(() => [game.seat, game.match.events.find((e) => e.kind === 'turn').seat]), [0, 7]);
@@ -1589,16 +1641,14 @@ async function checkCardFaces(frame, regularColumns) {
         await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        // Three of the five remaining faction seats oppose the viewer. 刀鋒 always occupies one.
+        // Each BOT, including 刀鋒, can occupy any of the seven remaining seats.
         const openingBadges = await b.$$eval('#rivals .seat', seats => seats.map(el => ({
             hero: game.view.players[Number(el.dataset.seat)].hero, badge: el.querySelector('.identity').textContent
         })));
         assert.equal(openingBadges.length, 7);
-        const hasBlade = openingBadges.some(p => p.hero === '刀鋒');
         const opposing = myDealtRole === '潛伏戰線' ? '偏藍 ' : '偏紅 ';
         for (const p of openingBadges) {
-            const percent = hasBlade ? (p.hero === '刀鋒' ? '60%' : '40%') : '42.86%';
-            assert.equal(p.badge, opposing + percent);
+            assert.equal(p.badge, opposing + '42.86%');
         }
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
@@ -1630,6 +1680,8 @@ async function checkCardFaces(frame, regularColumns) {
         await checkRoundBurn(b);
         await checkProtectedBurnReport(b);
         await checkInquiry(b);
+        await checkAutomaticTranslation(b);
+        await checkRoseUses(b);
         await checkSniperUses(b);
         await checkJinGift(b);
         await checkEndTurnDiscard(b);
@@ -1722,7 +1774,7 @@ async function checkCardFaces(frame, regularColumns) {
         }
         assert.equal(await host.evaluate(() => game.view.players.find((p) => p.hero === '黑玫瑰').i), 0);
         assert.ok(await guest.evaluate(() => game.view.players.some((p) => !p.ai && p.hero === '六姐') &&
-            game.view.players.every(p => !p.ai || !['小馬哥', '黑玫瑰'].includes(p.hero))));
+            game.view.players.every(p => !p.ai || FengshengData.canDraftHero(FengshengData.heroes[p.hero], p, game.view.rulesVersion))));
         await checkRivals(host, 7);
         await checkRivals(guest, 2);
         await checkPredictions(host);

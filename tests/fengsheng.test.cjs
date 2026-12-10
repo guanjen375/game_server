@@ -3173,8 +3173,8 @@ test('v22 譯電員 privately views the intel and draws once per receipt or repl
     swapper.hand = [swap];
     g.pile = [1, 0];
     beginEffect(g, g.transmitIntel(sender, direct, reader.i));
-    assert.match(D.skills.速譯, /查看這張情報並摸一張牌/);
-    assert.doesNotMatch(D.skills.速譯, /破譯/);
+    assert.match(D.skillsForVersion(22).速譯, /查看這張情報並摸一張牌/);
+    assert.doesNotMatch(D.skillsForVersion(22).速譯, /破譯/);
     assert.match(D.skillsForVersion(21).速譯, /【破譯】/);
     for (const card of [direct, swap]) {
         assert.equal(g.view(reader.i).transit.cardId, null);
@@ -7307,4 +7307,468 @@ test('v12 棄卒保帥 is optional once on an opponent’s swap, fills to six an
     assert.deepEqual(g.players[1].intel, [swap]);
     g.turn = 1;
     assert.ok(g.triggerQizu(jin, '調包').next().done);
+});
+
+class UniformOpening extends OpeningDeal {
+    factionBotRoster(shuffled) { return shuffled; }
+}
+
+test('v45 shares the 20/15/15 draft pools across humans, neutral BOTs and faction BOTs', () => {
+    const reserved = ['職業殺手', '攝影師', '偽造師', '線報員', '千面人'];
+    const roster = Object.keys(D.heroesForVersion(45));
+    for (const chosen of reserved) {
+        const seats = botSeats(8);
+        seats[0].ai = seats[2].ai = false;
+        const g = new OpeningDeal(seats, 132, 45);
+        assert.deepEqual(g.view(0).draft.heroes, roster);
+        assert.equal(roster.length, 20);
+        for (const bot of [g.players.find(p => p.ai && !D.campColors[p.role]), g.players.find(p => p.ai && D.campColors[p.role])]) {
+            assert.deepEqual(g.available(bot).heroes, roster.filter(h => !reserved.includes(h)));
+            for (const hero of reserved) {
+                assert.equal(g.assignHero(bot, hero), false);
+                assert.equal(g.move(bot.i, { hero }), false);
+                assert.equal(bot.hero, null);
+            }
+        }
+        assert.ok(g.move(0, { hero: chosen }));
+        assert.ok(g.players.every(p => p.i === 0 || !p.hero));
+        assert.ok(!g.view(2).draft.heroes.includes(chosen));
+        assert.equal(g.move(2, { hero: chosen }), false);
+        assert.ok(g.move(2, { hero: '老鬼' }));
+        assert.equal(g.players[0].hero, chosen);
+        assert.equal(new Set(g.players.map(p => p.hero)).size, 8);
+        assert.ok(g.players.filter(p => p.ai).every(p => !reserved.includes(p.hero)));
+    }
+    for (const Table of [OpeningDeal, UniformOpening]) {
+        const pools = { faction: new Set(), neutral: new Set() };
+        for (let seed = 1; seed <= 96; seed++) {
+            const g = new Table(botSeats(8), seed, 45);
+            for (const p of g.players) pools[D.campColors[p.role] ? 'faction' : 'neutral'].add(p.hero);
+            assert.equal(new Set(g.players.map(p => p.hero)).size, 8);
+        }
+        for (const pool of Object.values(pools)) assert.deepEqual(pool, new Set(roster.filter(h => !reserved.includes(h))));
+    }
+    const model = D.draftBalanceForVersion(45);
+    assert.deepEqual([model.candidates, model.finalists], [8, 5]);
+    assert.deepEqual(model.rules, D.draftBalanceForVersion(44).rules);
+    for (const h of reserved.slice(1)) assert.equal(model.strength[h], D.draftBalanceForVersion(44).strength[h]);
+});
+
+test('v45 a human can open as 職業殺手 and use 擊殺; room draft validates player order and uniqueness', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 132, 45);
+    assert.ok(g.move(0, { hero: '職業殺手' }));
+    assert.match(g.prompt.text, /擊殺/);
+    choose(g, g.players[0], 1);
+    assert.ok(g.events.some(e => e.skill === '擊殺' && e.target === 1));
+    assert.ok(g.players[1].intel.some(id => g.cards[id].name === '擊殺'));
+    assert.deepEqual(Match.replay(g.record()).events, g.events);
+
+    const table = startTable('fengsheng', ['human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot', 'bot']);
+    let state = table.start();
+    const pick = (seat, hero) => table.command({ action: 'move', seat, decision: state.views[seat].decision, move: { hero } });
+    assert.equal(state.views[0].draft.heroes.length, 20);
+    state = pick(0, '職業殺手');
+    assert.throws(() => pick(1, '職業殺手'));
+    state = pick(1, '攝影師');
+    const players = state.views[0].players;
+    assert.deepEqual(players.slice(0, 2).map(p => p.hero), ['職業殺手', '攝影師']);
+    assert.ok(players.filter(p => p.ai).every(p => D.canDraftHero(D.heroes[p.hero], p, 45)));
+    assert.equal(new Set(players.map(p => p.hero)).size, 8);
+});
+
+test('v45 合謀 gives only the designated seat 4 or 3 cards, scores the actual available space', () => {
+    for (const [target, before, gain] of [[0, 3, 3], [1, 2, 4], [0, 7, 1], [1, 6, 2], [1, 8, 0]]) {
+        const g = factionTable(45, '老槍');
+        const [gun, ally] = g.players;
+        gun.hand = [0, 1, 2, 3];
+        ally.hand = [4, 5];
+        const dest = g.players[target];
+        dest.hand = Array.from({ length: before }, (_, i) => i);
+        const hands = g.players.map(p => p.hand.slice());
+        beginEffect(g, g.grantDraw(gun, '合謀'));
+        const option = g.prompt.options.find(o => o.target === dest.i);
+        assert.match(option.label, new RegExp('可摸 ' + gain + ' 張'));
+        assert.equal(option.score, g.conspireDrawValue(gun, dest, before, gain));
+        assert.ok(!g.prompt.options.some(o => o.key === 'pass'));
+        choose(g, gun, dest.i);
+        assert.deepEqual(g.players.map(p => p.hand.length), hands.map((cards, i) => cards.length + (i === target ? gain : 0)));
+        assert.equal(g.events.find(e => e.skill === '合謀' && e.target != null).target, target);
+    }
+    const g = factionTable(45, '老槍');
+    const [gun, ally] = g.players;
+    gun.hand = [0, 1, 2, 3, 4, 5];
+    beginEffect(g, g.runTurn(gun));
+    assert.equal(g.phase, '佈局');
+    assert.match(g.prompt.text, /合謀/);
+    assert.equal(gun.hand.length, 8);
+    assert.equal(g.prompt.options.find(o => o.target === gun.i).score, 0);
+    assert.ok(g.prompt.options.find(o => o.target === ally.i).score > 0);
+    assert.notEqual(g.bot().key, String(gun.i));
+});
+
+test('v45 速譯 automatically inspects each arrival and replacement, even at seven or eight cards', () => {
+    for (const start of [4, 7, 8]) {
+        const g = factionTable(45, '譯電員', '六姐', '老槍');
+        const [reader, sender, swapper, observer] = g.players;
+        const direct = 3, swap = findCard(c => c.name === '調包' && c.color === '紅');
+        reader.hand = Array.from({ length: start }, (_, i) => 4 + i);
+        sender.hand = [direct];
+        swapper.hand = [swap];
+        g.pile = [10, 2, 1, 0, 4];
+        beginEffect(g, g.transmitIntel(sender, direct, reader.i));
+        for (const id of [direct, swap]) {
+            const used = g.events.findLast(e => e.skill === '速譯');
+            const view = g.view(reader.i);
+            assert.equal(view.intelHistory.find(f => f.id === used.id).transit.cardId, id);
+            assert.ok(!g.prompt?.options.some(o => o.key === 'suyi'));
+            assert.equal(g.move(reader.i, { key: 'suyi' }), false);
+            assert.equal(view.events.find(e => e.id === used.id).card, id);
+            const publicEvent = g.view(observer.i).events.find(e => e.id === used.id);
+            assert.equal(publicEvent.card, undefined);
+            assert.doesNotMatch(publicEvent.text, /紅情報|藍情報|黑情報/);
+            if (id === direct) {
+                assert.equal(reader.hand.length, Math.min(8, start + 2));
+                assert.equal(view.transit.cardId, direct);
+                assert.equal(g.view(observer.i).transit.cardId, null);
+                choose(g, reader, 'accept');
+                choose(g, swapper, 'swap/' + swap);
+            }
+        }
+        assert.equal(reader.hand.length, Math.min(8, start + 4));
+        assert.deepEqual(g.events.filter(e => e.skill === '速譯').map(e => e.seat), [reader.i, reader.i]);
+        assert.deepEqual(reader.intel, [swap]);
+    }
+});
+
+test('v45 速譯 triggers on face-up text and forced receipt without a skill decision', () => {
+    for (const forced of [false, true]) {
+        const g = factionTable(45, '刀鋒', '譯電員');
+        const [sender, reader] = g.players;
+        const id = forced ? 0 : findCard(c => c.delivery === '文本' && c.color === '紅');
+        sender.hand = [id];
+        g.pile = [3, 2, 1];
+        beginEffect(g, g.transmitIntel(sender, id, forced ? reader.i : null));
+        if (forced) {
+            choose(g, sender, 'seal');
+            assert.deepEqual(reader.intel, [id]);
+        } else {
+            assert.ok(g.transit.faceUp);
+            assert.equal(g.prompt.seat, reader.i);
+        }
+        assert.ok(!g.prompt?.options.some(o => o.key === 'suyi'));
+        assert.deepEqual(reader.hand, [1, 2]);
+        assert.equal(g.events.filter(e => e.skill === '速譯').length, 1);
+    }
+});
+
+function roseTurn(g, top) {
+    const actor = g.players[0];
+    g.pile = [top, 2, 1]; // After the normal draw the judgment is the final card in this deck.
+    beginEffect(g, g.runTurn(actor));
+    return actor;
+}
+
+function judgeV45Rose(g, target) {
+    const rose = g.players[0], pile = g.pile.slice(), uses = rose.roseUsesLeft;
+    choose(g, rose, 'skill/血染玫瑰');
+    assert.equal(g.move(rose.i, { key: String(rose.i) }), false);
+    choose(g, rose, target.i);
+    assert.deepEqual(g.pile, pile);
+    assert.equal(rose.roseUsesLeft, uses - 1);
+    const judgment = g.events.findLast(e => e.skill === '血染玫瑰' && e.card != null);
+    assert.equal(judgment.card, pile.at(-1));
+    assert.equal(judgment.target, target.i);
+}
+
+test('v45 血染玫瑰 places at most two on black, one on each true color, all on the declared target', () => {
+    for (const [top, limit] of [[11, 2], [0, 1], [3, 1]]) {
+        const g = factionTable(45, '黑玫瑰', '老金');
+        const [rose, target] = g.players;
+        rose.hand = [6, 7, 8];
+        roseTurn(g, top);
+        judgeV45Rose(g, target);
+        for (let i = 0; i < limit; i++) {
+            assert.ok(g.prompt.options.some(o => o.key === 'done'));
+            assert.ok(g.prompt.options.filter(o => o.card != null).every(o => o.placeAt === target.i));
+            choose(g, rose, 6 + i);
+            assert.deepEqual(target.intel, [6, 7].slice(0, i + 1));
+        }
+        assert.equal(g.move(rose.i, { key: '8' }), false);
+        assert.equal(g.events.filter(e => e.kind === 'intel' && e.seat === target.i).length, limit);
+        assert.ok(g.players.every(p => p === target || !p.intel.length));
+        assert.equal(rose.concealed, false);
+    }
+});
+
+test('v45 血染玫瑰 spends on judgment, retains a cancelled charge, resets only the turn limit', () => {
+    const g = factionTable(45, '黑玫瑰', '老金');
+    const [rose, target] = g.players;
+    rose.hand = [6, 7, 8];
+    for (const remaining of [1, 0]) {
+        roseTurn(g, 11);
+        choose(g, rose, 'skill/血染玫瑰');
+        choose(g, rose, 'cancel');
+        assert.equal(rose.roseUsesLeft, remaining + 1);
+        judgeV45Rose(g, target);
+        choose(g, rose, 'done');
+        assert.deepEqual(target.intel, []);
+        assert.ok(!g.prompt.options.some(o => o.skill === '血染玫瑰'));
+        assert.equal(g.move(rose.i, { key: 'skill/血染玫瑰' }), false);
+        const v = g.view(rose.i);
+        assert.equal(v.players[0].roseUsesLeft, remaining);
+        assert.equal(v.players[0].usedRose, true);
+        assert.equal(v.publicSeatHistory[0].at(-1).roseUsesLeft, remaining);
+        choose(g, rose, 'send/1');
+        choose(g, rose, target.i);
+        choose(g, target, 'accept');
+        if (g.prompt) choose(g, rose, 'pass');
+        assert.equal(g.prompt, null);
+        target.intel = [];
+    }
+    roseTurn(g, 11);
+    assert.equal(g.move(rose.i, { key: 'skill/血染玫瑰' }), false);
+    assert.equal(g.view(rose.i).players[0].usedRose, undefined);
+    assert.equal(g.events.filter(e => e.kind === 'reveal' && e.skill === '血染玫瑰').length, 1);
+    assert.equal(g.events.filter(e => e.text.includes('本次未置入黑情報')).length, 2);
+});
+
+test('v45 血染玫瑰 stops on the first lethal black and on a victory before the second placement', () => {
+    for (const endsGame of [false, true]) {
+        const g = factionTable(45, '黑玫瑰', '老金');
+        const [rose, , target] = g.players;
+        if (endsGame) for (const p of g.players) if (p !== target && p.role === target.role) p.alive = false;
+        target.intel = [9, 10];
+        rose.hand = [6, 7];
+        roseTurn(g, 11);
+        judgeV45Rose(g, target);
+        choose(g, rose, 6);
+        assert.equal(target.alive, false);
+        assert.equal(Boolean(g.winner), endsGame);
+        assert.ok(rose.hand.includes(7));
+        assert.equal(g.events.filter(e => e.skill === '血染玫瑰' && e.text.includes('張黑情報置於')).length, 1);
+        assert.ok(!g.prompt?.options.some(o => o.key === '7'));
+    }
+});
+
+test('v45 newly eligible BOTs operate 英雄本色, 血染玫瑰 and neutral 刀鋒 密令', () => {
+    const open = seed => {
+        const g = new UniformOpening(botSeats(8), seed, 45);
+        for (const p of g.players) {
+            p.hand = [];
+            if (p.sniperUsesLeft != null) p.sniperUsesLeft = 0;
+        }
+        return g;
+    };
+    const g = open(1), blade = g.players[4], rose = g.players[0];
+    assert.equal(blade.hero, '刀鋒');
+    assert.equal(blade.role, '打醬油');
+    assert.equal(rose.hero, '黑玫瑰');
+    assert.ok(g.roleProbs(rose)[blade.i].打醬油 > 0);
+    const ret = findCard(c => c.name === '退回' && c.color === '黑');
+    const probe = findCard(c => c.name === '試探' && c.delivery !== '直達');
+    blade.hand = [0, ret, probe];
+    for (const id of [ret, probe]) {
+        assert.equal(g.directSendSkill(blade, g.cards[id]), null);
+        assert.ok(g.buildPlayOptions(blade).some(o => o.key === 'send/' + id));
+        assert.ok(!g.buildPlayOptions(blade).some(o => o.key === 'sendDirect/' + id));
+    }
+    beginEffect(g, g.transmitIntel(blade, 0, rose.i));
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['seal', 'unlocked', 'cancel']);
+    const order = g.bot();
+    assert.ok(['seal', 'unlocked'].includes(order.key));
+    choose(g, blade, order.key);
+    assert.ok(!g.transit.blade && !g.publicClues[blade.i].excluded.has('打醬油'));
+    assert.equal(g.transit.cardId, 0);
+
+    const rg = open(1), r = rg.players[0];
+    const foe = rg.players.find(p => D.campColors[p.role] && p.role !== r.role);
+    for (const p of rg.players) rg.publicClues[p.i].confirmed = p.role;
+    r.hand = [6, 7];
+    foe.intel = [8, 9];
+    roseTurn(rg, 11);
+    assert.equal(rg.bot().key, 'skill/血染玫瑰');
+    choose(rg, r, rg.bot().key);
+    assert.equal(rg.bot().key, String(foe.i));
+    choose(rg, r, rg.bot().key);
+    assert.ok(['6', '7'].includes(rg.bot().key));
+    choose(rg, r, rg.bot().key);
+    assert.ok(!foe.alive);
+
+    const mg = open(2), ma = mg.players[1];
+    assert.equal(ma.hero, '小馬哥');
+    const enemy = mg.players.find(p => D.campColors[p.role] && p.role !== ma.role);
+    for (const p of mg.players) mg.publicClues[p.i].confirmed = p.role;
+    enemy.intel = [8, 9];
+    beginEffect(mg, mg.receiveIntel(ma, 6, enemy));
+    assert.match(mg.prompt.text, /英雄本色/);
+    assert.equal(mg.bot().key, String(enemy.i));
+    choose(mg, ma, mg.bot().key);
+    assert.ok(!enemy.alive);
+    assert.deepEqual(ma.intel, []);
+});
+
+test('v45 only a faction 亮劍 converts the card and publicly rules out a neutral blade', () => {
+    for (const role of ['潛伏戰線', '軍情處', '打醬油']) {
+        const g = new UniformOpening(botSeats(8), 1, 45);
+        const blade = g.players.find(p => p.hero === '刀鋒');
+        const target = g.players.find(p => p !== blade);
+        const old = blade.role;
+        const exchange = g.players.find(p => p.role === role);
+        for (const [p, newRole] of [[exchange, old], [blade, role]]) {
+            p.role = newRole;
+            p.camp = D.camps[newRole];
+        }
+        const observer = g.players.find(p => p !== blade && p !== target);
+        for (const p of g.players) p.hand = [];
+        const id = findCard(c => c.name === '退回' && c.color === '黑');
+        blade.hand = [id];
+        assert.ok(g.roleProbs(observer)[blade.i].打醬油 > 0);
+        if (role === '打醬油') {
+            assert.equal(g.transmitIntel(blade, id, target.i, '亮劍').next().value, false);
+            assert.deepEqual(blade.hand, [id]);
+            continue;
+        }
+        assert.equal(g.directSendSkill(blade, g.cards[id]), '亮劍');
+        beginEffect(g, g.transmitIntel(blade, id, target.i, '亮劍'));
+        choose(g, blade, 'unlocked');
+        assert.equal(g.cards[g.transit.cardId].color, D.campColors[role]);
+        assert.ok(g.transit.protectedFromSwap);
+        assert.equal(g.view(observer.i).transit.cardId, null);
+        const beliefs = g.roleProbs(observer)[blade.i];
+        assert.equal(beliefs.打醬油, 0);
+        assert.ok(beliefs.潛伏戰線 > 0 && beliefs.軍情處 > 0);
+    }
+});
+
+test('v45 BOT reevaluates each 血染玫瑰 placement and may choose zero, one or two', () => {
+    for (const [top, opposing, count] of [[11, false, 0], [0, true, 1], [11, true, 2]]) {
+        const g = new UniformOpening(botSeats(8), 1, 45);
+        const rose = g.players[0];
+        for (const p of g.players) {
+            p.hand = [];
+            g.publicClues[p.i].confirmed = p.role;
+            if (p.sniperUsesLeft != null) p.sniperUsesLeft = 0;
+        }
+        const target = g.players.find(p => p !== rose && D.campColors[p.role] &&
+            ((p.role !== rose.role) === opposing) && !['怪盜九九', '禮服蒙面人', '小馬哥'].includes(p.hero));
+        rose.hand = [6, 7, 8];
+        roseTurn(g, top);
+        judgeV45Rose(g, target);
+        while (g.prompt?.options.some(o => o.key === 'done')) choose(g, rose, g.bot().key);
+        assert.equal(target.intel.length, count);
+        assert.ok(target.intel.every(id => g.cards[id].color === '黑'));
+    }
+});
+
+test('v45 the reader can inspect the replacement before the next responder intercepts it', () => {
+    const g = factionTable(45, '譯電員', '六姐', '老槍', '大美女');
+    const [reader, sender, swapper, interceptor] = g.players;
+    const swap = findCard(c => c.name === '調包');
+    const intercept = findCard(c => c.name === '截獲');
+    sender.hand = [0];
+    swapper.hand = [swap];
+    interceptor.hand = [intercept];
+    g.pile = [9, 8, 7, 6, 5];
+    beginEffect(g, g.transmitIntel(sender, 0, reader.i));
+    assert.deepEqual(reader.hand, [5, 6]);
+    choose(g, reader, 'accept');
+    choose(g, swapper, 'swap/' + swap);
+    assert.equal(g.prompt.seat, interceptor.i);
+    assert.deepEqual(reader.hand, [5, 6, 7, 8]);
+    choose(g, interceptor, 'intercept/' + intercept);
+    assert.deepEqual(interceptor.intel, [swap]);
+    assert.deepEqual(reader.intel, []);
+});
+
+test('v45 a rose placement resolves the ordinary black skill and can draw the judged card before the next placement', () => {
+    const g = factionTable(45, '黑玫瑰', '禮服蒙面人');
+    const [rose, mask] = g.players;
+    rose.hand = [6, 7];
+    roseTurn(g, 11);
+    judgeV45Rose(g, mask);
+    choose(g, rose, 6);
+    assert.equal(g.prompt.seat, mask.i);
+    assert.ok(g.pile.includes(11));
+    choose(g, mask, 'yes');
+    assert.equal(mask.hand[0], 11);
+    assert.deepEqual(mask.intel, []);
+    assert.ok(mask.usedRoundBurn);
+    choose(g, rose, 7);
+    choose(g, mask, 'yes');
+    assert.deepEqual(mask.intel, [7]);
+    assert.equal(mask.hand.length, 6);
+});
+
+test('v45 a living 偽造師 can win from the first rose placement and the second black stays in hand', () => {
+    const seats = botSeats(8);
+    seats[0].ai = seats[1].ai = false;
+    const g = new OpeningDeal(seats, 132, 45);
+    assert.ok(g.move(0, { hero: '黑玫瑰' }));
+    assert.ok(g.move(1, { hero: '偽造師' }));
+    const [rose, target] = g.players;
+    for (const p of g.players) {
+        p.hand = [];
+        if (p.sniperUsesLeft != null) p.sniperUsesLeft = 0;
+    }
+    target.intel = [9, 10];
+    rose.hand = [6, 7];
+    roseTurn(g, 11);
+    judgeV45Rose(g, target);
+    choose(g, rose, 6);
+    assert.ok(target.alive && g.winner === target.role);
+    assert.ok(rose.hand.includes(7));
+    assert.deepEqual(target.intel, [9, 10, 6]);
+});
+
+test('v45 BOTs value automatic 速譯 draws from actual hand space and their view of the reader', () => {
+    const g = factionTable(45, '老槍', '譯電員', '六姐');
+    const [ally, reader, enemy] = g.players;
+    const tr = { holder: reader.i, sender: ally.i, delivery: '直達', dir: 1, visited: new Set() };
+    assert.equal(g.interferenceDrawValue(ally, tr, '調包'), 6);
+    assert.equal(g.interferenceDrawValue(enemy, tr, '調包'), -6);
+    reader.hand = [0, 1, 2, 3, 4, 5, 6];
+    assert.equal(g.interferenceDrawValue(enemy, tr, '調包'), -3);
+    reader.hand.push(7);
+    assert.equal(g.interferenceDrawValue(enemy, tr, '調包'), 0);
+    assert.equal(g.interferenceDrawValue(reader, tr, '截獲'), 3);
+});
+
+test('v45 draft weights use faction appearances from the matching uniform cohort', () => {
+    const report = require('../reports/fengsheng/v45-simulation.json');
+    const weights = D.draftBalanceForVersion(45).strength;
+    const [bots, killer] = report.calibration;
+    assert.equal(report.rulesVersion, 45);
+    assert.equal(bots.heroes.職業殺手.appearances, 0);
+    assert.equal(killer.heroes.職業殺手.appearances, killer.completed);
+    for (const hero of D.agents.filter(hero => !hero.special)) {
+        const cohort = D.canDraftHero(hero, { ai: true, role: '軍情處' }, 45) ? bots : killer;
+        const { wins, appearances } = cohort.heroes[hero.name];
+        assert.equal(weights[hero.name], 100 * wins / appearances);
+    }
+    const finalTrainingSeed = Math.max(...report.calibration.map(r => r.lastSeed));
+    for (const cohort of report.validation) {
+        assert.ok(cohort.firstSeed > finalTrainingSeed);
+        assert.equal(cohort.completed + cohort.skipped.length, cohort.games);
+        assert.equal(cohort.botKillerAppearances, 0);
+        const rows = Object.values(cohort.heroes);
+        assert.equal(rows.reduce((n, r) => n + r.appearances, 0), 6 * cohort.completed);
+        assert.equal(rows.reduce((n, r) => n + r.neutralAppearances, 0), 2 * cohort.completed);
+    }
+});
+
+test('v45 one vacant faction seat still draws from five finalists out of eight legal heroes', () => {
+    const g = new OpeningDeal(botSeats(8), 1, 45), model = D.draftBalanceForVersion(45);
+    const red = g.players.find(p => p.role === '潛伏戰線');
+    for (const p of g.players) p.hero = null;
+    const pool = ['老槍', '大美女', '禮服蒙面人', '譯電員', '怪盜九九', '老金', '六姐', '小馬哥'];
+    const ranked = pool.slice().sort((a, b) => factionDraftScore([a], [], model) - factionDraftScore([b], [], model));
+    const seen = new Set();
+    for (let seed = 1; seed <= 256; seed++) {
+        g.rng = seed;
+        seen.add(g.factionBotRoster(pool, [red])[0]);
+    }
+    assert.deepEqual(seen, new Set(ranked.slice(0, 5)));
+    assert.deepEqual(g.factionBotRoster(['小馬哥'], [red]), ['小馬哥']);
 });

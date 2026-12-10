@@ -281,7 +281,9 @@
                 blade && i === tr.sender ? factions[colors.indexOf(game.cards[tr.cardId].color)] : cl.confirmed || probed?.role;
             let mask = fixed ? 1 << factions.indexOf(fixed) : 7;
             if (!fixed) {
-                if (p.hero === '刀鋒' || game.heroes[p.hero]?.special || p.originalHero || (!p.ai && viewer?.role !== factions[2])) mask &= 3;
+                const factionOnly = game.rulesVersion >= 45 ? p.hero && !game.neutralDraftHeroes.has(p.hero) :
+                    p.hero === '刀鋒' || game.heroes[p.hero]?.special;
+                if (factionOnly || p.originalHero || (!p.ai && viewer?.role !== factions[2])) mask &= 3;
                 for (const r of cl.excluded) mask &= ~(1 << factions.indexOf(r));
                 for (const r of probed?.excluded || []) mask &= ~(1 << factions.indexOf(r));
             }

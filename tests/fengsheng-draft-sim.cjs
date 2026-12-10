@@ -1,48 +1,78 @@
 'use strict';
 
-// random and human-only measure strengths under a uniform draft. Use live to validate the released dealer.
-const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
+// Uniform cohorts measure strengths; live cohorts exercise the production dealer.
+const { Match, currentRulesVersion, factionDraftScore } = require('../games/assets/fengsheng.js');
 const D = require('../games/assets/fengsheng-data.js');
 
 const [games = 4000, firstSeed = 60000, version = currentRulesVersion, maxSteps = 2000] = process.argv.slice(2, 6).map(Number);
 const mode = process.argv[6] || 'random';
+const modes = ['random', 'human-only', 'live', 'killer-random', 'killer-live'];
 if (![games, firstSeed, version, maxSteps].every(Number.isSafeInteger) || games < 1 || firstSeed < 0 ||
-    firstSeed + games > 2 ** 32 || version < 15 || version > currentRulesVersion || maxSteps < 1 ||
-    !['random', 'human-only', 'live'].includes(mode)) {
-    throw Error('Usage: node tests/fengsheng-draft-sim.cjs games firstSeed version maxSteps [random|human-only|live]');
+    firstSeed + games > 2 ** 32 || version < 15 || version > currentRulesVersion || maxSteps < 1 || !modes.includes(mode)) {
+    throw Error('Usage: node tests/fengsheng-draft-sim.cjs games firstSeed version maxSteps [' + modes.join('|') + ']');
 }
 
 const seats = D.roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
-const restricted = Object.entries(D.heroesForVersion(version)).filter(([name, hero]) =>
-    hero.special || D.humanOnlyClassicHeroes(version).includes(name)).map(([name]) => name);
+const restricted = Object.values(D.heroesForVersion(version)).filter(hero =>
+    !D.canDraftHero(hero, { ai: true, role: D.roles[0] }, version)).map(hero => hero.name);
+const balanced = mode === 'live' || mode === 'killer-live';
+const killer = mode.startsWith('killer-');
+const humanPick = killer || (mode === 'human-only' && version >= 45);
+const model = D.draftBalanceForVersion(version);
 
-// Measure the unbalanced draft under the selected gameplay rules. The optional
-// second cohort fixes one otherwise unobservable hero. All eight seats still play as BOTs.
-class CalibrationMatch extends Match {
+class SimulationMatch extends Match {
     launch() {
-        if (mode === 'human-only') {
-            if (!restricted.length) throw Error('No human-only heroes in this rules version');
+        // Reproduce the synthetic restricted cohort used to generate the historical v44 table.
+        if (mode === 'human-only' && version < 45) {
             const factionSeats = this.players.filter(p => D.campColors[p.role]);
             this.sampleSeat = factionSeats[Math.floor(this.seed / restricted.length) % factionSeats.length].i;
-            this.sampleHero = restricted[this.seed % restricted.length];
-            this.assignHero(this.players[this.sampleSeat], this.sampleHero);
+            this.assignHero(this.players[this.sampleSeat], restricted[this.seed % restricted.length]);
         }
         super.launch();
     }
 
-    // Calibration uses uniformly shuffled faction heroes, including after a new draft model ships.
-    factionBotRoster(shuffled) {
-        return shuffled;
+    factionBotRoster(shuffled, vacancies) {
+        if (!balanced || !model) return shuffled;
+        // The first candidate is the same uniform deal with the same fixed humans and neutral seats.
+        this.uniformLineup = this.players.map(p => p.hero);
+        vacancies.forEach((p, i) => { this.uniformLineup[p.i] = shuffled[i]; });
+        return super.factionBotRoster(shuffled, vacancies);
     }
+
+    // Nobody is watching the simulation. Private UI timelines never feed gameplay.
+    recordSeatReports() {}
 }
 
-const Table = mode === 'live' ? Match : CalibrationMatch;
-const heroes = {};
-const skipped = [];
-let totalTurns = 0;
-let firstRoundWins = 0;
+const heroes = {}, neutralAppearances = {}, factionWins = {}, skipped = [];
+let totalTurns = 0, firstRoundWins = 0, botKillerAppearances = 0;
+const opening = () => ({ strengthGap: 0, score: 0, matchupCounts: model?.rules.map(() => 0) || [] });
+const openingTotals = { uniform: opening(), balanced: opening() };
+function tallyOpening(total, players, lineup) {
+    const [red, blue] = ['潛伏戰線', '軍情處'].map(role => players.filter(p => p.role === role).map(p => lineup[p.i]));
+    const gap = factionDraftScore(red, blue, { ...model, rules: [] });
+    total.strengthGap += gap;
+    total.score += factionDraftScore(red, blue, model);
+    model.rules.forEach((rule, i) => {
+        if (factionDraftScore(red, blue, { ...model, rules: [rule] }) > gap) total.matchupCounts[i]++;
+    });
+}
 for (let seed = firstSeed; seed < firstSeed + games; seed++) {
-    const match = new Table(seats, seed, version);
+    const human = seed % seats.length;
+    const table = humanPick ? seats.map((s, i) => i === human ? { name: '玩家', ai: false } : s) : seats;
+    const match = new SimulationMatch(table, seed, version);
+    if (humanPick) {
+        const hero = killer ? '職業殺手' : restricted[seed % restricted.length];
+        if (!match.move(human, { hero })) throw Error('Rejected human pick at seed ' + seed);
+        match.sampleSeat = human;
+    }
+    const lineup = match.players.map(p => p.originalHero || p.hero);
+    if (version >= 45 && (new Set(lineup).size !== seats.length || match.players.some(p =>
+        !D.canDraftHero(match.heroes[lineup[p.i]], p, version)))) throw Error('Illegal draft at seed ' + seed);
+    botKillerAppearances += match.players.filter(p => p.ai && lineup[p.i] === '職業殺手').length;
+    if (model && balanced) {
+        tallyOpening(openingTotals.uniform, match.players, match.uniformLineup);
+        tallyOpening(openingTotals.balanced, match.players, lineup);
+    }
     while (!match.winner && match.prompt && match.actions.length < maxSteps) {
         if (!match.move(match.prompt.seat, match.bot())) throw Error('Invalid BOT move at seed ' + seed);
     }
@@ -52,14 +82,19 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
     }
     totalTurns += match.turnNo;
     if (match.roundNo === 1) firstRoundWins++;
-    const sample = mode === 'human-only' ? [match.players[match.sampleSeat]] : match.players.filter(p => D.campColors[p.role]);
-    for (const p of sample) {
-        const hero = mode === 'human-only' ? match.sampleHero : p.hero;
-        const row = heroes[hero] ||= { wins: 0, games: 0 };
-        row.games++;
-        if (p.role === match.winner) row.wins++;
+    factionWins[match.winner] = (factionWins[match.winner] || 0) + 1;
+    for (const p of match.players) {
+        const hero = lineup[p.i];
+        if (!D.campColors[p.role]) {
+            neutralAppearances[hero] = (neutralAppearances[hero] || 0) + 1;
+        } else if (mode !== 'human-only' || p.i === match.sampleSeat) {
+            const row = heroes[hero] ||= { wins: 0, games: 0 };
+            row.games++;
+            if (p.role === match.winner) row.wins++;
+        }
     }
 }
 for (const row of Object.values(heroes)) row.winRate = 100 * row.wins / row.games;
 console.log(JSON.stringify({ mode, version, firstSeed, games, maxSteps, completed: games - skipped.length,
-    skipped, heroes, totalTurns, firstRoundWins }, null, 2));
+    skipped, heroes, neutralAppearances, botKillerAppearances, factionWins, totalTurns, firstRoundWins,
+    ...(balanced && model ? { openingTotals } : {}) }, null, 2));

@@ -1,0 +1,637 @@
+{
+  "game": "風聲",
+  "rulesVersion": 45,
+  "baselineCommit": "8c0349d",
+  "stepLimitPerGame": 2000,
+  "seats": {
+    "潛伏戰線": 3,
+    "軍情處": 3,
+    "打醬油": 2
+  },
+  "method": {
+    "heroResults": "勝場與出場數均只計已完成對局的紅藍席，打醬油出場數另列。勝率以角色所屬陣營是否獲勝計算。",
+    "killerSeat": "真人席為 seed % 8。先由真人席選職業殺手，全部座位的每個出牌決定交給正式 BOT。",
+    "weights": "15 名 BOT 角色採全 BOT 隨機組，職業殺手只採真人席選殺手的隨機組。四名特殊角色沿用 v44。",
+    "openings": "各驗證種子另比較相同身分、真人選角及醬油角色的隨機與配平開局。強度差為紅藍角色權重總和差的絕對值，評分另加三條對位罰分。",
+    "validationScope": "全 BOT 與真人殺手席各統計 1,000 局完整配平對局。另有全 BOT 4,000 組與真人殺手席 1,000 組的開局配對比較，列在 additionalOpeningComparison。"
+  },
+  "commands": [
+    "node tests/fengsheng-draft-sim.cjs 4000 60000 45 2000 random",
+    "node tests/fengsheng-draft-sim.cjs 1000 70000 45 2000 killer-random",
+    "node tests/fengsheng-draft-sim.cjs 1000 80000 45 2000 live",
+    "node tests/fengsheng-draft-sim.cjs 1000 85000 45 2000 killer-live"
+  ],
+  "calibration": [
+    {
+      "mode": "random",
+      "firstSeed": 60000,
+      "lastSeed": 63999,
+      "games": 4000,
+      "completed": 3998,
+      "skipped": [
+        {
+          "seed": 60086,
+          "turn": 155,
+          "steps": 2000
+        },
+        {
+          "seed": 62801,
+          "turn": 130,
+          "steps": 2000
+        }
+      ],
+      "factionWins": {
+        "軍情處": 1991,
+        "潛伏戰線": 2007
+      },
+      "botKillerAppearances": 0,
+      "meanTurns": 29.371,
+      "firstRoundWins": 148,
+      "heroes": {
+        "老鬼": {
+          "wins": 887,
+          "appearances": 1631,
+          "winRatePercent": 54.384,
+          "neutralAppearances": 533
+        },
+        "老槍": {
+          "wins": 753,
+          "appearances": 1524,
+          "winRatePercent": 49.409,
+          "neutralAppearances": 534
+        },
+        "閃靈": {
+          "wins": 835,
+          "appearances": 1653,
+          "winRatePercent": 50.514,
+          "neutralAppearances": 535
+        },
+        "黑玫瑰": {
+          "wins": 756,
+          "appearances": 1645,
+          "winRatePercent": 45.957,
+          "neutralAppearances": 529
+        },
+        "禮服蒙面人": {
+          "wins": 772,
+          "appearances": 1607,
+          "winRatePercent": 48.04,
+          "neutralAppearances": 535
+        },
+        "大美女": {
+          "wins": 827,
+          "appearances": 1532,
+          "winRatePercent": 53.982,
+          "neutralAppearances": 533
+        },
+        "小馬哥": {
+          "wins": 864,
+          "appearances": 1610,
+          "winRatePercent": 53.665,
+          "neutralAppearances": 533
+        },
+        "刀鋒": {
+          "wins": 851,
+          "appearances": 1630,
+          "winRatePercent": 52.209,
+          "neutralAppearances": 534
+        },
+        "職業殺手": {
+          "wins": 0,
+          "appearances": 0,
+          "winRatePercent": null,
+          "neutralAppearances": 0
+        },
+        "怪盜九九": {
+          "wins": 873,
+          "appearances": 1576,
+          "winRatePercent": 55.393,
+          "neutralAppearances": 533
+        },
+        "貝雷帽": {
+          "wins": 723,
+          "appearances": 1582,
+          "winRatePercent": 45.702,
+          "neutralAppearances": 536
+        },
+        "情報處長": {
+          "wins": 782,
+          "appearances": 1599,
+          "winRatePercent": 48.906,
+          "neutralAppearances": 534
+        },
+        "譯電員": {
+          "wins": 826,
+          "appearances": 1606,
+          "winRatePercent": 51.432,
+          "neutralAppearances": 531
+        },
+        "六姐": {
+          "wins": 835,
+          "appearances": 1615,
+          "winRatePercent": 51.703,
+          "neutralAppearances": 533
+        },
+        "致命香水": {
+          "wins": 721,
+          "appearances": 1593,
+          "winRatePercent": 45.261,
+          "neutralAppearances": 531
+        },
+        "老金": {
+          "wins": 689,
+          "appearances": 1585,
+          "winRatePercent": 43.47,
+          "neutralAppearances": 532
+        }
+      },
+      "factionHeroSpread": {
+        "lowest": "老金",
+        "highest": "怪盜九九",
+        "percentagePoints": 11.923
+      }
+    },
+    {
+      "mode": "killer-random",
+      "firstSeed": 70000,
+      "lastSeed": 70999,
+      "games": 1000,
+      "completed": 1000,
+      "skipped": [],
+      "factionWins": {
+        "軍情處": 480,
+        "潛伏戰線": 520
+      },
+      "botKillerAppearances": 0,
+      "meanTurns": 27.166,
+      "firstRoundWins": 40,
+      "heroes": {
+        "老鬼": {
+          "wins": 167,
+          "appearances": 312,
+          "winRatePercent": 53.526,
+          "neutralAppearances": 135
+        },
+        "老槍": {
+          "wins": 161,
+          "appearances": 358,
+          "winRatePercent": 44.972,
+          "neutralAppearances": 131
+        },
+        "閃靈": {
+          "wins": 151,
+          "appearances": 313,
+          "winRatePercent": 48.243,
+          "neutralAppearances": 132
+        },
+        "黑玫瑰": {
+          "wins": 165,
+          "appearances": 346,
+          "winRatePercent": 47.688,
+          "neutralAppearances": 132
+        },
+        "禮服蒙面人": {
+          "wins": 159,
+          "appearances": 324,
+          "winRatePercent": 49.074,
+          "neutralAppearances": 138
+        },
+        "大美女": {
+          "wins": 189,
+          "appearances": 350,
+          "winRatePercent": 54.0,
+          "neutralAppearances": 132
+        },
+        "小馬哥": {
+          "wins": 181,
+          "appearances": 337,
+          "winRatePercent": 53.709,
+          "neutralAppearances": 132
+        },
+        "刀鋒": {
+          "wins": 152,
+          "appearances": 333,
+          "winRatePercent": 45.646,
+          "neutralAppearances": 133
+        },
+        "職業殺手": {
+          "wins": 630,
+          "appearances": 1000,
+          "winRatePercent": 63.0,
+          "neutralAppearances": 0
+        },
+        "怪盜九九": {
+          "wins": 185,
+          "appearances": 354,
+          "winRatePercent": 52.26,
+          "neutralAppearances": 133
+        },
+        "貝雷帽": {
+          "wins": 144,
+          "appearances": 331,
+          "winRatePercent": 43.505,
+          "neutralAppearances": 135
+        },
+        "情報處長": {
+          "wins": 154,
+          "appearances": 329,
+          "winRatePercent": 46.809,
+          "neutralAppearances": 132
+        },
+        "譯電員": {
+          "wins": 141,
+          "appearances": 316,
+          "winRatePercent": 44.62,
+          "neutralAppearances": 132
+        },
+        "六姐": {
+          "wins": 155,
+          "appearances": 323,
+          "winRatePercent": 47.988,
+          "neutralAppearances": 136
+        },
+        "致命香水": {
+          "wins": 138,
+          "appearances": 344,
+          "winRatePercent": 40.116,
+          "neutralAppearances": 136
+        },
+        "老金": {
+          "wins": 128,
+          "appearances": 330,
+          "winRatePercent": 38.788,
+          "neutralAppearances": 131
+        }
+      },
+      "factionHeroSpread": {
+        "lowest": "老金",
+        "highest": "職業殺手",
+        "percentagePoints": 24.212
+      }
+    }
+  ],
+  "validation": [
+    {
+      "mode": "live",
+      "firstSeed": 80000,
+      "lastSeed": 80999,
+      "games": 1000,
+      "completed": 1000,
+      "skipped": [],
+      "factionWins": {
+        "潛伏戰線": 526,
+        "軍情處": 474
+      },
+      "botKillerAppearances": 0,
+      "meanTurns": 29.482,
+      "firstRoundWins": 29,
+      "heroes": {
+        "老鬼": {
+          "wins": 164,
+          "appearances": 348,
+          "winRatePercent": 47.126,
+          "neutralAppearances": 131
+        },
+        "老槍": {
+          "wins": 202,
+          "appearances": 413,
+          "winRatePercent": 48.91,
+          "neutralAppearances": 133
+        },
+        "閃靈": {
+          "wins": 209,
+          "appearances": 429,
+          "winRatePercent": 48.718,
+          "neutralAppearances": 131
+        },
+        "黑玫瑰": {
+          "wins": 205,
+          "appearances": 382,
+          "winRatePercent": 53.665,
+          "neutralAppearances": 133
+        },
+        "禮服蒙面人": {
+          "wins": 224,
+          "appearances": 431,
+          "winRatePercent": 51.972,
+          "neutralAppearances": 137
+        },
+        "大美女": {
+          "wins": 203,
+          "appearances": 388,
+          "winRatePercent": 52.32,
+          "neutralAppearances": 133
+        },
+        "小馬哥": {
+          "wins": 208,
+          "appearances": 402,
+          "winRatePercent": 51.741,
+          "neutralAppearances": 137
+        },
+        "刀鋒": {
+          "wins": 211,
+          "appearances": 429,
+          "winRatePercent": 49.184,
+          "neutralAppearances": 131
+        },
+        "職業殺手": {
+          "wins": 0,
+          "appearances": 0,
+          "winRatePercent": null,
+          "neutralAppearances": 0
+        },
+        "怪盜九九": {
+          "wins": 220,
+          "appearances": 416,
+          "winRatePercent": 52.885,
+          "neutralAppearances": 130
+        },
+        "貝雷帽": {
+          "wins": 181,
+          "appearances": 391,
+          "winRatePercent": 46.292,
+          "neutralAppearances": 133
+        },
+        "情報處長": {
+          "wins": 219,
+          "appearances": 404,
+          "winRatePercent": 54.208,
+          "neutralAppearances": 138
+        },
+        "譯電員": {
+          "wins": 202,
+          "appearances": 409,
+          "winRatePercent": 49.389,
+          "neutralAppearances": 131
+        },
+        "六姐": {
+          "wins": 194,
+          "appearances": 388,
+          "winRatePercent": 50.0,
+          "neutralAppearances": 134
+        },
+        "致命香水": {
+          "wins": 182,
+          "appearances": 386,
+          "winRatePercent": 47.15,
+          "neutralAppearances": 132
+        },
+        "老金": {
+          "wins": 176,
+          "appearances": 384,
+          "winRatePercent": 45.833,
+          "neutralAppearances": 136
+        }
+      },
+      "factionHeroSpread": {
+        "lowest": "老金",
+        "highest": "情報處長",
+        "percentagePoints": 8.375
+      },
+      "meanOpeningStrengthGap": 4.49985,
+      "meanOpeningScore": 4.99485,
+      "meanUniformOpeningStrengthGap": 7.49321,
+      "meanUniformOpeningScore": 8.44721
+    },
+    {
+      "mode": "killer-live",
+      "firstSeed": 85000,
+      "lastSeed": 85999,
+      "games": 1000,
+      "completed": 1000,
+      "skipped": [],
+      "factionWins": {
+        "軍情處": 505,
+        "潛伏戰線": 495
+      },
+      "botKillerAppearances": 0,
+      "meanTurns": 26.896,
+      "firstRoundWins": 33,
+      "heroes": {
+        "老鬼": {
+          "wins": 143,
+          "appearances": 325,
+          "winRatePercent": 44.0,
+          "neutralAppearances": 138
+        },
+        "老槍": {
+          "wins": 153,
+          "appearances": 338,
+          "winRatePercent": 45.266,
+          "neutralAppearances": 132
+        },
+        "閃靈": {
+          "wins": 147,
+          "appearances": 312,
+          "winRatePercent": 47.115,
+          "neutralAppearances": 130
+        },
+        "黑玫瑰": {
+          "wins": 137,
+          "appearances": 309,
+          "winRatePercent": 44.337,
+          "neutralAppearances": 133
+        },
+        "禮服蒙面人": {
+          "wins": 183,
+          "appearances": 339,
+          "winRatePercent": 53.982,
+          "neutralAppearances": 135
+        },
+        "大美女": {
+          "wins": 169,
+          "appearances": 363,
+          "winRatePercent": 46.556,
+          "neutralAppearances": 135
+        },
+        "小馬哥": {
+          "wins": 186,
+          "appearances": 367,
+          "winRatePercent": 50.681,
+          "neutralAppearances": 133
+        },
+        "刀鋒": {
+          "wins": 163,
+          "appearances": 357,
+          "winRatePercent": 45.658,
+          "neutralAppearances": 130
+        },
+        "職業殺手": {
+          "wins": 634,
+          "appearances": 1000,
+          "winRatePercent": 63.4,
+          "neutralAppearances": 0
+        },
+        "怪盜九九": {
+          "wins": 152,
+          "appearances": 337,
+          "winRatePercent": 45.104,
+          "neutralAppearances": 133
+        },
+        "貝雷帽": {
+          "wins": 149,
+          "appearances": 332,
+          "winRatePercent": 44.88,
+          "neutralAppearances": 137
+        },
+        "情報處長": {
+          "wins": 156,
+          "appearances": 314,
+          "winRatePercent": 49.682,
+          "neutralAppearances": 133
+        },
+        "譯電員": {
+          "wins": 163,
+          "appearances": 348,
+          "winRatePercent": 46.839,
+          "neutralAppearances": 132
+        },
+        "六姐": {
+          "wins": 171,
+          "appearances": 368,
+          "winRatePercent": 46.467,
+          "neutralAppearances": 135
+        },
+        "致命香水": {
+          "wins": 160,
+          "appearances": 312,
+          "winRatePercent": 51.282,
+          "neutralAppearances": 131
+        },
+        "老金": {
+          "wins": 134,
+          "appearances": 279,
+          "winRatePercent": 48.029,
+          "neutralAppearances": 133
+        }
+      },
+      "factionHeroSpread": {
+        "lowest": "老鬼",
+        "highest": "職業殺手",
+        "percentagePoints": 19.4
+      },
+      "meanOpeningStrengthGap": 8.85244,
+      "meanOpeningScore": 13.44844,
+      "meanUniformOpeningStrengthGap": 13.51744,
+      "meanUniformOpeningScore": 18.69344
+    }
+  ],
+  "pairedOpenings": [
+    {
+      "cohort": "allBots",
+      "firstSeed": 80000,
+      "lastSeed": 80999,
+      "games": 1000,
+      "uniform": {
+        "meanStrengthGap": 7.49321,
+        "meanScore": 8.44721,
+        "matchupCounts": {
+          "unansweredGhost": 186,
+          "unansweredKiller": 0,
+          "sniperPerfumeDirectorTogether": 3
+        }
+      },
+      "balanced": {
+        "meanStrengthGap": 4.49985,
+        "meanScore": 4.99485,
+        "matchupCounts": {
+          "unansweredGhost": 99,
+          "unansweredKiller": 0,
+          "sniperPerfumeDirectorTogether": 0
+        }
+      }
+    },
+    {
+      "cohort": "killer",
+      "firstSeed": 85000,
+      "lastSeed": 85999,
+      "games": 1000,
+      "uniform": {
+        "meanStrengthGap": 13.51744,
+        "meanScore": 18.69344,
+        "matchupCounts": {
+          "unansweredGhost": 60,
+          "unansweredKiller": 810,
+          "sniperPerfumeDirectorTogether": 2
+        }
+      },
+      "balanced": {
+        "meanStrengthGap": 8.85244,
+        "meanScore": 13.44844,
+        "matchupCounts": {
+          "unansweredGhost": 26,
+          "unansweredKiller": 743,
+          "sniperPerfumeDirectorTogether": 1
+        }
+      }
+    }
+  ],
+  "inheritedSpecialWeightsV44": {
+    "攝影師": {
+      "wins": 89,
+      "appearances": 240
+    },
+    "偽造師": {
+      "wins": 136,
+      "appearances": 240
+    },
+    "線報員": {
+      "wins": 71,
+      "appearances": 240
+    },
+    "千面人": {
+      "wins": 101,
+      "appearances": 240
+    }
+  },
+  "additionalOpeningComparison": [
+    {
+      "cohort": "allBots",
+      "firstSeed": 80000,
+      "lastSeed": 83999,
+      "games": 4000,
+      "uniform": {
+        "meanStrengthGap": 7.40736,
+        "meanScore": 8.35786,
+        "matchupCounts": {
+          "unansweredGhost": 738,
+          "unansweredKiller": 0,
+          "sniperPerfumeDirectorTogether": 14
+        }
+      },
+      "balanced": {
+        "meanStrengthGap": 4.44037,
+        "meanScore": 4.97487,
+        "matchupCounts": {
+          "unansweredGhost": 426,
+          "unansweredKiller": 0,
+          "sniperPerfumeDirectorTogether": 1
+        }
+      }
+    },
+    {
+      "cohort": "killer",
+      "firstSeed": 85000,
+      "lastSeed": 85999,
+      "games": 1000,
+      "uniform": {
+        "meanStrengthGap": 13.51744,
+        "meanScore": 18.69344,
+        "matchupCounts": {
+          "unansweredGhost": 60,
+          "unansweredKiller": 810,
+          "sniperPerfumeDirectorTogether": 2
+        }
+      },
+      "balanced": {
+        "meanStrengthGap": 8.85244,
+        "meanScore": 13.44844,
+        "matchupCounts": {
+          "unansweredGhost": 26,
+          "unansweredKiller": 743,
+          "sniperPerfumeDirectorTogether": 1
+        }
+      }
+    }
+  ]
+}

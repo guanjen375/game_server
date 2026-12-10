@@ -189,6 +189,8 @@
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
+        if (name === '血染玫瑰' && p.roseUsesLeft != null)
+            return '剩 ' + p.roseUsesLeft + ' 次' + (p.usedRose && p.roseUsesLeft ? '，本回合已用' : '');
         if (name === '狙擊' && p.sniperUsesLeft != null) return p.sniperUsesLeft ? '剩 ' + p.sniperUsesLeft + ' 次' : '已使用';
         return p.usedOnce?.[name] ? '已使用' : '';
     }
@@ -311,10 +313,11 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.usedLove ? '愛情' : p.usedRoundBurn || p.usedRoundSkill ||
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const badge = p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn) :
+            p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill) : p.concealed ? '潛伏' : '亮出';
         const statusText = !p.alive || v.over
             ? ''
@@ -354,7 +357,7 @@
             '<span class="seat-top">' +
             roleBadge(p.role, prediction?.label) +
             '<span class="stealth-pill' +
-            (p.sniperUsesLeft > 0 ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
+            (p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') +
             '">' +
             esc(badge) +
@@ -519,7 +522,8 @@
                 $('receiptSteps').hidden = version < 7;
                 $('sealedDirectRule').hidden = version < 38;
                 $('intelVisibilityRules').hidden = version < 7;
-                $('inspectIntelRule').textContent = version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
+                $('inspectIntelRule').textContent = version >= 45 ? '譯電員會自動發動【速譯】私下查看這張情報並摸兩張牌。' :
+                    version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
                     '【破譯】讓你私下看牌，再決定收下或拒收。';
                 $('privateProbeRules').hidden = version < 9;
                 $('briefReceiptTiming').textContent = version >= 7 ? '進入爭奪的提示' : '強制收下';
@@ -536,7 +540,8 @@
                     ? '五人各自暗發身分，兩名潛伏戰線、兩名軍情處與一名打醬油。'
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
                 $('winRules').textContent = eight
-                    ? '紅、藍任一方有存活成員集滿 3 張己方情報，或對方全員陣亡，該陣營獲勝。打醬油沒有隊友、秘密任務或勝利條件。即使收滿 3 張紅或藍情報，對局仍繼續。他們照常使用角色技能、會因黑情報陣亡，存亡不影響勝負。打醬油不會分到刀鋒。'
+                    ? '紅、藍任一方有存活成員集滿 3 張己方情報，或對方全員陣亡，該陣營獲勝。打醬油沒有隊友、秘密任務或勝利條件。即使收滿 3 張紅或藍情報，對局仍繼續。他們照常使用角色技能、會因黑情報陣亡，存亡不影響勝負。' +
+                        (version >= 45 ? '打醬油刀鋒可在傳出一般直達情報時下達【密令】。' : '打醬油不會分到刀鋒。')
                     : legacy
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
@@ -1012,7 +1017,7 @@
             const h = this.heroes[this.hero];
             $('draftPortrait').className = 'large-portrait' + (h ? ' agent-portrait' : '');
             $('draftPortrait').style = h ? agentArt(h) : '';
-            const humanOnly = h && (h.special || D.humanOnlyClassicHeroes(this.rulesVersion).includes(h.name));
+            const humanOnly = h && !D.canDraftHero(h, { ai: true, role: '潛伏戰線' }, this.rulesVersion);
             $('heroOrigin').textContent = h ? h.pack + ' · ' + h.gender + (humanOnly ? ' · 真人專用' : '') : '';
             $('heroName').textContent = h?.name || '等候派遣';
             $('draftFileBtn').textContent = [me.role, h?.name, '詳情'].filter(Boolean).join(' · ');
@@ -1055,6 +1060,7 @@
             }
             return { ...p, ...state, hero, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
                 sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove,
+                roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
                 usedDisguise: state.usedDisguise,
                 usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };
         }

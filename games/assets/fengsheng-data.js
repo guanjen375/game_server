@@ -44,6 +44,33 @@
             線報員: factionWinRate(71, 240),
             千面人: factionWinRate(101, 240)
         }
+    }, {
+        // 4,000 uniform all-BOT drafts from seed 60000. The killer uses a human faction
+        // seat in 1,000 additional uniform drafts from seed 70000. Special weights carry over from v44.
+        // Commands, step-limit exclusions and validation results are in reports/fengsheng/v45-simulation.json.
+        rulesVersion: 45, candidates: 8, finalists: 5,
+        strength: {
+            老鬼: factionWinRate(887, 1631),
+            老槍: factionWinRate(753, 1524),
+            閃靈: factionWinRate(835, 1653),
+            黑玫瑰: factionWinRate(756, 1645),
+            禮服蒙面人: factionWinRate(772, 1607),
+            大美女: factionWinRate(827, 1532),
+            小馬哥: factionWinRate(864, 1610),
+            刀鋒: factionWinRate(851, 1630),
+            職業殺手: factionWinRate(630, 1000),
+            怪盜九九: factionWinRate(873, 1576),
+            貝雷帽: factionWinRate(723, 1582),
+            情報處長: factionWinRate(782, 1599),
+            譯電員: factionWinRate(826, 1606),
+            六姐: factionWinRate(835, 1615),
+            致命香水: factionWinRate(721, 1593),
+            老金: factionWinRate(689, 1585),
+            攝影師: factionWinRate(89, 240),
+            偽造師: factionWinRate(136, 240),
+            線報員: factionWinRate(71, 240),
+            千面人: factionWinRate(101, 240)
+        }
     }];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
@@ -454,10 +481,18 @@
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     function humanOnlyClassicHeroes(version = Infinity) {
+        if (version >= 45) return ['職業殺手'];
         if (version >= 42) return ['小馬哥', '黑玫瑰'];
         if (version >= 40) return ['小馬哥', '閃靈', '黑玫瑰'];
         if (version >= 12 && version < 16) return ['黑玫瑰', '六姐'];
         return version >= 3 ? ['黑玫瑰'] : [];
+    }
+
+    function canDraftHero(hero, seat, version) {
+        if (!hero) return false;
+        if (!seat.ai) return true;
+        return !hero.special && !humanOnlyClassicHeroes(version).includes(hero.name) &&
+            !(version >= 15 && version < 45 && seat.role === '打醬油' && hero.name === '刀鋒');
     }
 
     const lockedSkills = {
@@ -602,10 +637,17 @@
         ...v41Skills,
         狙擊: '每局可用兩次。自己的佈局或爭奪階段，可燒毀一名存活角色（可選自己）面前的任意一張情報。任何回合收件結算時，也可在情報亮出後、判定勝負或瀕死前發動。'
     };
-    const skills = {
+    const v43Skills = {
         ...v42Skills,
         狙擊: '每局可用兩次。自己的佈局或爭奪階段，可燒毀一名存活角色（可選自己）面前的任意一張情報。任何回合收件結算時，也可在情報亮出後、判定勝負或陣亡前發動。',
         以假亂真: '你面前的黑情報視為己方真情報，不計入陣亡所需的三張黑情報。湊齊三張己方情報時，你的陣營獲勝。'
+    };
+    const skills = {
+        ...v43Skills,
+        合謀: '自己的佈局階段開始時，指定一名存活角色。指定自己時，你摸三張牌。指定他人時，由他摸四張牌。',
+        速譯: '每次情報傳到你面前，或在你面前被【調包】後，自動查看這張情報並摸兩張牌。明牌、暗牌與強制收件都會發動。手牌已滿時仍能查看。',
+        血染玫瑰: '每局兩次，每個自己的佈局階段限一次。指定一名其他存活角色，翻開牌庫頂一張牌後放回。翻黑可將手中至多兩張黑情報逐張置於他面前，翻紅或藍至多一張。首次發動時亮出角色，翻牌即消耗次數。',
+        亮劍: '你屬於紅方或藍方時，可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。這份情報無法被【調包】。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -675,6 +717,7 @@
         agents,
         heroes: byName,
         humanOnlyClassicHeroes,
+        canDraftHero,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
             version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : byName,
         skills,
@@ -683,7 +726,7 @@
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
-            version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : skills,
+            version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
