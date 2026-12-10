@@ -236,6 +236,25 @@ class ObservedMatch extends Match {
         const p = this.players[this.prompt.seat], sender = this.players[tr.sender], holder = this.players[tr.holder];
         const color = this.cards[tr.cardId].color, own = campColors[p.role];
         const known = tr.faceUp || tr.publicColor || tr.knownTo.includes(p.i);
+        if (version >= 42 && own && !known && tr.swappedBy == null && tr.delivery === '直達') {
+            if (options.some(o => o.key === 'reject') && this.allyProb(p, sender) < 0.4) {
+                const decision = key === 'accept' ? 'accepted' : 'didNotAcceptBlind';
+                choice('blindDirectUnlikelyAlly', decision);
+                const rival = own === '紅' ? '藍' : '紅';
+                if (this.intelCount(sender, rival) < 2 && this.intelCount(p, own) < 2 && !rewardsBlack(p))
+                    choice('blindDirectUnlikelyAllyOrdinary', decision);
+            }
+            if (holder === sender && tr.intended !== p.i && this.intelCount(p, own) === 2 &&
+                this.intelCount(sender, own) < 2 && this.allyProb(p, sender) >= 0.6 && options.some(o => o.key.startsWith('intercept/'))) {
+                const decision = key.startsWith('intercept/') ? 'intercepted' : 'held';
+                choice('blindWinningCollectorBypassed', decision);
+                if (sender.role === p.role && this.players[tr.intended].role === '打醬油')
+                    choice('blindWinningCollectorAllyToIndependent', decision);
+            }
+        }
+        if (version >= 42 && own && !known && relation(p, sender) === 'ally' && relation(p, holder) === 'ally' &&
+            ['紅', '藍', '黑'].every(col => this.intelCount(holder, col) < 2) && options.some(o => o.key.startsWith('swap/')))
+            choice('alliedRoutineSwap', key.startsWith('swap/') ? 'swapped' : 'held');
         if (!this.openingPairSeen) {
             for (const action of ['intercept', 'lure']) {
                 if (options.some(o => o.key.startsWith(action + '/')))

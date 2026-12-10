@@ -504,7 +504,7 @@
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
-                $('sniperRules').textContent = version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或瀕死前出手。【擊殺】置入的黑情報直接結算。' :
+                $('sniperRules').textContent = version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或' + (version >= 43 ? '陣亡' : '瀕死') + '前出手。【擊殺】置入的黑情報直接結算。' :
                     '閃靈的【狙擊】每局可用三次，座位會顯示剩餘次數。';
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28;
@@ -548,7 +548,9 @@
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
                     : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
                 if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
-                $('deathRules').textContent = version >= 14
+                $('deathRules').textContent = version >= 43
+                    ? '收到第三張黑情報時，閃靈仍可在收件結算時發動【狙擊】。結算後仍有三張黑情報，該角色直接陣亡並公開身分。'
+                    : version >= 14
                     ? '收到第三張黑情報時，本人可先打出一張【燒毀】自救。若未自救，再從下一家起依序求援。有人打出【燒毀】就移除剛收到的黑情報，否則陣亡並公開身分。'
                     : version >= 12
                     ? '收到第三張黑情報時，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】移除剛收到的黑情報。無人救援才陣亡並公開身分。'
@@ -562,7 +564,7 @@
                 const colors = ['紅', '藍', '黑'].map((c) => c + ' ' + count('color', c)).join('、');
                 $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
-                    (version >= 35 ? '抽完即換上一副洗好的 69 張新牌，棄牌留在棄牌堆。' : '');
+                    (version >= 35 ? '抽完即換上一副洗好的 ' + deck.length + ' 張新牌，棄牌留在棄牌堆。' : '');
             }
             this.pending = false;
             this.selected = null;

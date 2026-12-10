@@ -239,7 +239,7 @@
         if (version === 7) return beforeRescueCards;
         if (version === 8) return publicProbeCards;
         if (version < 7) return lockedCards;
-        return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards : cards;
+        return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards : version < 43 ? v32Cards : cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
@@ -283,7 +283,8 @@
     const v32Faces = v31Faces.map(c => c.probe ? {
         ...c, probe: null, probeTitle: null, probeBadge: null, probeTone: null, shortRule: actionDescriptions.試探
     } : c);
-    const cards = v31Cards.map(c => v32Faces[c.id]);
+    const v32Cards = v31Cards.map(c => v32Faces[c.id]);
+    const cards = v32Cards.filter(c => c.name !== '燒毀');
 
     // Each copy gets its own printed card, including both possible 亮劍 faces.
     // All three faces therefore return to the same independent card in a hand or pile.
@@ -553,9 +554,14 @@
         ...v40Skills,
         愛情: '自己的佈局階段限一次。選擇一名存活角色（可選自己），燒毀其面前的一張黑情報，或讓該角色摸兩張牌。【擊殺】放置的黑情報也可燒毀。'
     };
-    const skills = {
+    const v42Skills = {
         ...v41Skills,
         狙擊: '每局可用兩次。自己的佈局或爭奪階段，可燒毀一名存活角色（可選自己）面前的任意一張情報。任何回合收件結算時，也可在情報亮出後、判定勝負或瀕死前發動。'
+    };
+    const skills = {
+        ...v42Skills,
+        狙擊: '每局可用兩次。自己的佈局或爭奪階段，可燒毀一名存活角色（可選自己）面前的任意一張情報。任何回合收件結算時，也可在情報亮出後、判定勝負或陣亡前發動。',
+        以假亂真: '你面前的黑情報視為己方真情報，不計入陣亡所需的三張黑情報。湊齊三張己方情報時，你的陣營獲勝。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -632,7 +638,7 @@
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
-            version < 41 ? v40Skills : version < 42 ? v41Skills : skills,
+            version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
