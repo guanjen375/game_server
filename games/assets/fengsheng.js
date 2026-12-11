@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 54;
+    const currentRulesVersion = 55;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';

@@ -532,6 +532,7 @@
                 $('refillRules').hidden = version < 49;
                 $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
+                if (version >= 55) $('humanOnlyHeroes').textContent += D.factionOnlyBotHeroes(version).join('、') + '限紅、藍陣營選用。';
                 $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
                 $('specialRules').hidden = version < 33;
                 $('courierGoal').textContent = version >= 35 ? '三' : '兩';

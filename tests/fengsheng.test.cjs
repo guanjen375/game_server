@@ -7611,6 +7611,37 @@ test('v45 shares the 20/15/15 draft pools across humans, neutral BOTs and factio
     for (const h of reserved.slice(1)) assert.equal(model.strength[h], D.draftBalanceForVersion(44).strength[h]);
 });
 
+test('v55 reserves 閃靈 and 貝雷帽 for red and blue seats in the draft and in faction predictions', () => {
+    const restricted = ['閃靈', '貝雷帽'];
+    const seats = botSeats(8);
+    seats[0].ai = seats[1].ai = false;
+    const draft = new OpeningDeal(seats, 94, 55);
+    const soy = draft.players.find(p => p.role === '打醬油');
+    const factionPool = draft.available({ ai: true, role: '潛伏戰線' }).heroes;
+    assert.equal(factionPool.length, 15);
+    assert.deepEqual(draft.available(soy).heroes, factionPool.filter(hero => !restricted.includes(hero)));
+    for (const hero of restricted) assert.equal(draft.assignHero(soy, hero), false);
+    assert.ok(draft.move(0, { hero: '閃靈' }) && draft.move(1, { hero: '貝雷帽' }));
+
+    const appearances = { 潛伏戰線: new Set(), 軍情處: new Set() };
+    for (let seed = 1; seed <= 32; seed++) {
+        const g = new OpeningDeal(botSeats(8), seed, 55);
+        assert.equal(new Set(g.players.map(p => p.hero)).size, 8);
+        const odds = g.roleProbs(null);
+        for (const p of g.players.filter(p => restricted.includes(p.hero))) {
+            assert.notEqual(p.role, '打醬油');
+            appearances[p.role].add(p.hero);
+            assert.equal(odds[p.i].打醬油, 0);
+        }
+    }
+    for (const seen of Object.values(appearances)) assert.deepEqual(seen, new Set(restricted));
+
+    const old = new Match(botSeats(8), 94, 54);
+    const replay = Match.replay(old.record());
+    assert.deepEqual(replay.players.filter(p => p.role === '打醬油').map(p => p.hero), restricted);
+    assert.deepEqual(replay.events, old.events);
+});
+
 test('v45 a human can open as 職業殺手 and use 擊殺; room draft validates player order and uniqueness', () => {
     const seats = botSeats(8);
     seats[0].ai = false;

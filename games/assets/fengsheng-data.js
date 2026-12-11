@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -534,11 +534,16 @@
         return version >= 3 ? ['黑玫瑰'] : [];
     }
 
+    function factionOnlyBotHeroes(version = Infinity) {
+        if (version >= 55) return ['閃靈', '貝雷帽'];
+        return version >= 15 && version < 45 ? ['刀鋒'] : [];
+    }
+
     function canDraftHero(hero, seat, version) {
         if (!hero) return false;
         if (!seat.ai) return true;
         return !hero.special && !humanOnlyClassicHeroes(version).includes(hero.name) &&
-            !(version >= 15 && version < 45 && seat.role === '打醬油' && hero.name === '刀鋒');
+            (seat.role !== '打醬油' || !factionOnlyBotHeroes(version).includes(hero.name));
     }
 
     const lockedSkills = {
@@ -797,6 +802,7 @@
         agents,
         heroes: byName,
         humanOnlyClassicHeroes,
+        factionOnlyBotHeroes,
         canDraftHero,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
             version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : byName,

@@ -1637,7 +1637,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
         assert.match(await b.$eval('#roseBurnRules', el => el.textContent), /每滿兩次/);
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前/);
-        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。');
+        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。閃靈、貝雷帽限紅、藍陣營選用。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -1736,14 +1736,16 @@ async function checkCardFaces(frame, regularColumns) {
         await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        // Each BOT, including 刀鋒, can occupy any of the seven remaining seats.
+        // Three of the five remaining red/blue seats oppose us. Only six seats can hold the two soy BOTs.
         const openingBadges = await b.$$eval('#rivals .seat', seats => seats.map(el => ({
             hero: game.view.players[Number(el.dataset.seat)].hero, badge: el.querySelector('.identity').textContent
         })));
         assert.equal(openingBadges.length, 7);
         const opposing = myDealtRole === '潛伏戰線' ? '偏藍 ' : '偏紅 ';
+        const factionOnly = openingBadges.filter(p => ['閃靈', '貝雷帽'].includes(p.hero));
+        assert.equal(factionOnly.length, 1);
         for (const p of openingBadges) {
-            assert.equal(p.badge, opposing + '42.86%');
+            assert.equal(p.badge, opposing + (p === factionOnly[0] ? '60%' : '40%'));
         }
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
