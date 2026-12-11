@@ -556,17 +556,20 @@
                     (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
                 const firstTurnRule = version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
                 $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，' + firstTurnRule +
-                    '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。' : legacy
+                    (version >= 54 ? '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名同隊的打醬油 BOT。' :
+                    '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。') : legacy
                     ? '五人各自暗發身分，兩名潛伏戰線、兩名軍情處與一名打醬油。'
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
-                $('winRules').textContent = eight
+                $('winRules').textContent = version >= 54 ? D.soyTeamRule +
+                    '打醬油收下任一色的第三張時，牌局也會繼續。紅、藍任一方有存活成員集滿三張己方情報，或對方全員陣亡，該陣營獲勝。' : eight
                     ? '紅、藍任一方有存活成員集滿 3 張己方情報，或對方全員陣亡，該陣營獲勝。打醬油沒有隊友、秘密任務或勝利條件。即使收滿 3 張紅或藍情報，對局仍繼續。他們照常使用角色技能、會因黑情報陣亡，存亡不影響勝負。' +
                         (version >= 45 ? '打醬油刀鋒可在傳出一般直達情報時下達【密令】。' : '打醬油不會分到刀鋒。')
                     : legacy
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
                 $('privateProbeRules').textContent = version >= 32
-                    ? '【試探】' + D.actionDescriptions.試探 + '任一方是打醬油時，目標也要棄牌。棄哪張由目標決定，無牌可棄時略過。手牌已滿' +
+                    ? '【試探】' + D.actionDescriptions.試探 + (version >= 54 ? '打醬油試探另一名打醬油時，對方摸一張。' : '任一方是打醬油時，目標也要棄牌。') +
+                        '棄哪張由目標決定，無牌可棄時略過。手牌已滿' +
                         D.handLimitLabel(this.handLimit) + '時略過摸牌。' +
                         '其他人只看到試探已結算。每個回合僅第一張結算的【試探】會觸發【隔牆有耳】。'
                     : eight
@@ -975,7 +978,7 @@
                     );
                 })
                 .join('');
-            const draftNotice = this.rulesVersion >= 15 ? '兩名打醬油 BOT 不屬於任何陣營，不會獲勝，只會阻止紅、藍兩方集滿三張情報。' : '';
+            const draftNotice = this.rulesVersion >= 54 ? D.soyTeamRule : this.rulesVersion >= 15 ? '兩名打醬油 BOT 不屬於任何陣營，不會獲勝，只會阻止紅、藍兩方集滿三張情報。' : '';
             const draftPrompt = mine
                 ? (draftNotice ? '請選擇你的特工。' : '已暗發你的秘密身分，請自行選擇要扮演的特工角色（其他人的身分對彼此保密）。')
                 : me.ready
@@ -1003,7 +1006,7 @@
                 roleBadge(me.role) +
                 '</div>';
             $('roleGoal').textContent = me.role === '打醬油'
-                ? (this.legacy ? '達成所選特工的機密任務即可獨自獲勝。' : '留意各座位已收的紅、藍情報，優先攔阻差一張就集滿的座位。')
+                ? (this.rulesVersion >= 54 ? D.soyTeamRule : this.legacy ? '達成所選特工的機密任務即可獨自獲勝。' : '留意各座位已收的紅、藍情報，優先攔阻差一張就集滿的座位。')
                 : '你是' + me.camp + '。任一存活隊員集齊 3 張' + D.campColors[me.role] + '情報，或敵對勢力全員陣亡，即可獲勝。';
             if (this.hero === '線報員') $('roleGoal').textContent = '你是' + me.camp + '。' + this.skillDescriptions.捷報;
             if (this.hero === '偽造師') $('roleGoal').textContent = '你是' + me.camp + '。你面前的黑情報與' +
@@ -1507,7 +1510,7 @@
                 this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
-            $('predictionPerspective').textContent = (this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
+            $('predictionPerspective').textContent = (this.rulesVersion >= 54 ? '依三紅、三藍、兩名打醬油同隊' : this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
                 '和目前播到的公開戰報推算。' + (v.showAllFactions ? '各席同時標示實際陣營，百分比為推算結果。' :
                     this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');
             const raw = $('rawPredictions').checked;

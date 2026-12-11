@@ -1631,7 +1631,8 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#handLimitRule', el => el.textContent), /上限八張/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
-        assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
+        assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油試探另一名打醬油時，對方摸一張.*棄哪張由目標決定.*第一張結算的【試探】/);
+        assert.match(await b.$eval('#winRules', el => el.textContent), /自己面前紅、藍情報各 5 張.*黑情報少於 3 張.*牌局繼續.*只有紅、藍方能獲勝/);
         assert.ok(await b.$eval('#roundBurnRules', el => el.hidden));
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
         assert.match(await b.$eval('#roseBurnRules', el => el.textContent), /每滿兩次/);
@@ -1726,7 +1727,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#showAllFactions');
         const myDealtRole = await b.$eval('#roles .identity', (el) => el.textContent);
         assert.ok(['潛伏戰線', '軍情處'].includes(myDealtRole));
-        assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /兩名打醬油.*不會獲勝.*集滿三張/);
+        assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /兩名打醬油 BOT 同隊.*自己面前紅、藍情報各 5 張.*黑情報少於 3 張.*牌局繼續.*只有紅、藍方能獲勝/);
         assert.equal(await b.$$eval('#draftSeats li', (els) => els.length), 8);
         await checkPredictions(b);
         const portrait = b.viewport();

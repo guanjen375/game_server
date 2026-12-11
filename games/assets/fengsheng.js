@@ -38,7 +38,9 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 53;
+    const currentRulesVersion = 54;
+    const soyRole = '打醬油';
+    const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const blackReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -85,6 +87,7 @@
             if (rulesVersion >= 45) this.neutralDraftHeroes = new Set(Object.values(this.heroes)
                 .filter(hero => D.canDraftHero(hero, { ai: true, role: '打醬油' }, rulesVersion)).map(hero => hero.name));
             this.factions = [...new Set(roles)];
+            this.strategyFactions = rulesVersion >= 54 ? this.factions : campRoles;
             this.roleCounts = Object.fromEntries(this.factions.map((r) => [r, roles.filter((role) => role === r).length]));
             this.colorRates = Object.fromEntries((rulesVersion >= 7 ? ['直達', '密電', '文本'] : ['直達', '密電']).map((delivery) => {
                 const group = deck.filter((c) => c.delivery === delivery);
@@ -287,7 +290,7 @@
             const botHeroes = this.available({ ai: true, role: campRoles[0] }).heroes;
             if (this.rulesVersion >= 15) {
                 const eligible = this.shuffle(this.available({ ai: true, role: '打醬油' }).heroes);
-                for (const p of this.players.filter(q => this.isBlocker(q) && !q.hero)) {
+                for (const p of this.players.filter(q => q.role === soyRole && !q.hero)) {
                     const hero = eligible.pop();
                     this.assignHero(p, hero);
                     botHeroes.splice(botHeroes.indexOf(hero), 1);
@@ -296,7 +299,8 @@
             const vacancies = this.players.filter(p => !p.hero);
             const roster = this.factionBotRoster(this.shuffle(botHeroes).reverse(), vacancies);
             vacancies.forEach((p, i) => this.assignHero(p, roster[i]));
-            const setup = this.rulesVersion >= 15 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。打醬油不屬於紅藍兩方，彼此不相認，不會獲勝，只阻止兩方集滿三張。由 ' + (this.turn + 1) + ' 號先行' :
+            const setup = this.rulesVersion >= 54 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。' + D.soyTeamRule + '由 ' + (this.turn + 1) + ' 號先行' :
+                this.rulesVersion >= 15 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。打醬油不屬於紅藍兩方，彼此不相認，不會獲勝，只阻止兩方集滿三張。由 ' + (this.turn + 1) + ' 號先行' :
                 this.rulesVersion < 3 ? '五人暗身分就位（兩紅、兩藍、一醬油）' : '六人暗身分就位（三紅、三藍）';
             this.event('deal', this.players[this.turn], setup + '，每人配發 3 張起始手牌');
             for (const p of this.players) this.draw(p, 3, true);
@@ -598,7 +602,7 @@
                     const logOdds = 0.25 * (from(i, j) + from(j, i));
                     if (!logOdds) continue;
                     // A relationship already determined by the rules cannot explain any other seat.
-                    const relation = (roles) => this.rulesVersion >= 15 && (roles[i] === '打醬油' || roles[j] === '打醬油') ? 0 :
+                    const relation = (roles) => this.rulesVersion >= 15 && this.rulesVersion < 54 && (roles[i] === soyRole || roles[j] === soyRole) ? 0 :
                         roles[i] === roles[j] ? 1 : -1;
                     const first = relation(assignments[0]);
                     if (assignments.some((roles) => relation(roles) !== first)) {
@@ -815,7 +819,7 @@
         allyProb(p, q) {
             if (!p || !q) return 0;
             if (p.i === q.i) return 1;
-            if (p.role === '打醬油') return this.coWinSupport(p, q);
+            if (this.rulesVersion < 54 && p.role === soyRole) return this.coWinSupport(p, q);
             return this.roleProbs(p)[q.i][p.role] || 0;
         }
 
@@ -851,6 +855,10 @@
         suspectedOwnColor(viewer, q) {
             if (!q) return null;
             const pr = this.roleProbs(viewer)[q.i];
+            if (this.rulesVersion >= 54 && pr[soyRole] >= 0.6) {
+                const balance = this.soyIntelGain(q, '藍') - this.soyIntelGain(q, '紅');
+                return balance > 0 ? '藍' : balance < 0 ? '紅' : null;
+            }
             if (this.rulesVersion >= 15 && !pr.潛伏戰線 && !pr.軍情處) return null;
             if (pr.潛伏戰線 >= 0.6 && pr.潛伏戰線 > pr.軍情處) return '紅';
             if (pr.軍情處 >= 0.6 && pr.軍情處 > pr.潛伏戰線) return '藍';
@@ -1016,7 +1024,10 @@
 
         selfIntelValue(p, color) {
             if (this.isBlocker(p)) return this.blockerIntelValue(p, p, color);
-            if (p.role === '打醬油') return this.bystanderIntelValue(p, color);
+            if (p.role === soyRole) {
+                if (this.rulesVersion < 54) return this.bystanderIntelValue(p, color);
+                if (color !== '黑') return this.soyIntelGain(p, color);
+            }
             const myCol = campColors[p.role];
             const b = this.intelCount(p, '黑');
             if (color === myCol) {
@@ -1065,7 +1076,7 @@
                     keep += campProgressValue(true, 0) / Math.max(1, cnt);
                     if (this.oneFromWin(p, p.role, c.color)) {
                         const winningSwaps = p.hand.filter(id => this.cards[id].name === '調包' &&
-                            this.advancesFaction(p, p.role, this.cards[id].color)).length;
+                            this.oneFromWin(p, p.role, this.cards[id].color)).length;
                         keep += campProgressValue(true, 2) / Math.max(1, winningSwaps);
                     }
                 }
@@ -1082,7 +1093,7 @@
                 keep += 0.4;
             }
             if (forAction) {
-                const myCol = this.ownColor(p);
+                const myCol = this.rulesVersion >= 54 && p.role === soyRole && c.color !== '黑' && this.soyIntelGain(p, c.color) ? c.color : this.ownColor(p);
                 if (myCol && myCol !== '黑' && c.color === myCol) {
                     const ownCnt = p.hand.filter((id) => this.cards[id].color === myCol).length;
                     keep += ownCnt <= 1 ? 2.1 : 0.7;
@@ -1121,17 +1132,18 @@
         }
 
         likelyIndependent(viewer, target) {
-            return this.rulesVersion >= 21 && viewer.i !== target.i && this.roleProbs(viewer)[target.i].打醬油 >= 0.9;
+            return this.rulesVersion >= 21 && this.rulesVersion < 54 && viewer.i !== target.i && this.roleProbs(viewer)[target.i].打醬油 >= 0.9;
         }
 
         loveThreat(viewer, target, givenRole, odds) {
             if (this.rulesVersion < 31 || target.hero !== '大美女' || !target.alive || target.concealed || viewer.i === target.i) return 0;
             const blocker = this.isBlocker(viewer);
-            const rival = viewer.role === campRoles[0] ? campRoles[1] : campRoles[0];
+            const rivals = this.rulesVersion >= 54 ? this.strategyFactions.filter(role => role !== viewer.role) :
+                [viewer.role === campRoles[0] ? campRoles[1] : campRoles[0]];
             if (blocker && !this.blockerProgress(target)) return 0;
-            if (givenRole && (blocker ? givenRole === '打醬油' : givenRole !== rival)) return 0;
+            if (givenRole && (blocker ? givenRole === '打醬油' : !rivals.includes(givenRole))) return 0;
             const beliefs = odds || this.roleProbs(viewer)[target.i];
-            const chance = blocker ? 1 - beliefs.打醬油 : beliefs[rival];
+            const chance = blocker ? 1 - beliefs.打醬油 : rivals.reduce((sum, role) => sum + beliefs[role], 0);
             if (chance <= 0.5) return 0;
             // A small preference between plausible attacks. A third black or a faction win is worth much more.
             const bonus = (viewer.hero === '職業殺手' ? 1 : 0.5) * (2 * chance - 1);
@@ -1153,7 +1165,7 @@
             const danger = this.playerWinDanger(actor, q);
             let score = 0;
 
-            if (actor.role === '打醬油') {
+            if (this.rulesVersion < 54 && actor.role === soyRole) {
                 if (this.coWinSupport(actor, q) >= 0.5) return -18;
                 score = 4.5 + danger * 0.7;
                 const redDead = this.players.filter((x) => !x.alive && x.role === '潛伏戰線').length;
@@ -1175,8 +1187,8 @@
                 }
             } else {
                 const oppRole = actor.role === '潛伏戰線' ? '軍情處' : '潛伏戰線';
-                const pOpp = pr[oppRole] || 0;
-                const pBys = pr.打醬油 || 0;
+                const pOpp = this.rulesVersion >= 54 ? 1 - pAlly : pr[oppRole] || 0;
+                const pBys = this.rulesVersion < 54 ? pr.打醬油 || 0 : 0;
                 score = pOpp * 8.0 + pBys * 4.8 - pAlly * 12.0 + danger * 0.75;
                 // Only focus-fire high-black targets once they are likely enemies or actively dangerous;
                 // never dogpile an unexposed player (pAlly >= 0.18, low danger) just because they took 1 Black earlier!
@@ -1203,7 +1215,7 @@
         }
 
         isBlocker(p) {
-            return this.rulesVersion >= 15 && p.role === '打醬油';
+            return this.rulesVersion >= 15 && this.rulesVersion < 54 && p.role === soyRole;
         }
 
         blockerProgress(q) {
@@ -1235,7 +1247,7 @@
             if (this.canUseReceiptSkill(player, '英雄')) return 4 * this.drawableCount(player, 3);
             const shoot = this.canUseReceiptSkill(player, '英雄本色');
             if (!shoot && !(this.canUseReceiptSkill(player, '陽謀') && this.handSpace(player))) return 0;
-            const rival = campRoles.find((r) => r !== role);
+            const rivals = this.strategyFactions.filter(r => r !== role);
             const beliefs = this.roleProbs(viewer);
             const collector = this.assumedPlayer(player, role);
             let best = 0;
@@ -1245,12 +1257,12 @@
                 const priority = this.loveThreat(collector, target, undefined, odds);
                 if (shoot) {
                     const black = this.intelCount(target, '黑');
-                    const harm = camp => this.blackIntelHarm(black, this.intelCount(target, campColors[camp])) *
+                    const harm = camp => this.blackIntelHarm(black, this.rulesVersion >= 54 ? this.winningProgress(target, camp) : this.intelCount(target, campColors[camp])) *
                         (1 - this.turnBurnDiscount(target, black, false));
-                    best = Math.max(best, odds[rival] * harm(rival) - odds[role] * harm(role) + priority);
+                    best = Math.max(best, rivals.reduce((sum, r) => sum + odds[r] * harm(r), 0) - odds[role] * harm(role) + priority);
                 } else if (target.hand.length) {
                     // Taking an opposing card both fills a slot and denies that camp a card.
-                    best = Math.max(best, 4 * (1 - odds[role] + odds[rival]) + priority * 0.5);
+                    best = Math.max(best, 4 * (1 - odds[role] + rivals.reduce((sum, r) => sum + odds[r], 0)) + priority * 0.5);
                 }
             }
             return best;
@@ -1302,7 +1314,7 @@
         blackReceiptValue(viewer, q, sender, givenRole, protectedIntel = false) {
             if (q.hero === '偽造師') return this.specialIntelValue(viewer, q, '黑', givenRole);
             if (this.isBlocker(viewer)) return this.blockerIntelValue(viewer, q, '黑', givenRole, protectedIntel);
-            if (givenRole === '打醬油' && this.rulesVersion >= 15) return this.rulesVersion >= 47 && !protectedIntel ?
+            if (givenRole === soyRole && this.rulesVersion >= 15 && this.rulesVersion < 54) return this.rulesVersion >= 47 && !protectedIntel ?
                 this.independentBlackSkillValue(viewer, q) : 0;
             const before = this.intelCount(q, '黑');
             const burnDiscount = this.turnBurnDiscount(q, before, protectedIntel);
@@ -1320,7 +1332,7 @@
                 oneMore = Number(followUps >= 1);
                 twoMore = Number(followUps >= 2);
             }
-            let value = this.rulesVersion >= 47 && !givenRole && roles.打醬油 && !protectedIntel ?
+            let value = this.rulesVersion >= 47 && this.rulesVersion < 54 && !givenRole && roles.打醬油 && !protectedIntel ?
                 roles.打醬油 * this.independentBlackSkillValue(viewer, q) : 0;
             const fromOther = sender && sender.i !== q.i;
             const rewarded = !protectedIntel && (this.canUseReceiptSkill(q, '英雄') ||
@@ -1330,9 +1342,9 @@
             const intended = this.rulesVersion >= 23 && rewarded && before < 2 && tr && sender?.i === tr.sender &&
                 (tr.informedClaim === q.i || (q.i === tr.sender && tr.delivery === '文本' && tr.faceUp)) &&
                 this.transitColor(tr, viewer === this.players[viewer.i] ? viewer.i : null) === '黑';
-            for (const role of campRoles) {
+            for (const role of this.strategyFactions) {
                 if (!roles[role] || (givenRole && givenRole !== role)) continue;
-                const stake = this.intelCount(q, campColors[role]);
+                const stake = this.rulesVersion >= 54 ? this.winningProgress(q, role) : this.intelCount(q, campColors[role]);
                 const harm = (black) => this.blackIntelHarm(black, stake);
                 let benefit = 0;
                 let burnsOnUse = false;
@@ -1352,18 +1364,19 @@
                     // A weak faction read is a poor reason to risk eliminating an ally.
                     // Only the ambiguous probability mass is charged. A verified target adds no uncertainty.
                     const rival = role === campRoles[0] ? campRoles[1] : campRoles[0];
-                    cost += Math.min(roles[role], roles[rival]) * harm(before);
+                    cost += Math.min(roles[role], this.rulesVersion >= 54 ? 1 - roles[role] : roles[rival]) * harm(before);
                 }
                 if (stake >= 2 && !burnsOnUse) {
-                    const otherCollectors = this.players.filter((p) => p.i !== q.i && p.alive && this.intelCount(p, campColors[role]) >= 2);
+                    const otherCollectors = this.players.filter((p) => p.i !== q.i && p.alive && (this.rulesVersion >= 54 ? this.atMatchPoint(p, role) : this.intelCount(p, campColors[role]) >= 2));
                     const onlyCollector = this.jointProb(viewer, (r) => r[q.i] === role && !otherCollectors.some((p) => r[p.i] === role));
                     cost += onlyCollector * (before >= 2 ? 12 : before === 1 ? 6 : 3);
                 }
-                if (before >= 2 && this.players.filter((p) => !p.alive).length >= 2) {
+                if (role !== soyRole && before >= 2 && this.players.filter((p) => !p.alive).length >= 2) {
                     const last = this.jointProb(viewer, (r) => r[q.i] === role &&
                         !this.players.some((p) => p.i !== q.i && p.alive && r[p.i] === role));
                     // The last member is also the only collector; count the faction loss once.
-                    cost += (this.rulesVersion >= 23 ? factionWinValue - harm(before) - (stake >= 2 ? 12 : 0) : 60) * last;
+                    const endValue = this.rulesVersion >= 54 && viewer.role === soyRole ? -factionWinValue : factionWinValue;
+                    cost += (this.rulesVersion >= 23 ? endValue - harm(before) - (stake >= 2 ? 12 : 0) : 60) * last;
                 }
                 if (n && before < 2) {
                     const attacked = this.jointProb(viewer, (r) => r[q.i] === role && r[sender.i] !== role);
@@ -1371,7 +1384,7 @@
                 }
                 value += role === viewer.role ? -cost : cost;
             }
-            return (givenRole ? value / roles[givenRole] : value) + this.loveThreat(viewer, q, givenRole, roles);
+            return (givenRole ? (roles[givenRole] ? value / roles[givenRole] : 0) : value) + this.loveThreat(viewer, q, givenRole, roles);
         }
 
         credibleWinningAlly(viewer, target) {
@@ -1400,21 +1413,21 @@
                     (this.winningProgress(target, role) === 1 ? odds[role] : 0), 0);
                 return advancing >= 0.65 ? 'enemy' : null;
             }
-            const rival = campRoles.find(role => role !== rose.role);
-            // Black already on a seat is not faction progress. An empty collector is
-            // worth a charge only if this very placement can eliminate the last opposing seat.
-            if (!this.winningProgress(target, rival)) {
-                const lastRival = prior[rival] === 1 && this.intelCount(target, '黑') === 2 &&
-                    !this.players.some(p => p.alive && p.i !== target.i && inference.dealPrior[p.i][rival] > 0);
-                return lastRival ? 'win' : null;
+            for (const rival of campRoles) {
+                if (rival === rose.role) continue;
+                if (!this.winningProgress(target, rival)) {
+                    const lastRival = rose.role !== soyRole && prior[rival] === 1 && this.intelCount(target, '黑') === 2 &&
+                        !this.players.some(p => p.alive && p.i !== target.i && inference.dealPrior[p.i][rival] > 0);
+                    if (lastRival) return 'win';
+                    continue;
+                }
+                // Require a fixed role or corroboration beyond the roster and collecting intel.
+                if (prior[rival] === 1) return 'enemy';
+                const support = inference.nonCollectionProbs[target.i][rival];
+                if (support > prior[rival] && odds[rival] >= (this.rulesVersion >= 49 ? 0.65 : 0.9) &&
+                    support >= (this.rulesVersion >= 49 ? 0.5 : 0.85)) return 'enemy';
             }
-            // Seat eligibility alone can give an untouched human 75% enemy odds.
-            // Require a deduction that fixes the role, or corroboration beyond both the roster and collecting intel.
-            if (prior[rival] === 1) return 'enemy';
-            const support = inference.nonCollectionProbs[target.i][rival];
-            if (this.rulesVersion >= 49)
-                return odds[rival] >= 0.65 && support > prior[rival] && support >= 0.5 ? 'enemy' : null;
-            return odds[rival] >= 0.9 && support >= 0.85 && support > prior[rival] ? 'enemy' : null;
+            return null;
         }
 
         rosePlacementValue(rose, target) {
@@ -1474,10 +1487,25 @@
             return (campChance - independentChance) * campProgressValue(true, 0);
         }
 
+        factionTrueIntelValue(viewer, target, color, campChance, soyChance, settled = false, pending = false) {
+            const camp = campRoles[colors.indexOf(color)];
+            const count = this.intelCount(target, color);
+            const allied = viewer.role === camp;
+            const deciding = count === 2;
+            const stakes = settled && deciding ? (allied ? factionWinValue : -factionWinValue) : campProgressValue(allied, count);
+            const regular = deciding && allied && !pending ?
+                this.thirdIntelValue(viewer, target, camp, campChance, soyChance, stakes) : campChance * stakes;
+            if (!soyChance) return regular;
+            // Only the third team prices its tactical third or its balanced fifth as a finish.
+            if (viewer.role !== soyRole) return regular - soyChance * this.soyIntelGain(target, color) / 4;
+            const trusted = !settled || pending || !this.soyFinisher(target, color) || this.credibleWinningAlly(viewer, target);
+            return regular + soyChance * this.soyIntelGain(target, color, settled && trusted);
+        }
+
         bladeSetupValue(blade, target, color, givenRole) {
             if (this.rulesVersion < 47 || blade.i === target.i || !this.hasSkill(blade, '密令') ||
-                campColors[blade.role] !== color || (givenRole && givenRole !== blade.role)) return 0;
-            const remaining = this.victoryThreshold(target) - this.winningProgress(target, blade.role);
+                (this.rulesVersion >= 54 && blade.role === soyRole ? !this.advancesFaction(target, blade.role, color) : campColors[blade.role] !== color) || (givenRole && givenRole !== blade.role)) return 0;
+            const remaining = this.victoryThreshold(target) - (blade.role === soyRole ? this.intelCount(target, color) : this.winningProgress(target, blade.role));
             if (remaining < 2) return 0;
             const ally = this.allyProb(blade, target);
             if (ally < 0.6) return 0;
@@ -1507,6 +1535,11 @@
                 return pr.打醬油 && this.bystanderWouldWinWith(q, color) ? attack * (1 - pr.打醬油) - 30 * pr.打醬油 : attack;
             }
             const camp = color === '紅' ? '潛伏戰線' : '軍情處';
+            if (this.rulesVersion >= 54) {
+                const fit = givenRole ? Number(givenRole === camp) : pr[camp];
+                const soy = givenRole ? Number(givenRole === soyRole) : pr[soyRole];
+                return this.factionTrueIntelValue(viewer, q, color, fit, soy) + this.bladeSetupValue(viewer, q, color, givenRole);
+            }
             const count = this.intelCount(q, color);
             const progress = campProgressValue(!this.doesCampWinBeatViewer(viewer, q, camp), count);
             const fit = givenRole ? Number(givenRole === camp) : pr[camp];
@@ -1521,6 +1554,13 @@
 
         settledIntelValue(viewer, target, color, sender, givenRole, alreadyPending = false) {
             if (this.specialScoringColor(target, color)) return this.recipientOutcomeValue(viewer, target, color, sender, givenRole);
+            if (this.rulesVersion >= 54 && color !== '黑') {
+                if (this.intelCount(target, color) !== 2 && !this.soyFinisher(target, color))
+                    return this.recipientOutcomeValue(viewer, target, color, sender, givenRole);
+                const camp = campRoles[colors.indexOf(color)], odds = this.roleProbs(viewer)[target.i];
+                return this.factionTrueIntelValue(viewer, target, color, givenRole ? Number(givenRole === camp) : odds[camp],
+                    givenRole ? Number(givenRole === soyRole) : odds[soyRole], true, alreadyPending);
+            }
             if (this.rulesVersion >= 23 && (!this.isBlocker(viewer) || this.rulesVersion >= 37) &&
                 color !== '黑' && this.intelCount(target, color) === 2) {
                 const camp = campRoles[colors.indexOf(color)];
@@ -1555,8 +1595,9 @@
             if (pAlly >= 0.6 && (prQ.打醬油 || 0) * this.bystanderDangerScore(q) < 6) {
                 for (const col of ['紅', '藍']) {
                     const campOfCol = col === '紅' ? '潛伏戰線' : '軍情處';
-                    if (this.doesCampWinBeatViewer(p, q, campOfCol)) continue;
-                    const pFit = p.role === '打醬油' ? prQ[campOfCol] : pAlly;
+                    if (this.rulesVersion >= 54 ? !this.advancesFaction(q, p.role, col) : this.doesCampWinBeatViewer(p, q, campOfCol)) continue;
+                    if (this.rulesVersion >= 54 && p.role === soyRole && !this.soyIntelGain(q, col)) continue;
+                    const pFit = this.rulesVersion < 54 && p.role === soyRole ? prQ[campOfCol] : pAlly;
                     if (pFit < 0.6) continue;
                     const hasDirectCol = remainingHand.some((id) => this.cards[id].color === col && this.cards[id].delivery === '直達');
                     const hasNextCol = nxt?.i === q.i && remainingHand.some((id) => this.cards[id].color === col);
@@ -1592,13 +1633,14 @@
             for (const role of this.factions) {
                 if (!odds[role]) continue;
                 let same = 0;
-                if (role !== '打醬油') {
+                if (this.rulesVersion >= 54 || role !== soyRole) {
                     same = viewer.i === actor.i ? (viewer.role === role ? odds[role] : 0) :
                         this.jointProb(viewer, roster => roster[actor.i] === role && roster[target.i] === role);
                 }
                 sameCamp += same;
-                const alignment = target.i === viewer.i || role === viewer.role && role !== '打醬油' ? 1 : role === '打醬油' ? -0.35 : -1;
-                const progress = campColors[role] ? this.intelCount(target, campColors[role]) : 0;
+                const alignment = this.rulesVersion >= 54 ? (role === viewer.role ? 1 : -1) :
+                    target.i === viewer.i || role === viewer.role && role !== soyRole ? 1 : role === soyRole ? -0.35 : -1;
+                const progress = this.rulesVersion >= 54 ? this.winningProgress(target, role) : this.intelCount(target, campColors[role]);
                 const pressure = hand ? progress + 0.5 * this.loveThreat(viewer, target, role, odds) : 0;
                 value += alignment * (odds[role] * castle * 3 + same * Number(draws) * 4 -
                     (odds[role] - same) * (discard + pressure));
@@ -1706,7 +1748,8 @@
             const alliedSeats = allies(order), exposedAllies = allies(exposed);
             const ordinaryRisk = 1 - 0.5 * Math.max(0, ...order.filter(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft > 0)
                 .map(p => odds[p.i][actor.role]));
-            const hostility = p => odds[p.i][rival] + (progress >= 2 ? odds[p.i].打醬油 : 0);
+            const hostility = p => this.rulesVersion >= 54 ? 1 - odds[p.i][actor.role] :
+                odds[p.i][rival] + (progress >= 2 ? odds[p.i].打醬油 : 0);
             const focus = (p, seats) => Math.min(1, (1 + this.publicClues[p.i].hostile[target.i]) / seats);
             // 英雄本色 can add black during any transmission, including the rest of Beauty's own turn.
             const reactions = order.filter(p => p.i !== target.i && this.hasSkill(p, '英雄本色'))
@@ -1776,26 +1819,26 @@
                     const shotValue = campProgressValue(true, 0) / 3;
                     future += q.sniperUsesLeft * shotValue;
                     if (this.rulesVersion >= 52) {
-                        const ready = this.matchPointSeats(rival);
-                        // One remaining shot can stop the next winning receipt, whoever receives it.
-                        if (ready.length) future += shotValue * this.jointProb(actor, roles => ready.some(i => roles[i] === rival));
+                        const ready = campRoles.filter(role => role !== actor.role).flatMap(role =>
+                            this.matchPointSeats(role).map(i => ({ i, role })));
+                        if (ready.length) future += shotValue * this.jointProb(actor, roles => ready.some(q => roles[q.i] === q.role));
                     }
                 }
                 if (this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手 && q.hand.length &&
-                    this.alivePlayers().some(p => this.oneFromWin(p, actor.role, campColors[actor.role]) && this.allyProb(actor, p) >= 0.6))
+                    this.alivePlayers().some(p => this.atMatchPoint(p, actor.role) && this.allyProb(actor, p) >= 0.6))
                     future += campProgressValue(true, 0);
                 if (this.rulesVersion >= 47) {
                     // A forger uses black toward victory and cannot die from it. Help another ally first.
                     if (q.hero === '偽造師') return 0;
-                    const matchPoint = this.oneFromWin(q, actor.role, campColors[actor.role]);
+                    const matchPoint = this.atMatchPoint(q, actor.role);
                     const race = matchPoint ? campProgressValue(true, 1) : 4.5 * progress;
                     const kill = this.hasSkill(q, '擊殺');
                     const rose = this.hasSkill(q, '血染玫瑰') && q.roseUsesLeft > 0 && q.hand.length > 0;
                     if ((kill || rose) && this.alivePlayers().some(p => p.i !== q.i && p.hero !== '偽造師' &&
-                        this.intelCount(p, '黑') >= 2 && this.roleProbs(actor)[p.i][rival] >= 0.6))
+                        this.intelCount(p, '黑') >= 2 && (this.rulesVersion >= 54 ? 1 - this.allyProb(actor, p) : this.roleProbs(actor)[p.i][rival]) >= 0.6))
                         future += campProgressValue(true, 0) * (kill ? 1 : 0.5);
                     if (this.hasSkill(q, '密令') && q.hand.length && this.alivePlayers().some(p => p.i !== q.i &&
-                        this.oneFromWin(p, actor.role, campColors[actor.role]) && this.allyProb(actor, p) >= 0.6))
+                        this.atMatchPoint(p, actor.role) && this.allyProb(actor, p) >= 0.6))
                         future += campProgressValue(true, 0) / 2;
                     // Once recognized, rank teammates mainly by what the burn preserves.
                     const prevention = this.rulesVersion >= 53 ? this.lovePreventionValue(actor, q) : 0;
@@ -1804,8 +1847,8 @@
                 return (danger + future + priority) * (ally - this.roleProbs(actor)[q.i][rival]);
             }
             if (q.i === actor.i) {
-                if (actor.role === '打醬油' && actor.hero === '致命香水' && b === 1) return -8;
-                if (actor.role === '打醬油' && actor.hero === '大美女') return 14 + b * 4;
+                if (this.rulesVersion < 54 && actor.role === soyRole && actor.hero === '致命香水' && b === 1) return -8;
+                if (this.rulesVersion < 54 && actor.role === soyRole && actor.hero === '大美女') return 14 + b * 4;
                 return (b >= 2 ? 16.5 : 10.2) + priority;
             }
             const pAlly = this.allyProb(actor, q);
@@ -1824,10 +1867,10 @@
             const value = this.conspireDrawValue(actor, target, target.hand.length);
             if (value <= 0) return -Infinity;
             if (this.rulesVersion < 52 || this.isBlocker(actor)) return value;
-            const ready = campRoles.map(role => this.matchPointSeats(role));
-            if (ready.some(seats => !seats.length)) return value;
-            // When both sides could finish, a new contest card can secure our third or divert theirs.
-            const race = this.jointProb(actor, roles => ready.every((seats, k) => seats.some(i => roles[i] === campRoles[k])));
+            const allies = this.matchPointSeats(actor.role);
+            const rivals = campRoles.filter(role => role !== actor.role).flatMap(role => this.matchPointSeats(role).map(i => ({ i, role })));
+            if (!allies.length || !rivals.length) return value;
+            const race = this.jointProb(actor, roles => allies.some(i => roles[i] === actor.role) && rivals.some(q => roles[q.i] === q.role));
             const gain = this.drawableCount(target, 2);
             const contestChance = 1 - (1 - this.contestCardRate - this.swapRate) ** gain;
             return value * (1 + race * contestChance);
@@ -1864,7 +1907,8 @@
             const seen = policy.measure(this, actor, [target], model => {
                 if (helps && (this.isBlocker(model) || (known && model.role !== known))) return [0];
                 // A faction sniper has no reason to burn its own ordinary victory color.
-                if (sniper && ordinaryBurn && !helps && this.cards[id].color === campColors[model.role]) return [0];
+                if (sniper && ordinaryBurn && !helps && (this.cards[id].color === campColors[model.role] ||
+                    (this.rulesVersion >= 54 && known === model.role))) return [0];
                 let selected, best;
                 if (sniper) {
                     const rank = visible => {
@@ -2020,6 +2064,15 @@
         }
 
         sendColorWeights(sender, target, rates, own, ally, locked, delivery, handSize) {
+            if (own === 2 && this.rulesVersion >= 54) {
+                // Mix the ordinary faction send models in proportion to the value of each true color.
+                const collector = ally ? target : sender;
+                const red = this.soyIntelGain(collector, '紅'), blue = this.soyIntelGain(collector, '藍');
+                const redShare = red + blue ? red / (red + blue) : 0.5;
+                const mix = side => normalize(this.sendColorWeights(sender, target, rates, side, ally, locked, delivery, handSize));
+                const r = mix(0), b = mix(1);
+                return r.map((v, i) => redShare * v + (1 - redShare) * b[i]);
+            }
             if (own === 2) {
                 return rates.map((rate, i) => i === 2 ? rate : rate / (1 + this.intelCount(target, colors[i]) ** 2));
             }
@@ -2087,24 +2140,26 @@
         directAddressDiscounts(sender, address, mustReceive) {
             // Condition on the reader being a teammate. A public probe tells us the sender
             // knows that fact in this hypothesis, without disclosing anyone's probe result.
-            return campRoles.map(role => {
-                const color = campColors[role];
-                if (!mustReceive && this.oneFromWin(sender, role, color)) return [];
-                const alternatives = this.alivePlayers().filter(q => q !== address && q !== sender && this.oneFromWin(q, role, color));
-                if (!alternatives.length) return [];
-                const beliefs = this.roleProbs(this.assumedPlayer(sender, role));
-                const knownToSender = q => this.observedProbes[sender.i].has(q.i) || this.receivedProbes[sender.i].get(q.i)?.draw;
-                const addressCanWin = this.oneFromWin(address, role, color);
-                const addressKnown = knownToSender(address);
+            const knownToSender = q => this.observedProbes[sender.i].has(q.i) || this.receivedProbes[sender.i].get(q.i)?.draw;
+            return this.strategyFactions.map(role => {
                 const discounts = [];
-                for (const q of alternatives) {
-                    const fit = knownToSender(q) ? 1 : beliefs[q.i][role];
-                    // A checked address only offers an alternative win in the assignments where it is allied.
-                    discounts[q.i] = [false, true].map(alliedAddress => {
-                        const otherFit = addressCanWin ? (addressKnown ? Number(alliedAddress) : beliefs[address.i][role]) : 0;
-                        const missedWin = Math.max(0, fit - otherFit) * factionWinValue;
-                        return campProgressValue(true, 0) / (campProgressValue(true, 0) + missedWin);
-                    });
+                for (const color of role === soyRole ? ['紅', '藍'] : [campColors[role]]) {
+                    if (!mustReceive && this.oneFromWin(sender, role, color)) continue;
+                    const alternatives = this.alivePlayers().filter(q => q !== address && q !== sender && this.oneFromWin(q, role, color));
+                    if (!alternatives.length) continue;
+                    const beliefs = this.roleProbs(this.assumedPlayer(sender, role));
+                    const addressCanWin = this.oneFromWin(address, role, color);
+                    for (const q of alternatives) {
+                        const fit = knownToSender(q) ? 1 : beliefs[q.i][role];
+                        const pair = [false, true].map(alliedAddress => {
+                            const otherFit = addressCanWin ? (knownToSender(address) ? Number(alliedAddress) : beliefs[address.i][role]) : 0;
+                            const missedWin = Math.max(0, fit - otherFit) * factionWinValue;
+                            return campProgressValue(true, 0) / (campProgressValue(true, 0) + missedWin);
+                        });
+                        const byColor = discounts[q.i] ||= [];
+                        for (const [i, c] of colors.entries())
+                            if (role === soyRole ? c === color : this.advancesFaction(q, role, c)) byColor[i] = pair;
+                    }
                 }
                 return discounts;
             });
@@ -2136,12 +2191,11 @@
             for (const s of seen) counts[s.color]++;
             const rows = recipient ? this.factions.map(() => [0, 0, 0]) : [[0, 0, 0]];
             const informed = tr?.choiceEvidence?.policy ? tr.choiceEvidence.rows[0].byRole : null;
-            const readerSide = campRoles.indexOf(viewer.role);
+            const readerSide = this.factions.indexOf(viewer.role);
             const discount = !swapped && tr?.addressDiscounts?.[readerSide]?.[viewer.i];
-            const discountedColors = discount && colors.map(color => this.advancesFaction(viewer, viewer.role, color));
             for (const { roles, ranks, weight } of inference.weighted) {
                 const own = ranks ? ranks[sender.i] : this.factions.indexOf(roles[sender.i]);
-                const ally = own < 2 && roles[sender.i] === roles[target.i];
+                const ally = (this.rulesVersion >= 54 || own < 2) && roles[sender.i] === roles[target.i];
                 const pair = 2 * own + Number(!ally);
                 const row = rows[recipient ? (ranks ? ranks[recipient.i] : this.factions.indexOf(roles[recipient.i])) : 0];
                 if (tr?.blade && !swapped) {
@@ -2156,7 +2210,7 @@
                 if (cache) {
                     for (let i = 0; i < colors.length; i++) {
                         let mass = weight * (4 * weights[i] + counts[i]);
-                        if (discountedColors?.[i] && own === readerSide) mass *= discount[Number(ally)];
+                        if (discount?.[i] && own === readerSide) mass *= discount[i][Number(ally)];
                         if (tr?.colorClues) for (const clue of tr.colorClues)
                             if (clue.seat !== viewer.i) mass *= clue.byRole[ranks[clue.seat]][i];
                         row[i] += mass;
@@ -2248,17 +2302,19 @@
                 }
                 return values;
             }
-            const rival = campRoles.findIndex((role) => role !== viewer.role);
             const values = expected.slice();
-            let reach = 0;
-            // Outcomes run from the forced recipient backwards. If the card ends here or
-            // farther along, this seat has the option to take it, even if it usually passes.
-            for (const { player, chance } of outcomes) {
-                reach += chance[rival];
-                if (!reach) continue;
-                const claim = this.recipientOutcomeValue(viewer, player, colors[rival], sender);
-                // Only one player can collect the card. Compare claims, without summing them.
-                values[rival] = Math.min(values[rival], reach * claim);
+            const rivals = campRoles.filter(role => role !== viewer.role);
+            for (const role of rivals) {
+                const rival = campRoles.indexOf(role);
+                let reach = 0;
+                // From the forced recipient backwards, a rival on the route can claim the card.
+                for (const { player, chance } of outcomes) {
+                    reach += chance[rival];
+                    if (!reach) continue;
+                    const claim = this.recipientOutcomeValue(viewer, player, colors[rival], sender);
+                    if (this.rulesVersion < 54 || claim < 0) values[rival] = Math.min(values[rival], reach * claim);
+                }
+                if (this.rulesVersion < 54) break;
             }
             return values;
         }
@@ -2266,7 +2322,8 @@
         directDeliveryValues(viewer, sender, recipient, address, locked, discount = 1) {
             const values = colors.map((color) => discount * this.recipientOutcomeValue(viewer, recipient, color, sender));
             const specialGoal = recipient.hero === '偽造師' || recipient.hero === '線報員';
-            if (!specialGoal && !campRoles.some(role => this.intelCount(recipient, campColors[role]) === 2)) return { values };
+            if (!specialGoal && !campRoles.some(role => this.intelCount(recipient, campColors[role]) === 2 ||
+                (this.rulesVersion >= 54 && this.soyFinisher(recipient, campColors[role])))) return { values };
             // At match point, use the joint odds of this color and this recipient's faction.
             // A third faction intel ends the game even when delivery takes an extra step.
             const tr = this.transit?.sender === sender.i && this.transit.delivery === '直達' ? this.transit : null;
@@ -2277,6 +2334,10 @@
                     if (mass[i] && this.specialScoringColor(recipient, color))
                         values[i] = campRoles.reduce((sum, role, side) => sum + rows[side][i] / mass[i] *
                             this.recipientOutcomeValue(viewer, recipient, color, sender, role), 0);
+                } else if (this.rulesVersion >= 54 && campRoles[i] && (this.intelCount(recipient, color) === 2 || this.soyFinisher(recipient, color))) {
+                    const odds = this.roleProbs(viewer)[recipient.i];
+                    values[i] = this.factionTrueIntelValue(viewer, recipient, color, mass[i] ? rows[i][i] / mass[i] : odds[campRoles[i]],
+                        mass[i] ? rows[2][i] / mass[i] : odds[soyRole], true);
                 } else if (campRoles[i] && this.intelCount(recipient, color) === 2) {
                     const role = campRoles[i], fit = mass[i] ? rows[i][i] / mass[i] : this.roleProbs(viewer)[recipient.i][role];
                     const stakes = role === viewer.role ? factionWinValue : -factionWinValue;
@@ -2294,7 +2355,7 @@
             for (const q of this.players) {
                 if (!q.alive || q.i === holder.i) continue;
                 const count = q.hand.length - Number(q.i === sender.i && !this.transit);
-                const hostile = beliefs[q.i][rival] + (includeBlockers ? beliefs[q.i].打醬油 : 0);
+                const hostile = this.rulesVersion >= 54 ? 1 - beliefs[q.i][holder.role] : beliefs[q.i][rival] + (includeBlockers ? beliefs[q.i].打醬油 : 0);
                 noAnswer *= (1 - rateForSeat(q)) ** (Math.max(0, count) * hostile);
             }
             return 1 - noAnswer;
@@ -2336,12 +2397,16 @@
             if (forwardedGain) pass = pass.map(value => value + forwardedGain);
             const own = campColors[holder.role];
             const passOpportunity = outcomes.length > 1 ? 3.5 : 0.6;
-            const take = intrinsic.map((v, i) => own && i < 2 && colors[i] !== own ? v - passOpportunity : v);
+            const take = intrinsic.map((v, i) => {
+                if (i === 2) return v;
+                const surplus = this.rulesVersion >= 54 && holder.role === soyRole && this.intelCount(holder, colors[i]) >= soyColorGoal;
+                return surplus || (own && colors[i] !== own) ? v - passOpportunity : v;
+            });
             const prior = returned?.prior ?? this.hiddenColorWeights(holder, sender, delivery, locked, holder);
             const blindTake = this.blindReceiptValue(holder, sender, delivery, take, prior);
             const blindPass = meanValue(prior, expectedPass) + (this.rulesVersion >= 46 ? forwardedGain : 0);
             const privateInspection = this.rulesVersion >= 6 && (delivery !== '文本' || this.transit?.swappedBy != null);
-            if (!this.isBlocker(holder) && (this.rulesVersion >= 8 || privateInspection)) {
+            if (!this.isBlocker(holder) && (this.rulesVersion < 54 || holder.role !== soyRole) && (this.rulesVersion >= 8 || privateInspection)) {
                 // A visible rival color costs no black risk, including an open text.
                 // Leave it in circulation only if blocking has no appreciable value.
                 const rival = campRoles.findIndex((role) => role !== holder.role);
@@ -2357,9 +2422,10 @@
             }
             // Keep the last decrypt for a later threat if everyone on this route
             // is still at opening stakes.
-            const decryptReserve = this.rulesVersion >= 8 && !this.intelCount(holder, '黑') && !this.intelCount(holder, own) &&
-                !outcomes.some(({ player }) => this.isBlocker(holder) ? this.playerWinDanger(holder, player) > 0 :
-                    this.intelCount(player, own === '紅' ? '藍' : '紅')) ? 2.8 : 0;
+            const decryptReserve = this.rulesVersion >= 8 && !this.intelCount(holder, '黑') &&
+                !(this.rulesVersion >= 54 ? this.winningProgress(holder, holder.role) : this.intelCount(holder, own)) &&
+                !outcomes.some(({ player }) => this.rulesVersion >= 54 || this.isBlocker(holder) ?
+                    this.playerWinDanger(holder, player) > 0 : this.intelCount(player, own === '紅' ? '藍' : '紅')) ? 2.8 : 0;
             return { take, pass, blindTake, blindPass, inspect, decryptReserve, prior };
         }
 
@@ -2438,9 +2504,10 @@
 
         rivalCollectors(sender) {
             if (this.isBlocker(sender)) return this.alivePlayers().filter((q) => q !== sender && this.blockerProgress(q) === 2);
-            const role = campRoles.find((r) => r !== sender.role);
+            const rivals = campRoles.filter(role => role !== sender.role);
             const beliefs = this.roleProbs(sender);
-            return this.alivePlayers().filter((q) => q !== sender && this.winningProgress(q, role) >= this.victoryThreshold(q) - 1 && beliefs[q.i][role] > 0);
+            return this.alivePlayers().filter(q => q !== sender && rivals.some(role =>
+                this.winningProgress(q, role) >= this.victoryThreshold(q) - 1 && beliefs[q.i][role] > 0));
         }
 
         sendContestModel(sender) {
@@ -2485,7 +2552,8 @@
             // A collector can gamble on a face-down intercept even without a decrypt.
             const read = visible ? 1 : 0.65;
             for (const { roles, weight, sizes } of model.assignments) {
-                const collectors = model.collectors.filter((q) => roles[q.i] === campRoles[rival]);
+                const collectors = model.collectors.filter(q => roles[q.i] === campRoles[rival] &&
+                    (this.rulesVersion < 54 || this.atMatchPoint(q, campRoles[rival])));
                 if (!collectors.length) continue;
                 const collectorHands = collectors.reduce((n, q) => n + q.hand.length, 0);
                 const intercept = holds(model.intercept, collectorHands);
@@ -2526,11 +2594,11 @@
         selfContestRisks(actor, model, canBeLured) {
             const rival = 1 - campRoles.indexOf(actor.role);
             const badSwap = model.swap.reduce((sum, rate, i) =>
-                sum + (this.advancesFaction(actor, actor.role, colors[i]) ? 0 : rate), 0);
+                sum + (this.oneFromWin(actor, actor.role, colors[i]) ? 0 : rate), 0);
             const move = model.intercept + (canBeLured ? model.lure : 0);
             let swapRisk = 0, moveRisk = 0;
             for (const { weight, sizes } of model.assignments) {
-                const slots = sizes[rival] + sizes[2];
+                const slots = this.rulesVersion >= 54 ? sizes.reduce((sum, n, i) => sum + (this.factions[i] !== actor.role ? n : 0), 0) : sizes[rival] + sizes[2];
                 swapRisk += weight * (1 - (1 - badSwap) ** slots);
                 moveRisk += weight * (1 - (1 - move) ** slots);
             }
@@ -2541,7 +2609,10 @@
         }
 
         contestedSendValues(sender, outcomes, delivery, canLure, canSwap, model, values, colorIsPublic = false, winningSwap = false) {
-            const own = colors.indexOf(this.ownColor(sender));
+            const swapAnswers = Array.isArray(canSwap) ? canSwap : [canSwap, canSwap];
+            const candidates = campRoles.map((role, side) => ({ role, side }));
+            if (this.rulesVersion >= 54 && sender.role === soyRole)
+                candidates.push({ role: soyRole, side: 0 }, { role: soyRole, side: 1 });
             const next = this.nextSeat(sender.i);
             const revised = values.slice();
             for (const { player, chance } of outcomes) {
@@ -2549,40 +2620,42 @@
                     // The sender can swap first on a return. Opponents can still intercept
                     // the winning replacement, but cannot swap again or lure the sender.
                     const { moveRisk } = this.selfContestRisks(sender, model, false);
-                    const stakes = this.specialScoringColor(sender, colors[own]) ? factionWinValue : 48;
+                    const stakes = this.specialScoringColor(sender, this.ownColor(sender)) ? factionWinValue : 48;
                     const secured = (1 - moveRisk) * stakes + moveRisk * 4;
                     for (const [i, color] of colors.entries()) {
                         const original = this.recipientOutcomeValue(sender, sender, color, sender);
                         revised[i] += chance[i] * (secured - original);
                     }
                 }
-                for (let side = 0; side < 2; side++) {
+                for (const { role, side } of candidates) {
                     const count = this.intelCount(player, colors[side]);
-                    const friendly = side === own;
+                    const friendly = role === sender.role;
+                    if (role === soyRole && !this.soyFinisher(player, colors[side])) continue;
                     if (winningSwap && player === sender && friendly) continue;
                     if (count < (friendly ? 2 : 1)) continue;
                     if (this.rulesVersion >= 47 && friendly && !this.credibleWinningAlly(sender, player)) continue;
                     if (this.rulesVersion >= 11 && !friendly && count >= 2) continue; // priced across the whole table below
                     const canMove = player !== sender && !this.lockedSeats.has(player.i);
                     const moveRate = model.intercept + (canMove ? model.lure : 0);
-                    const stopRate = moveRate + model.swap[1 - side] + model.swap[2];
+                    const otherWins = role === soyRole && this.soyFinisher(player, colors[1 - side]);
+                    const stopRate = moveRate + (otherWins ? 0 : model.swap[1 - side]) + model.swap[2];
                     const ownMove = !friendly && canMove && canLure;
-                    const suspected = 0.25 + 0.75 * model.publicRoles[player.i][campRoles[side]];
+                    const suspected = 0.25 + 0.75 * model.publicRoles[player.i][role];
                     const blindRead = suspected * (count >= 2 ? 0.8 : 0.5);
                     const readsDanger = delivery === '文本' ? suspected : blindRead;
                     // A second intel can set up a winning return on the collector's next turn.
                     const stakes = count >= 2 ? 48 : player === next ? 30 : 24;
                     for (const { roles, weight, sizes } of model.assignments) {
-                        if (roles[player.i] !== campRoles[side]) continue;
-                        const defenders = sizes[1 - side] + (sizes[2] || 0);
+                        if (roles[player.i] !== role) continue;
+                        const defenders = role === soyRole ? sizes[0] + sizes[1] : sizes[1 - side] + (sizes[2] || 0);
                         // The sender knows the original. Other defenders must recognize
                         // an unseen threat and have a legal card to change the outcome.
-                        const stop = ownMove || (!friendly && canSwap) ? 1 :
+                        const stop = ownMove || (!friendly && swapAnswers[side]) ? 1 :
                             readsDanger * (1 - (1 - stopRate) ** defenders);
                         if (friendly) {
                             // A winning third card still has to survive the contest, including a forced return.
                             const win = (1 - stop) * stakes + stop * 4; // even a stopped win costs a defender a card
-                            revised[own] += chance[own] * weight * (win - campProgressValue(true, 2));
+                            revised[side] += chance[side] * weight * (win - campProgressValue(true, 2));
                             continue;
                         }
                         // Blocking costs a card and the other side can answer a relocation.
@@ -2591,15 +2664,19 @@
                         // Once swapped, even an initially face-up card is hidden. A second swap is illegal.
                         const relocate = ownMove ? 1 : blindRead * (1 - (1 - moveRate) ** defenders);
                         const changed = weight * stakes * support * (1 - 0.5 * relocate);
-                        revised[own] -= chance[own] * changed;
+                        revised[1 - side] -= chance[1 - side] * changed;
                         revised[2] -= chance[2] * changed;
                     }
                 }
             }
             if (!model.collectors.length) return revised;
-            const loss = this.matchPointLoss(1 - own, outcomes, delivery === '文本' || colorIsPublic, canLure, canSwap, model);
-            // Losing the game outweighs ordinary progress, even on a route that usually lands safely.
-            return revised.map((value, i) => value - 96 * loss[i]);
+            // Both real camps can end the game against the third team.
+            for (const [side, role] of campRoles.entries()) {
+                if (role === sender.role) continue;
+                const loss = this.matchPointLoss(side, outcomes, delivery === '文本' || colorIsPublic, canLure, swapAnswers[side], model);
+                for (let i = 0; i < colors.length; i++) revised[i] -= 96 * loss[i];
+            }
+            return revised;
         }
 
         sendScore(p, cardId, route, cache, delivery = this.cards[cardId].delivery, colorIsPublic = false,
@@ -2607,12 +2684,10 @@
             const considerContest = this.rulesVersion >= 10 && !this.isBlocker(p);
             // A card sent as intel cannot also answer the contest from our hand.
             const canLure = considerContest && !interceptOnly && p.hand.some((id) => id !== cardId && this.cards[id].name === '調虎離山');
-            const canSwap = considerContest && !protectedFromSwap && p.hand.some((id) => id !== cardId && this.cards[id].name === '調包' &&
-                (this.cards[id].color === '黑' || this.cards[id].color === this.ownColor(p)));
-            const winningSwap = this.rulesVersion >= 43 && considerContest && !protectedFromSwap &&
-                this.winningProgress(p, p.role) === this.victoryThreshold(p) - 1 &&
-                p.hand.some(id => id !== cardId && this.cards[id].name === '調包' && this.advancesFaction(p, p.role, this.cards[id].color));
-            const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '') + (canLure ? '/移' : '') + (canSwap ? '/換' : '') +
+            const swaps = considerContest && !protectedFromSwap ? p.hand.filter(id => id !== cardId && this.cards[id].name === '調包') : [];
+            const swapAnswers = campRoles.map(role => swaps.some(id => this.cards[id].color !== campColors[role]));
+            const winningSwap = this.rulesVersion >= 43 && swaps.some(id => this.oneFromWin(p, p.role, this.cards[id].color));
+            const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '') + (canLure ? '/移' : '') + '/換' + swapAnswers.map(Number).join('') +
                 (interceptOnly ? '/密令' : protectedFromSwap ? '/防調包' : '') + (winningSwap ? '/致勝調包' : '');
             let values = cache?.get(key);
             if (!values) {
@@ -2638,14 +2713,14 @@
                     const model = cache?.get('contest') || this.sendContestModel(p);
                     cache?.set('contest', model);
                     const contest = protectedFromSwap ? { ...model, swap: [0, 0, 0], lure: interceptOnly ? 0 : model.lure } : model;
-                    values = this.contestedSendValues(p, outcomes, delivery, canLure, canSwap, contest, values, colorIsPublic, winningSwap);
+                    values = this.contestedSendValues(p, outcomes, delivery, canLure, swapAnswers, contest, values, colorIsPublic, winningSwap);
                 }
                 cache?.set(key, values);
             }
             let value = values[colors.indexOf(color)] - this.handKeepValue(p, cardId) * 0.45 +
                 this.quickDecryptHandValue(p, route[0], true);
             const address = route[0];
-            if (this.rulesVersion >= 47 && interceptOnly && color === campColors[p.role] && !this.specialScoringColor(address, color) &&
+            if (this.rulesVersion >= 47 && interceptOnly && (this.rulesVersion >= 54 || color === campColors[p.role]) && !this.specialScoringColor(address, color) &&
                 this.oneFromWin(address, p.role, color) && this.credibleWinningAlly(p, address)) {
                 // A sealed third can only be intercepted. Price the win if no opponent
                 // can take it, beyond the ordinary contested delivery already scored above.
@@ -2664,7 +2739,7 @@
             // Price what the table can infer once the original card is shown.
             // A text gives the tell immediately. A face-down send can hide it until receipt or swap.
             const prior = this.roleProbs(null)[p.i][p.role];
-            const likelihood = color === this.ownColor(p) ? 3 : 1 / 3;
+            const likelihood = this.rulesVersion >= 54 && p.role === soyRole ? 1 : color === this.ownColor(p) ? 3 : 1 / 3;
             const posterior = prior * likelihood / (1 - prior + prior * likelihood);
             return value - (delivery === '文本' ? 22 : 17) * (posterior - prior);
         }
@@ -2762,23 +2837,26 @@
             const locked = tr.interceptOnly ? this.players[tr.intended] : this.transitRoute(tr).find((q) => this.lockedSeats.has(q.i));
             const prior = this.hiddenColorWeights(viewer, sender, tr.delivery, locked, this.players[tr.directTarget]);
             let expected = meanValue(prior, change);
-            const discounts = tr.swappedBy == null && tr.addressDiscounts?.[campRoles.indexOf(viewer.role)]?.[viewer.i];
+            const discounts = tr.swappedBy == null && tr.addressDiscounts?.[this.factions.indexOf(viewer.role)]?.[viewer.i];
             if (discounts && action === '截獲' && this.winningProgress(viewer, viewer.role) === this.victoryThreshold(viewer) - 1) {
                 const beliefs = this.roleProbs(viewer);
                 const alliedAddress = beliefs[tr.intended][viewer.role];
-                const bypassed = beliefs[sender.i][viewer.role] * (1 - (1 - alliedAddress) * discounts[0] - alliedAddress * discounts[1]);
                 // Intercepting reopens the contest. Discount the potential winning receipt,
                 // while retaining the value of saving a teammate or preventing a rival win.
-                const winning = colors.map(color => this.advancesFaction(viewer, viewer.role, color));
+                const winning = colors.map(color => this.oneFromWin(viewer, viewer.role, color));
                 const badSwap = tr.protectedFromSwap ? 0 : this.swapRate *
                     this.swapColorRates.reduce((sum, rate, i) => sum + (winning[i] ? 0 : rate), 0);
                 const intercept = this.contestCardRate - this.lureRate;
                 const lure = tr.interceptOnly || this.lockedSeats.has(viewer.i) ? 0 : this.lureRate;
                 const answer = this.hostileContestChance(viewer, sender, true, q => (q.i === sender.i ? 0 : intercept) + lure + badSwap);
                 const premium = factionWinValue - campProgressValue(true, 2);
-                const winningGain = prior.reduce((sum, p, i) =>
-                    sum + (winning[i] ? p * Math.max(0, Math.min(change[i], premium)) : 0), 0);
-                expected -= bypassed * answer * winningGain;
+                const missedGain = prior.reduce((sum, p, i) => {
+                    const pair = discounts[i];
+                    if (!winning[i] || !pair) return sum;
+                    const missed = 1 - (1 - alliedAddress) * pair[0] - alliedAddress * pair[1];
+                    return sum + missed * p * Math.max(0, Math.min(change[i], premium));
+                }, 0);
+                expected -= beliefs[sender.i][viewer.role] * answer * missedGain;
             }
             if (this.rulesVersion < 37 || !tr.intercepted || !changesRecipient(action) || (tr.blade && tr.swappedBy == null)) return expected;
             // A previous intercept commits its owner even if the table's color read is wrong.
@@ -2820,9 +2898,9 @@
                 // knows its follow-up hand. Others can use the joint public role evidence.
                 let escort = 0;
                 let value = 0;
-                for (const role of campRoles) {
+                for (const role of this.strategyFactions) {
                     const same = this.jointProb(viewer, (r) => r[actor.i] === role && r[target.i] === role);
-                    const count = this.intelCount(target, campColors[role]);
+                    const count = this.rulesVersion >= 54 ? this.winningProgress(target, role) : this.intelCount(target, campColors[role]);
                     escort += same;
                     value += same * (this.doesCampWinBeatViewer(viewer, target, role) ? -1 : 1) *
                         (count >= 2 ? 24 : 6 + count * 4);
@@ -2875,7 +2953,26 @@
             return color ? p.intel.filter((id) => this.cards[id].color === color).length : 0;
         }
 
+        // These milestones guide BOT decisions only. checkVictory scores the two real winning camps.
+        soyFinisher(p, color) {
+            if ((color !== '紅' && color !== '藍') || this.intelCount(p, '黑') >= 3) return false;
+            const count = this.intelCount(p, color);
+            return count === 2 || (count === soyColorGoal - 1 && this.intelCount(p, color === '紅' ? '藍' : '紅') >= soyColorGoal);
+        }
+
+        soyIntelGain(p, color, settled = false) {
+            const count = this.intelCount(p, color);
+            if (count >= soyColorGoal || this.intelCount(p, '黑') >= 3) return 0;
+            if (this.soyFinisher(p, color)) return settled ? factionWinValue : campProgressValue(true, 2);
+            const other = this.intelCount(p, color === '紅' ? '藍' : '紅');
+            return campProgressValue(true, Math.min(1, count, other)) + (count < other ? 4.5 : 0);
+        }
+
         winningProgress(p, role) {
+            if (this.rulesVersion >= 54 && role === soyRole) {
+                if (this.soyFinisher(p, '紅') || this.soyFinisher(p, '藍')) return 2;
+                return Number(this.intelCount(p, '紅') + this.intelCount(p, '藍') > 0);
+            }
             if (p.hero === '線報員') return this.intelCount(p, '紅') + this.intelCount(p, '藍');
             const own = this.intelCount(p, campColors[role]);
             return p.hero === '偽造師' ? own + this.wildCount(p) : own;
@@ -2897,6 +2994,7 @@
         }
 
         advancesFaction(p, role, color) {
+            if (this.rulesVersion >= 54 && role === soyRole) return color === '紅' || color === '藍';
             if (p.hero === '線報員') return color !== '黑';
             return color === campColors[role] || (p.hero === '偽造師' && color === '黑');
         }
@@ -2906,12 +3004,18 @@
         }
 
         oneFromWin(p, role, color) {
+            if (this.rulesVersion >= 54 && role === soyRole) return this.soyFinisher(p, color);
             return role !== '打醬油' && this.advancesFaction(p, role, color) &&
                 this.winningProgress(p, role) === this.victoryThreshold(p) - 1;
         }
 
+        atMatchPoint(p, role) {
+            return this.rulesVersion >= 54 && role === soyRole ? this.soyFinisher(p, '紅') || this.soyFinisher(p, '藍') :
+                this.oneFromWin(p, role, campColors[role]);
+        }
+
         matchPointSeats(role) {
-            return this.players.filter(p => p.alive && this.oneFromWin(p, role, campColors[role])).map(p => p.i);
+            return this.players.filter(p => p.alive && this.atMatchPoint(p, role)).map(p => p.i);
         }
 
         progressOnThreeCardScale(p, collected) {
@@ -3398,7 +3502,7 @@
             const spaces = candidates.map(q => q.i === actor.i ?
                 Math.min(this.handLimit, Math.max(0, this.handSpace(q) + 1 - perfumeGain)) : this.handSpace(q));
             const utility = role => this.isBlocker(actor) ? -Number(role !== '打醬油') :
-                role === actor.role ? 1 : role === '打醬油' ? 0 : -1;
+                role === actor.role ? 1 : this.rulesVersion < 54 && role === soyRole ? 0 : -1;
             let value = 0;
             for (const role of this.factions) {
                 const chance = beliefs[sender.i][role];
@@ -3461,7 +3565,7 @@
             if (!gain || actor.i === holder.i) return 3 * gain;
             const odds = this.roleProbs(actor)[holder.i];
             const support = this.isBlocker(actor) ? -(1 - odds.打醬油) :
-                odds[actor.role] - odds[campRoles.find(role => role !== actor.role)];
+                this.rulesVersion >= 54 ? 2 * odds[actor.role] - 1 : odds[actor.role] - odds[campRoles.find(role => role !== actor.role)];
             return 3 * gain * support;
         }
 
@@ -3488,7 +3592,7 @@
                     if (!mass) continue;
                     const { before, after } = payoffs(this.factions[role]);
                     const change = mass * after - meanValue(row, before);
-                    if (campRoles[role] === p.role) allyGain = change / mass;
+                    if (this.factions[role] === p.role) allyGain = change / mass;
                     else rivalPossible = true;
                     gain += change;
                     total += mass;
@@ -3501,7 +3605,8 @@
                     // that outcome until their camp is known, with more latitude
                     // when the swap can stop a win or eliminate an opponent.
                     const rivalColor = p.role === campRoles[0] ? colors[1] : colors[0];
-                    const urgent = this.intelCount(holder, '黑') >= 2 || this.intelCount(holder, rivalColor) >= 2;
+                    const urgent = this.intelCount(holder, '黑') >= 2 || (this.rulesVersion >= 54 ? campRoles.some(role =>
+                        role !== p.role && this.atMatchPoint(holder, role)) : this.intelCount(holder, rivalColor) >= 2);
                     gain -= (urgent ? 0.25 : 0.5) * Math.max(0, gain - allyGain);
                 }
             } else {
@@ -3512,9 +3617,9 @@
             }
             if (this.rulesVersion >= 43 && holder.i === p.i && tr.swappedBy == null && !tr.protectedFromSwap &&
                 this.oneFromWin(p, p.role, colors[replacement])) {
-                const originalWin = known ? Number(this.advancesFaction(p, p.role, this.cards[tr.cardId].color)) :
+                const originalWin = known ? Number(this.oneFromWin(p, p.role, this.cards[tr.cardId].color)) :
                     this.hiddenColorWeights(p, sender, tr.delivery, locked, holder).reduce((sum, chance, i) =>
-                        sum + (this.advancesFaction(p, p.role, colors[i]) ? chance : 0), 0);
+                        sum + (this.oneFromWin(p, p.role, colors[i]) ? chance : 0), 0);
                 if (originalWin) {
                     const { swapRisk, moveRisk } = this.selfContestRisks(p, this.sendContestModel(p), sender.i !== p.i && !locked);
                     gain += originalWin * swapRisk * (1 - moveRisk) * factionWinValue;
@@ -3711,7 +3816,7 @@
                     if (!shipoIds.length) continue;
                     const reserveThreshold =
                         (shipoIds.length <= 1 ? 5.2 : 3.5) +
-                        (responder.role === '打醬油' && responder.hero === '怪盜九九' ? 2.5 : 0);
+                        (this.rulesVersion < 54 && responder.role === soyRole && responder.hero === '怪盜九九' ? 2.5 : 0);
                     const opts = shipoIds.map((id) => {
                         const score = this.counterScore(responder, actor, cardId, actionLabel, target, id, negated);
                         return choice('shipo/' + id, '識破 · ' + this.cardSummary(id), score, {
@@ -3997,17 +4102,17 @@
             const rates = this.colorRates[tr.delivery];
             // The public hand count is after paying the send. Downweight choices since the other cards are private.
             const byRole = [];
-            const allyRate = (this.roleCounts[campRoles[0]] - 1) / (this.players.length - 1);
             // A ring sender chose from a private hand but could not pick its first
             // seat. Temper the color likelihood more than for an aimed direct send.
             const reliability = this.rulesVersion < 8 || tr.delivery === '文本' ? 0.5 : aimed ? 0.65 : 0.55;
             for (const own of this.factions.keys()) {
+                const allyRate = (this.roleCounts[this.rulesVersion >= 54 ? this.factions[own] : campRoles[0]] - 1) / (this.players.length - 1);
                 const toAlly = tr.sendModel[2 * own], toRival = tr.sendModel[2 * own + 1];
                 for (const other of this.factions.keys()) {
                     byRole.push(rates.map((rate, color) => {
                         const neutral = allyRate * toAlly[color] + (1 - allyRate) * toRival[color];
                         // A ring's first seat is set by the table. Only an aimed send gives evidence about the address.
-                        const chance = aimed ? (own < 2 && own === other ? toAlly[color] : toRival[color]) : neutral;
+                        const chance = aimed ? ((this.rulesVersion >= 54 || own < 2) && own === other ? toAlly[color] : toRival[color]) : neutral;
                         const baseline = sender.hand.length ? rate : neutral;
                         return Math.log(1 - reliability + reliability * chance / baseline);
                     }));
@@ -4032,12 +4137,14 @@
             const byRole = [];
             for (const acting of this.factions.keys()) {
                 for (const receiving of this.factions.keys()) {
-                    const ally = acting < 2 && acting === receiving;
-                    const stake = this.intelCount(holder, campColors[this.factions[receiving]]);
+                    const ally = (this.rulesVersion >= 54 || acting < 2) && acting === receiving;
+                    const stake = this.rulesVersion >= 54 ? this.winningProgress(holder, this.factions[receiving]) : this.intelCount(holder, campColors[this.factions[receiving]]);
                     const harm = this.blackIntelHarm(this.intelCount(holder, '黑'), stake);
-                    const values = acting === 2 ? colors.map((col) => this.blockerIntelValue(actor, holder, col)) :
-                        [0, 0, receiving === 2 ? 0 : ally ? -harm : harm];
-                    if (acting < 2 && receiving < 2) values[receiving] = campProgressValue(ally, stake);
+                    const values = this.rulesVersion < 54 && acting === 2 ? colors.map(col => this.blockerIntelValue(actor, holder, col)) :
+                        [0, 0, this.rulesVersion < 54 && receiving === 2 ? 0 : ally ? -harm : harm];
+                    if ((this.rulesVersion >= 54 || acting < 2) && receiving < 2) values[receiving] = campProgressValue(ally, stake);
+                    if (this.rulesVersion >= 54 && receiving === 2)
+                        for (const i of [0, 1]) values[i] = this.soyIntelGain(holder, colors[i]) * (ally ? 1 : -0.25);
                     const before = knewOld ? values[oldColor] : meanValue(this.colorRates[tr.delivery], values);
                     // Even a poor swap is possible. Only score the old color as known if the actor saw it before choosing.
                     const chance = values.map((value, color) => {
@@ -4380,7 +4487,10 @@
                     if (this.rulesVersion >= 34 && score > 0 && !this.isBlocker(actor) && q.hero !== '偽造師') {
                         const rival = actor.role === campRoles[0] ? campRoles[1] : campRoles[0];
                         const odds = this.roleProbs(actor)[q.i];
-                        if (!this.winningProgress(q, rival) && odds[rival] <= 2 * odds[actor.role]) score = 0;
+                        const pursuing = this.rulesVersion >= 54 ? this.strategyFactions.some(role =>
+                            role !== actor.role && odds[role] && this.winningProgress(q, role)) : this.winningProgress(q, rival);
+                        const hostile = this.rulesVersion >= 54 ? 1 - odds[actor.role] : odds[rival];
+                        if (!pursuing && hostile <= 2 * odds[actor.role]) score = 0;
                     }
                     return choice(q.i, q.hero, score, { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) });
                 });
@@ -4416,14 +4526,18 @@
                 }, 0);
             }
             const count = this.intelCount(owner, color);
-            if (!owner.alive || count < 1 || count > 2) return 0;
+            if (!owner.alive || count < 1) return 0;
             const role = campRoles[colors.indexOf(color)];
-            const chance = this.roleProbs(actor)[owner.i][role];
+            const odds = this.roleProbs(actor)[owner.i];
+            // Removing either true color from a possible teammate can set their personal goal back.
+            const soyCost = this.rulesVersion >= 54 && actor.role === soyRole && count <= soyColorGoal ? odds[soyRole] * (count === 2 ? 36 : 5) : 0;
+            if (count > 2) return -soyCost;
+            const chance = odds[role];
             const tr = this.transit;
             const imminent = count === 2 && tr?.holder === owner.i &&
                 (inspectedColor === undefined ? this.transitColor(tr, actor.i) : inspectedColor) === color;
             const setback = imminent ? 100 : count === 2 ? 36 : 5;
-            return (actor.role === role ? -1 : 1) * chance * (setback + this.loveThreat(actor, owner, role));
+            return (actor.role === role ? -1 : 1) * chance * (setback + this.loveThreat(actor, owner, role)) - soyCost;
         }
 
         tableIntelHandValue(actor, dest) {
@@ -4436,7 +4550,7 @@
             const odds = this.roleProbs(actor)[dest.i];
             if (this.isBlocker(actor)) return -gain * (1 - odds.打醬油);
             const rival = campRoles.find((role) => role !== actor.role);
-            return gain * (odds[actor.role] - odds[rival]);
+            return gain * (this.rulesVersion >= 54 ? 2 * odds[actor.role] - 1 : odds[actor.role] - odds[rival]);
         }
 
         tableIntelTheftValue(actor, owner, color) {
@@ -4942,7 +5056,7 @@
         ghostCardValue(actor, target, id) {
             const color = this.cards[id].color;
             let value = this.settledIntelValue(actor, target, color);
-            if (this.rulesVersion >= 23 && color === campColors[actor.role] && this.intelCount(target, color) === 2) {
+            if (this.rulesVersion >= 23 && (this.rulesVersion >= 54 ? this.oneFromWin(target, actor.role, color) : color === campColors[actor.role] && this.intelCount(target, color) === 2)) {
                 // A mistaken third spends the only uncontestable placement without winning.
                 value -= (1 - this.allyProb(actor, target)) * factionWinValue / 2;
             }
@@ -5157,7 +5271,7 @@
                 const resultPrefix = unified ? '你查明' + target.hero + '的陣營是【' + target.role + '】，' :
                     this.rulesVersion >= 7 ? target.hero + '的身分確認為' + spec.targetRole + '，' :
                     target.hero + '符合【' + spec.targetRole + '】試探條件，';
-                const draws = unified ? actor.role !== '打醬油' && target.role === actor.role : spec.effect === 'draw';
+                const draws = unified ? (this.rulesVersion >= 54 || actor.role !== soyRole) && target.role === actor.role : spec.effect === 'draw';
                 if (this.rulesVersion >= 39 && target.ai) {
                     // Observers can model what the recipient could learn, without seeing which effect happened.
                     const received = this.receivedProbes[target.i], prior = received.get(actor.i);
@@ -6031,7 +6145,7 @@
                     if (this.isBlocker(p) || riskySelfOrAlly || enemyNearWin) {
                         zwScore = -12;
                     } else if (
-                        p.role === '打醬油' &&
+                        this.rulesVersion < 54 && p.role === soyRole &&
                         ['六姐', '老鬼', '情報處長', '致命香水'].includes(p.hero)
                     ) {
                         zwScore = 9.0 - oppLoss * 0.7 - this.handKeepValue(p, id, true) * 0.4;
@@ -6242,7 +6356,8 @@
                     const card = this.cards[id];
                     const lastDefense = ['截獲', '調包', '調虎離山', '燒毀'].includes(card.name) &&
                         !p.hand.some((other) => other !== id && this.cards[other].name === card.name);
-                    const keep = this.handKeepValue(p, id, true) + Number(card.color === this.ownColor(p)) + (lastDefense ? 2.5 : 0);
+                    const wanted = this.rulesVersion >= 54 && p.role === soyRole ? card.color !== '黑' && this.soyIntelGain(p, card.color) > 0 : card.color === this.ownColor(p);
+                    const keep = this.handKeepValue(p, id, true) + Number(wanted) + (lastDefense ? 2.5 : 0);
                     return choice('discard/' + id, '棄置 ' + this.cardSummary(id), (needsRoom ? 2 : -1) - keep, { card: id, mode: 'discard' });
                 });
                 options.push(...skills, choice('pass', '結束回合', 0));

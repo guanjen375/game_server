@@ -19,18 +19,21 @@
 
     function handContext(game, actor, target, action, handSize, oldColor) {
         const side = factions.indexOf(actor.role);
-        const anchor = side === 2 ? Number(game.intelCount(target, '藍') > game.intelCount(target, '紅')) : side;
+        const teamSoy = game.rulesVersion >= 54 && side === 2;
+        const balance = teamSoy ? game.soyIntelGain(target, '藍') - game.soyIntelGain(target, '紅') : 0;
+        const anchor = teamSoy ? Number(balance > 0) : side === 2 ? Number(game.intelCount(target, '藍') > game.intelCount(target, '紅')) : side;
         const index = color => color === '黑' ? 2 : Number(color !== colors[anchor]);
         const odds = game.roleProbs(actor)[target.i];
         const likely = factions.findIndex(r => odds[r] >= 0.58);
-        const relation = actor.i === target.i ? 'self' : likely < 0 ? '?' : likely === 2 ? 'ind' : likely === anchor ? 'ally' : 'opp';
-        const origin = action + (side === 2 ? '/I' : '/F');
+        const relation = actor.i === target.i ? 'self' : likely < 0 ? '?' :
+            game.rulesVersion >= 54 ? (likely === side ? 'ally' : 'opp') : likely === 2 ? 'ind' : likely === anchor ? 'ally' : 'opp';
+        const origin = action + (side === 2 && !teamSoy ? '/I' : '/F');
         const keys = [origin, relation];
         if (action === 'swap') keys.push(oldColor ? String(index(oldColor)) : '?');
         keys.push(handSize < 2 ? '1' : handSize <= 3 ? '2-3' : '4+');
         keys.push(String(game.intelCount(target, colors[anchor]) === 2 ? 1 : 0) +
             Number(game.intelCount(target, colors[1 - anchor]) === 2) + Number(game.intelCount(target, '黑') === 2));
-        return { keys, index };
+        return { keys, index, symmetric: teamSoy && balance === 0 };
     }
 
     // The four outcomes are the two true colors, black, and choosing another address/action.
@@ -45,6 +48,7 @@
             const prior = Math.sqrt(n);
             rates = row.map((v, i) => (v + prior * rates[i]) / (n + prior));
         }
+        if (context.symmetric) rates[0] = rates[1] = (rates[0] + rates[1]) / 2;
         return colors.map(c => rates[context.index(c)]).concat(rates[3]);
     }
 
@@ -84,7 +88,7 @@
     function scenarios(game, actor, side, base) {
         const played = game.observedProbes[actor.i];
         // A direct reading takes precedence over a deduction from being probed.
-        const received = side < 2 ? game.receivedProbes?.[actor.i] : null;
+        const received = game.rulesVersion >= 54 || side < 2 ? game.receivedProbes?.[actor.i] : null;
         const knowledge = received?.size ? new Map([...received, ...played]) : played;
         const probes = [...knowledge].filter(([seat]) =>
             game.players[seat].alive && !game.publicClues[seat].confirmed && seat !== actor.i);
@@ -247,11 +251,11 @@
             const senders = [...game.directedIntel].map(([seat, targets]) => ({ seat, targets, odds: { ...probs[seat] } }));
             for (const { seat, targets, odds } of senders) {
                 if (seat === viewer?.i) continue;
-                const side = odds[factions[0]] >= odds[factions[1]] ? 0 : 1;
+                const side = game.rulesVersion >= 54 && odds[factions[2]] >= 0.75 ? 2 : Number(odds[factions[1]] > odds[factions[0]]);
                 const camp = factions[side], trust = odds[camp];
                 if (trust < 0.75) continue;
                 for (const [target, gifts] of targets) {
-                    const count = gifts.own + gifts[colors[side]];
+                    const count = gifts.own + (side === 2 ? gifts.紅 + gifts.藍 : gifts[colors[side]]);
                     const row = probs[target];
                     if (!count || !row[camp] || row[camp] === 1) continue;
                     // A second gift corroborates the first. Human strategy is less predictable.
@@ -329,7 +333,7 @@
             if (pairs.length || game.intelChoiceEvidence.size || selfSwap) {
                 base = legal.map(({ roles, ranks }) => {
                     let social = 0;
-                    for (const { i, j, logOdds } of pairs) if (ranks[i] !== 2 && ranks[j] !== 2)
+                    for (const { i, j, logOdds } of pairs) if (game.rulesVersion >= 54 || (ranks[i] !== 2 && ranks[j] !== 2))
                         social += (ranks[i] === ranks[j] ? 0.5 : -0.5) * logOdds;
                     let log = Math.max(-Math.LN2, Math.min(Math.LN2, social));
                     if (selfSwap) log += tr.choiceEvidence.byRole[4 * ranks[tr.swappedBy]][colors.indexOf(game.cards[tr.cardId].color)];
@@ -347,12 +351,26 @@
         const initial = game.nonCollectionLogs && probs.map(row => ({ ...row }));
         const evidence = behaviorLogs(game, viewer, probs, read ? tr : null);
         let weighted, support;
+        // Every row shown to a player comes from the same possible 3/3/2 deals as the BOT's joint decisions.
+        const marginals = deals => {
+            const rows = priorRows(deals, deals.map(d => d.weight));
+            for (const row of rows) {
+                const total = Object.values(row).reduce((sum, value) => sum + value, 0);
+                if (total) for (const role of factions) row[role] /= total;
+            }
+            return rows;
+        };
+        if (game.rulesVersion >= 54) {
+            weighted = joint(legal, evidence, base);
+            probs = marginals(weighted);
+        }
         const result = { probs, dealPrior: prior, get weighted() { return weighted ||= joint(legal, evidence, base); },
             get nonCollectionProbs() {
                 if (!initial) return probs;
                 if (!support) {
                     support = initial;
-                    behaviorLogs(game, viewer, support, read ? tr : null, true);
+                    const evidence = behaviorLogs(game, viewer, support, read ? tr : null, true);
+                    if (game.rulesVersion >= 54) support = marginals(joint(legal, evidence, base));
                 }
                 return support;
             }

@@ -61,7 +61,7 @@
             $('seatPreview').textContent = game === 'criminal-dance' && real > 1 ?
                 '可邀請 ' + (real - 1) + ' 位朋友，開始時未到的座位由 BOT 補上。' :
                 real + ' 位真人、' + bots + ' 位 BOT。' + (real > 1 ? '建房後可分享邀請連結。' : '可直接與 BOT 開局。');
-            if (game === 'fengsheng') $('seatPreview').textContent += '其中兩名 BOT 暗抽為打醬油，不屬於紅藍兩方，不會獲勝，只阻止兩方集滿三張。';
+            if (game === 'fengsheng') $('seatPreview').textContent += '兩名打醬油 BOT 暗中同隊，各自爭取紅、藍情報各 5 張並維持黑情報少於 3 張。只有紅、藍方能獲勝。';
         }
         function choices() {
             const maxHumans = capacity() - minBots;

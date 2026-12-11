@@ -8601,3 +8601,208 @@ test('v52 閃靈 keeps the final shot across two rival collectors and stops a se
         assert.equal(g.winner, null);
     }
 });
+
+test('v54 balances five of each true color per soy seat and only real factions can end the game', () => {
+    const g = factionTable(54);
+    const [red, , blue, , soy, , , partner] = g.players;
+    const byColor = color => D.cards.filter(c => c.color === color).map(c => c.id);
+    const r = byColor('紅'), b = byColor('藍'), black = byColor('黑');
+    soy.intel = r.slice(0, 4);
+    partner.intel = [r[9], ...b.slice(10, 15)];
+    assert.equal(g.oneFromWin(soy, soy.role, '紅'), false);
+    assert.equal(g.oneFromWin(partner, partner.role, '紅'), false);
+    assert.ok(g.selfIntelValue(soy, '藍') > g.selfIntelValue(soy, '紅'));
+
+    for (const [own, other] of [[r, b], [b, r]]) {
+        const color = g.cards[own[0]].color, otherColor = g.cards[other[0]].color;
+        soy.intel = [...own.slice(0, 4), ...other.slice(0, 6), ...black.slice(0, 2)];
+        assert.equal(g.oneFromWin(soy, soy.role, otherColor), false);
+        assert.equal(g.oneFromWin(soy, soy.role, color), true);
+        assert.ok(g.settledIntelValue(soy, soy, color) >= 1000);
+        assert.equal(g.selfIntelValue(soy, otherColor), 0);
+        beginEffect(g, g.receiveIntel(soy, own[4], partner));
+        assert.equal(g.winner, null);
+        assert.ok(soy.alive);
+        assert.equal(g.oneFromWin(soy, soy.role, color), false);
+        assert.equal(g.selfIntelValue(soy, color), 0);
+        soy.intel = [...own.slice(0, 4), ...other.slice(0, 5), ...black.slice(0, 3)];
+        assert.equal(g.oneFromWin(soy, soy.role, color), false);
+    }
+    soy.intel = [...r.slice(0, 5), ...b.slice(0, 5), ...black.slice(0, 2)];
+    beginEffect(g, g.receiveIntel(soy, black[2], blue));
+    assert.equal(soy.alive, false);
+    assert.equal(g.winner, null);
+    red.intel = r.slice(11, 13);
+    beginEffect(g, g.receiveIntel(red, r[13], partner));
+    assert.equal(g.winner, red.role);
+    assert.equal(g.events.filter(e => e.kind === 'victory').length, 1);
+});
+
+test('v54 privately recognizes the other soy BOT through a probe, with one teammate draw or one rival discard', () => {
+    const g = factionTable(54, '大美女', '老槍', '致命香水', '刀鋒', '老金', '黑玫瑰', '六姐', '閃靈');
+    const [observer, red, blue, , soy, , , partner] = g.players;
+    observer.showAllFactions = false;
+    for (const clue of g.publicClues) clue.confirmed = null;
+    const probe = D.cards.find(c => c.name === '試探').id;
+    for (const [reader, other] of [[soy, partner], [partner, soy]]) {
+        assert.ok(reader.ai && other.ai);
+        assert.equal(g.view(reader.i).players[other.i].role, null);
+        assert.ok(g.allyProb(reader, other) > 0 && g.allyProb(reader, other) < 1);
+    }
+    beginEffect(g, g.resolveProbe(soy, probe, partner));
+    assert.equal(partner.hand.length, 1);
+    assert.equal(soy.probeResults.get(partner.i).role, '打醬油');
+    assert.equal(g.allyProb(soy, partner), 1);
+    assert.equal(g.allyProb(partner, soy), 1);
+    assert.equal(g.view(observer.i).players[partner.i].probeResult, undefined);
+    assert.equal(g.publicClues[partner.i].confirmed, null);
+    for (const [actor, target] of [[soy, red], [soy, blue], [red, partner]]) {
+        const id = D.cards.find(c => c.name === '直達情報').id;
+        target.hand = [id];
+        beginEffect(g, g.resolveProbe(actor, probe, target));
+        assert.equal(g.prompt.seat, target.i);
+        choose(g, target, id);
+        assert.equal(target.hand.length, 0);
+        assert.equal(actor.probeResults.get(target.i).role, target.role);
+        assert.equal(g.allyProb(actor, target), 0);
+    }
+    g.policyLogs[blue.i][1] += 2;
+    g.policyRevision++;
+    for (const viewer of [null, observer, soy, partner]) {
+        const rows = g.roleProbs(viewer);
+        for (const role of g.factions)
+            assert.ok(Math.abs(rows.reduce((sum, row) => sum + row[role], 0) - g.roleCounts[role]) < 1e-8);
+    }
+});
+
+test('v54 a known soy BOT delivering either true color supports a third-team read within the 3/3/2 roster', () => {
+    const g = factionTable(54, '老金', '六姐', '大美女', '致命香水', '老鬼', '老槍', '貝雷帽', '黑玫瑰');
+    const [observer, , , , sender, , other, target] = g.players;
+    for (const clue of g.publicClues) clue.confirmed = null;
+    g.publicClues[sender.i].confirmed = sender.role;
+    const odds = q => g.roleProbs(observer)[q.i].打醬油;
+    const initial = odds(target), initialOther = odds(other);
+    g.recordDirectedIntel(sender.i, target.i, '藍');
+    const first = odds(target);
+    g.recordDirectedIntel(sender.i, target.i, '紅');
+    assert.ok(initial < first && first < odds(target));
+    assert.ok(odds(other) < initialOther);
+    assert.equal(g.publicClues[target.i].confirmed, null);
+});
+
+test('v54 soy refuses dangerous blind directs without seeing the color and takes the missing fifth after inspection', () => {
+    let blind;
+    for (const inspected of [false, true]) for (const color of ['紅', '藍', '黑']) {
+        const g = factionTable(54, '貝雷帽', '刀鋒', '老金', '致命香水', inspected ? '譯電員' : '大美女', '老鬼', '老槍', '黑玫瑰');
+        const sender = g.players[2], soy = g.players[4];
+        const sent = D.cards.find(c => c.name === '直達情報' && c.color === color).id;
+        const pile = (color, n) => D.cards.filter(c => c.color === color && c.id !== sent).slice(0, n).map(c => c.id);
+        soy.intel = [...pile('黑', 2), ...pile('紅', 6), ...pile('藍', inspected ? 4 : 0)];
+        sender.hand = [sent];
+        beginEffect(g, g.transmitIntel(sender, sent, soy.i));
+        assert.equal(g.prompt.seat, soy.i);
+        assert.equal(g.transitColor(g.transit, soy.i), inspected ? color : null);
+        if (!inspected) {
+            const scores = g.prompt.options.map(o => [o.key, o.score]);
+            if (blind) assert.deepEqual(scores, blind);
+            blind = scores;
+        }
+        const expected = inspected && color === '藍' ? 'accept' : 'reject';
+        assert.equal(g.bot().key, expected);
+        choose(g, soy, expected);
+        assert.equal(soy.intel.includes(sent), expected === 'accept');
+        assert.equal(g.winner, null);
+    }
+});
+
+test('v54 soy intercepts either rival faction’s winning text and claims a tactical third of either color', () => {
+    for (const color of ['紅', '藍']) for (const defend of [false, true]) {
+        const g = factionTable(54, '老金', '黑玫瑰', '老鬼', '大美女', '六姐', '致命香水', '老槍', '刀鋒');
+        const soy = g.players[4];
+        const rival = g.players[color === '紅' ? 1 : 3], sender = g.players[rival.i - 1];
+        const used = new Set(), card = f => findCard(f, used, D.cards);
+        const sent = card(c => c.delivery === '文本' && c.color === color);
+        const intercept = card(c => c.name === '截獲');
+        const collector = defend ? rival : soy;
+        collector.intel = [card(c => c.color === color), card(c => c.color === color)];
+        sender.hand = [sent];
+        soy.hand = [intercept];
+        beginEffect(g, g.transmitIntel(sender, sent));
+        choose(g, rival, 'accept');
+        assert.equal(g.prompt.seat, soy.i);
+        assert.equal(g.bot().key, 'intercept/' + intercept);
+        choose(g, soy, g.bot().key);
+        assert.ok(soy.intel.includes(sent));
+        if (defend) assert.equal(g.intelCount(rival, color), 2);
+        else assert.equal(g.intelCount(soy, color), 3);
+        assert.equal(g.winner, null);
+    }
+});
+
+test('v54 soy 老鬼 holds 鬼手 at the opening and finishes either color on self or a recognized teammate', () => {
+    for (const color of ['紅', '藍']) for (const seat of [4, 7]) {
+        const g = factionTable(54, '六姐', '老金', '致命香水', '老槍', '老鬼', '貝雷帽', '大美女', '刀鋒');
+        const ghost = g.players[4], target = g.players[seat];
+        const cards = D.cards.filter(c => c.color === color);
+        const sent = cards.find(c => c.name === '直達情報').id;
+        ghost.hand = [sent];
+        g.turn = ghost.i;
+        const option = () => g.buildPlayOptions(ghost).find(o => o.key === 'skill/鬼手');
+        assert.equal(option().score, -Infinity);
+        target.intel = cards.filter(c => c.id !== sent).slice(0, 2).map(c => c.id);
+        assert.ok(option().score > 7);
+        beginEffect(g, g.playGhostHand(ghost));
+        assert.equal(g.bot().key, String(target.i));
+        choose(g, ghost, g.bot().key);
+        choose(g, ghost, sent);
+        assert.ok(target.intel.includes(sent));
+        assert.equal(g.winner, null);
+    }
+});
+
+test('v54 soy support skills prioritize their recognized teammate and 狙擊 defends both colors and lethal black', () => {
+    for (const hero of ['老金', '情報處長', '大美女']) {
+        const g = factionTable(54, '老鬼', '老槍', '黑玫瑰', '刀鋒', hero, '六姐', '貝雷帽', '致命香水');
+        const [rival, , , , actor, , , partner] = g.players;
+        g.turn = actor.i;
+        actor.hand = D.cards.filter(c => c.name === '直達情報').slice(0, 7).map(c => c.id);
+        if (hero === '老金') beginEffect(g, g.afterInterference(rival, { sender: actor.i, holder: partner.i }, '截獲'));
+        if (hero === '情報處長') {
+            beginEffect(g, g.runTurn(actor));
+            choose(g, actor, 'skill/調度');
+        }
+        if (hero === '大美女') {
+            partner.intel = D.blackMarkers[partner.i].slice(0, 2);
+            rival.intel = D.blackMarkers[rival.i].slice(0, 2);
+            beginEffect(g, g.playLove(actor));
+        }
+        assert.equal(g.bot().key, String(partner.i));
+        choose(g, actor, g.bot().key);
+        if (hero === '老金') assert.equal(partner.hand.length, 8);
+        if (hero === '情報處長') {
+            choose(g, actor, g.bot().key);
+            assert.equal(partner.hand.length, 1);
+        }
+        if (hero === '大美女') {
+            choose(g, actor, g.bot().key);
+            assert.equal(g.intelCount(partner, '黑'), 1);
+        }
+    }
+    for (const [seat, color] of [[1, '紅'], [3, '藍'], [7, '黑']]) {
+        const g = factionTable(54, '刀鋒', '老槍', '老金', '致命香水', '閃靈', '大美女', '六姐', '老鬼');
+        const flash = g.players[4], target = g.players[seat];
+        flash.sniperUsesLeft = 1;
+        const cards = D.cards.filter(c => c.color === color).slice(0, 3).map(c => c.id);
+        target.intel = [cards[0]];
+        assert.ok(g.sniperTargetScore(flash, target) < 0);
+        target.intel.push(cards[1]);
+        beginEffect(g, g.receiveIntel(target, cards[2], g.players[0]));
+        assert.equal(g.bot().key, 'skill/狙擊');
+        choose(g, flash, g.bot().key);
+        while (g.prompt && g.prompt.seat === flash.i) choose(g, flash, g.bot().key);
+        assert.equal(g.intelCount(target, color), 2);
+        assert.equal(flash.sniperUsesLeft, 0);
+        assert.ok(target.alive);
+        assert.equal(g.winner, null);
+    }
+});

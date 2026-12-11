@@ -19,7 +19,7 @@ function choice(group, action) {
 }
 function relation(sender, recipient) {
     if (sender.i === recipient.i) return 'self';
-    if (!campColors[sender.role] || !campColors[recipient.role]) return 'independent';
+    if (version < 54 && (!campColors[sender.role] || !campColors[recipient.role])) return 'independent';
     return sender.role === recipient.role ? 'ally' : 'opponent';
 }
 const rewardsBlack = (p) => ['小馬哥', '禮服蒙面人', '怪盜九九'].includes(p.hero);
@@ -30,7 +30,7 @@ class ObservedMatch extends Match {
     routeOutcomes(viewer, sender, delivery, ...rest) {
         const result = super.routeOutcomes(viewer, sender, delivery, ...rest);
         if (!this.transit && viewer === sender && delivery === '密電') {
-            this.forecast = { self: 0, ally: 0, opponent: 0, ...(version >= 15 ? { independent: 0 } : {}) };
+            this.forecast = { self: 0, ally: 0, opponent: 0, ...(version >= 15 && version < 54 ? { independent: 0 } : {}) };
             for (const { player, chance } of result) this.forecast[relation(sender, player)] += chance[2];
         }
         return result;
@@ -40,11 +40,11 @@ class ObservedMatch extends Match {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
         if (kind === 'card' && detail.as === '試探') count('probes', 'played');
-        if (kind === 'skill' && detail.skill === '鬼手' && detail.placing && campColors[actor.role]) {
+        if (kind === 'skill' && detail.skill === '鬼手' && detail.placing && (version >= 54 || campColors[actor.role])) {
             const target = this.players[detail.target], color = this.cards[detail.card].color;
             count('factionGhost', 'uses');
             count('ghostTurn', this.turnNo);
-            if (actor.role === target.role && color === campColors[actor.role])
+            if (actor.role === target.role && (version >= 54 ? this.advancesFaction(target, actor.role, color) : color === campColors[actor.role]))
                 count('ghostFactionColorPlacement', this.intelCount(target, color) + 1);
         }
         if (['transmit', 'swap', 'lure', 'intercept'].includes(kind)) this.directReturn = null;
@@ -94,7 +94,7 @@ class ObservedMatch extends Match {
                     for (const p of this.alivePlayers().filter((p) => p !== actor && !this.isBlocker(p))) {
                         const chance = this.roleProbs(p, false)[actor.i].打醬油;
                         count(group, 'factionObservers');
-                        count(group, 'sumIndependentChance', chance);
+                        count(group, version >= 54 ? 'sumSoyChance' : 'sumIndependentChance', chance);
                         count(group, 'readsAt90', Number(chance >= 0.9));
                     }
                 }
@@ -103,8 +103,8 @@ class ObservedMatch extends Match {
         if (kind === 'skill' && detail.skill === '擊殺' && !this.isBlocker(actor)) {
             const target = this.players[detail.target];
             count('factionKiller', 'placements');
-            count('factionKiller', 'onIndependent', Number(this.isBlocker(target)));
-            count('factionKiller', 'onSuspectedIndependent', Number(this.roleProbs(actor, false)[target.i].打醬油 >= 0.9));
+            count('factionKiller', version >= 54 ? 'onSoy' : 'onIndependent', Number(target.role === '打醬油'));
+            count('factionKiller', version >= 54 ? 'onSuspectedSoy' : 'onSuspectedIndependent', Number(this.roleProbs(actor, false)[target.i].打醬油 >= 0.9));
             if (this.roundNo === 1) count('openingFactionKiller', relation(actor, target));
             if (this.roundNo > 1 && this.alivePlayers().some(p => p.hero === '大美女')) {
                 count('factionKiller', 'placementsWithLivingBeautyAfterOpening');
@@ -121,7 +121,7 @@ class ObservedMatch extends Match {
         if (kind === 'skill' && detail.skill === '偷天' && version >= 16) {
             const [owner, dest] = detail.targets;
             count('beret', 'used');
-            count('beret', 'fromIndependent', Number(this.isBlocker(this.players[owner])));
+            count('beret', version >= 54 ? 'fromSoy' : 'fromIndependent', Number(this.players[owner].role === '打醬油'));
             count('beret', 'kept', Number(dest === actor.i));
             count('beret', 'keptWithFourOrMore', Number(dest === actor.i && actor.hand.length - 1 >= 4));
         }
@@ -145,7 +145,7 @@ class ObservedMatch extends Match {
         }
         if (kind === 'burn' && actor.i !== detail.target) {
             if (this.cards[detail.card].color === '黑') count('burnBlackFor', relation(actor, this.players[detail.target]));
-            else if (actor.hero === '閃靈') count('sniperTrueIntel', !campColors[actor.role] ? 'independent' :
+            else if (actor.hero === '閃靈') count('sniperTrueIntel', !campColors[actor.role] ? (version >= 54 ? 'soy' : 'independent') :
                 this.cards[detail.card].color === campColors[actor.role] ? 'own' : 'opponent');
         }
         if (kind === 'swap' && actor.i === detail.target) {
@@ -249,7 +249,7 @@ class ObservedMatch extends Match {
                 const decision = key.startsWith('intercept/') ? 'intercepted' : 'held';
                 choice('blindWinningCollectorBypassed', decision);
                 if (sender.role === p.role && this.players[tr.intended].role === '打醬油')
-                    choice('blindWinningCollectorAllyToIndependent', decision);
+                    choice(version >= 54 ? 'blindWinningCollectorAllyToSoy' : 'blindWinningCollectorAllyToIndependent', decision);
             }
         }
         if (version >= 42 && own && !known && relation(p, sender) === 'ally' && relation(p, holder) === 'ally' &&
@@ -290,6 +290,7 @@ class ObservedMatch extends Match {
         }
         if (options.some((o) => o.key === 'accept')) {
             const action = key.split('/')[0];
+            if (version >= 54 && p.role === '打醬油') choice(known ? 'soyVisibleReceipt' : 'soyBlindReceipt', action);
             if (own && tr.faceUp && color !== '黑' && color !== own) {
                 choice('rivalText', action);
                 if (this.players.some((q) => q.alive && campColors[q.role] === color && this.intelCount(q, color) === 2)) choice('rivalTextAtTwo', action);
@@ -341,7 +342,7 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
         continue;
     }
     for (const p of match.players) {
-        if (!campColors[p.role]) count('heroIndependentGames', p.hero);
+        if (!campColors[p.role]) count(version >= 54 ? 'heroSoyGames' : 'heroIndependentGames', p.hero);
         else {
             count('heroFactionGames', p.hero);
             count('heroFactionWins', p.hero, Number(p.role === match.winner));
