@@ -1,0 +1,128 @@
+{
+  "rulesVersion": 49,
+  "mode": "random",
+  "command": "node tests/fengsheng-draft-sim.cjs 4000 60000 49 2000 random",
+  "firstSeed": 60000,
+  "lastSeed": 63999,
+  "games": 4000,
+  "maxSteps": 2000,
+  "completed": 4000,
+  "skipped": [],
+  "factionWins": {
+    "軍情處": 1986,
+    "潛伏戰線": 2014
+  },
+  "botKillerAppearances": 0,
+  "totalTurns": 111415,
+  "firstRoundWins": 117,
+  "heroes": {
+    "老鬼": {
+      "wins": 887,
+      "appearances": 1631,
+      "winRatePercent": 54.38,
+      "neutralAppearances": 533
+    },
+    "老槍": {
+      "wins": 768,
+      "appearances": 1524,
+      "winRatePercent": 50.39,
+      "neutralAppearances": 534
+    },
+    "閃靈": {
+      "wins": 805,
+      "appearances": 1655,
+      "winRatePercent": 48.64,
+      "neutralAppearances": 535
+    },
+    "黑玫瑰": {
+      "wins": 771,
+      "appearances": 1646,
+      "winRatePercent": 46.84,
+      "neutralAppearances": 529
+    },
+    "禮服蒙面人": {
+      "wins": 778,
+      "appearances": 1608,
+      "winRatePercent": 48.38,
+      "neutralAppearances": 535
+    },
+    "大美女": {
+      "wins": 778,
+      "appearances": 1534,
+      "winRatePercent": 50.72,
+      "neutralAppearances": 533
+    },
+    "小馬哥": {
+      "wins": 862,
+      "appearances": 1611,
+      "winRatePercent": 53.51,
+      "neutralAppearances": 533
+    },
+    "刀鋒": {
+      "wins": 829,
+      "appearances": 1630,
+      "winRatePercent": 50.86,
+      "neutralAppearances": 534
+    },
+    "怪盜九九": {
+      "wins": 852,
+      "appearances": 1577,
+      "winRatePercent": 54.03,
+      "neutralAppearances": 534
+    },
+    "貝雷帽": {
+      "wins": 690,
+      "appearances": 1583,
+      "winRatePercent": 43.59,
+      "neutralAppearances": 537
+    },
+    "情報處長": {
+      "wins": 789,
+      "appearances": 1599,
+      "winRatePercent": 49.34,
+      "neutralAppearances": 535
+    },
+    "譯電員": {
+      "wins": 857,
+      "appearances": 1607,
+      "winRatePercent": 53.33,
+      "neutralAppearances": 532
+    },
+    "六姐": {
+      "wins": 811,
+      "appearances": 1616,
+      "winRatePercent": 50.19,
+      "neutralAppearances": 533
+    },
+    "致命香水": {
+      "wins": 749,
+      "appearances": 1593,
+      "winRatePercent": 47.02,
+      "neutralAppearances": 531
+    },
+    "老金": {
+      "wins": 774,
+      "appearances": 1586,
+      "winRatePercent": 48.8,
+      "neutralAppearances": 532
+    }
+  },
+  "roseUsage": {
+    "appearances": 2175,
+    "neverUsed": 283,
+    "unusedChargesAtEnd": 971,
+    "firstUseTurnTotal": 21538
+  },
+  "urgentLove": {
+    "burns": 765,
+    "self": 695,
+    "oneBlackElsewhere": 0
+  },
+  "inheritedWeights": {
+    "職業殺手": 45,
+    "攝影師": 44,
+    "偽造師": 44,
+    "線報員": 44,
+    "千面人": 44
+  }
+}

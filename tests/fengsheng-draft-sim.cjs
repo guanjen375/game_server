@@ -39,11 +39,22 @@ class SimulationMatch extends Match {
         return super.factionBotRoster(shuffled, vacancies);
     }
 
+    removeIntelCard(owner, id, toDiscard, skill) {
+        const beauty = this.players[this.turn];
+        const urgent = skill === '愛情' && this.intelCount(beauty, '黑') === 2;
+        const targetBlack = urgent ? this.intelCount(owner, '黑') : 0;
+        const removed = super.removeIntelCard(owner, id, toDiscard, skill);
+        if (removed && urgent) (this.urgentLove ||= []).push({ self: beauty === owner, targetBlack });
+        return removed;
+    }
+
     // Nobody is watching the simulation. Private UI timelines never feed gameplay.
     recordSeatReports() {}
 }
 
 const heroes = {}, neutralAppearances = {}, factionWins = {}, skipped = [];
+const roseUsage = { appearances: 0, neverUsed: 0, unusedChargesAtEnd: 0, firstUseTurnTotal: 0 };
+const urgentLove = { burns: 0, self: 0, oneBlackElsewhere: 0 };
 let totalTurns = 0, firstRoundWins = 0, botKillerAppearances = 0;
 const opening = () => ({ strengthGap: 0, score: 0, matchupCounts: model?.rules.map(() => 0) || [] });
 const openingTotals = { uniform: opening(), balanced: opening() };
@@ -80,6 +91,20 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
         skipped.push({ seed, turn: match.turnNo, steps: match.actions.length });
         continue;
     }
+    const rose = match.players.find(p => lineup[p.i] === '黑玫瑰');
+    if (rose && version >= 45) {
+        roseUsage.appearances++;
+        const first = match.events.find(e => e.seat === rose.i && e.kind === 'skill' &&
+            e.skill === '血染玫瑰' && e.card != null && !e.placing);
+        if (first) roseUsage.firstUseTurnTotal += first.turnNo;
+        else roseUsage.neverUsed++;
+        if (rose.roseUsesLeft > 0) roseUsage.unusedChargesAtEnd++;
+    }
+    for (const burn of match.urgentLove || []) {
+        urgentLove.burns++;
+        if (burn.self) urgentLove.self++;
+        else if (burn.targetBlack === 1) urgentLove.oneBlackElsewhere++;
+    }
     totalTurns += match.turnNo;
     if (match.roundNo === 1) firstRoundWins++;
     factionWins[match.winner] = (factionWins[match.winner] || 0) + 1;
@@ -97,4 +122,4 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
 for (const row of Object.values(heroes)) row.winRate = 100 * row.wins / row.games;
 console.log(JSON.stringify({ mode, version, firstSeed, games, maxSteps, completed: games - skipped.length,
     skipped, heroes, neutralAppearances, botKillerAppearances, factionWins, totalTurns, firstRoundWins,
-    ...(balanced && model ? { openingTotals } : {}) }, null, 2));
+    ...(version >= 45 ? { roseUsage, urgentLove } : {}), ...(balanced && model ? { openingTotals } : {}) }, null, 2));

@@ -38,9 +38,9 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 48;
+    const currentRulesVersion = 49;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
-    const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
+    const blackReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
 
     const choice = (key, label, score = 0, detail = {}) => ({ key: String(key), label, score, ...detail });
@@ -48,7 +48,7 @@
         '收件人從' + from.hero + '改為' + to.hero + (to.i === sender.i ? '（發報者）' : '');
     const cardSummary = (id, deck = D.facesForVersion(currentRulesVersion)) => {
         const c = deck[id];
-        return '【' + (c.probeTitle || c.name) + '】(' + colorLabel(c.color) + '·' + c.delivery + ')';
+        return '【' + (c.probeTitle || c.name) + '】(' + colorLabel(c.color) + '·' + (c.placedBy || c.delivery) + ')';
     };
 
     function factionDraftScore(red, blue, model) {
@@ -195,7 +195,7 @@
             const card = this.cards[id];
             const position = blacks.indexOf(id);
             if (position < 0) return this.cardSummary(id);
-            return '第 ' + (position + 1) + ' 張黑情報【' + (card.probeTitle || card.name) + '】（' + card.delivery + '，共 ' + blacks.length + ' 張）';
+            return '第 ' + (position + 1) + ' 張黑情報【' + (card.probeTitle || card.name) + '】（' + (card.placedBy || card.delivery) + '，共 ' + blacks.length + ' 張）';
         }
 
         cardEffectChoice(key, legacyLabel, score, detail, effect) {
@@ -388,7 +388,7 @@
 
         event(kind, p, text, detail = {}) {
             // In v27 the activation itself spent the round, including on a lethal receipt.
-            if (this.rulesVersion === 27 && kind === 'skill' && roundReceiptSkills.has(detail.skill))
+            if (this.rulesVersion === 27 && kind === 'skill' && blackReceiptSkills.has(detail.skill))
                 p.usedRoundSkill = detail.skill;
             if (this.rulesVersion >= 25 && p?.ai && kind === 'card') {
                 if (detail.as === '燒毀' && detail.target != null) this.observeSupport(p, this.players[detail.target], '燒毀');
@@ -1138,10 +1138,10 @@
         attackTargetScore(actor, q, { lethalBonus = true, checkJiuji = false, kill = false } = {}) {
             if (!q || !q.alive || q.i === actor.i || this.likelyIndependent(actor, q)) return -30;
             if (q.hero === '偽造師') return this.specialIntelValue(actor, q, '黑');
-            if (this.isBlocker(actor)) return this.blockerIntelValue(actor, q, '黑');
+            if (this.isBlocker(actor)) return this.blockerIntelValue(actor, q, '黑', undefined, kill && this.rulesVersion >= 27);
             // Passing beats an attack without an expected faction gain.
             if (kill && this.rulesVersion >= 21) return this.blackReceiptValue(actor, q, actor, undefined, this.rulesVersion >= 27) - 1;
-            if (this.rulesVersion >= 34 && this.intelCount(q, '黑') >= 2) return this.blackReceiptValue(actor, q, actor);
+            if ((this.rulesVersion >= 34 && this.intelCount(q, '黑') >= 2) || this.turnBurnSkill(q)) return this.blackReceiptValue(actor, q, actor);
             const pr = this.roleProbs(actor)[q.i];
             const pAlly = this.allyProb(actor, q);
             if (pAlly >= 0.72) return -22;
@@ -1211,7 +1211,7 @@
             return Math.max(red < 3 ? red : 0, blue < 3 ? blue : 0);
         }
 
-        blockerIntelValue(viewer, recipient, color, givenRole) {
+        blockerIntelValue(viewer, recipient, color, givenRole, protectedIntel = false) {
             if (this.specialScoringColor(recipient, color)) return this.specialIntelValue(viewer, recipient, color, givenRole);
             if (color !== '黑') {
                 if (recipient.i === viewer.i) return 10;
@@ -1219,9 +1219,10 @@
                 return blockerTrueIntelValue(count);
             }
             const black = this.intelCount(recipient, '黑');
-            if (recipient.i === viewer.i) return -this.blackIntelHarm(black, 0);
+            if (recipient.i === viewer.i) return -this.blackIntelHarm(black, 0) * (1 - this.turnBurnDiscount(recipient, black, protectedIntel));
             const progress = this.blockerProgress(recipient);
-            return (progress === 2 ? (black >= 2 ? 30 : 8) : progress) + this.loveThreat(viewer, recipient, givenRole);
+            return (progress === 2 ? (black >= 2 ? 30 : 8) : progress) * (1 - this.turnBurnDiscount(recipient, black, protectedIntel)) +
+                this.loveThreat(viewer, recipient, givenRole);
         }
 
         blackSkillBenefit(viewer, recipient, role) {
@@ -1240,7 +1241,8 @@
                 const priority = this.loveThreat(collector, target, undefined, odds);
                 if (shoot) {
                     const black = this.intelCount(target, '黑');
-                    const harm = (camp) => this.blackIntelHarm(black, this.intelCount(target, campColors[camp]));
+                    const harm = camp => this.blackIntelHarm(black, this.intelCount(target, campColors[camp])) *
+                        (1 - this.turnBurnDiscount(target, black, false));
                     best = Math.max(best, odds[rival] * harm(rival) - odds[role] * harm(role) + priority);
                 } else if (target.hand.length) {
                     // Taking an opposing card both fills a slot and denies that camp a card.
@@ -1273,7 +1275,8 @@
                     if (target.hero === '偽造師') value = this.specialIntelValue(viewer, target, '黑');
                     else {
                         const black = this.intelCount(target, '黑');
-                        const harm = role => this.blackIntelHarm(black, this.winningProgress(target, role));
+                        const harm = role => this.blackIntelHarm(black, this.winningProgress(target, role)) *
+                            (1 - this.turnBurnDiscount(target, black, false));
                         value = odds[rival] * harm(rival) - odds[viewer.role] * harm(viewer.role);
                     }
                 }
@@ -1285,12 +1288,20 @@
             return likely.reduce((sum, o) => sum + o.value, 0) / likely.length;
         }
 
+        turnBurnDiscount(target, blackBefore, protectedIntel) {
+            // The first ordinary black can clear next turn. Another arriving first still brings death closer.
+            if (blackBefore || protectedIntel || !this.turnBurnSkill(target)) return 0;
+            const distance = (target.i - this.turn + this.players.length) % this.players.length || this.players.length;
+            return 0.65 - 0.35 * distance / this.players.length;
+        }
+
         blackReceiptValue(viewer, q, sender, givenRole, protectedIntel = false) {
             if (q.hero === '偽造師') return this.specialIntelValue(viewer, q, '黑', givenRole);
-            if (this.isBlocker(viewer)) return this.blockerIntelValue(viewer, q, '黑', givenRole);
+            if (this.isBlocker(viewer)) return this.blockerIntelValue(viewer, q, '黑', givenRole, protectedIntel);
             if (givenRole === '打醬油' && this.rulesVersion >= 15) return this.rulesVersion >= 47 && !protectedIntel ?
                 this.independentBlackSkillValue(viewer, q) : 0;
             const before = this.intelCount(q, '黑');
+            const burnDiscount = this.turnBurnDiscount(q, before, protectedIntel);
             const roles = this.roleProbs(viewer)[q.i];
             const combo = sender && sender.i !== q.i && this.hasSkill(sender, '連擊');
             const dispatched = combo && this.transit?.sender === sender.i;
@@ -1332,7 +1343,7 @@
                         benefit = Math.max(benefit, avoidedHarm + campProgressValue(true, 1));
                     }
                 }
-                let cost = roles[role] * (harm(before) - benefit);
+                let cost = roles[role] * (harm(before) * (1 - burnDiscount) - benefit);
                 if (this.rulesVersion >= 34 && before >= 2 && q.i !== viewer.i && role === viewer.role) {
                     // A weak faction read is a poor reason to risk eliminating an ally.
                     // Only the ambiguous probability mass is charged. A verified target adds no uncertainty.
@@ -1379,7 +1390,12 @@
             const threat = campRoles.reduce((sum, role) => sum + (role !== rose.role &&
                 this.oneFromWin(target, role, campColors[role]) ? odds[role] : 0), 0);
             if (threat >= 0.55) return 'threat';
-            if (this.isBlocker(rose)) return null;
+            if (this.isBlocker(rose)) {
+                if (this.rulesVersion < 49) return null;
+                const advancing = campRoles.reduce((sum, role) => sum +
+                    (this.winningProgress(target, role) === 1 ? odds[role] : 0), 0);
+                return advancing >= 0.65 ? 'enemy' : null;
+            }
             const rival = campRoles.find(role => role !== rose.role);
             // Black already on a seat is not faction progress. An empty collector is
             // worth a charge only if this very placement can eliminate the last opposing seat.
@@ -1392,7 +1408,20 @@
             // Require a deduction that fixes the role, or corroboration beyond both the roster and collecting intel.
             if (prior[rival] === 1) return 'enemy';
             const support = inference.nonCollectionProbs[target.i][rival];
+            if (this.rulesVersion >= 49)
+                return odds[rival] >= 0.65 && support > prior[rival] && support >= 0.5 ? 'enemy' : null;
             return odds[rival] >= 0.9 && support >= 0.85 && support > prior[rival] ? 'enemy' : null;
+        }
+
+        rosePlacementValue(rose, target) {
+            const protectedIntel = this.rulesVersion >= 49;
+            const value = this.blackReceiptValue(rose, target, rose, undefined, protectedIntel);
+            if (!protectedIntel || !this.isBlocker(rose) || target.hero === '偽造師') return value;
+            // An independent gains time by putting lasting pressure on an actual collector.
+            const odds = this.roleProbs(rose)[target.i];
+            const advancing = campRoles.reduce((sum, role) => sum +
+                (this.winningProgress(target, role) > 0 ? odds[role] : 0), 0);
+            return value + 11 * advancing;
         }
 
         roseUseScores(rose, targets) {
@@ -1403,7 +1432,7 @@
                 if (!costs.length) return -Infinity;
                 const opportunity = this.rulesVersion >= 48 ? this.roseOpportunity(rose, target) : 'enemy';
                 if (!opportunity) return -Infinity;
-                const value = this.blackReceiptValue(rose, target, rose);
+                const value = this.rosePlacementValue(rose, target);
                 const first = value - costs[0];
                 const count = this.intelCount(target, '黑');
                 const two = count < 2 && costs.length >= 2;
@@ -1416,15 +1445,18 @@
                     (this.canUseReceiptSkill(target, '英雄') && this.drawableCount(target, 3) > 0) ||
                     (this.canUseReceiptSkill(target, '陽謀') && this.handSpace(target) > 0));
                 const lethal = count === 2 || (count === 1 && two && !canBurn);
-                if (last && opportunity === 'enemy' && !lethal) return -Infinity;
+                if (this.rulesVersion === 48 && last && opportunity === 'enemy' && !lethal) return -Infinity;
                 let second = 0;
                 if (two && opportunity !== 'win') {
                     // Estimate the second receipt from the public board after the first.
                     // The top card is still hidden and each actual placement is scored again after resolution.
-                    const after = canBurn ? target : { ...this.assumedPlayer(target), intel: [...target.intel, black[0]] };
-                    second = Math.max(0, this.blackReceiptValue(rose, after, rose) - costs[1]);
+                    const placed = this.rulesVersion >= 49 ? this.cards[black[0]].roseId : black[0];
+                    const after = canBurn ? target : { ...this.assumedPlayer(target), intel: [...target.intel, placed] };
+                    second = Math.max(0, this.rosePlacementValue(rose, after) - costs[1]);
                 }
-                const reserve = campProgressValue(true, 0) * (last ? 1 : 0.5);
+                // A charge expires with the game. Save more early, but allow a non-lethal second use.
+                const reserve = this.rulesVersion >= 49 ? (last ? 5 : 3) / Math.max(1, this.roundNo) :
+                    campProgressValue(true, 0) * (last ? 1 : 0.5);
                 return first + this.blackRate * second - (opportunity === 'enemy' ? reserve : reserve / 2);
             };
             return new Map(targets.map(target => [target.i, score(target)]));
@@ -1671,7 +1703,8 @@
                 const ally = this.allyProb(actor, q);
                 if (ally < 0.6) return -Infinity;
                 const progress = this.winningProgress(q, actor.role);
-                const danger = this.blackIntelHarm(b - 1, progress) / 2;
+                const danger = this.blackIntelHarm(b - 1, progress) / 2 *
+                    (1 - this.turnBurnDiscount(q, b - 1, !!priority));
                 // Buying a safe receipt also buys another opportunity to use a black-receipt skill.
                 const reward = this.blackSkillBenefit(actor, q, actor.role);
                 const freeBurn = b === 1 && this.canAutoBurnReceipt(q);
@@ -1723,8 +1756,15 @@
 
         loveChoices(actor) {
             const targets = this.blackBurnTargets('愛情');
-            const teammates = this.rulesVersion >= 47 && !this.isBlocker(actor) ?
+            let teammates = this.rulesVersion >= 47 && !this.isBlocker(actor) ?
                 targets.filter(q => q.i !== actor.i && this.allyProb(actor, q) >= 0.6) : [];
+            if (this.rulesVersion >= 49) {
+                const self = targets.find(q => q.i === actor.i);
+                if (self && (teammates.length || this.intelCount(self, '黑') >= 2)) teammates = [...teammates, self];
+                // A third black can eliminate a seat before its turn. Compare skills and progress among equally urgent saves.
+                const endangered = teammates.filter(q => this.intelCount(q, '黑') >= 2);
+                if (endangered.length) teammates = endangered;
+            }
             return {
                 targets,
                 mustBurn: teammates.length > 0,
@@ -1758,6 +1798,9 @@
                         return [meanValue(prior, colors.map(rank))];
                     }
                     return [rank(tr ? this.transitColor(tr, null) : null)];
+                } else if (action === '棄卒保帥') {
+                    selected = this.refillTargetScore(model, target);
+                    best = Math.max(...this.alivePlayers().map(q => this.refillTargetScore(model, q)));
                 } else if (giving) {
                     selected = this.dispatchTargetScore(model, target);
                     best = Math.max(0, ...this.alivePlayers().filter(q => q.i !== actor.i && this.handSpace(q)).map(q => this.dispatchTargetScore(model, q)));
@@ -2823,7 +2866,22 @@
         }
 
         canAutoBurnReceipt(p) {
-            return this.rulesVersion >= 26 && !this.players[p.i].usedRoundBurn;
+            return this.rulesVersion >= 26 && this.rulesVersion < 49 && !this.players[p.i].usedRoundBurn;
+        }
+
+        turnBurnSkill(p) {
+            return this.rulesVersion >= 49 && this.heroes[p.hero]?.skills.find(skill => blackReceiptSkills.has(skill));
+        }
+
+        burnAtTurnStart(p) {
+            const skill = this.turnBurnSkill(p);
+            if (!skill) return;
+            const id = this.burnableIntel(p, '黑')[0];
+            if (id == null) return;
+            this.revealHero(p, skill);
+            this.removeIntelCard(p, id);
+            this.event('burn', p, p.hero + '於回合開始以【' + skill + '】自動燒毀黑情報【' +
+                this.cards[id].name + '】。', { skill, card: id, target: p.i });
         }
 
         canRemoveIntel(id, skill = '') {
@@ -2837,7 +2895,7 @@
         }
 
         transferableTrueIntel(p) {
-            return p.intel.filter(id => !this.cards[id].marker && (p.hero === '偽造師' || this.cards[id].color !== '黑'));
+            return p.intel.filter(id => !this.cards[id].marker && this.canRemoveIntel(id) && (p.hero === '偽造師' || this.cards[id].color !== '黑'));
         }
 
         blackBurnTargets(skill) {
@@ -2998,7 +3056,7 @@
         }
 
         moveToHand(dest, source, id) {
-            if (!dest?.alive || !this.handSpace(dest) || this.cards[id]?.marker) return false;
+            if (!dest?.alive || !this.handSpace(dest) || this.cards[id]?.marker || this.cards[id]?.protectedIntel) return false;
             const index = source.indexOf(id);
             if (index < 0) return false;
             source.splice(index, 1);
@@ -3215,17 +3273,55 @@
                 this.responseName(play) + (play.canceled ? '（已抵銷）' : play.receipt ? '（情報已移走）' : ''));
         }
 
+        refillTargetScore(jin, target, space = this.handSpace(target)) {
+            if (jin.i === target.i) return space + 0.1;
+            return this.isBlocker(jin) ? -space : space * (2 * this.allyProb(jin, target) - 1);
+        }
+
+        refillInterferenceValue(actor, sender, perfumeGain) {
+            const beliefs = this.roleProbs(actor);
+            const candidates = this.alivePlayers();
+            // Project the card spent on interference and the perfume draw, both resolved before the refill.
+            const spaces = candidates.map(q => q.i === actor.i ?
+                Math.min(this.handLimit, Math.max(0, this.handSpace(q) + 1 - perfumeGain)) : this.handSpace(q));
+            const utility = role => this.isBlocker(actor) ? -Number(role !== '打醬油') :
+                role === actor.role ? 1 : role === '打醬油' ? 0 : -1;
+            let value = 0;
+            for (const role of this.factions) {
+                const chance = beliefs[sender.i][role];
+                if (!chance) continue;
+                const jin = this.assumedPlayer(sender, role);
+                let best = -Infinity, pick = 0;
+                for (const [i, q] of candidates.entries()) {
+                    const score = this.refillTargetScore(jin, q, spaces[i]);
+                    if (score > best) {
+                        best = score;
+                        pick = i;
+                    }
+                }
+                const target = candidates[pick];
+                const benefit = target.i === actor.i ? 1 : target.i === sender.i ? utility(role) :
+                    this.factions.reduce((sum, r) => sum + beliefs[target.i][r] * utility(r), 0);
+                value += chance * benefit * spaces[pick];
+            }
+            return 3 * value;
+        }
+
         interferenceDrawValue(actor, tr, action) {
             const sender = this.players[tr.sender];
             if (this.rulesVersion < 16 || (this.rulesVersion < 35 && sender.i === actor.i)) return 0;
             const available = this.drawStock + Number(action === '調包' || action === '退回');
             const gain = this.hasSkill(actor, '攻守兼備') ? Math.min(this.perfumeDrawCount, this.handSpace(actor) + 1, available) : 0;
             const helpsSender = sender.i !== actor.i && this.canRefillOnInterference(sender);
-            const refill = helpsSender ? Math.min(this.handSpace(sender), available - gain) : 0;
-            // The optional exchange is worth something even at eight. Opponents can see the hand size only.
-            const exchange = this.rulesVersion >= 46 && helpsSender && sender.hand.length ? 1 : 0;
-            const support = (refill || exchange) ? 2 * this.allyProb(actor, sender) - 1 : 0;
-            let value = 3 * (gain + support * refill) + support * exchange;
+            let value = 3 * gain;
+            if (helpsSender && this.rulesVersion >= 49) {
+                value += this.refillInterferenceValue(actor, sender, gain);
+            } else if (helpsSender) {
+                const refill = Math.min(this.handSpace(sender), available - gain);
+                const exchange = this.rulesVersion >= 46 && sender.hand.length ? 1 : 0;
+                const support = refill || exchange ? 2 * this.allyProb(actor, sender) - 1 : 0;
+                value = 3 * (gain + support * refill) + support * exchange;
+            }
             if (this.rulesVersion >= 45) {
                 const holder = this.players[tr.holder];
                 let dest;
@@ -3568,6 +3664,23 @@
             if (this.rulesVersion >= 46) {
                 if (!this.canRefillOnInterference(actor)) return;
                 actor.lastQizuTurn = this.turnNo;
+                if (this.rulesVersion >= 49) {
+                    this.revealHero(actor, '棄卒保帥');
+                    const options = this.alivePlayers().map(q => choice(q.i,
+                        q.hero + '（手牌 ' + q.hand.length + '，可補 ' + this.handSpace(q) + ' 張）',
+                        this.refillTargetScore(actor, q), { target: q.i }));
+                    const key = yield* this.ask(actor, '【棄卒保帥】選一名存活角色（可選自己），將其手牌補至八張。', options);
+                    if (key == null) return;
+                    const target = this.players[Number(key)], count = this.handSpace(target);
+                    if (target.i !== actor.i && count > 0) {
+                        if (actor.ai) this.observeSupport(actor, target, '棄卒保帥');
+                        this.publicClues[actor.i].helpful[target.i] += 0.8 * count;
+                    }
+                    this.event('skill', actor, actor.hero + '發動【棄卒保帥】，指定' + target.hero + '將手牌補至八張' +
+                        (count ? '（補 ' + count + ' 張）' : '（手牌已滿）'), { skill: '棄卒保帥', target: target.i, targets: [target.i] });
+                    this.draw(target, count);
+                    return;
+                }
                 this.announceSkill(actor, '棄卒保帥');
                 if (actor.hand.length) {
                     const options = actor.hand.map(id => choice('discard/' + id, '棄置 ' + this.cardSummary(id),
@@ -4002,7 +4115,7 @@
             // Post-receive triggers when c.color === '黑'
             if (c.color === '黑') {
                 let activatedSkill;
-                const burnHint = blackCount >= 3 || this.rulesVersion < 26 || !recipient.intel.includes(cardId) ? '' :
+                const burnHint = blackCount >= 3 || this.rulesVersion < 26 || this.rulesVersion >= 49 || !recipient.intel.includes(cardId) ? '' :
                     recipient.usedRoundBurn ? '本輪自動燒毀已用，這張黑情報會留在你面前。' : D.blackReceiptBurnHint;
                 const heroDraw = this.rulesVersion >= 16 ? 3 : 2;
                 if (this.canUseReceiptSkill(recipient, '英雄') && (this.rulesVersion < 5 || this.drawableCount(recipient, heroDraw))) {
@@ -4079,7 +4192,7 @@
                     const stolen = yield* this.stealRandomHand(recipient, '陽謀', { hint: burnHint });
                     if (stolen) activatedSkill = '陽謀';
                 }
-                if (activatedSkill && blackCount < 3 && recipient.alive) {
+                if (this.rulesVersion < 49 && activatedSkill && blackCount < 3 && recipient.alive) {
                     const burned = this.canAutoBurnReceipt(recipient) && this.removeIntelCard(recipient, cardId);
                     if (burned && this.rulesVersion >= 28) recipient.usedRoundBurn = activatedSkill;
                     if (this.rulesVersion >= 29 && !this.winner && (burned || recipient.intel.includes(cardId))) {
@@ -4248,6 +4361,7 @@
         }
 
         transferTrueIntel(actor, source, dest, id) {
+            if (this.cards[id]?.protectedIntel) return;
             if (this.rulesVersion >= 25 && actor.ai && dest?.alive && !this.cards[id]?.marker && source.intel.includes(id) && this.handSpace(dest))
                 this.observeTableIntel(actor, source, dest, id);
             if (!this.moveToHand(dest, source.intel, id)) return;
@@ -6006,6 +6120,7 @@
                 yield* this.playSpecialSkill(p, '易容');
                 if (this.winner) return;
             }
+            this.burnAtTurnStart(p);
             if (this.rulesVersion >= 16) {
                 if (this.hasSkill(p, '擊殺')) yield* this.placeBlackIntel(p, '擊殺');
                 if (this.hasSkill(p, '偷天')) yield* this.takeTableIntel(p);
@@ -6162,13 +6277,14 @@
                                 const bHand = p.hand.filter((id) => this.cards[id].color === '黑');
                                 if (!bHand.length) break;
                                 const value = this.rulesVersion >= 48 && !this.roseOpportunity(p, target) ? -Infinity :
-                                    counted ? this.blackReceiptValue(p, target, p) : 10;
+                                    counted ? this.rosePlacementValue(p, target) : 10;
                                 const bOpts = bHand.map((id) =>
                                     choice(
                                         String(id),
                                         '置入黑情報 · ' + this.cardSummary(id),
                                         value - this.handKeepValue(p, id, true) * 0.4,
-                                        { card: id, ...(this.rulesVersion >= 7 ? { placeAt: target.i } : {}) }
+                                        { card: id, ...(this.rulesVersion >= 7 ? { placeAt: target.i } : {}),
+                                            ...(this.rulesVersion >= 49 ? { placedCard: this.cards[id].roseId } : {}) }
                                     )
                                 );
                                 bOpts.push(choice('done', '結束置入', 0));
@@ -6182,10 +6298,11 @@
                                 const hIdx = p.hand.indexOf(bid);
                                 if (hIdx >= 0) {
                                     p.hand.splice(hIdx, 1);
+                                    const placedId = this.rulesVersion >= 49 ? this.cards[bid].roseId : bid;
                                     if (counted) this.event('skill', p, p.hero + '以【血染玫瑰】將第 ' + (placed + 1) +
                                         ' 張黑情報置於' + target.hero + '面前',
-                                        { skill: '血染玫瑰', card: bid, target: target.i, targets: [target.i], placing: true });
-                                    yield* this.receiveIntel(target, bid, p);
+                                        { skill: '血染玫瑰', card: placedId, target: target.i, targets: [target.i], placing: true });
+                                    yield* this.receiveIntel(target, placedId, p);
                                 }
                             }
                             if (counted && !placed) this.event('skill', p, p.hero + '結束【血染玫瑰】，本次未置入黑情報',
@@ -6346,7 +6463,7 @@
             if (this.rulesVersion < 7) return opt;
             const card = this.cards[opt.card];
             if (opt.placeAt != null) {
-                const preview = this.placementView(seat, seat, opt.placeAt, opt.card);
+                const preview = this.placementView(seat, seat, opt.placeAt, opt.placedCard ?? opt.card);
                 const name = opt.placeAt === seat ? '你' : this.players[opt.placeAt].hero;
                 return { ...opt, preview, label: opt.label + ' · ' + intelCountChange(name, preview.count) };
             }

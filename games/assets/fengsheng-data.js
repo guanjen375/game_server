@@ -73,9 +73,32 @@
             千面人: factionWinRate(101, 240)
         }
     };
-    // These versions share the draft pool measured in v45.
+    // Uniform v49 all-BOT deals. The five human-only roles keep their previous weights.
+    // Counts and the calibration command are in reports/fengsheng/v49-simulation.json.
+    const v49DraftProfile = {
+        ...v45DraftProfile, rulesVersion: 49, strengthMeasuredVersion: 49,
+        strength: {
+            ...v45DraftProfile.strength,
+            老鬼: factionWinRate(887, 1631),
+            老槍: factionWinRate(768, 1524),
+            閃靈: factionWinRate(805, 1655),
+            黑玫瑰: factionWinRate(771, 1646),
+            禮服蒙面人: factionWinRate(778, 1608),
+            大美女: factionWinRate(778, 1534),
+            小馬哥: factionWinRate(862, 1611),
+            刀鋒: factionWinRate(829, 1630),
+            怪盜九九: factionWinRate(852, 1577),
+            貝雷帽: factionWinRate(690, 1583),
+            情報處長: factionWinRate(789, 1599),
+            譯電員: factionWinRate(857, 1607),
+            六姐: factionWinRate(811, 1616),
+            致命香水: factionWinRate(749, 1593),
+            老金: factionWinRate(774, 1586)
+        }
+    };
+    // v46 through v48 retain the v45 measurements for replays.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
-        ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 }))];
+        ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })), v49DraftProfile];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -314,7 +337,8 @@
         if (version === 7) return beforeRescueCards;
         if (version === 8) return publicProbeCards;
         if (version < 7) return lockedCards;
-        return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards : version < 43 ? v32Cards : cards;
+        return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards :
+            version < 43 ? v32Cards : version < 49 ? v43Cards : cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
@@ -359,23 +383,37 @@
         ...c, probe: null, probeTitle: null, probeBadge: null, probeTone: null, shortRule: actionDescriptions.試探
     } : c);
     const v32Cards = v31Cards.map(c => v32Faces[c.id]);
-    const cards = v32Cards.filter(c => c.name !== '燒毀');
+    const v43Cards = v32Cards.filter(c => c.name !== '燒毀');
+    const v49Faces = v32Faces.slice();
+    for (const c of v43Cards.filter(c => c.color === '黑')) {
+        const id = v49Faces.length;
+        v49Faces[c.id] = { ...c, roseId: id };
+        v49Faces.push({ ...c, id, printedId: c.id, placedBy: '血染玫瑰', delivery: '置入', deliveryShort: '血染玫瑰 · 置入',
+            protectedIntel: true, removableBy: '愛情', timing: '黑玫瑰的技能',
+            shortRule: '由【血染玫瑰】置入。只有【愛情】能燒毀，置入與因此陣亡時均略過收黑技能。' });
+    }
+    const cards = v43Cards.map(c => v49Faces[c.id]);
 
-    // Each copy gets its own printed card, including both possible 亮劍 faces.
-    // All three faces therefore return to the same independent card in a hand or pile.
+    // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
         const original = faces[originalId];
         const printed = faces[original.printedId ?? originalId];
         const copy = { ...printed, id: faces.length, originalFace: printed.id };
         faces.push(copy);
         const transforms = bladeFaces.get(printed.id);
-        if (!transforms) return copy.id;
-        copy.bladeIds = {};
-        for (const [color, faceId] of Object.entries(transforms)) {
-            copy.bladeIds[color] = faces.length;
-            faces.push({ ...faces[faceId], id: faces.length, printedId: copy.id, originalFace: faceId });
+        if (transforms) {
+            copy.bladeIds = {};
+            for (const [color, faceId] of Object.entries(transforms)) {
+                copy.bladeIds[color] = faces.length;
+                faces.push({ ...faces[faceId], id: faces.length, printedId: copy.id, originalFace: faceId });
+            }
         }
-        return original.printedId == null ? copy.id : copy.bladeIds[original.color];
+        if (printed.roseId != null) {
+            copy.roseId = faces.length;
+            faces.push({ ...faces[printed.roseId], id: faces.length, printedId: copy.id, originalFace: printed.roseId });
+            if (original.placedBy === '血染玫瑰') return copy.roseId;
+        }
+        return original.printedId == null ? copy.id : copy.bladeIds?.[original.color] ?? copy.id;
     }
 
     // [名稱, 分類, 性別('女'|'男'), 是否起始潛伏蓋伏, 技能陣列]
@@ -653,13 +691,24 @@
         血染玫瑰: '每局兩次，每個自己的佈局階段限一次。指定一名其他存活角色，翻開牌庫頂一張牌後放回。翻黑可將手中至多兩張黑情報逐張置於他面前，翻紅或藍至多一張。首次發動時亮出角色，翻牌即消耗次數。',
         亮劍: '你屬於紅方或藍方時，可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。這份情報無法被【調包】。'
     };
-    const skills = {
+    const v46Skills = {
         ...v45Skills,
         合謀: '自己的佈局階段開始時，指定一名其他存活角色，隨機抽取他的兩張手牌。張數以對方的手牌和你的手牌空位為限。',
         拷問: '你的【試探】結算後，若目標仍有手牌，你可隨機抽取其中一張，再摸兩張牌。',
         探底: '自己的佈局階段，可打出一張【退回】，私下查看一名其他存活角色的陣營，然後摸兩張牌。',
         速譯: '情報傳到你面前，或在你面前被【調包】後，自動私下查看這張情報。每回合第一次查看時，指定一名其他存活角色，隨機抽取他的一張手牌。明牌、暗牌與強制收件都適用。',
         棄卒保帥: '自己回合內，你傳出的情報首次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，可先棄一張手牌，然後將手牌補至八張。'
+    };
+    const turnBurnRule = '自己回合摸牌前，自動燒毀面前最早收到的一張普通黑情報。';
+    const skills = {
+        ...v46Skills,
+        棄卒保帥: '自己回合內，你傳出的情報首次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，指定一名存活角色（可選自己），將其手牌補至八張。',
+        英雄: '每次獲得普通黑情報，你可摸三張牌。若因此陣亡，可改指定一名存活角色摸三張牌。' + turnBurnRule,
+        英雄本色: '每次獲得普通黑情報，你可在另一名存活角色面前放一張黑情報。若因此陣亡，仍可發動。' + turnBurnRule,
+        陽謀: '每次獲得普通黑情報，你可從一名其他存活角色手中隨機抽取一張牌。' + turnBurnRule,
+        血染玫瑰: v45Skills.血染玫瑰 + '置入的黑情報只有【愛情】能燒毀，置入與因此陣亡時均略過收黑技能。',
+        愛情: '自己的佈局階段限一次。指定一名存活角色（可選自己），燒毀其面前一張黑情報，或讓該角色摸兩張牌。可燒毀【擊殺】與【血染玫瑰】置入的黑情報。',
+        狙擊: v43Skills.狙擊 + '【擊殺】與【血染玫瑰】置入的黑情報不在可選範圍。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -719,7 +768,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -739,7 +788,7 @@
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
-            version < 46 ? v45Skills : skills,
+            version < 46 ? v45Skills : version < 49 ? v46Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

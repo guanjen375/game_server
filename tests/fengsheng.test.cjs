@@ -8011,3 +8011,202 @@ test('v45 one vacant faction seat still draws from five finalists out of eight l
     assert.deepEqual(seen, new Set(ranked.slice(0, 5)));
     assert.deepEqual(g.factionBotRoster(['小馬哥'], [red]), ['小馬哥']);
 });
+
+test('v49 burns one ordinary black before the owner draws, even after declining the receipt skill', () => {
+    for (const [hero, skill] of [['禮服蒙面人', '英雄'], ['小馬哥', '英雄本色'], ['怪盜九九', '陽謀']]) {
+        const g = factionTable(49, hero, '六姐', '老金');
+        const [owner, other] = g.players;
+        other.hand = [3, 4, 5];
+        const [first, second] = D.cards.filter(c => c.color === '黑');
+        const mark = D.killMarkers[owner.i][0];
+        owner.intel = [mark];
+        beginEffect(g, g.receiveIntel(owner, first.id, other));
+        assert.doesNotMatch(g.prompt.text, /本輪|自動燒毀/);
+        choose(g, owner, 'pass');
+        assert.deepEqual(owner.intel, [mark, first.id]);
+        owner.concealed = true;
+        beginEffect(g, g.runTurn(other));
+        assert.deepEqual(owner.intel, [mark, first.id]);
+        const start = g.events.length;
+        beginEffect(g, g.runTurn(owner));
+        assert.deepEqual(g.events.slice(start, start + 4).map(e => e.kind), ['turn', 'reveal', 'burn', 'draw']);
+        assert.equal(g.events[start + 2].skill, skill);
+        assert.deepEqual(owner.intel, [mark]);
+        assert.ok(g.discard.includes(first.id));
+
+        owner.intel = [first.id, second.id];
+        beginEffect(g, g.runTurn(owner));
+        assert.deepEqual(owner.intel, [second.id]);
+        const protectedRose = g.cards[first.id].roseId;
+        owner.intel = [mark, protectedRose];
+        owner.concealed = true;
+        beginEffect(g, g.runTurn(owner));
+        assert.equal(owner.concealed, true);
+        assert.deepEqual(owner.intel, [mark, protectedRose]);
+    }
+});
+
+test('v49 ordinary receipts still grant each skill, keep both blacks, and allow its ordinary death effect on the third', () => {
+    for (const [hero, skill] of [['小馬哥', '英雄本色'], ['禮服蒙面人', '英雄'], ['怪盜九九', '陽謀']]) {
+        const g = factionTable(49, hero, '六姐', '老金');
+        const [owner, target, heir] = g.players;
+        target.hand = [3, 4, 5];
+        const blacks = D.cards.filter(c => c.color === '黑').slice(0, 3).map(c => c.id);
+        for (const [i, id] of blacks.entries()) {
+            beginEffect(g, g.receiveIntel(owner, id));
+            const key = hero === '禮服蒙面人' ? (i === 2 ? heir.i : 'yes') :
+                hero === '小馬哥' && i === 2 ? heir.i : target.i;
+            choose(g, owner, key);
+            assert.deepEqual(owner.intel, blacks.slice(0, i + 1));
+            assert.equal(owner.alive, i < 2);
+        }
+        assert.equal(g.events.filter(e => e.kind === 'skill' && e.seat === owner.i && e.skill === skill).length, 3);
+        assert.ok(!g.events.some(e => e.kind === 'receiptResult'));
+    }
+});
+
+test('v49 rose uses protected physical cards, bypasses both sniper windows and receipt/death skills, and preserves bystander mourning', () => {
+    for (const hero of ['禮服蒙面人', '小馬哥', '怪盜九九']) {
+        const g = factionTable(49, '黑玫瑰', hero, '閃靈', '禮服蒙面人', '大美女');
+        const [rose, target, flash] = g.players;
+        const card = D.cards.find(c => c.color === '黑' && c.name === '退回').id;
+        const other = g.copyCard(card);
+        const mourner = g.players.find(p => p.hero === '禮服蒙面人' && p !== target);
+        target.intel = [D.blackMarkers[target.i][0]];
+        rose.hand = [other, card];
+        roseTurn(g, 11);
+        judgeV45Rose(g, target);
+        choose(g, rose, other);
+        const placed = g.cards[other].roseId;
+        assert.deepEqual(target.intel, [D.blackMarkers[target.i][0], placed]);
+        assert.equal(g.cards[placed].printedId, other);
+        assert.equal(g.prompt.seat, rose.i);
+        const preview = g.view(rose.i).options.find(o => o.card === card).preview;
+        assert.equal(preview.count.consequence, '直接陣亡');
+        choose(g, rose, card);
+        assert.ok(!target.alive);
+        assert.ok(!g.events.some(e => e.seat === target.i && ['英雄', '英雄本色', '陽謀'].includes(e.skill)));
+        if (mourner) assert.equal(mourner.hand.length, 8);
+        assert.equal(flash.sniperUsesLeft, 2);
+        assert.equal(g.removeIntelCard(target, placed, true, '狙擊'), false);
+        assert.equal(g.moveToHand(rose, target.intel, placed), false);
+        assert.equal(g.removeIntelCard(target, placed, true, '愛情'), true);
+        assert.ok(g.discard.includes(other));
+        const protectedCopy = g.copyCard(g.cards[card].roseId);
+        assert.ok(g.cards[protectedCopy].protectedIntel);
+        assert.notEqual(g.cards[protectedCopy].printedId, card);
+        assert.ok(target.intel.includes(g.cards[card].roseId));
+    }
+});
+
+test('v49 black-receipt forecasts price only the first ordinary black for a later burn; protected rose never buys the target a receipt reward', () => {
+    const g = factionTable(49, '黑玫瑰', '六姐', '禮服蒙面人', '老金');
+    const [rose, , mask] = g.players;
+    mask.hand = [0];
+    const ordinary = () => g.blackReceiptValue(rose, mask, rose);
+    const protectedBlack = () => g.rosePlacementValue(rose, mask);
+    assert.ok(protectedBlack() > ordinary());
+    const firstProtected = protectedBlack();
+    mask.hand = Array(8).fill(0);
+    assert.equal(protectedBlack(), firstProtected);
+    assert.ok(protectedBlack() > ordinary(), 'cleanup still has value when the draw itself is unavailable');
+    mask.intel = [D.blackMarkers[mask.i][0]];
+    assert.equal(protectedBlack(), ordinary(), 'another black cannot expect a second cleanup at the next turn');
+    mask.hand = [];
+    assert.ok(protectedBlack() > ordinary());
+});
+
+test('v49 rose spends a last charge to pressure a progressing opponent and passes against an empty one', () => {
+    const g = factionTable(49, '黑玫瑰', '六姐', '老金');
+    const [rose, ally, rival, , neutral] = g.players;
+    rose.hand = D.cards.filter(c => c.color === '黑' && c.name === '直達情報').slice(0, 2).map(c => c.id);
+    rose.roseUsesLeft = 1;
+    g.roundNo = 2;
+    const blue = D.cards.find(c => c.color === '藍').id;
+    const score = target => g.roseUseScores(rose, [target]).get(target.i);
+    assert.equal(score(rival), -Infinity);
+    rival.intel = [blue];
+    assert.ok(score(rival) > 7);
+    ally.intel = neutral.intel = [blue];
+    assert.equal(score(ally), -Infinity);
+    assert.equal(score(neutral), -Infinity);
+    g.turn = rose.i;
+    beginEffect(g, g.runTurn(rose));
+    assert.equal(g.bot().key, 'skill/血染玫瑰');
+    choose(g, rose, g.bot().key);
+    assert.equal(g.bot().key, String(rival.i));
+});
+
+test('v49 beauty includes herself and sorts immediate death risk ahead of a valuable one-black ally', () => {
+    const g = factionTable(49, '大美女', '閃靈', '老金', '六姐', '黑玫瑰', '怪盜九九');
+    const [beauty, flash, , , , thief] = g.players;
+    g.turn = beauty.i;
+    beauty.intel = [D.killMarkers[beauty.i][0], D.blackMarkers[beauty.i][0]];
+    flash.intel = [D.blackMarkers[flash.i][0]];
+    beginEffect(g, g.playLove(beauty));
+    assert.equal(g.bot().key, String(beauty.i));
+    choose(g, beauty, g.bot().key);
+    assert.equal(g.bot().key, String(beauty.intel[0]));
+    choose(g, beauty, g.bot().key);
+    assert.equal(g.intelCount(beauty, '黑'), 1);
+    beauty.usedTurn = {};
+    thief.intel = D.blackMarkers[thief.i].slice(0, 2);
+    beginEffect(g, g.playLove(beauty));
+    assert.equal(g.bot().key, String(thief.i));
+});
+
+test('v49 棄卒保帥 gives one living seat the refill without discarding and still triggers only on the first opposing interference of Jin’s own turn', () => {
+    for (const who of ['self', 'ally', 'full']) {
+        const g = factionTable(49, '老金', '六姐', '老槍', '刀鋒');
+        const [jin, ally, rival, dead] = g.players;
+        dead.alive = false;
+        const target = who === 'self' ? jin : ally;
+        jin.hand = [3, 4, 5, 6, 7, 8, 9];
+        ally.hand = who === 'full' ? Array(8).fill(0) : [2];
+        g.players[5].hand = Array(8).fill(1);
+        const start = jin.hand.slice(), allyStart = ally.hand.slice(), discard = g.discard.slice();
+        const tr = { sender: jin.i, holder: ally.i };
+        g.turn = rival.i;
+        beginEffect(g, g.afterInterference(rival, tr, '截獲'));
+        assert.equal(g.prompt, null);
+        g.turn = jin.i;
+        beginEffect(g, g.afterInterference(jin, tr, '調包'));
+        assert.equal(g.prompt, null);
+        beginEffect(g, g.afterInterference(rival, tr, '退回'));
+        assert.ok(g.prompt.options.every(o => o.target != null && o.target !== dead.i));
+        if (who === 'ally') assert.equal(g.bot().key, String(ally.i));
+        choose(g, jin, target.i);
+        assert.equal(target.hand.length, 8);
+        assert.deepEqual(jin.hand.slice(0, start.length), start);
+        assert.deepEqual(ally.hand.slice(0, allyStart.length), allyStart);
+        assert.deepEqual(g.discard, discard);
+        assert.equal(jin.hand.length, target === jin ? 8 : start.length);
+        assert.equal(ally.hand.length, target === ally ? 8 : allyStart.length);
+        assert.ok(g.events.some(e => e.kind === 'skill' && e.skill === '棄卒保帥' && e.target === target.i));
+        beginEffect(g, g.afterInterference(rival, tr, '調包'));
+        assert.equal(g.prompt, null);
+        g.turnNo++;
+        beginEffect(g, g.afterInterference(rival, tr, '截獲'));
+        assert.equal(g.prompt.seat, jin.i);
+    }
+});
+
+test('v49 draft weights match red and blue appearances in the uniform all-BOT cohort', () => {
+    const report = require('../reports/fengsheng/v49-simulation.json');
+    const profile = D.draftBalanceForVersion(49), previous = D.draftBalanceForVersion(48);
+    assert.equal(profile.strengthMeasuredVersion, 49);
+    assert.equal(report.completed + report.skipped.length, report.games);
+    assert.equal(report.botKillerAppearances, 0);
+    assert.equal(Object.keys(report.heroes).length, 15);
+    for (const hero of D.agents) {
+        if (D.canDraftHero(hero, { ai: true, role: '軍情處' }, 49)) {
+            const { wins, appearances } = report.heroes[hero.name];
+            assert.equal(profile.strength[hero.name], 100 * wins / appearances);
+        } else {
+            assert.equal(profile.strength[hero.name], previous.strength[hero.name]);
+        }
+    }
+    const measured = Object.values(report.heroes);
+    assert.equal(measured.reduce((n, row) => n + row.appearances, 0), report.completed * 6);
+    assert.equal(measured.reduce((n, row) => n + row.neutralAppearances, 0), report.completed * 2);
+});

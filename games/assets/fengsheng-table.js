@@ -22,8 +22,17 @@
         return (roundNo ? '第 ' + roundNo + ' 輪 · ' : '') + '第 ' + turnNo + ' 回合';
     }
 
-    function killCount(intel, cards) {
-        return intel.filter(id => cards[id]?.protectedIntel).length;
+    function protectedSource(card) {
+        return card?.protectedIntel ? card.placedBy || card.name : null;
+    }
+
+    function protectedCounts(intel, cards) {
+        const counts = {};
+        for (const id of intel) {
+            const source = protectedSource(cards[id]);
+            if (source) counts[source] = (counts[source] || 0) + 1;
+        }
+        return counts;
     }
 
     function blackIntelReport(view, cards, e, text) {
@@ -42,11 +51,16 @@
             (autoBurn ? text.split('，現有 ')[0] : text).replace(/[。！]$/u, '');
         if (!state || (!e.placing && state.id !== e.id)) return burnCard ? action + '。' + e.effect + '。' : text;
 
-        const marks = killCount(state.intel, cards);
-        const markedCard = card?.protectedIntel ? 1 : 0;
-        const before = e.placing ? marks : removal ? marks + markedCard : marks - markedCard;
-        const after = e.placing ? marks + markedCard : marks;
-        const breakdown = before || after ? '，其中【擊殺】' + before + ' → ' + after : '';
+        const counts = protectedCounts(state.intel, cards);
+        const changed = protectedSource(card);
+        if (changed) counts[changed] ||= 0;
+        const parts = Object.entries(counts).map(([source, count]) => {
+            const marked = Number(source === changed);
+            const before = e.placing ? count : removal ? count + marked : count - marked;
+            const after = e.placing ? count + marked : count;
+            return '【' + source + '】' + before + ' → ' + after;
+        });
+        const breakdown = parts.length ? '，其中' + parts.join('、') : '';
         if (!removal) return breakdown ? action + breakdown + '。' : text;
 
         const hero = state.hero ?? view.players[seat].originalHero ?? view.players[seat].hero;
@@ -292,8 +306,8 @@
         const c = p.counts, wanted = D.campColors[p.role || p.probeResult?.role];
         const pill = (tone, name, value, limit, near) => '<i class="intel-pill ' + tone + (near ? ' is-near' : '') +
             '">' + name + ' ' + value + (limit ? '<span>/' + limit + '</span>' : '') + '</i>';
-        const marks = killCount(p.intel, cards);
-        const breakdown = marks ? '<small class="kill-count">其中擊殺 ' + marks + '</small>' : '';
+        const protectedIntel = Object.entries(protectedCounts(p.intel, cards)).map(([source, count]) => source + ' ' + count);
+        const breakdown = protectedIntel.length ? '<small class="kill-count">其中' + protectedIntel.join('、') + '</small>' : '';
         if (p.hero === '線報員') {
             const goal = D.victoryThreshold(p.hero, version);
             return pill('red', '真', c.紅 + c.藍, goal, c.紅 + c.藍 === goal - 1) + pill('black', '黑', c.黑, 3, c.黑 >= 2) + breakdown;
@@ -508,10 +522,12 @@
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
-                $('sniperRules').textContent = version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或' + (version >= 43 ? '陣亡' : '瀕死') + '前出手。【擊殺】置入的黑情報直接結算。' :
+                $('sniperRules').textContent = version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或' + (version >= 43 ? '陣亡' : '瀕死') + '前出手。' + (version >= 49 ? '【擊殺】與【血染玫瑰】置入的黑情報直接結算。' : '【擊殺】置入的黑情報直接結算。') :
                     '閃靈的【狙擊】每局可用三次，座位會顯示剩餘次數。';
                 $('roundSkillRules').hidden = version !== 27;
-                $('roundBurnRules').hidden = version < 28;
+                $('roundBurnRules').hidden = version < 28 || version >= 49;
+                $('turnBurnRules').hidden = version < 49;
+                $('refillRules').hidden = version < 49;
                 $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
@@ -564,7 +580,8 @@
                     : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'
                     : '角色累積 3 張黑情報即暴露陣亡，並公開身分。';
-                if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
+                if (version >= 49) $('deathRules').textContent += '【擊殺】與【血染玫瑰】置入的黑情報只有【愛情】能燒毀。若這是第三張，收件人直接陣亡。';
+                else if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
                 const deck = D.cardsForVersion(version);
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
