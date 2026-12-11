@@ -137,8 +137,8 @@
         return views;
     }
 
-    // Evaluate before exposing the action. Only a prior private probe can couple a
-    // target's identity to what the actor could have known about that target.
+    // Evaluate before exposing the action. Model a private read of a target only
+    // if the actor has actually probed them.
     function measure(game, actor, targets, evaluate) {
         const priors = game.roleProbs(null)[actor.i];
         const probed = [...new Set(targets.map(q => q.i))].filter(i => i !== actor.i &&
@@ -190,6 +190,9 @@
                 dest = from.get(seat);
             }
             change.forEach((v, i) => { dest[i] += v; });
+            if (game.nonCollectionLogs && seat === observation.actor && !observation.collecting) {
+                change.forEach((v, i) => { game.nonCollectionLogs[seat][i] += v; });
+            }
             game.policyRevision++;
         }
     }
@@ -204,8 +207,9 @@
         return observation;
     }
 
-    function behaviorLogs(game, viewer, probs, tr) {
-        const evidence = game.policyLogs.map((row, seat) => row.map((v, i) => v + game.publicClues[seat].roleEvidence[factions[i]]));
+    function behaviorLogs(game, viewer, probs, tr, withoutCollections = false) {
+        const history = withoutCollections ? game.nonCollectionLogs : game.policyLogs;
+        const evidence = history.map((row, seat) => row.map((v, i) => v + game.publicClues[seat].roleEvidence[factions[i]]));
         game.probedBehavior.forEach((records, actor) => {
             if (actor === viewer?.i) return;
             for (const [seat, row] of records) row.forEach((v, i) => { evidence[seat][i] += v; });
@@ -216,6 +220,7 @@
                 if (!observation?.policy) continue;
                 for (const { seat, byRole } of observation.rows) {
                     if (seat !== observation.actor && observation.actor === viewer.i) continue;
+                    if (withoutCollections && observation.collecting && seat === observation.actor) continue;
                     logs(byRole.map(row => row[color])).forEach((v, i) => { evidence[seat][i] += v; });
                 }
             }
@@ -236,6 +241,27 @@
             const sum = values.reduce((a, b) => a + b);
             factions.forEach((r, i) => { prior[r] = values[i] / sum; });
         });
+        if (game.directedIntel?.size) {
+            // Use the named recipient of a deliberate, compulsory placement. Freeze the
+            // senders' own reads first so these relationships cannot reinforce one another.
+            const senders = [...game.directedIntel].map(([seat, targets]) => ({ seat, targets, odds: { ...probs[seat] } }));
+            for (const { seat, targets, odds } of senders) {
+                if (seat === viewer?.i) continue;
+                const side = odds[factions[0]] >= odds[factions[1]] ? 0 : 1;
+                const camp = factions[side], trust = odds[camp];
+                if (trust < 0.75) continue;
+                for (const [target, gifts] of targets) {
+                    const count = gifts.own + gifts[colors[side]];
+                    const row = probs[target];
+                    if (!count || !row[camp] || row[camp] === 1) continue;
+                    // A second gift corroborates the first. Human strategy is less predictable.
+                    const factor = 1 + (2 * trust - 1) * (count === 1 ? 3 : 8) * (game.players[seat].ai ? 1 : 0.5);
+                    const total = 1 + (factor - 1) * row[camp];
+                    factions.forEach(r => { row[r] *= (r === camp ? factor : 1) / total; });
+                    evidence[target][side] += Math.log(factor);
+                }
+            }
+        }
         return evidence;
     }
 
@@ -318,9 +344,19 @@
                 probs = priorRows(legal, base);
             }
         }
+        const initial = game.nonCollectionLogs && probs.map(row => ({ ...row }));
         const evidence = behaviorLogs(game, viewer, probs, read ? tr : null);
-        let weighted;
-        const result = { probs, dealPrior: prior, get weighted() { return weighted ||= joint(legal, evidence, base); } };
+        let weighted, support;
+        const result = { probs, dealPrior: prior, get weighted() { return weighted ||= joint(legal, evidence, base); },
+            get nonCollectionProbs() {
+                if (!initial) return probs;
+                if (!support) {
+                    support = initial;
+                    behaviorLogs(game, viewer, support, read ? tr : null, true);
+                }
+                return support;
+            }
+        };
         if (useCache) game._inferCache.set(key, result);
         return result;
     }

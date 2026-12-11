@@ -73,8 +73,9 @@
             千面人: factionWinRate(101, 240)
         }
     };
-    // v46 uses the v45 measured weights for the same draft pool.
-    const draftProfiles = [v44DraftProfile, v45DraftProfile, { ...v45DraftProfile, rulesVersion: 46, strengthMeasuredVersion: 45 }];
+    // These versions share the draft pool measured in v45.
+    const draftProfiles = [v44DraftProfile, v45DraftProfile,
+        ...[46, 47].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [

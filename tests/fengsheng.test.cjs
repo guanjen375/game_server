@@ -84,6 +84,167 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v47 a trusted sealed 亮劍 supports the named seat, including when somebody else intercepts', () => {
+    const g = factionTable(47, '大美女', '刀鋒', '老槍', '六姐');
+    const [observer, blade, address, interceptor] = g.players;
+    g.publicClues.forEach(c => { c.confirmed = null; });
+    g.publicClues[blade.i].confirmed = blade.role;
+    const used = new Set();
+    const card = predicate => findCard(predicate, used, D.cardsForVersion(47));
+    const side = blade.role;
+    const belief = (viewer, target) => g.roleProbs(viewer)[target.i][side];
+    const before = belief(observer, address);
+    const send = conversion => {
+        const id = conversion ? card(c => c.name === '試探') : card(c => c.name === '直達情報' && c.color === '黑');
+        blade.hand = [id];
+        beginEffect(g, g.transmitIntel(blade, id, address.i, conversion));
+        choose(g, blade, 'seal');
+    };
+    send(null);
+    assert.equal(belief(observer, address), before, 'ordinary direct intel need not be the sender’s color');
+    const senderRead = belief(blade, address);
+    interceptor.hand = [card(c => c.name === '截獲')];
+    send('亮劍');
+    const once = belief(observer, address);
+    assert.ok(once > before);
+    assert.equal(belief(blade, address), senderRead, 'the sender cannot learn from their own choice');
+    choose(g, interceptor, 'intercept/' + interceptor.hand[0]);
+    assert.equal(belief(observer, address), once);
+    assert.equal(g.intelCount(interceptor, '紅'), 1);
+    send('亮劍');
+    assert.ok(belief(observer, address) > once);
+    observer.probeResults.set(address.i, { role: '軍情處' });
+    assert.equal(belief(observer, address), 0, 'a private probe takes precedence');
+});
+
+test('v47 an ordinary 密令 gives no color evidence until the card is public', () => {
+    for (const color of ['紅', '藍', '黑']) {
+        const g = factionTable(47, '大美女', '刀鋒', '老槍', '六姐');
+        const [observer, blade, address, interceptor] = g.players;
+        g.publicClues.forEach(c => { c.confirmed = null; });
+        g.publicClues[blade.i].confirmed = blade.role;
+        const read = () => g.roleProbs(observer)[address.i][blade.role];
+        const before = read();
+        blade.hand = [findCard(c => c.name === '直達情報' && c.color === color, new Set(), D.cardsForVersion(47))];
+        interceptor.hand = [findCard(c => c.name === '截獲', new Set(), D.cardsForVersion(47))];
+        beginEffect(g, g.transmitIntel(blade, blade.hand[0], address.i));
+        choose(g, blade, 'seal');
+        assert.equal(read(), before);
+        choose(g, interceptor, 'pass');
+        assert.equal(read() > before, color === '紅');
+    }
+});
+
+test('v47 collecting true intel alone cannot justify a winning swap, but a private ally read can', () => {
+    const g = factionTable(47, '六姐', '大美女', '怪盜九九', '老槍', '致命香水');
+    const actor = g.players[2], collector = g.players[4];
+    g.publicClues.forEach(c => { c.confirmed = null; });
+    const used = new Set();
+    const card = predicate => findCard(predicate, used, D.cardsForVersion(47));
+    collector.intel = [card(c => c.color === '藍'), card(c => c.color === '藍')];
+    const swap = card(c => c.color === '藍' && c.name === '調包');
+    const tr = { sender: actor.i, holder: collector.i, cardId: card(c => c.color === '紅'),
+        knownTo: [actor.i], faceUp: true, delivery: '文本' };
+    const policy = require('../games/assets/fengsheng-policy.js');
+    const observation = { actor: collector.i, collecting: true,
+        rows: [{ seat: collector.i, byRole: [[0.001], [1], [0.001]] }] };
+    policy.apply(g, observation, row => row[0]);
+    assert.ok(g.roleProbs(actor)[collector.i][actor.role] > 0.65);
+    assert.ok(g.swapValue(actor, tr, swap) < 0);
+    const existing = { ...tr, cardId: card(c => c.color === '藍') };
+    assert.ok(g.swapValue(actor, existing, card(c => c.name === '調包' && c.color === '紅')) < 0);
+    actor.probeResults.set(collector.i, { role: actor.role });
+    assert.ok(g.swapValue(actor, tr, swap) > 900);
+    actor.probeResults.set(collector.i, { role: '打醬油' });
+    assert.ok(g.swapValue(actor, tr, swap) < 0);
+});
+
+test('v47 returning black to an independent prices the follow-up against the actual board', () => {
+    const g = factionTable(47, '大美女', '老槍', '六姐', '刀鋒', '小馬哥');
+    const [beauty, ally, rival, , ma] = g.players;
+    const used = new Set();
+    const card = color => findCard(c => c.color === color, used, D.cardsForVersion(47));
+    ally.intel = ['紅', '紅', '黑', '黑'].map(card);
+    assert.ok(g.blackReceiptValue(beauty, ma, ma) < -75);
+    assert.equal(g.blackReceiptValue(beauty, ma, ma, undefined, true), 0);
+    ally.intel = [];
+    rival.intel = ['藍', '藍', '黑', '黑'].map(card);
+    assert.ok(g.blackReceiptValue(beauty, ma, ma) > 75);
+    const maskGame = factionTable(47, '大美女', '老槍', '六姐', '刀鋒', '禮服蒙面人');
+    const mask = maskGame.players[4];
+    mask.hand = ['黑', '黑', '紅', '紅', '藍', '藍', '黑'].map(card);
+    const maskedReturn = () => maskGame.blackReceiptValue(maskGame.players[0], mask, mask);
+    assert.equal(maskedReturn(), -4);
+    mask.hand.push(card('藍'));
+    assert.equal(maskedReturn(), 0);
+    const thiefGame = factionTable(47, '大美女', '老槍', '六姐', '刀鋒', '怪盜九九');
+    const [victim, , , , thief] = thiefGame.players;
+    victim.hand = [card('紅')];
+    assert.ok(thiefGame.blackReceiptValue(victim, thief, thief) < 0);
+    victim.hand = [];
+    assert.equal(thiefGame.blackReceiptValue(victim, thief, thief), 0);
+});
+
+test('v47 愛情 always burns for a recognized teammate and ranks the targets by the current stakes', () => {
+    const g = factionTable(47, '大美女', '老槍', '六姐', '老金', '貝雷帽', '閃靈');
+    const [beauty, gun, , , independent, sniper] = g.players;
+    beauty.ai = true;
+    g.turn = beauty.i;
+    beauty.hand = [findCard(c => c.name === '直達情報', new Set(), D.cardsForVersion(47))];
+    beauty.intel = D.blackMarkers[beauty.i].slice(0, 2);
+    gun.intel = [D.blackMarkers[gun.i][0]];
+    sniper.intel = [D.blackMarkers[sniper.i][0]];
+    independent.intel = D.blackMarkers[independent.i].slice(0, 2);
+    const opts = g.buildPlayOptions(beauty);
+    const burn = opts.find(o => o.key === 'skill/愛情');
+    assert.ok(burn.score > 7);
+    assert.equal(opts.find(o => o.key === 'skill/愛情/摸牌').score, -Infinity);
+    beginEffect(g, g.playLove(beauty));
+    assert.equal(g.bot().key, String(sniper.i), 'remaining shots make the sniper more valuable on an even board');
+    choose(g, beauty, 'cancel');
+    gun.intel.push(...D.cardsForVersion(47).filter(c => c.color === '紅').slice(0, 2).map(c => c.id));
+    beginEffect(g, g.playLove(beauty));
+    assert.equal(g.bot().key, String(gun.i), 'one intel from winning now outranks the unused shots');
+    choose(g, beauty, g.bot().key);
+    assert.equal(g.intelCount(gun, '黑'), 0);
+    sniper.intel = [];
+    assert.ok(g.loveChoices(beauty).draw(gun) > 0, 'drawing is available again when only self and independents have black');
+});
+
+test('v47 faction 刀鋒 lets an ally build up, keeps a personal win, and seals an allied winning third', () => {
+    for (const personalWin of [false, true]) {
+        const g = factionTable(47, '刀鋒', '老槍', '六姐', '老金');
+        const [blade, ally, rival] = g.players, sender = g.players[7];
+        blade.ai = true;
+        const used = new Set();
+        const card = predicate => findCard(predicate, used, D.cardsForVersion(47));
+        const red = () => card(c => c.color === '紅');
+        blade.intel = personalWin ? [red(), red()] : [];
+        ally.intel = [red()];
+        sender.hand = [card(c => c.delivery === '文本' && c.color === '紅')];
+        beginEffect(g, g.transmitIntel(sender, sender.hand[0]));
+        assert.equal(g.prompt.seat, blade.i);
+        assert.equal(g.bot().key, personalWin ? 'accept' : 'reject');
+        if (personalWin) {
+            choose(g, blade, 'accept');
+            assert.ok(g.winner);
+            continue;
+        }
+        choose(g, blade, 'reject');
+        assert.equal(g.prompt.seat, ally.i);
+        choose(g, ally, 'accept');
+        assert.equal(g.intelCount(ally, '紅'), 2);
+        const probe = card(c => c.name === '試探');
+        blade.hand = [probe];
+        assert.ok(g.directSendTargetScore(blade, ally, probe, new Map(), '亮劍') >
+            g.directSendTargetScore(blade, rival, probe, new Map(), '亮劍'));
+        beginEffect(g, g.transmitIntel(blade, probe, ally.i, '亮劍'));
+        assert.equal(g.bot().key, 'seal');
+        choose(g, blade, 'seal');
+        assert.ok(g.winner);
+    }
+});
+
 // Stop just after the opening deal, before a hero's first-turn skill can change a hand.
 class OpeningDeal extends Match {
     *run() {}
