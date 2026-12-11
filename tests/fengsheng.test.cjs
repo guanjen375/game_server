@@ -84,6 +84,84 @@ function factionTable(version, ...heroes) {
     return g;
 }
 
+test('v48 黑玫瑰 keeps both charges after probing only 刀鋒 in the reported opening', () => {
+    for (const version of [47, 48]) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, 2684115760, version);
+        assert.ok(g.move(0, { showAllFactions: true }));
+        assert.ok(g.move(0, { hero: '老槍' }));
+        const [gun, , , , rose, , , blade] = g.players;
+        choose(g, rose, 'use/試探/71');
+        choose(g, rose, blade.i);
+        assert.equal(rose.probeResults.has(gun.i), false);
+        assert.equal(g.roleProbs(rose)[gun.i].軍情處, 0.75);
+        if (version === 47) {
+            for (const key of ['skill/血染玫瑰', String(gun.i), '72', '58']) {
+                assert.equal(g.bot().key, key);
+                choose(g, rose, key);
+            }
+            assert.equal(g.intelCount(gun, '黑'), 2);
+        } else {
+            assert.equal(g.bot().key, 'send/64');
+            choose(g, rose, g.bot().key);
+            assert.equal(rose.roseUsesLeft, 2);
+            assert.equal(gun.intel.length, 0);
+            assert.ok(g.events.some(e => e.kind === 'transmit' && e.seat === rose.i));
+            gun.intel.push(findCard(c => c.color === '藍'));
+            assert.equal(g.roseOpportunity(rose, gun), null, 'seat composition alone is still insufficient');
+            gun.intel.push(findCard(c => c.color === '藍', new Set(gun.intel)));
+            assert.equal(g.roseOpportunity(rose, gun), 'threat', 'a probable opponent now needs only one more');
+        }
+    }
+});
+
+test('v48 血染玫瑰 weighs enemy progress, the last charge and who can actually win', () => {
+    const g = factionTable(48, '黑玫瑰', '老槍', '六姐', '致命香水', '譯電員');
+    const [rose, ally, rival, , neutral] = g.players;
+    const deck = D.cardsForVersion(48);
+    rose.hand = deck.filter(c => c.name === '直達情報' && c.color === '黑').slice(0, 2).map(c => c.id);
+    const blue = deck.filter(c => c.color === '藍').slice(0, 2).map(c => c.id);
+    const red = deck.find(c => c.color === '紅').id;
+    const score = target => g.roseUseScores(rose, [target]).get(target.i);
+    assert.equal(score(rival), -Infinity, 'a verified enemy without intel can be left alone');
+    for (const other of [[], [red]]) {
+        rival.intel = [...other, ...D.blackMarkers[rival.i].slice(0, 2)];
+        assert.equal(score(rival), -Infinity, 'an easy elimination with no opposing progress can wait');
+    }
+    rival.intel = blue.slice(0, 1);
+    assert.ok(score(rival) > 7);
+    rose.roseUsesLeft = 1;
+    assert.equal(score(rival), -Infinity, 'keep the last charge for a threat or a meaningful elimination');
+    rival.intel.push(D.blackMarkers[rival.i][0]);
+    assert.ok(score(rival) > 7, 'two black cards can finish a verified opposing collector');
+    rose.hand.pop();
+    assert.equal(score(rival), -Infinity, 'one card can no longer finish this target');
+    rival.intel.push(blue[1]);
+    assert.ok(score(rival) > 7);
+    for (const target of [ally, neutral]) {
+        target.intel = blue.slice();
+        assert.equal(score(target), -Infinity);
+    }
+    rival.intel = D.blackMarkers[rival.i].slice(0, 2);
+    for (const p of g.players.filter(p => p !== rival && p.role === rival.role)) p.alive = false;
+    g.policyRevision++;
+    assert.ok(score(rival) > 7, 'eliminating the last opposing seat wins even with no true intel');
+});
+
+test('v48 independent 黑玫瑰 only spends to hinder a plausible winning faction', () => {
+    const g = factionTable(48, '六姐', '老槍', '致命香水', '譯電員', '黑玫瑰');
+    const [collector, , offColor, , rose] = g.players;
+    const red = D.cardsForVersion(48).filter(c => c.color === '紅').slice(0, 2).map(c => c.id);
+    rose.hand = [findCard(c => c.name === '直達情報' && c.color === '黑')];
+    collector.intel = red.slice(0, 1);
+    assert.equal(g.roseOpportunity(rose, collector), null);
+    collector.intel = [...red, ...D.blackMarkers[collector.i].slice(0, 2)];
+    offColor.intel = collector.intel.slice();
+    assert.ok(g.roseUseScores(rose, [collector]).get(collector.i) > 7);
+    assert.equal(g.roseOpportunity(rose, offColor), null);
+});
+
 test('v47 a trusted sealed 亮劍 supports the named seat, including when somebody else intercepts', () => {
     const g = factionTable(47, '大美女', '刀鋒', '老槍', '六姐');
     const [observer, blade, address, interceptor] = g.players;

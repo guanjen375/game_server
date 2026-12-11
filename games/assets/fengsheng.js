@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 47;
+    const currentRulesVersion = 48;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const roundReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -1367,6 +1367,67 @@
             // those claims before committing the faction's winning card to somebody else.
             return odds[viewer.role] >= 0.65 && (inference.dealPrior[target.i][viewer.role] === 1 ||
                 inference.nonCollectionProbs[target.i][viewer.role] > 0.5);
+        }
+
+        roseOpportunity(rose, target) {
+            const inference = this.inferRoles(rose);
+            const odds = inference.probs[target.i], prior = inference.dealPrior[target.i];
+            if (target.hero === '偽造師') {
+                // Black counts toward this seat's victory, so use it only to finish a verified ally's win.
+                return prior[rose.role] === 1 && this.oneFromWin(target, rose.role, '黑') ? 'win' : null;
+            }
+            const threat = campRoles.reduce((sum, role) => sum + (role !== rose.role &&
+                this.oneFromWin(target, role, campColors[role]) ? odds[role] : 0), 0);
+            if (threat >= 0.55) return 'threat';
+            if (this.isBlocker(rose)) return null;
+            const rival = campRoles.find(role => role !== rose.role);
+            // Black already on a seat is not faction progress. An empty collector is
+            // worth a charge only if this very placement can eliminate the last opposing seat.
+            if (!this.winningProgress(target, rival)) {
+                const lastRival = prior[rival] === 1 && this.intelCount(target, '黑') === 2 &&
+                    !this.players.some(p => p.alive && p.i !== target.i && inference.dealPrior[p.i][rival] > 0);
+                return lastRival ? 'win' : null;
+            }
+            // Seat eligibility alone can give an untouched human 75% enemy odds.
+            // Require a deduction that fixes the role, or corroboration beyond both the roster and collecting intel.
+            if (prior[rival] === 1) return 'enemy';
+            const support = inference.nonCollectionProbs[target.i][rival];
+            return odds[rival] >= 0.9 && support >= 0.85 && support > prior[rival] ? 'enemy' : null;
+        }
+
+        roseUseScores(rose, targets) {
+            const black = rose.hand.filter(id => this.cards[id].color === '黑');
+            const costs = black.map(id => this.handKeepValue(rose, id, true) * 0.4).sort((a, b) => a - b);
+            const last = rose.roseUsesLeft === 1;
+            const score = target => {
+                if (!costs.length) return -Infinity;
+                const opportunity = this.rulesVersion >= 48 ? this.roseOpportunity(rose, target) : 'enemy';
+                if (!opportunity) return -Infinity;
+                const value = this.blackReceiptValue(rose, target, rose);
+                const first = value - costs[0];
+                const count = this.intelCount(target, '黑');
+                const two = count < 2 && costs.length >= 2;
+                if (this.rulesVersion < 48) {
+                    const second = two ? Math.max(0, value - costs[1]) : 0;
+                    return first + this.blackRate * second - (last ? 4 : 2);
+                }
+                if (first <= 0) return -Infinity;
+                const canBurn = two && this.canAutoBurnReceipt(target) && (this.canUseReceiptSkill(target, '英雄本色') ||
+                    (this.canUseReceiptSkill(target, '英雄') && this.drawableCount(target, 3) > 0) ||
+                    (this.canUseReceiptSkill(target, '陽謀') && this.handSpace(target) > 0));
+                const lethal = count === 2 || (count === 1 && two && !canBurn);
+                if (last && opportunity === 'enemy' && !lethal) return -Infinity;
+                let second = 0;
+                if (two && opportunity !== 'win') {
+                    // Estimate the second receipt from the public board after the first.
+                    // The top card is still hidden and each actual placement is scored again after resolution.
+                    const after = canBurn ? target : { ...this.assumedPlayer(target), intel: [...target.intel, black[0]] };
+                    second = Math.max(0, this.blackReceiptValue(rose, after, rose) - costs[1]);
+                }
+                const reserve = campProgressValue(true, 0) * (last ? 1 : 0.5);
+                return first + this.blackRate * second - (opportunity === 'enemy' ? reserve : reserve / 2);
+            };
+            return new Map(targets.map(target => [target.i, score(target)]));
         }
 
         thirdIntelValue(viewer, target, camp, campChance, independentChance, stakes) {
@@ -5773,16 +5834,9 @@
             if (snipe) opts.push(snipe);
             if (this.rulesVersion >= 45 && this.hasSkill(p, '血染玫瑰') && this.turn === p.i && this.phase === '佈局' &&
                 p.roseUsesLeft > 0 && !p.usedTurn.血染玫瑰 && others.length) {
-                const black = p.hand.filter(id => this.cards[id].color === '黑');
-                const costs = black.map(id => this.handKeepValue(p, id, true) * 0.4).sort((a, b) => a - b);
-                const gains = others.map(q => {
-                    const value = this.blackReceiptValue(p, q, p);
-                    const first = value - (costs[0] ?? Infinity);
-                    const second = this.intelCount(q, '黑') < 2 ? Math.max(0, value - (costs[1] ?? Infinity)) : 0;
-                    return first + this.blackRate * second;
-                });
+                const scores = this.roseUseScores(p, others);
                 opts.push(choice('skill/血染玫瑰', '【血染玫瑰】指定一人並翻牌判色（剩 ' + p.roseUsesLeft + ' 次）',
-                    Math.max(...gains) - (p.roseUsesLeft === 1 ? 4 : 2), { skill: '血染玫瑰' }));
+                    Math.max(...scores.values()), { skill: '血染玫瑰' }));
             } else if (this.rulesVersion < 45 && p.concealed && this.hasSkill(p, '血染玫瑰') && others.length) {
                 const blackCount = p.hand.filter((id) => this.cards[id].color === '黑').length;
                 const bestRose = Math.max(...others.map((q) => this.attackTargetScore(p, q, { lethalBonus: true })));
@@ -6066,11 +6120,13 @@
                 }
                 if (ans === 'skill/血染玫瑰') {
                     const targets = this.alivePlayers().filter((q) => q.i !== p.i);
+                    const scores = this.rulesVersion >= 48 ? this.roseUseScores(p, targets) : null;
                     const target = yield* this.chooseTargetFor(
                         p,
                         '【血染玫瑰】請選擇目標角色',
                         targets,
-                        q => this.rulesVersion >= 45 ? this.blackReceiptValue(p, q, p) : this.attackTargetScore(p, q, { lethalBonus: true })
+                        q => scores ? scores.get(q.i) : this.rulesVersion >= 45 ? this.blackReceiptValue(p, q, p) :
+                            this.attackTargetScore(p, q, { lethalBonus: true })
                     );
                     if (target) {
                         const counted = this.rulesVersion >= 45;
@@ -6105,11 +6161,13 @@
                             for (; placed < limit && target.alive && (!counted || p.alive) && !this.winner; placed++) {
                                 const bHand = p.hand.filter((id) => this.cards[id].color === '黑');
                                 if (!bHand.length) break;
+                                const value = this.rulesVersion >= 48 && !this.roseOpportunity(p, target) ? -Infinity :
+                                    counted ? this.blackReceiptValue(p, target, p) : 10;
                                 const bOpts = bHand.map((id) =>
                                     choice(
                                         String(id),
                                         '置入黑情報 · ' + this.cardSummary(id),
-                                        (counted ? this.blackReceiptValue(p, target, p) : 10) - this.handKeepValue(p, id, true) * 0.4,
+                                        value - this.handKeepValue(p, id, true) * 0.4,
                                         { card: id, ...(this.rulesVersion >= 7 ? { placeAt: target.i } : {}) }
                                     )
                                 );
