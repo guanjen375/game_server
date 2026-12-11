@@ -8255,3 +8255,97 @@ test('v50 enables draft faction display by default for human seats while preserv
     assert.deepEqual(Match.replay(optOut.record()).view(0), optOut.view(0));
     assert.deepEqual(Match.replay(v49.record()).view(0), v49.view(0));
 });
+
+test('v51 偷天 takes the chosen intel and a random hand card from the same player before drawing', () => {
+    const g = factionTable(51, '貝雷帽', '老金', '六姐', '情報處長');
+    const [beret, source, other, dead] = g.players;
+    const [red, blue, black] = ['紅', '藍', '黑'].map(color => findCard(c => c.color === color));
+    source.intel = [red, blue, black];
+    const hand = D.cards.filter(c => c.name === '試探').slice(0, 3).map(c => c.id);
+    source.hand = hand.slice();
+    other.hand = [12];
+    beret.intel = [13];
+    dead.alive = false;
+    dead.intel = [14];
+    g.pile = [15, 16, 17];
+    beginEffect(g, g.runTurn(beret));
+    assert.deepEqual(g.prompt.options.map(o => o.key), [String(source.i), 'pass']);
+    choose(g, beret, source.i);
+    assert.deepEqual(g.prompt.options.map(o => o.key), [String(red), String(blue), 'pass']);
+    assert.equal(g.move(beret.i, { key: String(black) }), false);
+    g.random = () => 0.6;
+    choose(g, beret, blue);
+    assert.equal(g.phase, '佈局');
+    assert.deepEqual(source.hand, [hand[0], hand[2]]);
+    assert.deepEqual(beret.hand, [blue, hand[1], 17, 16]);
+    assert.deepEqual(source.intel, [red, black]);
+    assert.deepEqual(other.hand, [12]);
+    const events = g.view(other.i).events.filter(e => e.skill === '偷天');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].card, blue);
+    assert.deepEqual(events[0].targets, [source.i]);
+    assert.equal(g.view(other.i).players[beret.i].hand, undefined);
+});
+
+test('v51 偷天 respects remaining hand space and takes nothing when declined or cancelled', () => {
+    for (const [held, hasHand] of [[0, false], [7, true], [8, true]]) {
+        const g = factionTable(51, '貝雷帽', '六姐'), [beret, source] = g.players;
+        beret.hand = D.cards.slice(0, held).map(c => c.id);
+        const intel = findCard(c => c.color === '藍' && c.id > 10);
+        source.intel = [intel];
+        source.hand = hasHand ? [21] : [];
+        beginEffect(g, g.takeTableIntel(beret));
+        if (held < 8) choose(g, beret, source.i);
+        assert.equal(g.prompt, null);
+        assert.equal(beret.hand.includes(intel), held < 8);
+        assert.deepEqual(source.intel, held < 8 ? [] : [intel]);
+        assert.deepEqual(source.hand, hasHand ? [21] : []);
+    }
+    const g = factionTable(51, '貝雷帽', '六姐'), [beret, source] = g.players;
+    source.intel = [0, 1];
+    source.hand = [2];
+    for (const pickSource of [false, true]) {
+        beginEffect(g, g.takeTableIntel(beret));
+        if (pickSource) choose(g, beret, source.i);
+        choose(g, beret, 'pass');
+        assert.equal(g.prompt, null);
+        assert.deepEqual(source.intel, [0, 1]);
+        assert.deepEqual(source.hand, [2]);
+        assert.deepEqual(beret.hand, []);
+    }
+});
+
+test('v51 each 真偽莫辨 offers 陰謀 once across all recipients, even when passed', () => {
+    const g = factionTable(51, '怪盜九九', '老金', '刀鋒'), [thief, donor] = g.players;
+    g.pile = D.cards.filter(c => c.color === '紅').map(c => c.id);
+    donor.hand = [3, 4, 5];
+    const cards = D.cards.filter(c => c.name === '真偽莫辨' && c.color !== '紅');
+    for (const [i, key] of ['pass', donor.i].entries()) {
+        beginEffect(g, g.resolveZhenwei(thief, cards[i].id));
+        assert.match(g.prompt.text, /陰謀/);
+        choose(g, thief, key);
+        assert.equal(g.prompt, null);
+        assert.ok(g.players.every(p => p.intel.length === i + 1));
+    }
+    assert.equal(g.events.filter(e => e.skill === '陰謀').length, 1);
+    assert.equal(donor.hand.length, 2);
+    assert.equal(thief.hand.length, 1);
+});
+
+test('v51 a black 真偽莫辨 receipt can still trigger 陽謀, and a later normal send can trigger 陰謀', () => {
+    const g = factionTable(51, '怪盜九九', '老金', '六姐', '情報處長', '刀鋒', '黑玫瑰', '大美女', '致命香水');
+    const [thief, donor] = g.players;
+    g.pile = D.cards.filter(c => c.color === '黑' && c.name !== '真偽莫辨').map(c => c.id);
+    donor.hand = [0, 1, 2];
+    beginEffect(g, g.resolveZhenwei(thief, findCard(c => c.name === '真偽莫辨')));
+    assert.match(g.prompt.text, /陰謀/);
+    choose(g, thief, donor.i);
+    assert.match(g.prompt.text, /陽謀/);
+    choose(g, thief, donor.i);
+    assert.equal(g.prompt, null);
+    assert.ok(g.players.every(p => g.intelCount(p, '黑') === 1));
+    beginEffect(g, g.transmitIntel(thief, thief.hand[0], donor.i));
+    assert.match(g.prompt.text, /陰謀/);
+    choose(g, thief, donor.i);
+    assert.deepEqual(g.events.filter(e => e.kind === 'skill').map(e => e.skill), ['陰謀', '陽謀', '陰謀']);
+});

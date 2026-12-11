@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 50;
+    const currentRulesVersion = 51;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const blackReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -1822,13 +1822,13 @@
         }
 
         observeTableIntel(actor, source, dest, id) {
-            const receivers = this.alivePlayers().filter(q => this.handSpace(q));
+            const receivers = this.rulesVersion >= 51 ? [actor] : this.alivePlayers().filter(q => this.handSpace(q));
             const color = this.cards[id].color;
             const seen = policy.measure(this, actor, [source, dest], model => {
                 const gains = receivers.map(q => this.tableIntelHandValue(model, q));
                 const bestGain = Math.max(...gains);
-                const removal = (q, col) => this.likelyIndependent(model, q) ? -Infinity : this.trueIntelRemovalValue(model, q, col);
-                const scores = this.players.flatMap(q => this.transferableTrueIntel(q)
+                const removal = (q, col) => this.likelyIndependent(model, q) ? -Infinity : this.tableIntelTheftValue(model, q, col);
+                const scores = this.players.flatMap(q => this.transferableTrueIntel(q, actor)
                     .map(cid => bestGain + removal(q, this.cards[cid].color))).filter(Number.isFinite);
                 const best = Math.max(3.5, ...scores);
                 const regret = best - removal(source, color) - this.tableIntelHandValue(model, dest);
@@ -2895,7 +2895,8 @@
             return p.intel.filter(id => this.canRemoveIntel(id, skill) && (!color || this.cards[id].color === color));
         }
 
-        transferableTrueIntel(p) {
+        transferableTrueIntel(p, taker) {
+            if (this.rulesVersion >= 51 && (!p.alive || p.i === taker?.i)) return [];
             return p.intel.filter(id => !this.cards[id].marker && this.canRemoveIntel(id) && (p.hero === '偽造師' || this.cards[id].color !== '黑'));
         }
 
@@ -3063,6 +3064,12 @@
             source.splice(index, 1);
             dest.hand.push(this.cards[id].printedId ?? id);
             return true;
+        }
+
+        takeRandomHandCard(actor, source) {
+            if (!source.hand.length || !this.handSpace(actor)) return false;
+            const id = source.hand[Math.floor(this.random() * source.hand.length)];
+            return this.moveToHand(actor, source.hand, id);
         }
 
         discardHandCard(p, id) {
@@ -3856,8 +3863,7 @@
             const take = Math.min(count, victim.hand.length, this.handSpace(actor));
             let stolen = 0;
             while (stolen < take) {
-                const id = victim.hand[Math.floor(this.random() * victim.hand.length)];
-                if (!this.moveToHand(actor, victim.hand, id)) break;
+                if (!this.takeRandomHandCard(actor, victim)) break;
                 stolen++;
             }
             if (!stolen) return;
@@ -4316,26 +4322,35 @@
         }
 
         tableIntelHandValue(actor, dest) {
-            if (this.likelyIndependent(actor, dest)) return -Infinity;
+            const self = dest.i === actor.i;
+            if ((!self || this.rulesVersion < 51) && this.likelyIndependent(actor, dest)) return -Infinity;
             // 偷天 precedes the normal two-card draw. Only the remaining room buys an extra card.
-            const room = this.handSpace(dest) - (dest.i === actor.i ? this.drawableCount(actor, 2) : 0);
+            const room = this.handSpace(dest) - (self ? this.drawableCount(actor, 2) : 0);
             const gain = Math.min(5, room);
-            if (dest.i === actor.i) return gain;
+            if (self) return gain;
             const odds = this.roleProbs(actor)[dest.i];
             if (this.isBlocker(actor)) return -gain * (1 - odds.打醬油);
             const rival = campRoles.find((role) => role !== actor.role);
             return gain * (odds[actor.role] - odds[rival]);
         }
 
+        tableIntelTheftValue(actor, owner, color) {
+            const removal = this.trueIntelRemovalValue(actor, owner, color);
+            if (this.rulesVersion >= 51 && this.handSpace(actor) > 1 && owner.hand.length)
+                return removal + this.handTheftTargetValue(actor, owner);
+            return removal;
+        }
+
         *takeTableIntel(actor) {
-            const receivers = this.alivePlayers().filter((p) => this.handSpace(p) > 0);
+            const forSelf = this.rulesVersion >= 51;
+            const receivers = (forSelf ? [actor] : this.alivePlayers()).filter((p) => this.handSpace(p) > 0);
             if (!receivers.length) return;
             const destinations = receivers.map((p) => choice(p.i, p.hero, this.rulesVersion >= 21 ?
                 this.tableIntelHandValue(actor, p) : p === actor ? 4.5 : 11 * this.allyProb(actor, p) - 5.5, { target: p.i }));
             const bestGain = Math.max(...destinations.map((o) => o.score));
-            const cardsBySeat = this.players.map((owner) => this.transferableTrueIntel(owner).map((id) => {
+            const cardsBySeat = this.players.map((owner) => this.transferableTrueIntel(owner, actor).map((id) => {
                 const color = this.cards[id].color;
-                const removal = this.rulesVersion >= 21 ? this.trueIntelRemovalValue(actor, owner, color) :
+                const removal = this.rulesVersion >= 21 ? this.tableIntelTheftValue(actor, owner, color) :
                     owner.alive ? -0.55 * this.recipientOutcomeValue(actor, owner, color) : 0;
                 return choice(id, this.cardSummary(id), bestGain + removal, { card: id });
             }));
@@ -4344,7 +4359,8 @@
                     Math.max(...cardsBySeat[p.i].map((o) => o.score)), { target: p.i }));
             if (!sources.length) return;
             sources.push(choice('pass', '略過【偷天】', this.rulesVersion >= 21 ? 3.5 : 1));
-            const pick = yield* this.ask(actor, '【偷天】要取走誰面前的真情報？', sources);
+            const prompt = forSelf ? '【偷天】選一人，取走他面前的一張真情報，再隨機抽取他的一張手牌。' : '【偷天】要取走誰面前的真情報？';
+            const pick = yield* this.ask(actor, prompt, sources);
             if (!pick || pick === 'pass') return;
             const source = this.players[Number(pick)];
             const cards = cardsBySeat[source.i];
@@ -4354,6 +4370,10 @@
                 const key = yield* this.ask(actor, '【偷天】選擇' + source.hero + '面前的一張真情報。', cards);
                 if (!key || key === 'pass') return;
                 card = Number(key);
+            }
+            if (forSelf) {
+                this.transferTrueIntel(actor, source, actor, card);
+                return;
             }
             destinations.push(choice('pass', '取消發動', -100));
             const dest = yield* this.ask(actor, '【偷天】將' + source.hero + '面前的' + this.cardSummary(card) +
@@ -4366,9 +4386,15 @@
             if (this.rulesVersion >= 25 && actor.ai && dest?.alive && !this.cards[id]?.marker && source.intel.includes(id) && this.handSpace(dest))
                 this.observeTableIntel(actor, source, dest, id);
             if (!this.moveToHand(dest, source.intel, id)) return;
-            this.event('skill', actor, actor.hero + '發動【偷天】，取走' + source.hero + '的' + colorLabel(this.cards[id].color) + '交給' + dest.hero +
-                (this.rulesVersion >= 7 ? '作為手牌' : ''), { skill: '偷天', target: source.i, targets: [source.i, dest.i], card: id });
-            if (this.rulesVersion >= 12 && this.rulesVersion < 16) this.draw(actor, 2);
+            if (this.rulesVersion >= 51) {
+                const stoleHand = this.takeRandomHandCard(actor, source);
+                this.event('skill', actor, actor.hero + '發動【偷天】，將' + source.hero + '的' + this.cardSummary(id) + '收入手牌' +
+                    (stoleHand ? '，再從他手中隨機抽取 1 張牌。' : '。'), { skill: '偷天', target: source.i, targets: [source.i], card: id });
+            } else {
+                this.event('skill', actor, actor.hero + '發動【偷天】，取走' + source.hero + '的' + colorLabel(this.cards[id].color) + '交給' + dest.hero +
+                    (this.rulesVersion >= 7 ? '作為手牌' : ''), { skill: '偷天', target: source.i, targets: [source.i, dest.i], card: id });
+                if (this.rulesVersion >= 12 && this.rulesVersion < 16) this.draw(actor, 2);
+            }
             this.checkVictory();
         }
 
@@ -5066,17 +5092,14 @@
                         choice('pass', '略過', 0)
                     ]
                 );
-                if (ans === 'yes') {
-                    const idx = Math.floor(this.random() * target.hand.length);
-                    if (this.moveToHand(actor, target.hand, target.hand[idx])) {
-                        this.event('skill', actor, actor.hero + '發動【拷問】，抽取了' + target.hero + ' 1 張手牌', {
-                            skill: '拷問',
-                            target: target.i,
-                            targets: [target.i]
-                        });
-                        if (bonusDraw) this.draw(actor, this.interrogationDrawCount);
-                        this.checkVictory();
-                    }
+                if (ans === 'yes' && this.takeRandomHandCard(actor, target)) {
+                    this.event('skill', actor, actor.hero + '發動【拷問】，抽取了' + target.hero + ' 1 張手牌', {
+                        skill: '拷問',
+                        target: target.i,
+                        targets: [target.i]
+                    });
+                    if (bonusDraw) this.draw(actor, this.interrogationDrawCount);
+                    this.checkVictory();
                 }
             }
 
@@ -5150,7 +5173,9 @@
                 if (!pool.length || this.winner) break;
                 if (!recipient.alive) continue;
                 const dealt = pool.pop();
-                if (this.rulesVersion >= 26 && this.hasSkill(actor, '陰謀')) yield* this.stealRandomHand(actor, '陰謀');
+                // From v51 the entire distribution counts as one dispatch for 陰謀.
+                if (this.rulesVersion >= 26 && (this.rulesVersion < 51 || recipient === order[0]) && this.hasSkill(actor, '陰謀'))
+                    yield* this.stealRandomHand(actor, '陰謀');
                 yield* this.receiveIntel(recipient, dealt, actor, { dealtRandomly: true });
             }
             this.discard.push(...pool);
