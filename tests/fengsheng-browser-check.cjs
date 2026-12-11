@@ -257,7 +257,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 45, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 46, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -949,6 +949,8 @@ async function checkAutomaticTranslation(page) {
         for (const p of g.players) p.hand = [];
         reader.hand = [0, 1, 2, 6, 7, 8, 9];
         sender.hand = [direct];
+        const source = g.players.find(p => p !== reader && p !== sender);
+        source.hand = [12];
         g.pile = [11, 10];
         g.driver = g.transmitIntel(sender, direct, reader.i);
         g.resume();
@@ -958,6 +960,7 @@ async function checkAutomaticTranslation(page) {
     assert.equal(await page.$('#actions [data-choice="suyi"]'), null);
     assert.ok(await page.$('#actions [data-choice="accept"]'));
     assert.deepEqual(await page.evaluate(() => [game.view.transit.cardId, game.view.players[0].hand.length]), [intel, 8]);
+    assert.deepEqual(await page.evaluate(() => [game.match.players[0].hand.at(-1), game.match.pile]), [12, [11, 10]]);
     assert.match(await page.$eval('#transitPanel', el => el.innerText), /藍情報/);
     assert.ok(await page.evaluate(id => game.view.events.some(e => e.skill === '速譯' && e.card === id &&
         e.text.includes('僅你可見')), intel));
@@ -1609,9 +1612,9 @@ async function checkCardFaces(frame, regularColumns) {
         for (const [hero, rule] of [
             ['小馬哥', /獲得一張黑情報/], ['閃靈', /狙擊.*每局可用兩次.*判定勝負或陣亡前/], ['黑玫瑰', /血染玫瑰/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得一張黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
-            ['六姐', /抽取其中一張，再摸三張牌.*探底.*退回.*私下查看.*摸三張牌/],
+            ['六姐', /抽取其中一張，再摸兩張牌.*探底.*退回.*私下查看.*摸兩張牌/],
             ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
-            ['老槍', /指定自己.*摸三張牌.*指定他人.*摸四張牌/], ['大美女', /愛情.*佈局階段限一次.*可選自己.*燒毀.*摸兩張牌.*【擊殺】放置的黑情報/],
+            ['老槍', /指定一名其他存活角色.*抽取他的兩張手牌/], ['大美女', /愛情.*佈局階段限一次.*可選自己.*燒毀.*摸兩張牌.*【擊殺】放置的黑情報/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
@@ -1624,7 +1627,7 @@ async function checkCardFaces(frame, regularColumns) {
         }
         await revealPage(b, '[data-hero="譯電員"]');
         await b.click('[data-hero="譯電員"]');
-        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /查看這張情報並摸兩張牌/);
+        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /自動私下查看這張情報.*每回合第一次查看時.*抽取他的一張手牌/);
         await draft(b, '黑玫瑰');
         await b.waitForFunction(() => game.match.actions.some((action) => action.seat === 7 && action.key));
         assert.deepEqual(await b.evaluate(() => [game.seat, game.match.events.find((e) => e.kind === 'turn').seat]), [0, 7]);

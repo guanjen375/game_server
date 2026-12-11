@@ -20,7 +20,7 @@
     // node tests/fengsheng-draft-sim.cjs 4000 60000 43 2000 random
     // node tests/fengsheng-draft-sim.cjs 1440 75000 43 2000 human-only
     const factionWinRate = (wins, games) => 100 * wins / games;
-    const draftProfiles = [{
+    const v44DraftProfile = {
         rulesVersion: 44, candidates: 8, finalists: 5,
         strength: {
             老鬼: factionWinRate(903, 1685),
@@ -44,7 +44,8 @@
             線報員: factionWinRate(71, 240),
             千面人: factionWinRate(101, 240)
         }
-    }, {
+    };
+    const v45DraftProfile = {
         // 4,000 uniform all-BOT drafts from seed 60000. The killer uses a human faction
         // seat in 1,000 additional uniform drafts from seed 70000. Special weights carry over from v44.
         // Commands, step-limit exclusions and validation results are in reports/fengsheng/v45-simulation.json.
@@ -71,7 +72,9 @@
             線報員: factionWinRate(71, 240),
             千面人: factionWinRate(101, 240)
         }
-    }];
+    };
+    // v46 uses the v45 measured weights for the same draft pool.
+    const draftProfiles = [v44DraftProfile, v45DraftProfile, { ...v45DraftProfile, rulesVersion: 46, strengthMeasuredVersion: 45 }];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -642,12 +645,20 @@
         狙擊: '每局可用兩次。自己的佈局或爭奪階段，可燒毀一名存活角色（可選自己）面前的任意一張情報。任何回合收件結算時，也可在情報亮出後、判定勝負或陣亡前發動。',
         以假亂真: '你面前的黑情報視為己方真情報，不計入陣亡所需的三張黑情報。湊齊三張己方情報時，你的陣營獲勝。'
     };
-    const skills = {
+    const v45Skills = {
         ...v43Skills,
         合謀: '自己的佈局階段開始時，指定一名存活角色。指定自己時，你摸三張牌。指定他人時，由他摸四張牌。',
         速譯: '每次情報傳到你面前，或在你面前被【調包】後，自動查看這張情報並摸兩張牌。明牌、暗牌與強制收件都會發動。手牌已滿時仍能查看。',
         血染玫瑰: '每局兩次，每個自己的佈局階段限一次。指定一名其他存活角色，翻開牌庫頂一張牌後放回。翻黑可將手中至多兩張黑情報逐張置於他面前，翻紅或藍至多一張。首次發動時亮出角色，翻牌即消耗次數。',
         亮劍: '你屬於紅方或藍方時，可將手中的【試探】或【退回】當作己方顏色的直達情報傳給一人。這份情報無法被【調包】。'
+    };
+    const skills = {
+        ...v45Skills,
+        合謀: '自己的佈局階段開始時，指定一名其他存活角色，隨機抽取他的兩張手牌。張數以對方的手牌和你的手牌空位為限。',
+        拷問: '你的【試探】結算後，若目標仍有手牌，你可隨機抽取其中一張，再摸兩張牌。',
+        探底: '自己的佈局階段，可打出一張【退回】，私下查看一名其他存活角色的陣營，然後摸兩張牌。',
+        速譯: '情報傳到你面前，或在你面前被【調包】後，自動私下查看這張情報。每回合第一次查看時，指定一名其他存活角色，隨機抽取他的一張手牌。明牌、暗牌與強制收件都適用。',
+        棄卒保帥: '自己回合內，你傳出的情報首次被他人的【截獲】、【調虎離山】、【調包】或【退回】干擾時，可先棄一張手牌，然後將手牌補至八張。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -726,7 +737,8 @@
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
-            version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills : skills,
+            version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
+            version < 46 ? v45Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

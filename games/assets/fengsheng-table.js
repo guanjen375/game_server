@@ -188,6 +188,7 @@
         if (name === '易容' && p.usedDisguise) return '本輪已使用';
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
+        if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '血染玫瑰' && p.roseUsesLeft != null)
             return '剩 ' + p.roseUsesLeft + ' 次' + (p.usedRose && p.roseUsesLeft ? '，本回合已用' : '');
@@ -313,7 +314,7 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedRoundBurn || p.usedRoundSkill ||
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const badge = p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn) :
@@ -522,7 +523,8 @@
                 $('receiptSteps').hidden = version < 7;
                 $('sealedDirectRule').hidden = version < 38;
                 $('intelVisibilityRules').hidden = version < 7;
-                $('inspectIntelRule').textContent = version >= 45 ? '譯電員會自動發動【速譯】私下查看這張情報並摸兩張牌。' :
+                $('inspectIntelRule').textContent = version >= 46 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合第一次查看時，指定一名其他存活角色並隨機抽取他的一張手牌。' :
+                    version >= 45 ? '譯電員會自動發動【速譯】私下查看這張情報並摸兩張牌。' :
                     version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
                     '【破譯】讓你私下看牌，再決定收下或拒收。';
                 $('privateProbeRules').hidden = version < 9;
@@ -1059,7 +1061,7 @@
                 counts.黑 = 0;
             }
             return { ...p, ...state, hero, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
-                sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove,
+                sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, usedTurnSkill: state.usedTurnSkill,
                 roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
                 usedDisguise: state.usedDisguise,
                 usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };
