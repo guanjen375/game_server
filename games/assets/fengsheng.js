@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 49;
+    const currentRulesVersion = 50;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const blackReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -120,6 +120,7 @@
                 i,
                 name: s.name,
                 ai: !!s.ai,
+                ...(rulesVersion >= 50 && !s.ai ? { showAllFactions: true } : {}),
                 role: dealtRoles[i],
                 camp: camps[dealtRoles[i]],
                 hero: null,

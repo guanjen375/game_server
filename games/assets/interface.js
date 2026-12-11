@@ -77,9 +77,13 @@
         const key = 'fengsheng-art-style';
         const coverFiles = {
             standard: 'fengsheng.webp',
+            secret: 'fengsheng-secret-table.webp',
             blacklist: 'fengsheng-blacklist-table.webp',
+            crisis: 'fengsheng-crisis-table.webp',
             return: 'fengsheng-return-table.webp',
-            collector: 'fengsheng-collector-table.webp'
+            collector: 'fengsheng-collector-table.webp',
+            ironhouse: 'fengsheng-ironhouse-table.webp',
+            mansion: 'fengsheng-mansion-table.webp'
         };
         const radios = [...document.querySelectorAll('input[name="fengsheng-art"]')];
         function apply(value) {

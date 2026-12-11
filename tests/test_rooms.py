@@ -101,7 +101,13 @@ class RoomHTTPTest(unittest.TestCase):
                     self.assertEqual(table["turn"], [0])
                     self.assertEqual(len(table["players"]), 8)
                     self.assertIn(table["players"][0]["role"], ("潛伏戰線", "軍情處"))
-                    self.assertTrue(all(p["role"] is None for p in table["players"][1:]))
+                    self.assertIs(table.get("showAllFactions"), True)
+                    roles = [p["role"] for p in table["players"]]
+                    self.assertEqual((roles.count("潛伏戰線"), roles.count("軍情處"), roles.count("打醬油")), (3, 3, 2))
+                    status, opted_out = self.api(path + "/move", self.host,
+                                                 {"decision": table["decision"], "move": {"showAllFactions": False}})
+                    self.assertEqual(status, 200)
+                    self.assertTrue(all(p["role"] is None for p in opted_out["table"]["players"][1:]))
                 self.assertEqual(self.api(path + "/leave", self.host, {})[0], 200)
 
     def test_criminal_dance_fills_unoccupied_seats_only_when_the_host_starts(self):

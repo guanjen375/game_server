@@ -96,9 +96,10 @@
             老金: factionWinRate(774, 1586)
         }
     };
-    // v46 through v48 retain the v45 measurements for replays.
+    // v46 through v48 retain the v45 measurements for replays; v50 retains v49.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
-        ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })), v49DraftProfile];
+        ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
+        v49DraftProfile, { ...v49DraftProfile, rulesVersion: 50, strengthMeasuredVersion: 49 }];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [

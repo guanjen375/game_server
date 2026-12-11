@@ -84,6 +84,9 @@ https://cutereimu.github.io/fengsheng-doc/document/skills/extend2.html
 https://www.jendow.com.tw/wiki/風聲桌遊
 https://github.com/Death-alter/TheMessage/tree/9c22b70aeca251ba6f62bb620b9a3f7cee37c404/assets/resources/images
 
+《風聲：絕密行動》（fengsheng-secret-*）、《諜影危機》（fengsheng-crisis-*）、《風聲：鐵屋子》（fengsheng-ironhouse-*）與《風聲：老洋房》（fengsheng-mansion-*）
+依歷代正式出版的擴充包與架空世界觀版本主題（千智 2010《絕密行動》戰時地下電報室、官方架空版《諜影危機》特勤數據終端、游卡 2022 典藏一擴《鐵屋子》鍛鐵亂世餘燼、游卡 2023 典藏二擴《老洋房》滬上彩繪玻璃公館），以內建 ImageGen 依本服十六名特工、十種功能牌、兩種牌背與桌面封面規格繪製、調色並裁切。
+
 四名本服特殊角色使用所選版本的角色牌背，自訂的【直達情報】使用所選版本的遊戲牌背。
 
 璀璨寶石

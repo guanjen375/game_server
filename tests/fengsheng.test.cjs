@@ -5440,9 +5440,20 @@ test('eight-seat room keeps both humans in the two camps, enforces turns and sta
     assert.equal(state.views[2].active, starter);
     assert.ok(state.views[0].decision);
     assert.equal(state.views[2].decision, null);
-    // Seat 0 sees own role, not seat 2's role
+    // Human seats enable showAllFactions by default in v50, and each seat can opt out privately during draft.
+    assert.equal(state.views[0].showAllFactions, true);
+    assert.equal(state.views[2].showAllFactions, true);
+    assert.ok(state.views[0].players.every((p) => p.role));
+    assert.ok(state.views[2].players.every((p) => p.role));
+    state = table.command({
+        action: 'move',
+        seat: 0,
+        decision: state.views[0].decision,
+        move: { showAllFactions: false }
+    });
     assert.ok(state.views[0].players[0].role);
     assert.equal(state.views[0].players[2].role, null);
+    assert.ok(state.views[2].players[0].role);
     for (const seat of [0, 2]) {
         const v = state.views[seat];
         const [prior] = v.rolePredictions;
@@ -5462,6 +5473,13 @@ test('eight-seat room keeps both humans in the two camps, enforces turns and sta
         move: { hero: '老鬼' }
     });
     assert.ok(state.views[2].decision);
+    assert.ok(state.views[2].players[0].role);
+    state = table.command({
+        action: 'move',
+        seat: 2,
+        decision: state.views[2].decision,
+        move: { showAllFactions: false }
+    });
     assert.equal(state.views[2].players[0].role, null);
     state = table.command({
         action: 'move',
@@ -8209,4 +8227,31 @@ test('v49 draft weights match red and blue appearances in the uniform all-BOT co
     const measured = Object.values(report.heroes);
     assert.equal(measured.reduce((n, row) => n + row.appearances, 0), report.completed * 6);
     assert.equal(measured.reduce((n, row) => n + row.neutralAppearances, 0), report.completed * 2);
+});
+
+test('v50 enables draft faction display by default for human seats while preserving opt-out and v49 replays', () => {
+    const seats = botSeats(8).map((s, i) => ({ ...s, ai: i >= 2 }));
+    const g = new Match(seats, 37, 50), optOut = new Match(seats, 37, 50), v49 = new Match(seats, 37, 49);
+    const visible = (game, seat) => game.view(seat).players.filter(p => p.role).length;
+    assert.equal(visible(v49, 0), 1);
+    assert.equal(visible(g, 0), 8);
+    assert.equal(visible(g, 1), 8);
+    assert.equal(g.view(0).showAllFactions, true);
+    assert.equal(g.view(1).showAllFactions, true);
+    assert.equal(g.view(2).showAllFactions, undefined);
+
+    assert.ok(optOut.move(0, { showAllFactions: false }));
+    assert.equal(visible(optOut, 0), 1);
+    assert.equal(visible(optOut, 1), 8);
+    for (const game of [g, optOut, v49]) {
+        assert.ok(game.move(0, { hero: '線報員' }));
+        assert.ok(game.move(1, { hero: '攝影師' }));
+    }
+    assert.equal(visible(g, 0), 8);
+    assert.equal(visible(optOut, 0), 1);
+    assert.equal(visible(optOut, 1), 8);
+    assert.equal(visible(v49, 0), 1);
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    assert.deepEqual(Match.replay(optOut.record()).view(0), optOut.view(0));
+    assert.deepEqual(Match.replay(v49.record()).view(0), v49.view(0));
 });

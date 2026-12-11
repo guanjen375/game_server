@@ -55,7 +55,7 @@
                     <div>
                         <h2>情報點將臺</h2>
                         <p id="draftStatus" aria-live="polite"></p>
-                        <label id="factionDisplayOption" class="draft-faction-option" hidden><input id="showAllFactions" type="checkbox" />顯示所有人陣營</label>
+                        <label id="factionDisplayOption" class="draft-faction-option" hidden><input id="showAllFactions" type="checkbox" checked />顯示所有人陣營</label>
                     </div>
                     <div class="draft-presence">
                         <button id="draftSeatsBtn" class="quiet" type="button" popovertarget="draftSeatPanel">座位狀態</button>
@@ -162,9 +162,17 @@
                         <span class="agent-portrait" aria-hidden="true"></span>
                         <span><input type="radio" name="fengsheng-art" value="standard" checked />風聲標準版</span>
                     </label>
+                    <label class="art-choice" data-fengsheng-art="secret">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="secret" />絕密行動</span>
+                    </label>
                     <label class="art-choice" data-fengsheng-art="blacklist">
                         <span class="agent-portrait" aria-hidden="true"></span>
                         <span><input type="radio" name="fengsheng-art" value="blacklist" />黑名單</span>
+                    </label>
+                    <label class="art-choice" data-fengsheng-art="crisis">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="crisis" />諜影危機</span>
                     </label>
                     <label class="art-choice" data-fengsheng-art="return">
                         <span class="agent-portrait" aria-hidden="true"></span>
@@ -174,8 +182,16 @@
                         <span class="agent-portrait" aria-hidden="true"></span>
                         <span><input type="radio" name="fengsheng-art" value="collector" />諜戰典藏版</span>
                     </label>
+                    <label class="art-choice" data-fengsheng-art="ironhouse">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="ironhouse" />鐵屋子</span>
+                    </label>
+                    <label class="art-choice" data-fengsheng-art="mansion">
+                        <span class="agent-portrait" aria-hidden="true"></span>
+                        <span><input type="radio" name="fengsheng-art" value="mansion" />老洋房</span>
+                    </label>
                 </fieldset>
-                <p id="artNote" class="art-note">預覽為老鬼。典藏版有五名特工採新版人物畫。各版缺圖沿用同名牌圖，自訂角色使用角色牌背。</p>
+                <p id="artNote" class="art-note">預覽為老鬼。收錄歷代八款出版版本與擴充美術，特殊角色使用所選版本的角色牌背。</p>
             </div>
         </dialog>
         <dialog id="rulesDialog">

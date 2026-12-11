@@ -125,13 +125,24 @@ async function draft(frame, hero) {
 async function checkArtStyles(page) {
     const style = () => page.evaluate(() => document.documentElement.dataset.fengshengArt);
     assert.equal(await style(), 'standard');
+    assert.deepEqual(await page.$$eval('#filters button', buttons => buttons.map(b => b.textContent)), ['所有角色', '特殊角色']);
+    assert.equal(await page.$$eval('#generals [data-hero]', els => els.length), 20);
     await page.click('[data-pack="特殊角色"]');
     await page.click('[data-hero="攝影師"]');
     const before = await page.evaluate(() => [game.hero, game.match.actions.length, game.view.decision]);
     await page.click('#draft [data-choose-art]');
     const options = await page.$$eval('#artDialog input[name="fengsheng-art"]', radios =>
         radios.map(radio => [radio.value, radio.labels[0].textContent.trim()]));
-    assert.deepEqual(options, [['standard', '風聲標準版'], ['blacklist', '黑名單'], ['return', '風聲再臨'], ['collector', '諜戰典藏版']]);
+    assert.deepEqual(options, [
+        ['standard', '風聲標準版'],
+        ['secret', '絕密行動'],
+        ['blacklist', '黑名單'],
+        ['crisis', '諜影危機'],
+        ['return', '風聲再臨'],
+        ['collector', '諜戰典藏版'],
+        ['ironhouse', '鐵屋子'],
+        ['mansion', '老洋房']
+    ]);
     const viewport = page.viewport();
     for (const [width, height] of [[320, 568], [568, 320], [1366, 650]]) {
         await page.setViewport({...viewport, width, height, deviceScaleFactor: 1});
@@ -165,7 +176,7 @@ async function checkArtStyles(page) {
     }
     assert.deepEqual(await page.evaluate(() => [game.hero, game.match.actions.length, game.view.decision]), before);
     await page.reload();
-    assert.equal(await style(), 'collector');
+    assert.equal(await style(), 'mansion');
     for (const retired of ['shanghai', 'classic', 'noir', 'unknown']) {
         await page.evaluate(value => localStorage.setItem('fengsheng-art-style', value), retired);
         await page.reload();
@@ -257,7 +268,7 @@ async function checkUndo(page) {
             deck: document.getElementById('deckRules').textContent
         };
     });
-    assert.deepEqual(result.current, { version: 49, players: 8, turn: 0, sends: 0 });
+    assert.deepEqual(result.current, { version: 50, players: 8, turn: 0, sends: 0 });
     assert.equal(result.oldSixTiming, '他人傳遞時');
     assert.ok(result.oldSixRulesHidden);
     assert.equal(result.legacy, true);
@@ -347,6 +358,7 @@ async function checkPrivateProbe(page) {
 async function checkFactionProbe(page) {
     const { card, target, observer } = await page.evaluate(() => {
         game.start(132);
+        game.choose({ showAllFactions: false });
         game.choose({ hero: '小馬哥' });
         game.clearPlayback();
         const g = game.match;
@@ -745,6 +757,7 @@ async function checkSpentSkill(page) {
 async function checkInquiry(page) {
     const { back, camp } = await page.evaluate(() => {
         game.start(132);
+        game.choose({ showAllFactions: false });
         game.choose({ hero: '六姐' });
         game.clearPlayback();
         const g = game.match;
@@ -1640,12 +1653,16 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
         // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => game.start(144));
-        assert.equal(await b.$eval('#showAllFactions', el => el.checked), false);
-        await b.click('#showAllFactions');
+        assert.equal(await b.$eval('#showAllFactions', el => el.checked), true);
         assert.deepEqual(await b.$$eval('#draftSeats .identity', els => els.map(el => el.textContent)),
             await b.evaluate(() => game.match.players.map(p => p.role)));
         await b.click('#showAllFactions');
+        assert.equal(await b.$eval('#showAllFactions', el => el.checked), false);
         assert.equal(await b.evaluate(() => game.view.players.filter(p => p.role).length), 1);
+        await b.click('#showAllFactions');
+        assert.equal(await b.evaluate(() => game.view.players.filter(p => p.role).length), 8);
+        assert.deepEqual(await b.$$eval('#filters button', els => els.map(e => e.textContent)), ['所有角色', '特殊角色']);
+        assert.equal(await b.$$eval('#generals [data-hero]', els => els.length), 20);
         await b.click('[data-pack="特殊角色"]');
         assert.deepEqual(await b.$$eval('#generals [data-hero]', els => els.map(e => e.dataset.hero)),
             ['攝影師', '偽造師', '線報員', '千面人']);
@@ -1690,7 +1707,9 @@ async function checkCardFaces(frame, regularColumns) {
         await b.waitForFunction(() => game.match.actions.some((action) => action.seat === 7 && action.key));
         assert.deepEqual(await b.evaluate(() => [game.seat, game.match.events.find((e) => e.kind === 'turn').seat]), [0, 7]);
         await b.evaluate(() => game.start(132));
-        // Secret role is already shown on draft screen while the other seven seats are hidden!
+        assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
+        // Uncheck to verify hidden-identity prediction badges on the battle board as well.
+        await b.click('#showAllFactions');
         const myDealtRole = await b.$eval('#roles .identity', (el) => el.textContent);
         assert.ok(['潛伏戰線', '軍情處'].includes(myDealtRole));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /兩名打醬油.*不會獲勝.*集滿三張/);
@@ -1793,13 +1812,17 @@ async function checkCardFaces(frame, regularColumns) {
         await b.waitForSelector('.room-cover img[src="/assets/fengsheng-return-table.webp"]');
         const starter = await host.evaluate(() => game.view.active);
         assert.equal(await guest.evaluate(() => game.view.active), starter);
-        await host.click('#showAllFactions');
-        await host.waitForFunction(() => game.view.showAllFactions && game.view.players.every(p => p.role));
-        assert.equal(await guest.evaluate(() => game.view.players.filter(p => p.role).length), 1);
+        assert.equal(await host.$eval('#showAllFactions', el => el.checked), true);
+        assert.equal(await guest.$eval('#showAllFactions', el => el.checked), true);
+        assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
+        assert.ok(await guest.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
         await draft(host, '黑玫瑰');
+        await guest.waitForFunction(() => !!game.view.draft);
+        await guest.click('#showAllFactions');
         await guest.waitForFunction(
-            () => document.querySelector('[data-draft-seat="0"] .identity')?.textContent === '已選角 · 暗置'
+            () => !game.view.showAllFactions && document.querySelector('[data-draft-seat="0"] .identity')?.textContent === '已選角 · 暗置'
         );
+        assert.equal(await guest.evaluate(() => game.view.players.filter(p => p.role).length), 1);
         await draft(guest, '六姐');
         await guest.waitForFunction(() => game.view.events.some((e) => e.kind === 'turn'));
         await Promise.all([a.reload(), b.reload()]);

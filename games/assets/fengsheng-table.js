@@ -13,7 +13,7 @@
     const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult']);
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
-    const draftPacks = ['全部', '公開特工', '潛伏特工'];
+    const draftPacks = ['所有角色'];
     const predictionPercent = new Intl.NumberFormat('zh-TW', { style: 'percent', maximumFractionDigits: 2 });
     const immediateResults = { 截獲: 'intercept', 調虎離山: 'lure', 退回: 'redirect', 破譯: 'decrypt' };
 
@@ -407,7 +407,7 @@
             this.epoch = 0;
             this.items = [];
             this.majorSeconds = 4;
-            this.pack = '全部';
+            this.pack = '所有角色';
             this.pending = false;
             this.detailSeat = null;
             this.online = !!window.RoomTable;
@@ -456,7 +456,7 @@
             this.pending = false;
             this.role = null;
             this.hero = null;
-            this.pack = '全部';
+            this.pack = '所有角色';
             this.boardReady = false;
             this.view = null;
             this.undoStack = [];
@@ -533,7 +533,7 @@
                 $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
                 $('specialRules').hidden = version < 33;
                 $('courierGoal').textContent = version >= 35 ? '三' : '兩';
-                if (version < 33 && this.pack === '特殊角色') this.pack = '全部';
+                if (version < 33 && this.pack === '特殊角色') this.pack = '所有角色';
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
@@ -983,7 +983,9 @@
 
             const available = v.draft?.heroes || [];
             const specialEdition = this.rulesVersion >= 33;
-            const list = Object.values(this.heroes).filter(a => this.pack === '全部' ? !a.special : a.pack === this.pack);
+            const packs = specialEdition ? [...draftPacks, '特殊角色'] : draftPacks;
+            if (!packs.includes(this.pack)) this.pack = '所有角色';
+            const list = Object.values(this.heroes).filter(a => this.pack === '特殊角色' ? a.special : true);
             this.role = me.role;
             if (mine) {
                 if (!available.includes(this.hero) || !list.some(a => a.name === this.hero))
@@ -1003,7 +1005,7 @@
             if (this.hero === '線報員') $('roleGoal').textContent = '你是' + me.camp + '。' + this.skillDescriptions.捷報;
             if (this.hero === '偽造師') $('roleGoal').textContent = '你是' + me.camp + '。你面前的黑情報與' +
                 D.campColors[me.role] + '情報合計三張，你的陣營就獲勝。';
-            $('filters').innerHTML = (specialEdition ? [...draftPacks, '特殊角色'] : draftPacks)
+            $('filters').innerHTML = packs
                 .map(
                     (k) =>
                         '<button type="button" data-pack="' +
@@ -1011,7 +1013,7 @@
                         '" aria-pressed="' +
                         (k === this.pack) +
                         '">' +
-                        (specialEdition && k === '全部' ? '經典特工' : k) +
+                        k +
                         '</button>'
                 )
                 .join('');
@@ -1027,7 +1029,7 @@
                         '><span class="agent-portrait" style="' +
                         agentArt(a) +
                         '"></span>' +
-                        (a.stealth ? '<span class="stealth-tag">潛伏</span>' : '') +
+                        (a.special ? '<span class="stealth-tag special-tag">特殊</span>' : a.stealth ? '<span class="stealth-tag">潛伏</span>' : '') +
                         '<strong>' +
                         esc(a.name) +
                         '</strong></button>'
