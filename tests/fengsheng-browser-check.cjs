@@ -954,11 +954,11 @@ async function checkProtectedBurnReport(page) {
     await page.setViewport(viewport);
 }
 
-async function checkTurnBurnReport(page) {
-    const result = await page.evaluate(() => {
+async function checkTurnBurnReport(page, version) {
+    const result = await page.evaluate(version => {
         game.reset();
         const seats = Array.from({ length: 8 }, (_, i) => ({ ai: i > 0, name: 'P' + i }));
-        const g = new Fengsheng.Match(seats, 132, 49);
+        const g = new Fengsheng.Match(seats, 132, version);
         g.move(0, { hero: '禮服蒙面人' });
         const [owner, sender] = g.players;
         g.openFreshDeck();
@@ -976,14 +976,26 @@ async function checkTurnBurnReport(page) {
         game.match = g;
         game.refresh(g.view(0), true);
         const badge = document.querySelector('#self .kill-count').textContent;
+        const progress = document.querySelector('#self .stealth-pill').textContent;
         game.openHistory();
         const row = id => document.querySelector('.history-row[data-event-id="' + id + '"]').textContent;
-        return { badge, receipt: row(receipt), burn: row(burn) };
-    });
+        return { badge, progress, receipt: row(receipt), burn: row(burn) };
+    }, version);
     assert.equal(result.badge, '其中血染玫瑰 1');
     assert.match(result.receipt, /黑 1 → 2，其中【血染玫瑰】0 → 1/);
     assert.match(result.burn, /回合開始.*【英雄】自動燒毀.*黑 2 → 1，其中【血染玫瑰】1 → 1/);
     await page.click('#logDialog [data-close]');
+    if (version >= 53) {
+        assert.equal(result.progress, '玫瑰黑 1/2');
+        await page.evaluate(() => {
+            const g = game.match;
+            g.driver = g.runTurn(g.players[0]);
+            g.resume();
+            game.refresh(g.view(0), true);
+        });
+        assert.equal(await page.$('#self .kill-count'), null);
+        assert.doesNotMatch(await page.$eval('#self .stealth-pill', el => el.textContent), /玫瑰黑/);
+    } else assert.doesNotMatch(result.progress, /玫瑰黑/);
 }
 
 async function checkAutomaticTranslation(page) {
@@ -1622,6 +1634,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油.*棄哪張由目標決定.*第一張結算的【試探】/);
         assert.ok(await b.$eval('#roundBurnRules', el => el.hidden));
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
+        assert.match(await b.$eval('#roseBurnRules', el => el.textContent), /每滿兩次/);
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前/);
         assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
@@ -1760,7 +1773,8 @@ async function checkCardFaces(frame, regularColumns) {
         await checkLove(b);
         await checkRoundBurn(b);
         await checkProtectedBurnReport(b);
-        await checkTurnBurnReport(b);
+        await checkTurnBurnReport(b, 49);
+        await checkTurnBurnReport(b, 53);
         await checkInquiry(b);
         await checkAutomaticTranslation(b);
         await checkRoseUses(b);

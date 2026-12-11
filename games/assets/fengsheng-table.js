@@ -10,7 +10,7 @@
         );
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const majorActionSeconds = [4, 5];
-    const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult']);
+    const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult', 'skillProgress']);
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const draftPacks = ['所有角色'];
@@ -200,6 +200,7 @@
 
     function skillStatus(p, name) {
         if (name === '易容' && p.usedDisguise) return '本輪已使用';
+        if (p.roseBurnPending && ['英雄', '英雄本色', '陽謀'].includes(name)) return '玫瑰黑 1/2';
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
@@ -331,7 +332,7 @@
         const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
-        const badge = p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn) :
+        const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn) :
             p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill) : p.concealed ? '潛伏' : '亮出';
         const statusText = !p.alive || v.over
@@ -372,7 +373,7 @@
             '<span class="seat-top">' +
             roleBadge(p.role, prediction?.label) +
             '<span class="stealth-pill' +
-            (p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
+            (p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') +
             '">' +
             esc(badge) +
@@ -527,6 +528,7 @@
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
+                $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
                 $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
@@ -580,7 +582,8 @@
                     : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'
                     : '角色累積 3 張黑情報即暴露陣亡，並公開身分。';
-                if (version >= 49) $('deathRules').textContent += '【擊殺】與【血染玫瑰】置入的黑情報只有【愛情】能燒毀。若這是第三張，收件人直接陣亡。';
+                if (version >= 53) $('deathRules').textContent += '【擊殺】或【血染玫瑰】置入第三黑時，收件人直接陣亡。只有【愛情】能燒毀【擊殺】情報。';
+                else if (version >= 49) $('deathRules').textContent += '【擊殺】與【血染玫瑰】置入的黑情報只有【愛情】能燒毀。若這是第三張，收件人直接陣亡。';
                 else if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
                 const deck = D.cardsForVersion(version);
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
@@ -1082,7 +1085,7 @@
             return { ...p, ...state, hero, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
                 sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, usedTurnSkill: state.usedTurnSkill,
                 roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
-                usedDisguise: state.usedDisguise,
+                usedDisguise: state.usedDisguise, roseBurnPending: state.roseBurnPending,
                 usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };
         }
 

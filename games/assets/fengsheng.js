@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 52;
+    const currentRulesVersion = 53;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const blackReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -91,6 +91,8 @@
                 return [delivery, colors.map((color) => group.filter((c) => c.color === color).length / group.length)];
             }));
             this.blackRate = deck.filter((c) => c.color === '黑').length / deck.length;
+            this.blackDirectRate = deck.filter(c => c.color === '黑' && c.delivery === '直達').length / deck.length;
+            this.massDealRate = deck.filter(c => c.name === '真偽莫辨').length / deck.length;
             this.decryptRate = deck.filter((c) => c.name === '破譯').length / deck.length;
             this.returnRate = deck.filter((c) => c.name === '退回').length / deck.length;
             this.lureRate = deck.filter((c) => c.name === '調虎離山').length / deck.length;
@@ -443,7 +445,7 @@
                     if (prior && prior.alive === p.alive && prior.role === role && prior.lured === lured &&
                         (!p.originalHero || (prior.hero === p.hero && prior.usedDisguise === usedDisguise)) &&
                         prior.usedLove === usedLove && prior.usedTurnSkill === usedTurnSkill &&
-                        prior.usedRoundSkill === p.usedRoundSkill && prior.usedRoundBurn === p.usedRoundBurn &&
+                        prior.usedRoundSkill === p.usedRoundSkill && prior.usedRoundBurn === p.usedRoundBurn && prior.roseBurnPending === p.roseBurnPending &&
                         (!usedOnce || Object.keys(prior.usedOnce).length === usedOnce.length) &&
                         prior.sniperUsesLeft === p.sniperUsesLeft && prior.roseUsesLeft === p.roseUsesLeft && prior.usedRose === usedRose &&
                         prior.concealed === p.concealed && prior.handCount === p.hand.length &&
@@ -455,6 +457,7 @@
                         ...(usedTurnSkill ? { usedTurnSkill } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
                         ...(p.usedRoundBurn ? { usedRoundBurn: p.usedRoundBurn } : {}),
+                        ...(p.roseBurnPending ? { roseBurnPending: true } : {}),
                         ...(p.sniperUsesLeft != null ? { sniperUsesLeft: p.sniperUsesLeft } : {}),
                         ...(p.roseUsesLeft != null ? { roseUsesLeft: p.roseUsesLeft, ...(usedRose ? { usedRose } : {}) } : {}),
                         ...(usedOnce ? { usedOnce: { ...p.usedOnce } } : {}) });
@@ -1689,6 +1692,63 @@
             return uncertainty * (12 + 2 * Math.min(2, progress) + this.loveThreat(actor, target, undefined, odds));
         }
 
+        lovePreventionValue(actor, target) {
+            const black = this.intelCount(target, '黑');
+            if (!black || target.hero === '偽造師') return 0;
+            const order = this.orderFrom(actor.i);
+            const autoBurns = this.turnBurnSkill(target) ? Number(this.burnableIntel(target, '黑').length > 0) +
+                Number(!!target.roseBurnPending && this.firstRoseIntel(target) != null) : 0;
+            const odds = this.roleProbs(actor);
+            const progress = this.winningProgress(target, actor.role);
+            const rival = campRoles.find(role => role !== actor.role);
+            const exposed = order.filter(p => p.hero !== '偽造師' && this.intelCount(p, '黑') > 0);
+            const allies = seats => Math.max(1, seats.reduce((sum, p) => sum + odds[p.i][actor.role], 0));
+            const alliedSeats = allies(order), exposedAllies = allies(exposed);
+            const ordinaryRisk = 1 - 0.5 * Math.max(0, ...order.filter(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft > 0)
+                .map(p => odds[p.i][actor.role]));
+            const hostility = p => odds[p.i][rival] + (progress >= 2 ? odds[p.i].打醬油 : 0);
+            const focus = (p, seats) => Math.min(1, (1 + this.publicClues[p.i].hostile[target.i]) / seats);
+            // 英雄本色 can add black during any transmission, including the rest of Beauty's own turn.
+            const reactions = order.filter(p => p.i !== target.i && this.hasSkill(p, '英雄本色'))
+                .map(p => hostility(p) * focus(p, exposedAllies) * this.blackRate / order.length * ordinaryRisk);
+            let none = 1, one = 0, needed = 3 - black;
+            // Track zero and exactly one additional black. A rose can deliver two in the same activation.
+            const incoming = (atLeastOne, atLeastTwo = 0) => {
+                one = one * (1 - atLeastOne) + none * (atLeastOne - atLeastTwo);
+                none *= 1 - atLeastOne;
+            };
+            for (const [index, p] of order.entries()) {
+                if (index && p.i === target.i && autoBurns) {
+                    if (autoBurns >= black) break;
+                    // Two blacks drop to one. Paths that took a third before this draw are already lethal.
+                    one = 0;
+                    needed = 2;
+                }
+                for (const chance of reactions) incoming(chance);
+                if (!index || p.i === target.i) continue;
+                const hand = p.hand.length + this.drawableCount(p, 2);
+                const direct = 1 - (1 - this.blackDirectRate) ** hand;
+                const delivery = direct * (this.hasSkill(p, '密令') ? 1 : sendMix.直達.rival[2]);
+                const swap = order[(index + 1) % order.length].i === target.i ?
+                    1 - (1 - this.swapRate * this.swapColorRates[2]) ** Math.max(0, hand - 1) : 0;
+                const send = (delivery + (1 - delivery) * swap) * focus(p, alliedSeats) * ordinaryRisk;
+                let first = 0, second = 0;
+                if (this.hasSkill(p, '擊殺')) first = focus(p, exposedAllies);
+                if (this.hasSkill(p, '血染玫瑰') && p.roseUsesLeft > 0 && hand) {
+                    const noBlack = (1 - this.blackRate) ** hand;
+                    const oneBlack = hand * this.blackRate * (1 - this.blackRate) ** (hand - 1);
+                    first = (1 - noBlack) * focus(p, exposedAllies);
+                    second = this.blackRate * Math.max(0, 1 - noBlack - oneBlack) * focus(p, exposedAllies);
+                }
+                // The same rival can place skill intel and still make their normal transmission.
+                incoming(hostility(p) * (first + (1 - first) * send), hostility(p) * (second + (first - second) * send));
+                const deal = 1 - (1 - this.massDealRate) ** hand;
+                incoming(hostility(p) * deal * this.blackRate * ordinaryRisk);
+            }
+            const lethal = Math.max(0, 1 - none - (needed === 2 ? one : 0));
+            return lethal * (this.blackIntelHarm(2, progress) - this.blackIntelHarm(1, progress));
+        }
+
         burnTargetScore(actor, q, skill) {
             if (!q?.alive) return -30;
             const blacks = this.burnableIntel(q, '黑', skill);
@@ -1705,8 +1765,9 @@
                 if (ally < 0.6) return -Infinity;
                 const rival = campRoles.find(role => role !== actor.role);
                 const progress = this.winningProgress(q, actor.role);
+                const protectedUntilLove = !!priority && !(this.rulesVersion >= 53 && b === 1 && q.roseBurnPending && this.firstRoseIntel(q) != null);
                 const danger = this.blackIntelHarm(b - 1, progress) / 2 *
-                    (1 - this.turnBurnDiscount(q, b - 1, !!priority));
+                    (1 - this.turnBurnDiscount(q, b - 1, protectedUntilLove));
                 // Buying a safe receipt also buys another opportunity to use a black-receipt skill.
                 const reward = this.blackSkillBenefit(actor, q, actor.role);
                 const freeBurn = b === 1 && this.canAutoBurnReceipt(q);
@@ -1737,7 +1798,8 @@
                         this.oneFromWin(p, actor.role, campColors[actor.role]) && this.allyProb(actor, p) >= 0.6))
                         future += campProgressValue(true, 0) / 2;
                     // Once recognized, rank teammates mainly by what the burn preserves.
-                    return (danger + race + future + priority) * (0.75 + 0.25 * ally);
+                    const prevention = this.rulesVersion >= 53 ? this.lovePreventionValue(actor, q) : 0;
+                    return (danger + race + future + priority + prevention) * (0.75 + 0.25 * ally);
                 }
                 return (danger + future + priority) * (ally - this.roleProbs(actor)[q.i][rival]);
             }
@@ -1780,7 +1842,10 @@
                 if (self && (teammates.length || this.intelCount(self, '黑') >= 2)) teammates = [...teammates, self];
                 // A third black can eliminate a seat before its turn. Compare skills and progress among equally urgent saves.
                 const endangered = teammates.filter(q => this.intelCount(q, '黑') >= 2);
-                if (endangered.length || this.rulesVersion >= 52) teammates = endangered;
+                if (this.rulesVersion >= 53 && endangered.length && !this.isBlocker(actor)) {
+                    const lowestRisk = Math.min(...endangered.map(q => this.lovePreventionValue(actor, q)));
+                    teammates = teammates.filter(q => endangered.includes(q) || this.lovePreventionValue(actor, q) > lowestRisk);
+                } else if (endangered.length || this.rulesVersion >= 52) teammates = endangered;
             }
             return {
                 targets,
@@ -2894,25 +2959,43 @@
             return this.rulesVersion >= 49 && this.heroes[p.hero]?.skills.find(skill => blackReceiptSkills.has(skill));
         }
 
+        firstRoseIntel(p) {
+            return p.intel.find(id => this.cards[id].placedBy === '血染玫瑰');
+        }
+
         burnAtTurnStart(p) {
             const skill = this.turnBurnSkill(p);
             if (!skill) return;
-            const id = this.burnableIntel(p, '黑')[0];
-            if (id == null) return;
+            const ordinary = this.burnableIntel(p, '黑')[0];
+            const rose = this.rulesVersion >= 53 ? this.firstRoseIntel(p) : undefined;
+            if (ordinary == null && rose == null) return;
             this.revealHero(p, skill);
-            this.removeIntelCard(p, id);
-            this.event('burn', p, p.hero + '於回合開始以【' + skill + '】自動燒毀黑情報【' +
-                this.cards[id].name + '】。', { skill, card: id, target: p.i });
+            const burn = id => {
+                if (!this.removeIntelCard(p, id, true, skill)) return;
+                if (id === rose) delete p.roseBurnPending;
+                const kind = id === rose ? '【血染玫瑰】置入的黑情報' : '黑情報';
+                this.event('burn', p, p.hero + '於回合開始以【' + skill + '】自動燒毀' + kind + '【' +
+                    this.cards[id].name + '】。', { skill, card: id, target: p.i });
+            };
+            if (ordinary != null) burn(ordinary);
+            if (rose == null) return;
+            if (p.roseBurnPending) burn(rose);
+            else {
+                p.roseBurnPending = true;
+                this.event('skillProgress', p, p.hero + '的【' + skill + '】已累計一次，下次摸牌前可燒一張玫瑰黑情報。',
+                    { skill, target: p.i });
+            }
         }
 
-        canRemoveIntel(id, skill = '') {
+        canRemoveIntel(id, skill = '', owner) {
             const card = this.cards[id];
-            return !card.protectedIntel || card.removableBy === skill;
+            return !card.protectedIntel || card.removableBy === skill || (this.rulesVersion >= 53 && card.placedBy === '血染玫瑰' &&
+                !!owner?.roseBurnPending && owner.alive && this.turn === owner.i && this.phase === '摸牌' && this.turnBurnSkill(owner) === skill);
         }
 
         burnableIntel(p, color, skill) {
             if (color === '黑' && p.hero === '偽造師') return [];
-            return p.intel.filter(id => this.canRemoveIntel(id, skill) && (!color || this.cards[id].color === color));
+            return p.intel.filter(id => this.canRemoveIntel(id, skill, p) && (!color || this.cards[id].color === color));
         }
 
         transferableTrueIntel(p, taker) {
@@ -2973,6 +3056,7 @@
                 delete p.roseUsesLeft;
                 delete p.usedRoundSkill;
                 delete p.usedRoundBurn;
+                delete p.roseBurnPending;
                 delete p.lastEavesdropTurn;
                 this.setActiveHero(p, target.hero);
                 this.event('skill', p, '千面人發動【易容】，化身為 ' + (target.i + 1) + ' 號的' + target.hero + '。',
@@ -3115,8 +3199,9 @@
 
         removeIntelCard(p, id, toDiscard = true, skill) {
             const idx = p.intel.indexOf(id);
-            if (idx < 0 || !this.canRemoveIntel(id, skill)) return false;
+            if (idx < 0 || !this.canRemoveIntel(id, skill, p)) return false;
             p.intel.splice(idx, 1);
+            if (p.roseBurnPending && this.cards[id].placedBy === '血染玫瑰' && this.firstRoseIntel(p) == null) delete p.roseBurnPending;
             if (toDiscard && !this.cards[id].marker) this.discard.push(this.cards[id].printedId ?? id);
             return true;
         }
@@ -4486,6 +4571,7 @@
         *handleDeath(victim, killer = null, { receivedBlackSend, heroicBlack, protectedIntel } = {}) {
             victim.alive = false;
             victim.concealed = false;
+            delete victim.roseBurnPending;
             if (killer && killer.i !== victim.i) killer.kills.push(victim.i);
             this.event(
                 'death',
@@ -4705,7 +4791,11 @@
             const blacks = this.burnableIntel(target, '黑', '愛情');
             let id = blacks[0];
             if (this.rulesVersion >= 31 && blacks.length > 1) {
-                const options = blacks.map(cid => choice(cid, this.blackIntelLabel(target, cid), this.cards[cid].protectedIntel ? 1 : 0, { card: cid }));
+                const options = blacks.map(cid => {
+                    const c = this.cards[cid];
+                    const permanent = this.rulesVersion >= 53 && this.turnBurnSkill(target) && c.name === '擊殺';
+                    return choice(cid, this.blackIntelLabel(target, cid), permanent ? 2 : c.protectedIntel ? 1 : 0, { card: cid });
+                });
                 options.push(choice('cancel', '取消發動', -100));
                 const pick = yield* this.ask(actor, '【愛情】選擇要燒毀' + target.hero + '面前的哪張黑情報', options);
                 if (!pick || pick === 'cancel') return;
@@ -6618,6 +6708,7 @@
                         ...(this.turn === p.i && p.usedTurn.愛情 ? { usedLove: true } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
                         ...(p.usedRoundBurn ? { usedRoundBurn: p.usedRoundBurn } : {}),
+                        ...(p.roseBurnPending ? { roseBurnPending: true } : {}),
                         ...(showHero && p.sniperUsesLeft != null ? { sniperUsesLeft: p.sniperUsesLeft } : {}),
                         ...(showHero && p.roseUsesLeft != null ? { roseUsesLeft: p.roseUsesLeft,
                             ...(this.turn === p.i && p.usedTurn.血染玫瑰 ? { usedRose: true } : {}) } : {}),

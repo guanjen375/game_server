@@ -8408,6 +8408,155 @@ test('v52 愛情 ranks a charged 閃靈 above one allied true intel when a rival
     assert.ok(burn(gun) > burn(flash));
 });
 
+test('v53 愛情 burns a first black for herself or a teammate before a rival rose can place two', () => {
+    for (const seat of [0, 1]) {
+        for (const [version, charges, shouldBurn] of [[52, 1, false], [53, 1, true], [53, 0, false]]) {
+            const g = factionTable(version, '大美女', '六姐', '黑玫瑰', '老槍', '譯電員', '老金', '刀鋒', '怪盜九九');
+            const [beauty, ally, rose] = g.players, target = g.players[seat];
+            for (const p of g.players.slice(3)) p.alive = false;
+            rose.roseUsesLeft = charges;
+            rose.hand = D.cards.filter(c => c.color === '黑').slice(0, 6).map(c => c.id);
+            target.intel = [D.blackMarkers[seat][0]];
+            g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+            beginEffect(g, g.runTurn(beauty));
+            const expected = shouldBurn ? 'skill/愛情' : 'skill/愛情/摸牌';
+            assert.equal(g.bot().key, expected);
+            const score = g.burnTargetScore(beauty, target, '愛情');
+            rose.hand = D.cards.filter(c => c.color === '紅').slice(0, 6).map(c => c.id);
+            assert.equal(g.burnTargetScore(beauty, target, '愛情'), score);
+            choose(g, beauty, expected);
+            assert.equal(g.bot().key, String(shouldBurn ? seat : ally.i));
+            choose(g, beauty, g.bot().key);
+            assert.equal(g.intelCount(target, '黑'), shouldBurn ? 0 : 1);
+            assert.equal(beauty.usedTurn.愛情, true);
+            beginEffect(g, g.runTurn(ally));
+            assert.equal(g.canUseLove(beauty), false);
+        }
+    }
+});
+
+test('v53 counts only the owner’s draws with a rose, and on the second burns ordinary then rose before drawing', () => {
+    for (const version of [52, 53]) {
+        for (const [hero, skill] of [['小馬哥', '英雄本色'], ['怪盜九九', '陽謀'], ['禮服蒙面人', '英雄']]) {
+            const g = factionTable(version, '黑玫瑰', hero, '大美女', '閃靈', '六姐', '老金', '老槍', '刀鋒');
+            const [rose, owner, beauty, sniper] = g.players;
+            const [printed, ordinary] = D.cards.filter(c => c.color === '黑').map(c => c.id);
+            const copy = g.copyCard(printed), placed = g.cards[copy].roseId;
+            sniper.sniperUsesLeft = 0;
+            beginEffect(g, g.runTurn(owner));
+            assert.ok(!owner.roseBurnPending);
+            rose.hand = [copy];
+            roseTurn(g, 0);
+            judgeV45Rose(g, owner);
+            choose(g, rose, copy);
+            assert.deepEqual(owner.intel, [placed]);
+            assert.ok(!owner.roseBurnPending);
+            assert.ok(!g.events.some(e => e.seat === owner.i && e.skill === skill));
+            beginEffect(g, g.runTurn(owner));
+            assert.equal(!!owner.roseBurnPending, version === 53);
+            assert.equal(!!g.view(rose.i).players[owner.i].roseBurnPending, version === 53);
+            beginEffect(g, g.runTurn(beauty));
+            assert.deepEqual(owner.intel, [placed]);
+            assert.equal(g.removeIntelCard(owner, placed, true, skill), false);
+            beginEffect(g, g.receiveIntel(owner, ordinary, rose));
+            choose(g, owner, 'pass');
+            const start = g.events.length;
+            beginEffect(g, g.runTurn(owner));
+            const beforeDraw = g.events.slice(start, g.events.findIndex((e, i) => i >= start && e.kind === 'draw'));
+            assert.deepEqual(beforeDraw.filter(e => e.kind === 'burn').map(e => e.card), version === 53 ? [ordinary, placed] : [ordinary]);
+            assert.deepEqual(owner.intel, version === 53 ? [] : [placed]);
+            assert.equal(g.discard.includes(copy), version === 53);
+            assert.ok(!owner.roseBurnPending);
+            if (version === 53) {
+                const history = g.view(rose.i).publicSeatHistory[owner.i];
+                const progress = g.events.find(e => e.kind === 'skillProgress' && e.seat === owner.i);
+                assert.equal(history.findLast(h => h.id <= progress.id).roseBurnPending, true);
+                assert.ok(!history.findLast(h => h.id <= beforeDraw.at(-1).id).roseBurnPending);
+            }
+        }
+    }
+});
+
+test('v53 burns only the oldest rose per pair of turns and clears the count when 愛情 takes the last rose', () => {
+    const g = factionTable(53, '怪盜九九', '黑玫瑰', '大美女', '閃靈');
+    const [owner, rose, beauty, flash] = g.players;
+    const [first, second, third] = D.cards.filter(c => c.color === '黑').map(c => g.cards[c.id].roseId);
+    const kill = D.killMarkers[owner.i][0];
+    owner.intel = [first, second];
+    beginEffect(g, g.runTurn(owner));
+    beginEffect(g, g.runTurn(owner));
+    assert.deepEqual(owner.intel, [second]);
+    assert.ok(!owner.roseBurnPending);
+    beginEffect(g, g.runTurn(owner));
+    assert.ok(owner.roseBurnPending);
+    beginEffect(g, g.runTurn(beauty));
+    choose(g, beauty, 'skill/愛情');
+    choose(g, beauty, owner.i);
+    assert.ok(!owner.roseBurnPending);
+    beginEffect(g, g.receiveIntel(owner, third, rose));
+    beginEffect(g, g.receiveIntel(owner, kill, rose));
+    beginEffect(g, g.runTurn(owner));
+    assert.deepEqual(owner.intel, [third, kill]);
+    assert.ok(owner.roseBurnPending);
+    assert.equal(g.removeIntelCard(owner, third, true, '狙擊'), false);
+    beginEffect(g, g.receiveIntel(owner, first, rose));
+    assert.equal(owner.alive, false);
+    assert.equal(flash.sniperUsesLeft, 2);
+    assert.deepEqual(owner.intel, [third, kill, first]);
+    assert.match(D.skillsForVersion(53).陽謀, /每滿兩次/);
+    assert.doesNotMatch(D.skillsForVersion(52).陽謀, /每滿兩次/);
+});
+
+test('v53 愛情 accounts for separate black attacks before the target can clear their own intel', () => {
+    const g = factionTable(53, '職業殺手', '六姐', '大美女', '怪盜九九', '老金', '刀鋒', '譯電員', '致命香水');
+    const [killer, , beauty, thief, , blade, ally] = g.players;
+    for (const p of g.players) p.alive = [beauty, thief, killer, blade, ally].includes(p);
+    beauty.hand = [1, 2, 3, 4];
+    blade.hand = D.cards.slice(0, 6).map(c => c.id);
+    ally.intel = [D.blackMarkers[ally.i][0]];
+    thief.intel = [D.blackMarkers[thief.i][0]];
+    g.turn = beauty.i;
+    const risk = target => g.lovePreventionValue(beauty, target);
+    assert.equal(risk(thief), 0); // His own draw is next, before either rival has a turn.
+    const combined = risk(ally);
+    killer.alive = false;
+    assert.ok(combined > risk(ally));
+    killer.alive = true;
+    beginEffect(g, g.runTurn(beauty));
+    assert.equal(g.bot().key, 'skill/愛情');
+    choose(g, beauty, g.bot().key);
+    assert.equal(g.bot().key, String(ally.i));
+});
+
+test('v53 愛情 can protect one exposed black before a teammate who will clear both on their next draw', () => {
+    const g = factionTable(53, '大美女', '怪盜九九', '黑玫瑰', '刀鋒', '譯電員', '老金', '六姐', '致命香水');
+    const [beauty, thief, rose, blade] = g.players;
+    const ordinary = D.cards.find(c => c.color === '黑').id;
+    const roseBlack = g.cards[ordinary].roseId;
+    thief.intel = [roseBlack];
+    beginEffect(g, g.runTurn(thief));
+    thief.intel.push(D.blackMarkers[thief.i][0]);
+    beauty.intel = [D.blackMarkers[beauty.i][0]];
+    for (const p of [rose, blade]) {
+        p.hand = D.cards.slice(0, 6).map(c => c.id);
+        g.publicClues[p.i].hostile[beauty.i] = 1.25;
+    }
+    beginEffect(g, g.runTurn(beauty));
+    assert.equal(g.bot().key, 'skill/愛情');
+    choose(g, beauty, g.bot().key);
+    assert.equal(g.bot().key, String(beauty.i));
+    choose(g, beauty, g.bot().key);
+    beginEffect(g, g.runTurn(thief));
+    assert.deepEqual(thief.intel, []);
+
+    const kill = D.killMarkers[thief.i][0];
+    thief.intel = [roseBlack, kill];
+    beginEffect(g, g.runTurn(beauty));
+    choose(g, beauty, 'skill/愛情');
+    choose(g, beauty, thief.i);
+    assert.equal(g.bot().key, String(kill));
+});
+
 test('v52 閃靈 keeps the final shot across two rival collectors and stops a sealed third at either seat', () => {
     for (const receiverSeat of [2, 3]) {
         const g = factionTable(52, '閃靈', '老槍', '六姐', '老金', '怪盜九九', '大美女', '刀鋒');
