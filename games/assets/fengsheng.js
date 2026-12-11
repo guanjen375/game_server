@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 51;
+    const currentRulesVersion = 52;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const blackReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -1703,6 +1703,7 @@
             if (love && this.rulesVersion >= 43) {
                 const ally = this.allyProb(actor, q);
                 if (ally < 0.6) return -Infinity;
+                const rival = campRoles.find(role => role !== actor.role);
                 const progress = this.winningProgress(q, actor.role);
                 const danger = this.blackIntelHarm(b - 1, progress) / 2 *
                     (1 - this.turnBurnDiscount(q, b - 1, !!priority));
@@ -1710,7 +1711,15 @@
                 const reward = this.blackSkillBenefit(actor, q, actor.role);
                 const freeBurn = b === 1 && this.canAutoBurnReceipt(q);
                 let future = Math.min(campProgressValue(true, 1), reward) * (freeBurn ? 0.5 : 1);
-                if (this.hasSkill(q, '狙擊')) future += q.sniperUsesLeft * campProgressValue(true, 0) / 3;
+                if (this.hasSkill(q, '狙擊') && q.sniperUsesLeft) {
+                    const shotValue = campProgressValue(true, 0) / 3;
+                    future += q.sniperUsesLeft * shotValue;
+                    if (this.rulesVersion >= 52) {
+                        const ready = this.matchPointSeats(rival);
+                        // One remaining shot can stop the next winning receipt, whoever receives it.
+                        if (ready.length) future += shotValue * this.jointProb(actor, roles => ready.some(i => roles[i] === rival));
+                    }
+                }
                 if (this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手 && q.hand.length &&
                     this.alivePlayers().some(p => this.oneFromWin(p, actor.role, campColors[actor.role]) && this.allyProb(actor, p) >= 0.6))
                     future += campProgressValue(true, 0);
@@ -1719,7 +1728,6 @@
                     if (q.hero === '偽造師') return 0;
                     const matchPoint = this.oneFromWin(q, actor.role, campColors[actor.role]);
                     const race = matchPoint ? campProgressValue(true, 1) : 4.5 * progress;
-                    const rival = campRoles.find(role => role !== actor.role);
                     const kill = this.hasSkill(q, '擊殺');
                     const rose = this.hasSkill(q, '血染玫瑰') && q.roseUsesLeft > 0 && q.hand.length > 0;
                     if ((kill || rose) && this.alivePlayers().some(p => p.i !== q.i && p.hero !== '偽造師' &&
@@ -1731,7 +1739,7 @@
                     // Once recognized, rank teammates mainly by what the burn preserves.
                     return (danger + race + future + priority) * (0.75 + 0.25 * ally);
                 }
-                return (danger + future + priority) * (ally - this.roleProbs(actor)[q.i][campRoles.find(r => r !== actor.role)]);
+                return (danger + future + priority) * (ally - this.roleProbs(actor)[q.i][rival]);
             }
             if (q.i === actor.i) {
                 if (actor.role === '打醬油' && actor.hero === '致命香水' && b === 1) return -8;
@@ -1752,7 +1760,15 @@
 
         loveDrawScore(actor, target) {
             const value = this.conspireDrawValue(actor, target, target.hand.length);
-            return value > 0 ? value : -Infinity;
+            if (value <= 0) return -Infinity;
+            if (this.rulesVersion < 52 || this.isBlocker(actor)) return value;
+            const ready = campRoles.map(role => this.matchPointSeats(role));
+            if (ready.some(seats => !seats.length)) return value;
+            // When both sides could finish, a new contest card can secure our third or divert theirs.
+            const race = this.jointProb(actor, roles => ready.every((seats, k) => seats.some(i => roles[i] === campRoles[k])));
+            const gain = this.drawableCount(target, 2);
+            const contestChance = 1 - (1 - this.contestCardRate - this.swapRate) ** gain;
+            return value * (1 + race * contestChance);
         }
 
         loveChoices(actor) {
@@ -1764,7 +1780,7 @@
                 if (self && (teammates.length || this.intelCount(self, '黑') >= 2)) teammates = [...teammates, self];
                 // A third black can eliminate a seat before its turn. Compare skills and progress among equally urgent saves.
                 const endangered = teammates.filter(q => this.intelCount(q, '黑') >= 2);
-                if (endangered.length) teammates = endangered;
+                if (endangered.length || this.rulesVersion >= 52) teammates = endangered;
             }
             return {
                 targets,
@@ -2827,6 +2843,10 @@
         oneFromWin(p, role, color) {
             return role !== '打醬油' && this.advancesFaction(p, role, color) &&
                 this.winningProgress(p, role) === this.victoryThreshold(p) - 1;
+        }
+
+        matchPointSeats(role) {
+            return this.players.filter(p => p.alive && this.oneFromWin(p, role, campColors[role])).map(p => p.i);
         }
 
         progressOnThreeCardScale(p, collected) {
@@ -4731,6 +4751,27 @@
             }, 0);
         }
 
+        sniperProactiveBurnValue(actor, target, color, inspectedColor) {
+            if (this.rulesVersion < 52 || actor.sniperUsesLeft !== 1)
+                return this.trueIntelRemovalValue(actor, target, color, inspectedColor);
+            const rivals = campRoles.filter(role => role !== actor.role);
+            if (!rivals.some(role => this.oneFromWin(target, role, color)))
+                return this.trueIntelRemovalValue(actor, target, color, inspectedColor);
+
+            // An incoming third still has a settlement window. Burning early only buys a one-card setback.
+            const setback = this.trueIntelRemovalValue(actor, target, color, null);
+            const alternatives = rivals.flatMap(role => this.matchPointSeats(role)
+                .filter(i => i !== target.i).map(i => ({ i, role })));
+            if (!alternatives.length) return setback;
+            const blades = this.players.filter(p => this.hasSkill(p, '密令'));
+            const otherReady = this.jointProb(actor, roles => alternatives.some(q => roles[q.i] === q.role));
+            // A rival Blade can address another collector directly. Lures and swaps cannot defend that delivery.
+            const sealed = blades.length ? this.jointProb(actor, roles => alternatives.some(q => roles[q.i] === q.role &&
+                blades.some(p => p.i !== q.i && roles[p.i] === q.role))) : 0;
+            const matchPointValue = -campProgressValue(false, 2);
+            return setback - matchPointValue * (otherReady + sealed * (this.lureRate + this.swapRate));
+        }
+
         sniperCardBurnScore(actor, target, id, inspectedColor, receipt) {
             if (this.cards[id].protectedIntel) return -Infinity;
             const col = this.cards[id].color;
@@ -4742,7 +4783,7 @@
                 const exposure = showsBoth ? 16 * (1 - this.roleProbs(null)[actor.i].打醬油) : 0;
                 const cost = reserve + (actor.concealed ? 4 : 0) + exposure;
                 if (receipt) return this.sniperReceiptValue(actor, target, col) - cost;
-                if (col !== '黑' || target.hero === '偽造師') return this.trueIntelRemovalValue(actor, target, col, inspectedColor) - cost;
+                if (col !== '黑' || target.hero === '偽造師') return this.sniperProactiveBurnValue(actor, target, col, inspectedColor) - cost;
                 if (target.i !== actor.i) return -12;
                 return (this.intelCount(actor, '黑') === 2 ? 28 : 4) - cost;
             }
@@ -4751,7 +4792,7 @@
                 const reserve = 6 + 4 * (3 - actor.sniperUsesLeft);
                 if (receipt) return this.sniperReceiptValue(actor, target, col) - reserve;
                 if (col !== '黑' || target.hero === '偽造師')
-                    return this.trueIntelRemovalValue(actor, target, col, inspectedColor) - reserve;
+                    return this.sniperProactiveBurnValue(actor, target, col, inspectedColor) - reserve;
                 const ally = this.allyProb(actor, target);
                 if (ally < 0.6 || this.intelCount(target, '黑') < 2) return -12;
                 const tr = this.transit;

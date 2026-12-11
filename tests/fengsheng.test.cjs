@@ -8349,3 +8349,106 @@ test('v51 a black 真偽莫辨 receipt can still trigger 陽謀, and a later nor
     choose(g, thief, donor.i);
     assert.deepEqual(g.events.filter(e => e.kind === 'skill').map(e => e.skill), ['陰謀', '陽謀', '陰謀']);
 });
+
+test('v52 愛情 draws for a short-handed ally in a two-sided race and still saves an ally on two blacks', () => {
+    for (const version of [51, 52]) {
+        const g = factionTable(version, '大美女', '老槍', '刀鋒', '老金', '怪盜九九', '閃靈');
+        const [beauty, gun, , rival, , flash] = g.players;
+        beauty.ai = true;
+        beauty.intel = [0, 1];
+        gun.intel = [2, D.blackMarkers[gun.i][0]];
+        rival.intel = [3, 4];
+        flash.intel = [D.blackMarkers[flash.i][0]];
+        flash.sniperUsesLeft = 1;
+        beauty.hand = [5];
+        gun.hand = [6];
+        flash.hand = [7, 8, 9, 10, 11];
+        g.pile = [12, 13, 14, 15, 16];
+        beginEffect(g, g.runTurn(beauty));
+        assert.equal(g.bot().key, version === 51 ? 'skill/愛情' : 'skill/愛情/摸牌');
+        choose(g, beauty, g.bot().key);
+        assert.equal(g.bot().key, String(gun.i));
+        choose(g, beauty, g.bot().key);
+        assert.equal(gun.hand.length, version === 51 ? 1 : 3);
+        assert.equal(g.intelCount(gun, '黑'), version === 51 ? 0 : 1);
+        if (version === 51) continue;
+
+        gun.intel.push(D.killMarkers[gun.i][0]);
+        beginEffect(g, g.runTurn(beauty));
+        assert.equal(g.bot().key, 'skill/愛情');
+        choose(g, beauty, g.bot().key);
+        assert.equal(g.bot().key, String(gun.i));
+        choose(g, beauty, g.bot().key);
+        assert.equal(g.bot().key, String(D.killMarkers[gun.i][0]));
+        choose(g, beauty, g.bot().key);
+        assert.equal(g.intelCount(gun, '黑'), 1);
+    }
+});
+
+test('v52 愛情 ranks a charged 閃靈 above one allied true intel when a rival can win on their next receipt', () => {
+    const g = factionTable(52, '大美女', '老槍', '刀鋒', '老金', '怪盜九九', '閃靈');
+    const [beauty, gun, , rival, neutral, flash] = g.players;
+    g.turn = beauty.i;
+    gun.intel = [0, D.blackMarkers[gun.i][0]];
+    flash.intel = [D.blackMarkers[flash.i][0]];
+    flash.sniperUsesLeft = 1;
+    neutral.intel = [14, 15];
+    rival.intel = [3, 1, 2]; // Two red cannot win for a blue seat.
+    const burn = q => g.burnTargetScore(beauty, q, '愛情');
+    assert.ok(burn(gun) > burn(flash));
+    rival.intel.push(4);
+    assert.ok(burn(flash) > burn(gun));
+    for (const [i, q] of [beauty, gun, flash].entries()) q.hand = D.cards.slice(20 + i * 8, 28 + i * 8).map(c => c.id);
+    const choices = g.loveChoices(beauty);
+    assert.ok([beauty, gun, flash].every(q => choices.draw(q) === -Infinity));
+    beginEffect(g, g.playLove(beauty));
+    assert.equal(g.bot().key, String(flash.i));
+    choose(g, beauty, 'cancel');
+    flash.sniperUsesLeft = 0;
+    assert.ok(burn(gun) > burn(flash));
+});
+
+test('v52 閃靈 keeps the final shot across two rival collectors and stops a sealed third at either seat', () => {
+    for (const receiverSeat of [2, 3]) {
+        const g = factionTable(52, '閃靈', '老槍', '六姐', '老金', '怪盜九九', '大美女', '刀鋒');
+        const [flash, ally, first, second, neutral, , blade] = g.players;
+        const used = new Set();
+        const blue = () => findCard(c => c.color === '藍', used, D.cards);
+        first.intel = [blue(), blue()];
+        ally.intel = [blue(), blue()];
+        neutral.intel = [blue(), blue()];
+        flash.sniperUsesLeft = 1;
+        g.turn = flash.i;
+        assert.ok(g.sniperOption(flash).score > 10.5, 'only one opponent can win with blue');
+        second.intel = [blue(), blue()];
+        const score = () => g.sniperCardBurnScore(flash, first, first.intel[0]);
+        const sealed = score();
+        blade.alive = false;
+        assert.ok(score() > sealed, 'losing the rival Blade makes the other address easier to defend');
+        blade.alive = true;
+        flash.sniperUsesLeft = 2;
+        assert.ok(g.sniperOption(flash).score > 10.5, 'one shot can still be kept in reserve');
+        flash.sniperUsesLeft = 1;
+        g.pile = [0, 1, 2];
+        beginEffect(g, g.runTurn(flash));
+        assert.match(g.bot().key, /^send\//);
+        assert.equal(flash.sniperUsesLeft, 1);
+
+        g.turn = blade.i;
+        const receiver = g.players[receiverSeat];
+        const probe = findCard(c => c.name === '試探', used, D.cards);
+        blade.hand = [probe];
+        beginEffect(g, g.transmitIntel(blade, probe, receiver.i, '亮劍'));
+        choose(g, blade, 'seal');
+        assert.equal(g.phase, '結算');
+        assert.equal(g.intelCount(receiver, '藍'), 3);
+        assert.equal(g.bot().key, 'skill/狙擊');
+        choose(g, flash, g.bot().key);
+        assert.equal(g.bot().key, String(receiver.i));
+        choose(g, flash, g.bot().key);
+        choose(g, flash, g.bot().key);
+        assert.equal(flash.sniperUsesLeft, 0);
+        assert.equal(g.intelCount(receiver, '藍'), 2);
+        assert.equal(g.winner, null);
+    }
+});
