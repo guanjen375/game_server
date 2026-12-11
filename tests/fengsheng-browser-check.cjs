@@ -1433,7 +1433,7 @@ async function checkPagedScreens(page) {
         for (const [width, height] of [[320, 568], [568, 320], [1280, 600], [1746, 814]]) {
             await page.setViewport({ width, height, deviceScaleFactor: 1 });
             await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-            for (const id of [cards[0], cards.at(-1)]) {
+            for (const id of cards) {
                 const option = '#actions [data-choice="' + id + '"]';
                 await revealPage(page, option);
                 await checkViewport(page, [option, '#hand [data-card]']);

@@ -1652,7 +1652,7 @@ dialog .game-theme-setting { background: var(--wash); color: var(--letter); bord
 }
 .play-zone:has(> .desk-zone[popover]) { display: flex; flex-direction: column; }
 .play-zone:has(> .desk-zone[popover]) > .decision-bar { flex: 1; }
-.play-zone:has(> .desk-zone[popover]) .actions [data-choice]:not([data-choice="pass"], [data-choice="cancel"]) { flex: 1 1 7em; }
+.play-zone:has(> .desk-zone[popover]) .page-panel:not(.is-paged) .actions [data-choice]:not([data-choice="pass"], [data-choice="cancel"]) { flex: 1 1 7em; }
 .field:has(.desk-zone[popover]) #deskSummary {
     display: block;
     min-width: 0;
@@ -1745,6 +1745,7 @@ dialog .game-theme-setting { background: var(--wash); color: var(--letter); bord
     .compact-hand .hand-heading h2 { font-size: 13px; line-height: 1.15; }
     .compact-hand .hand-heading :is(#inspectBtn, #commandHelp) { margin: 0; padding: 1px; font-size: 12px; line-height: 1.2; }
     .compact-hand .hand { margin: 0; padding-block: 2px; gap: 3px; }
+    .tight-table :is(.table-meta, .seat-grid, .decision-bar) { padding-block: 0; }
     .decision-bar > .is-paged { flex-direction: row; gap: 4px; }
     .decision-bar > .is-paged > .page-window { flex: 1; }
     .decision-bar .page-nav { gap: 4px; }
