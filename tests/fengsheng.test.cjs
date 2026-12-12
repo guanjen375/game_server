@@ -9338,7 +9338,7 @@ test('v59 六姐 probes with 退回 or 試探, giving an ally two cards or makin
     const [six, ally, rival, other, listener] = g.players;
     assert.deepEqual(g.heroes.六姐.skills, ['拷問']);
     assert.deepEqual(D.heroesForVersion(58).六姐.skills, ['拷問', '探底']);
-    assert.ok(D.skillsForVersion(58).探底 && !D.skills.探底);
+    assert.ok(D.skillsForVersion(58).探底 && !D.skillsForVersion(59).探底);
     g.publicClues[ally.i].confirmed = null;
     six.hand = [18, 63];
     rival.hand = [0, 5, 6];
@@ -9537,5 +9537,134 @@ test('v60 拷問 rewards a completed private check even when no cards can move, 
         beginEffect(g, g.useFunctionCard(six, 63, g.resolveProbe(six, 63, target)));
         assert.equal(six.probeResults.get(target.i).history.length, 2);
         assert.deepEqual(g.pile, ownTurn ? [7] : [7, 6]);
+    }
+});
+
+test('v61 英雄本色 draws two only for placements, subject to available space', () => {
+    for (const held of [0, 7, 8]) {
+        const g = factionTable(61, '小馬哥', '大美女', '刀鋒');
+        const [ma, ally, rival] = g.players;
+        ma.hand = Array.from({ length: held }, (_, i) => i);
+        g.pile = [12, 13, 14, 15];
+        const original = ma.hand.slice();
+        if (!held) {
+            ma.hand.push(11);
+            beginEffect(g, g.transmitIntel(ma, 11, ally.i));
+            assert.deepEqual(ma.hand, []);
+            choose(g, ally, 'reject');
+        } else beginEffect(g, g.receiveIntel(ma, 11, rival));
+        assert.deepEqual(ma.hand, original);
+        assert.match(g.prompt.text, /英雄本色.*摸兩張牌/);
+        choose(g, ma, rival.i);
+        assert.deepEqual(ma.hand, [...original, 15, 14].slice(0, 8));
+        assert.equal(rival.intel.length, 1);
+        const after = ma.hand.slice();
+        beginEffect(g, g.receiveIntel(ma, 10, rival));
+        choose(g, ma, 'pass');
+        assert.deepEqual(ma.hand, after);
+    }
+});
+
+test('v61 探底 plays 試探 as 退回 with the regular route and no probe triggers', () => {
+    for (const delivery of ['密電', '文本', '直達']) {
+        const g = factionTable(61, '大美女', '六姐', '情報處長');
+        const [sender, six, chief] = g.players;
+        const id = D.cards.find(c => c.delivery === delivery && c.id !== 63 && c.id !== 18).id;
+        sender.hand = [id];
+        six.hand = [18, 63];
+        beginEffect(g, g.transmitIntel(sender, id, delivery === '直達' ? six.i : null));
+        const options = g.view(six.i).options;
+        const back = options.find(o => o.key === 'tuihui/18');
+        const converted = options.find(o => o.key === 'tuihui/63');
+        if (delivery === '直達') {
+            assert.ok(!back && !converted);
+            continue;
+        }
+        assert.match(converted.label, /探底.*試探.*退回/);
+        assert.deepEqual(converted.preview, back.preview);
+        assert.equal(converted.preview.dir, -1);
+        choose(g, six, converted.key);
+        assert.deepEqual(sender.intel, [id]);
+        assert.deepEqual(six.hand, [18]);
+        assert.deepEqual(g.discard, [63]);
+        assert.equal(g.events.find(e => e.kind === 'card' && e.card === 63).as, '退回');
+        assert.equal(six.probeResults.size, 0);
+        assert.deepEqual(chief.hand, []);
+        assert.equal(g.events.some(e => e.kind === 'probe' || e.skill === '拷問'), false);
+    }
+    for (const [version, hero] of [[60, '六姐'], [61, '刀鋒']]) {
+        const g = factionTable(version, '大美女', hero);
+        const [sender, holder] = g.players;
+        sender.hand = [12];
+        holder.hand = [63];
+        beginEffect(g, g.transmitIntel(sender, 12));
+        assert.ok(!g.prompt.options.some(o => o.key === 'tuihui/63'));
+    }
+});
+
+test('v61 六姐 probes normally with either card, then may take two from that target after their discard', () => {
+    const g = factionTable(61, '六姐', '大美女', '刀鋒', '老金', '情報處長');
+    const [six, ally, rival, other, chief] = g.players;
+    assert.deepEqual(g.heroes.六姐.skills, ['探底', '拷問']);
+    assert.deepEqual(D.heroesForVersion(60).六姐.skills, ['拷問']);
+    for (const q of [ally, rival]) g.publicClues[q.i].confirmed = null;
+    six.hand = [18, 63, 19];
+    rival.hand = [12, 13, 14, 15, 16];
+    other.hand = [10, 11];
+    g.pile = [0, 1, 2, 3, 4, 5];
+    beginEffect(g, g.runTurn(six));
+    assert.ok(!g.prompt.options.some(o => o.key.startsWith('use/探底/')));
+    assert.equal(g.prompt.options.find(o => o.key === 'use/試探/18').skill, '探底');
+    choose(g, six, 'use/試探/18');
+    choose(g, six, ally.i);
+    assert.deepEqual(ally.hand, [3]);
+    assert.deepEqual(six.hand, [63, 19, 5, 4]);
+    assert.equal(g.bot().key, 'pass');
+    assert.equal(g.view(six.i).players[ally.i].probeResult.role, ally.role);
+    assert.equal(g.view(other.i).players[ally.i].probeResult, undefined);
+    assert.equal(g.view(other.i).events.find(e => e.as === '試探').card, undefined);
+    assert.equal(g.view(six.i).events.find(e => e.as === '試探').effect, D.actionDescriptions.試探);
+    choose(g, six, 'pass');
+    assert.deepEqual(chief.hand, [2]);
+    choose(g, six, 'use/試探/63');
+    choose(g, six, rival.i);
+    choose(g, rival, 14);
+    assert.deepEqual(rival.hand, [12, 13, 15, 16]);
+    assert.match(g.prompt.text, /拷問.*刀鋒.*2 張手牌/);
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['yes', 'pass']);
+    assert.equal(g.bot().key, 'yes');
+    choose(g, six, 'yes');
+    assert.equal(rival.hand.length, 2);
+    assert.deepEqual([...six.hand.slice(-2), ...rival.hand].sort(), [12, 13, 15, 16]);
+    assert.deepEqual(other.hand, [10, 11]);
+    assert.deepEqual(g.pile, [0, 1]);
+    choose(g, six, 'use/試探/19');
+    choose(g, six, rival.i);
+    choose(g, rival, rival.hand[0]);
+    assert.match(g.prompt.text, /拷問.*1 張手牌/);
+    choose(g, six, 'yes');
+    assert.deepEqual(rival.hand, []);
+    assert.equal(g.events.filter(e => e.skill === '拷問').length, 2);
+    assert.equal(g.events.filter(e => e.skill === '隔牆有耳').length, 1);
+    assert.equal(g.events.some(e => e.seat === six.i && e.kind === 'draw' && e.count === 1), false);
+    assert.equal(g.view(six.i).players[six.i].usedTurnSkill, undefined);
+});
+
+test('v61 拷問 respects the hand limit and skips empty targets without drawing from the deck', () => {
+    for (const size of [0, 1, 3]) {
+        const g = factionTable(61, '六姐', '大美女', '刀鋒', '老金');
+        const [six, , rival] = g.players;
+        six.hand = [63, 0, 1, 2, 3, 4, 5, 6];
+        rival.hand = [7, 8, 9].slice(0, size);
+        g.pile = [10];
+        beginEffect(g, g.useFunctionCard(six, 63, g.resolveProbe(six, 63, rival)));
+        if (size) choose(g, rival, 7);
+        if (size === 3) {
+            assert.match(g.prompt.text, /拷問.*1 張手牌/);
+            choose(g, six, 'yes');
+        }
+        assert.ok(!g.prompt);
+        assert.equal(six.hand.length, size === 3 ? 8 : 7);
+        assert.deepEqual(g.pile, [10]);
     }
 });

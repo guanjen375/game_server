@@ -795,28 +795,36 @@ async function checkInterrogation(page) {
         game.refresh(g.view(six.i), true);
         return { back, camp: target.camp, ally: target.i, rival: rival.i };
     });
-    assert.match(await page.$eval('#hand [data-card="63"] .fs-card-sub', el => el.textContent), /同陣營.*摸兩張牌.*棄置兩張手牌/);
-    assert.match(await page.$eval('#hand [data-card="' + back + '"] .fs-card-sub', el => el.textContent), /拷問.*試探/);
+    assert.match(await page.$eval('#hand [data-card="63"] .fs-card-sub', el => el.textContent), /同陣營摸一張.*棄一張.*探底.*退回/);
+    assert.match(await page.$eval('#hand [data-card="' + back + '"] .fs-card-sub', el => el.textContent), /探底.*試探/);
     await page.click('#hand [data-card="' + back + '"]');
     assert.ok(await page.$('#actions [data-choice="send/' + back + '"]'));
     const action = '#actions [data-choice="use/試探/' + back + '"]';
-    assert.match(await page.$eval(action, el => el.textContent), /拷問.*退回.*試探/);
+    assert.match(await page.$eval(action, el => el.textContent), /探底.*退回.*試探/);
     await page.click(action);
-    assert.match(await page.$eval('#decision', el => el.textContent), /同陣營摸兩張.*異陣營棄兩張.*只有你會得知他的陣營.*結算後你再摸一張/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /只有你會得知他的陣營/);
     await page.click('#rivals .seat.target[data-seat="' + ally + '"]');
-    await page.waitForFunction(() => !game.running && !game.items.length && game.view.phase === '佈局');
-    assert.equal(await page.evaluate(i => game.view.players[i].handCount, ally), 2);
-    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 63, 7]);
-    assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /拷問本回合補牌已用/);
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.prompt.includes('拷問'));
+    assert.equal(await page.evaluate(i => game.view.players[i].handCount, ally), 1);
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 63]);
+    assert.match(await page.$eval('#decision', el => el.textContent), /拷問.*1 張手牌/);
     assert.equal(await page.$eval('#rivals [data-seat="' + ally + '"] .identity', el => el.textContent), '私查確認・' + camp);
+    await page.click('#actions [data-choice="pass"]');
+    await page.waitForFunction(() => !game.running && !game.items.length);
     await page.click('#hand [data-card="63"]');
     const probe = '#actions [data-choice="use/試探/63"]';
-    assert.match(await page.$eval(probe, el => el.textContent), /拷問.*同陣營摸兩張.*異陣營棄兩張/);
+    assert.match(await page.$eval(probe, el => el.textContent), /使用【試探】/);
     await page.click(probe);
-    assert.doesNotMatch(await page.$eval('#decision', el => el.textContent), /結算後你再摸一張/);
     await page.click('#rivals .seat.target[data-seat="' + rival + '"]');
-    await page.waitForFunction(i => !game.running && !game.items.length && game.view.players[i].handCount === 1, {}, rival);
-    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 7]);
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.prompt.includes('拷問'));
+    assert.match(await page.$eval('#decision', el => el.textContent), /拷問.*2 張手牌/);
+    assert.equal(await page.evaluate(i => game.view.players[i].handCount, rival), 2);
+    await page.click('#actions [data-choice="yes"]');
+    await page.waitForFunction(() => !game.running && !game.items.length);
+    assert.equal(await page.evaluate(i => game.view.players[i].handCount, rival), 0);
+    const hand = await page.evaluate(() => game.view.players[0].hand);
+    assert.equal(hand.length, 3);
+    assert.ok(hand.slice(1).every(id => [4, 5, 6].includes(id)));
 }
 
 async function checkLove(page) {
@@ -1133,7 +1141,7 @@ async function checkSniperUses(page) {
     assert.equal(await page.$(action), null);
     assert.equal(await page.$eval('#self .skill-spent', (el) => el.textContent), '狙擊已使用');
     await page.click('#inspectBtn');
-    assert.match(await page.$eval('#detail .skill-list', (el) => el.textContent), /狙擊（已使用）每局可用兩次/);
+    assert.match(await page.$eval('#detail .skill-list', (el) => el.textContent), /狙擊（已使用）.*每局兩次/);
     await page.click('#detailDialog [data-close]');
 }
 
@@ -1737,11 +1745,12 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#detailDialog [data-close]');
         await b.evaluate(() => game.start(1));
         for (const [hero, rule] of [
-            ['小馬哥', /以【英雄本色】放黑.*摸一張牌.*一般發報傳黑不摸牌/], ['閃靈', /狙擊.*每局可用兩次.*判定勝負或陣亡前/], ['黑玫瑰', /血染玫瑰.*回合開始.*每局限三次/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得普通黑情報/],
+            ['小馬哥', /英雄本色.*放一張黑情報，再摸兩張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次/],
+            ['黑玫瑰', /血染玫瑰.*回合開始.*每局三次/], ['怪盜九九', /傳出情報.*陽謀.*收到普通黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
-            ['六姐', /拷問.*退回.*試探.*同陣營的目標摸兩張牌.*不同陣營的目標自行棄置兩張手牌.*首次成功結算.*摸一張牌.*不限發動次數/],
-            ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
-            ['老槍', /指定一名其他存活角色.*抽取他的兩張手牌/], ['大美女', /愛情.*佈局階段限一次.*可選自己.*燒毀.*摸兩張牌.*【擊殺】與【血染玫瑰】/],
+            ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌/],
+            ['職業殺手', /擊殺.*只有【愛情】能燒毀/],
+            ['老槍', /隨機抽取另一人的兩張手牌/], ['大美女', /愛情.*燒毀.*摸兩張牌.*可選自己.*每回合一次/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
@@ -1750,11 +1759,11 @@ async function checkCardFaces(frame, regularColumns) {
             const origin = await b.$eval('#heroOrigin', el => el.textContent);
             assert.equal(origin.includes('真人專用'), hero === '職業殺手');
             if (hero === '職業殺手') assert.doesNotMatch(detail, /第一輪|盲打|BOT/);
-            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /每次獲得.*自己回合摸牌前，自動燒毀面前最早收到的一張普通黑情報/);
+            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /收到普通黑情報.*摸牌前，自動燒毀一張普通黑情報/);
         }
         await revealPage(b, '[data-hero="譯電員"]');
         await b.click('[data-hero="譯電員"]');
-        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /自動私下查看這張情報.*每回合第一次查看時.*抽取他的一張手牌/);
+        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /私下查看.*每回合首次查看時.*抽取另一人的一張手牌/);
         await draft(b, '黑玫瑰');
         await b.waitForFunction(() => game.match.actions.some((action) => action.seat === 7 && action.key));
         assert.deepEqual(await b.evaluate(() => [game.seat, game.match.events.find((e) => e.kind === 'turn').seat]), [0, 7]);

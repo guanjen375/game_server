@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -523,7 +523,8 @@
     const v37Agents = [...v32Agents, ...specialAgents];
     const v55Agents = v37Agents.map(a => a.name === '刀鋒' ? { ...a, skills: [...a.skills, '密令'] } : a);
     const v58Agents = v55Agents.map(a => a.name === '致命香水' ? { ...a, skills: [...a.skills, '調香'] } : a);
-    const agents = v58Agents.map(a => a.name === '六姐' ? { ...a, skills: ['拷問'] } : a);
+    const v60Agents = v58Agents.map(a => a.name === '六姐' ? { ...a, skills: ['拷問'] } : a);
+    const agents = v60Agents.map(a => a.name === '六姐' ? { ...a, skills: ['探底', '拷問'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
@@ -533,6 +534,7 @@
     const v37Heroes = Object.fromEntries(v37Agents.map(a => [a.name, a]));
     const v55Heroes = Object.fromEntries(v55Agents.map(a => [a.name, a]));
     const v58Heroes = Object.fromEntries(v58Agents.map(a => [a.name, a]));
+    const v60Heroes = Object.fromEntries(v60Agents.map(a => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     function humanOnlyClassicHeroes(version = Infinity) {
@@ -753,10 +755,38 @@
         拷問: '佈局階段可將【退回】當作【試探】使用。每次你使用【試探】，私下查明目標陣營。同陣營的目標摸兩張牌，不同陣營的目標自行棄置兩張手牌，手牌不足兩張則全棄。'
     };
     delete v59Skills.探底;
-    const skills = {
+    const v60Skills = {
         ...v59Skills,
         英雄本色: '每次獲得普通黑情報，你可在另一名存活角色面前放一張黑情報。若因此陣亡，仍可放黑。存活時，每次以【英雄本色】放黑，立即摸一張牌。一般發報傳黑不摸牌。' + turnBurnRule + roseTurnBurnRule,
         拷問: v59Skills.拷問 + '每個自己的回合首次成功結算【拷問】後，你摸一張牌。【拷問】不限發動次數，只有你的補牌效果每回合限一次。'
+    };
+    const autoBurn = '自己摸牌前，自動燒毀一張普通黑情報。';
+    const skills = {
+        ...v60Skills,
+        鬼手: '限定技。佈局時，可將一張手牌直接放入任一人的情報區。',
+        合謀: '佈局開始時，隨機抽取另一人的兩張手牌。',
+        狙擊: '自己的佈局、爭奪階段或任何人收下情報時，可燒毀一張情報。每局兩次。',
+        血染玫瑰: '自己回合開始時，可在任一人面前放一張玫瑰黑情報。每局三次。',
+        英雄: '收到普通黑情報時，可摸三張牌。若因此陣亡，可改讓一人摸三張。' + autoBurn,
+        愛情: '佈局時，可替一人燒毀一張黑情報，或讓他摸兩張牌。可選自己，每回合一次。',
+        英雄本色: '收到普通黑情報時，可在另一人面前放一張黑情報，再摸兩張牌。若因此陣亡，仍可放黑。' + autoBurn,
+        亮劍: '紅、藍方可將【試探】或【退回】當作己方色直達情報，且無法被【調包】。',
+        密令: '傳出直達情報時，可令對方必須收下。其他人只能用【截獲】接手。',
+        擊殺: '自己回合開始時，可在任一人面前放一張黑情報。只有【愛情】能燒毀它。',
+        陰謀: '傳出情報時，可隨機抽取另一人的一張手牌。每張【真偽莫辨】只觸發一次。',
+        陽謀: '收到普通黑情報時，可隨機抽取另一人的一張手牌。' + autoBurn,
+        偷天: '自己摸牌前，可拿走另一人面前的一張真情報，再隨機抽他一張手牌。',
+        調度: '佈局時，可交給另一人一張手牌，再摸一張。每回合一次。',
+        速譯: '情報傳到你面前或在你面前被【調包】時，私下查看它。每回合首次查看時，隨機抽取另一人的一張手牌。',
+        探底: '你可將【退回】和【試探】互換使用。',
+        拷問: '你的【試探】結算後，可隨機抽取對方兩張手牌。',
+        攻守兼備: '用【截獲】、【調虎離山】、【調包】或【退回】成功干擾情報時，摸兩張牌。',
+        調香: '每次摸牌前，可先棄牌，張數不得超過本次摸牌數。',
+        棄卒保帥: '自己回合內，傳出的情報首次被他人干擾時，指定一人將手牌補至八張。',
+        復寫: '限定技。自己回合內，可將面前的情報全部換成另一人面前情報的副本。',
+        以假亂真: '你的黑情報算作己方真情報，三黑也不會陣亡。',
+        捷報: '你收集到三張真情報就獲勝，紅藍可混搭。',
+        易容: '自己回合內，可化身為另一名存活角色，保留手牌、情報與陣營。每輪一次。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -831,7 +861,8 @@
         factionOnlyBotHeroes,
         canDraftHero,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
-            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes : version < 59 ? v58Heroes : byName,
+            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes :
+            version < 59 ? v58Heroes : version < 61 ? v60Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
@@ -840,7 +871,7 @@
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
-            version < 59 ? v58Skills : version < 60 ? v59Skills : skills,
+            version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

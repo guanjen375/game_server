@@ -530,7 +530,8 @@
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
                 $('blackPlacementRules').hidden = version < 59;
-                $('heroicDrawRule').textContent = version >= 60 ? '小馬哥存活時，每次以【英雄本色】放黑就摸一張牌。一般發報傳黑不摸牌。' :
+                $('heroicDrawRule').textContent = version >= 61 ? '小馬哥以【英雄本色】放黑後摸兩張牌。若已陣亡，仍可放黑。' :
+                    version >= 60 ? '小馬哥存活時，每次以【英雄本色】放黑就摸一張牌。一般發報傳黑不摸牌。' :
                     '小馬哥存活時，每次發報傳黑或以【英雄本色】放黑，都立即摸一張牌。';
                 $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
@@ -580,7 +581,8 @@
                     : eight
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
                     : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
-                if (version >= 59) $('privateProbeRules').textContent += '六姐【拷問】' + this.skillDescriptions.拷問;
+                if (version >= 61) $('privateProbeRules').textContent += '六姐可用【探底】互換【試探】和【退回】。試探結算後，可用【拷問】隨機抽取對方兩張手牌。';
+                else if (version >= 59) $('privateProbeRules').textContent += '六姐【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
                 $('deathRules').textContent = version >= 43
                     ? '收到第三張黑情報時，閃靈仍可在收件結算時發動【狙擊】。結算後仍有三張黑情報，該角色直接陣亡並公開身分。'
@@ -1272,7 +1274,13 @@
 
         cardEffect(id, uses) {
             const me = this.view.players[this.seat], card = this.cards[id];
-            if (this.rulesVersion >= 59 && me.skills?.includes('拷問') && me.hand?.includes(id)) {
+            if (this.rulesVersion >= 61 && me.skills?.includes('探底') && me.hand?.includes(id)) {
+                if (card.name === '退回' && uses.some(o => o.skill === '探底')) return '讓密電或文本反向傳遞。佈局時也可用【探底】當【試探】。';
+                if (card.name === '試探') {
+                    const reverse = uses.find(o => o.as === '退回');
+                    return reverse ? '【探底】當作【退回】使用，' + reverse.effect : '私下查明一人的陣營。同陣營摸一張，否則棄一張。也可用【探底】當【退回】。';
+                }
+            } else if (this.rulesVersion >= 59 && me.skills?.includes('拷問') && me.hand?.includes(id)) {
                 if (card.name === '試探') return '【拷問】' + this.skillDescriptions.拷問;
                 if (card.name === '退回' && uses.some(o => o.skill === '拷問'))
                     return card.shortRule + '佈局時可用【拷問】當【試探】。';
@@ -1387,7 +1395,7 @@
                 b.dataset.choice = o.key;
                 const color = this.cards[o.card]?.color;
                 const distinguish = o.effect && opts.some((other) => other.label === o.label && this.cards[other.card]?.color !== color);
-                const label = this.rulesVersion >= 36 && o.key === 'use/試探/' + this.selected && o.skill !== '拷問'
+                const label = this.rulesVersion >= 36 && o.key === 'use/試探/' + this.selected && !o.skill
                     ? '使用【試探】查驗陣營' : o.label;
                 b.textContent = (distinguish ? '用' + color + '牌 · ' : '') + label;
                 if (o.mode === 'action' || o.skill) b.className = 'action-play';

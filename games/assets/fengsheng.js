@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 60;
+    const currentRulesVersion = 61;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -99,6 +99,7 @@
             this.massDealRate = deck.filter(c => c.name === '真偽莫辨').length / deck.length;
             this.decryptRate = deck.filter((c) => c.name === '破譯').length / deck.length;
             this.returnRate = deck.filter((c) => c.name === '退回').length / deck.length;
+            this.probeRate = deck.filter((c) => c.name === '試探').length / deck.length;
             this.lureRate = deck.filter((c) => c.name === '調虎離山').length / deck.length;
             this.contestCardRate = deck.filter((c) => changesRecipient(c.name)).length / deck.length;
             this.blackCipherReceipts = { total: 0, returned: 0 };
@@ -112,6 +113,7 @@
             this.rulesVersion = rulesVersion;
             this.handLimit = D.handLimitForVersion(rulesVersion);
             this.perfumeDrawCount = rulesVersion >= 12 && rulesVersion < 18 ? 3 : 2;
+            this.heroicDrawCount = rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
             this.interrogationDrawCount = rulesVersion >= 26 && rulesVersion < 46 ? 3 : 2;
             this.rng = this.seed || 1;
             let dealtRoles;
@@ -1090,7 +1092,7 @@
                 keep += cnt <= 1 ? 0.9 : 0.3;
             } else if (c.name === '截獲') {
                 keep += 0.8;
-            } else if (c.name === '調虎離山' || c.name === '退回') {
+            } else if (c.name === '調虎離山' || c.name === '退回' || (c.name === '試探' && this.canExchangeProbe(p))) {
                 keep += 0.4;
             }
             if (forAction) {
@@ -1300,7 +1302,7 @@
                     best = Math.max(best, 4 * ((lethal ? 0 : 1 - odds[role]) + rivals.reduce((sum, r) => sum + odds[r], 0)) + priority * 0.5);
                 }
             }
-            if (this.rulesVersion >= 59 && shoot && best > 0 && !lethal) best += 4 * this.drawableCount(player, 1);
+            if (this.heroicDrawCount && shoot && best > 0 && !lethal) best += 4 * this.drawableCount(player, this.heroicDrawCount);
             return best;
         }
 
@@ -1667,12 +1669,16 @@
             return best;
         }
 
+        canExchangeProbe(actor) {
+            return this.rulesVersion >= 61 && this.hasSkill(actor, '探底');
+        }
+
         probeEffectCount(actor) {
-            return this.rulesVersion >= 59 && this.hasSkill(actor, '拷問') ? 2 : 1;
+            return this.rulesVersion >= 59 && this.rulesVersion < 61 && this.hasSkill(actor, '拷問') ? 2 : 1;
         }
 
         canDrawForInterrogation(actor) {
-            return this.rulesVersion >= 60 && this.turn === actor.i && this.hasSkill(actor, '拷問') &&
+            return this.rulesVersion === 60 && this.turn === actor.i && this.hasSkill(actor, '拷問') &&
                 actor.lastInterrogationDrawTurn !== this.turnNo;
         }
 
@@ -1710,7 +1716,11 @@
             }
             const actorAlly = this.allyProb(viewer, actor);
             const actorSpace = this.handSpace(actor) + Number(viewer.i === actor.i);
-            if (this.rulesVersion < 59 && this.hasSkill(actor, '拷問') && actorSpace > 0) {
+            if (this.rulesVersion >= 61 && this.hasSkill(actor, '拷問')) {
+                // The target discards first. Once the role is known, decline theft from an ally.
+                const take = Math.min(2, actorSpace, Math.max(0, hand - 1));
+                value += (2 * actorAlly - 1) * (1 - sameCamp) * take * 6.5;
+            } else if (this.rulesVersion < 59 && this.hasSkill(actor, '拷問') && actorSpace > 0) {
                 const canSteal = sameCamp * Number(hand + Number(draws) > 0) + (1 - sameCamp) * Number(hand > 1);
                 const extra = Math.min(this.interrogationDrawCount, actorSpace - 1, stock);
                 value += canSteal * (3.5 * (actorAlly - this.allyProb(viewer, target)) + extra * (2 * actorAlly - 1) * 3.5);
@@ -2540,7 +2550,8 @@
                 const q = route[j];
                 const chance = [0, 0, 0];
                 const bounce = [0, 0, 0];
-                const canReturn = sendingCipher && j === 0 ? 1 - (1 - this.returnRate) ** q.hand.length : 0;
+                const returnRate = this.returnRate + (this.canExchangeProbe(q) ? this.probeRate : 0);
+                const canReturn = sendingCipher && j === 0 ? 1 - (1 - returnRate) ** q.hand.length : 0;
                 const visible = (delivery === '文本' && this.transit?.swappedBy == null) || this.transit?.publicColor ||
                     knownTo.includes(q.i) || ((this.rulesVersion >= 12 || q.concealed) && this.hasSkill(q, '速譯'));
                 for (const role of this.factions) {
@@ -4271,6 +4282,10 @@
             const victim = this.players[Number(ans)];
             if (!victim || !victim.hand.length) return;
             if (skillName === '合謀') this.revealHero(actor, skillName);
+            return this.stealHandCards(actor, victim, skillName, count);
+        }
+
+        stealHandCards(actor, victim, skillName, count) {
             const take = Math.min(count, victim.hand.length, this.handSpace(actor));
             let stolen = 0;
             while (stolen < take) {
@@ -4714,6 +4729,7 @@
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
+                    this.rulesVersion >= 61 ? '【英雄本色】選一人放一張黑情報，再摸兩張牌。' :
                     this.rulesVersion >= 59 ? '【英雄本色】可在另一名存活角色面前放一張黑情報，並摸一張牌。' :
                     '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
                 const key = yield* this.ask(actor, prompt + hint, opts, { onDeath: !actor.alive });
@@ -4729,7 +4745,7 @@
             this.event('skill', actor, actor.hero + '以【' + skill + '】將黑情報置於' + target.hero + '面前' +
                 (rose ? '（本局剩 ' + actor.roseUsesLeft + ' 次）' : ''),
                 { skill, target: target.i, targets: [target.i], card: id, placing: true });
-            if (this.rulesVersion >= 59 && skill === '英雄本色' && actor.alive) yield* this.drawCards(actor, 1);
+            if (this.heroicDrawCount && skill === '英雄本色' && actor.alive) yield* this.drawCards(actor, this.heroicDrawCount);
             yield* this.receiveIntel(target, id, actor, { randomTarget: blind });
             return true;
         }
@@ -5457,13 +5473,13 @@
             const unified = this.rulesVersion >= 32;
             const spec = probeKinds[c.probe];
             const count = this.probeEffectCount(actor);
-            const converted = count === 2 && c.name === '退回';
+            const converted = c.name === '退回' && (count === 2 || this.canExchangeProbe(actor));
             const title = converted ? '試探' : c.probeTitle || c.name;
             const privateProbe = this.rulesVersion >= 9;
             // Snapshot the choice before any reveal, rescue or draw changes the public information.
             const history = this.rulesVersion >= 25 && actor.ai ? policy.probeHistory(this, actor, target, this.policyCounts) : null;
             actor.usedTurn.試探 = (actor.usedTurn.試探 || 0) + 1;
-            const condition = count === 2 ? D.skillsForVersion(this.rulesVersion).拷問 : unified ? c.shortRule :
+            const condition = count === 2 ? D.skillsForVersion(this.rulesVersion).拷問 : converted ? D.actionDescriptions.試探 : unified ? c.shortRule :
                 target.hero + '若是' + spec.targetRole + '，由他' + (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌');
             this.probeEvent('card', actor, target, actor.hero + '對' + target.hero + (converted ? '以【退回】當作' : '打出') + '【' + title + '】' +
                 (this.rulesVersion >= 7 ? '。' + condition + (unified ? '' : '。') : ''), {
@@ -5537,7 +5553,16 @@
                 this.probeEvent('probe', actor, target, text, {}, spec.targetRole, history);
             }
 
-            if (this.canDrawForInterrogation(actor)) {
+            if (this.rulesVersion >= 61 && this.hasSkill(actor, '拷問') && target.alive) {
+                const take = Math.min(2, target.hand.length, this.handSpace(actor));
+                if (take) {
+                    const ans = yield* this.ask(actor, '【拷問】要隨機抽取' + target.hero + '的 ' + take + ' 張手牌嗎？', [
+                        choice('yes', '發動【拷問】', this.handTheftTargetValue(actor, target) * take),
+                        choice('pass', '略過', 0.5)
+                    ]);
+                    if (ans === 'yes') this.stealHandCards(actor, target, '拷問', take);
+                }
+            } else if (this.canDrawForInterrogation(actor)) {
                 actor.lastInterrogationDrawTurn = this.turnNo;
                 yield* this.drawForSkill(actor, '拷問', 1);
             } else if (this.rulesVersion === 16 && this.hasSkill(actor, '拷問')) {
@@ -6129,7 +6154,8 @@
                     opts.push(choice('reject', tr.delivery === '直達' ? '拒收（退回' + sender.hero + '）' : '拒收（傳給下一家）', rejectScore));
                 }
 
-                const returns = holder.hand.filter((id) => this.cards[id].name === '退回');
+                const returns = holder.hand.filter(id => this.cards[id].name === '退回' ||
+                    (this.cards[id].name === '試探' && this.canExchangeProbe(holder)));
                 if (returns.length && !this.lockedSeats.has(holder.i) && (this.rulesVersion < 7 || tr.delivery !== '直達')) {
                     let reverseScore = rejectScore;
                     let effect, nextRecipient;
@@ -6142,9 +6168,14 @@
                         reverseScore = knows ? values[color] : meanValue(policy.prior, values);
                     }
                     for (const rid of returns) {
-                        opts.push(this.cardEffectChoice('tuihui/' + rid, '退回反傳 · ' + this.cardSummary(rid),
-                            reverseScore - 2 - this.handKeepValue(holder, rid, true) + this.interferenceDrawValue(holder, tr, '退回'),
-                            { card: rid, ...(this.rulesVersion >= 7 ? { nextRecipient } : {}) }, effect));
+                        const score = reverseScore - 2 - this.handKeepValue(holder, rid, true) + this.interferenceDrawValue(holder, tr, '退回');
+                        if (this.cards[rid].name === '試探') {
+                            opts.push(choice('tuihui/' + rid, '【探底】以【試探】當【退回】，' + effect, score,
+                                { card: rid, skill: '探底', as: '退回', nextRecipient, effect }));
+                        } else {
+                            opts.push(this.cardEffectChoice('tuihui/' + rid, '退回反傳 · ' + this.cardSummary(rid), score,
+                                { card: rid, ...(this.rulesVersion >= 7 ? { nextRecipient } : {}) }, effect));
+                        }
                     }
                 }
 
@@ -6178,12 +6209,13 @@
                 }
                 if (ans.startsWith('tuihui/')) {
                     const rid = Number(ans.split('/')[1]);
-                    const effect = opts.find((o) => o.key === ans).effect;
-                    const text = holder.hero + (effect ? '打出【退回】，' + effect :
+                    const { effect, nextRecipient, skill } = opts.find(o => o.key === ans);
+                    const text = holder.hero + (skill === '探底' ? '以【探底】將【試探】當作【退回】，' + effect :
+                        effect ? '打出【退回】，' + effect :
                         this.rulesVersion >= 4 ? '打出【退回】' : '打出【退回】，令情報反向傳回！');
                     this.event('card', holder, text, {
                         card: rid,
-                        as: '退回', ...(effect ? { effect, nextRecipient: opts.find((o) => o.key === ans).nextRecipient } : {})
+                        as: '退回', ...(skill ? { skill } : {}), ...(effect ? { effect, nextRecipient } : {})
                     });
                     if (!(yield* this.useFunctionCard(holder, rid, this.askNullify(holder, rid, '退回')))) {
                         return 'returned';
@@ -6323,7 +6355,7 @@
                         })
                     );
                 }
-                if (c.name === '退回' && p.i === this.turn && this.hasSkill(p, '探底') && others.length) {
+                if (this.rulesVersion < 59 && c.name === '退回' && p.i === this.turn && this.hasSkill(p, '探底') && others.length) {
                     const bestInfo = Math.max(...others.map(q => this.inquiryTargetScore(p, q)));
                     const draw = Math.min(this.interrogationDrawCount, this.handSpace(p) + 1, this.drawStock);
                     const score = bestInfo + 4 * (draw - 1) - oppLoss * 0.85;
@@ -6331,7 +6363,7 @@
                     opts.push(choice('use/探底/' + id, '【探底】查看一人的陣營，再摸' + amount, score,
                         { card: id, skill: '探底', mode: 'action', directTargets: others.map(q => q.i) }));
                 }
-                const convertedProbe = interrogate && c.name === '退回';
+                const convertedProbe = c.name === '退回' && (interrogate || this.canExchangeProbe(p));
                 if ((c.name === '試探' || convertedProbe) && others.length) {
                     const spec = probeKinds[c.probe];
                     const title = c.probeTitle || c.name;
@@ -6341,11 +6373,11 @@
                     const probeScore =
                         bestProbe - oppLoss * 0.85 - this.handKeepValue(p, id, true) - reserve - (p.usedTurn.試探 || 0) * 1.5;
                     opts.push(
-                        choice('use/試探/' + id, convertedProbe ? '【拷問】將【退回】當作【試探】使用' :
+                        choice('use/試探/' + id, convertedProbe ? (interrogate ? '【拷問】將【退回】當作【試探】使用' : '【探底】以【退回】當【試探】') :
                             interrogate ? '【拷問】試探，同陣營摸兩張，異陣營棄兩張' :
                             this.rulesVersion >= 7 ? '【' + title + '】' + c.shortRule : '功能 · ' + title, probeScore, {
                             card: id,
-                            ...(interrogate ? { skill: '拷問' } : {}),
+                            ...(interrogate ? { skill: '拷問' } : convertedProbe ? { skill: '探底' } : {}),
                             mode: 'action',
                             directTargets: others.map((q) => q.i)
                         })
@@ -6976,7 +7008,7 @@
             }
             const replacement = opt.key.startsWith('swap/') ? opt.card : null;
             if (this.transit && (opt.nextRecipient != null || replacement != null)) {
-                return { ...opt, preview: this.transitView(seat, opt.nextRecipient, replacement, card?.name) };
+                return { ...opt, preview: this.transitView(seat, opt.nextRecipient, replacement, opt.as || card?.name) };
             }
             if (opt.mode !== 'send') return opt;
             if (opt.directTargets) {
