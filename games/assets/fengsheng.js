@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 61;
+    const currentRulesVersion = 62;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1682,6 +1682,11 @@
                 actor.lastInterrogationDrawTurn !== this.turnNo;
         }
 
+        canInterrogate(actor, target) {
+            return this.rulesVersion >= 61 && this.hasSkill(actor, '拷問') && target.alive &&
+                (this.rulesVersion === 61 || (this.turn === actor.i && target.lastInterrogatedTurn !== this.turnNo));
+        }
+
         factionProbeValue(viewer, actor, target) {
             const castle = this.hasSkill(target, '城府') ? this.drawableCount(target, 2) : 0;
             const hand = target.hand.length + castle;
@@ -1716,7 +1721,7 @@
             }
             const actorAlly = this.allyProb(viewer, actor);
             const actorSpace = this.handSpace(actor) + Number(viewer.i === actor.i);
-            if (this.rulesVersion >= 61 && this.hasSkill(actor, '拷問')) {
+            if (this.canInterrogate(actor, target)) {
                 // The target discards first. Once the role is known, decline theft from an ally.
                 const take = Math.min(2, actorSpace, Math.max(0, hand - 1));
                 value += (2 * actorAlly - 1) * (1 - sameCamp) * take * 6.5;
@@ -5553,14 +5558,17 @@
                 this.probeEvent('probe', actor, target, text, {}, spec.targetRole, history);
             }
 
-            if (this.rulesVersion >= 61 && this.hasSkill(actor, '拷問') && target.alive) {
+            if (this.canInterrogate(actor, target)) {
                 const take = Math.min(2, target.hand.length, this.handSpace(actor));
                 if (take) {
                     const ans = yield* this.ask(actor, '【拷問】要隨機抽取' + target.hero + '的 ' + take + ' 張手牌嗎？', [
                         choice('yes', '發動【拷問】', this.handTheftTargetValue(actor, target) * take),
                         choice('pass', '略過', 0.5)
                     ]);
-                    if (ans === 'yes') this.stealHandCards(actor, target, '拷問', take);
+                    if (ans === 'yes') {
+                        const stolen = this.stealHandCards(actor, target, '拷問', take);
+                        if (stolen && this.rulesVersion >= 62) target.lastInterrogatedTurn = this.turnNo;
+                    }
                 }
             } else if (this.canDrawForInterrogation(actor)) {
                 actor.lastInterrogationDrawTurn = this.turnNo;
@@ -7087,6 +7095,7 @@
                         ...(this.rulesVersion < 3 ? { secretMission: showHero && p.hero ? secretMissions[p.hero] : null } : {}),
                         usedOnce: { ...p.usedOnce },
                         ...(usedTurnSkill ? { usedTurnSkill } : {}),
+                        ...(seat === this.turn && p.lastInterrogatedTurn === this.turnNo ? { interrogated: true } : {}),
                         ...(this.turn === p.i && p.usedTurn.愛情 ? { usedLove: true } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
                         ...(p.usedRoundBurn ? { usedRoundBurn: p.usedRoundBurn } : {}),

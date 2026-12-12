@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -761,7 +761,7 @@
         拷問: v59Skills.拷問 + '每個自己的回合首次成功結算【拷問】後，你摸一張牌。【拷問】不限發動次數，只有你的補牌效果每回合限一次。'
     };
     const autoBurn = '自己摸牌前，自動燒毀一張普通黑情報。';
-    const skills = {
+    const v61Skills = {
         ...v60Skills,
         鬼手: '限定技。佈局時，可將一張手牌直接放入任一人的情報區。',
         合謀: '佈局開始時，隨機抽取另一人的兩張手牌。',
@@ -787,6 +787,10 @@
         以假亂真: '你的黑情報算作己方真情報，三黑也不會陣亡。',
         捷報: '你收集到三張真情報就獲勝，紅藍可混搭。',
         易容: '自己回合內，可化身為另一名存活角色，保留手牌、情報與陣營。每輪一次。'
+    };
+    const skills = {
+        ...v61Skills,
+        拷問: v61Skills.拷問 + '自己的回合內，對每人限一次。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -871,7 +875,7 @@
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
-            version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : skills,
+            version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

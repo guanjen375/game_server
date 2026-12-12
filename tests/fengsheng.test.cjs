@@ -9668,3 +9668,62 @@ test('v61 拷問 respects the hand limit and skips empty targets without drawing
         assert.deepEqual(g.pile, [10]);
     }
 });
+
+test('v62 拷問 is once per target per own turn across 試探 and 探底, without limiting probes', () => {
+    const g = factionTable(62, '六姐', '大美女', '刀鋒', '老金');
+    const [six, , rival, other] = g.players;
+    six.hand = [63, 18, 64, 19];
+    rival.hand = [10, 11, 12, 13, 14, 15, 16, 17];
+    other.hand = [20, 21, 22];
+    g.pile = [0, 1, 2, 3, 4, 5];
+    const probe = (id, target) => {
+        choose(g, six, 'use/試探/' + id);
+        choose(g, six, target.i);
+        choose(g, target, target.hand[0]);
+    };
+    beginEffect(g, g.runTurn(six));
+    probe(63, rival);
+    choose(g, six, 'yes');
+    assert.equal(rival.hand.length, 5);
+    assert.equal(g.canInterrogate(six, rival), false);
+    assert.equal(g.view(six.i).players[rival.i].interrogated, true);
+    assert.equal(g.view(other.i).players[rival.i].interrogated, undefined);
+    probe(18, rival);
+    assert.equal(rival.hand.length, 4);
+    assert.equal(six.probeResults.get(rival.i).history.length, 2);
+    assert.ok(g.factionProbeValue(six, six, other) > g.factionProbeValue(six, six, rival));
+    probe(64, other);
+    choose(g, six, 'yes');
+    assert.equal(other.hand.length, 0);
+    beginEffect(g, g.runTurn(six));
+    assert.equal(g.view(six.i).players[rival.i].interrogated, undefined);
+    probe(19, rival);
+    choose(g, six, 'yes');
+    assert.deepEqual(g.events.filter(e => e.skill === '拷問').map(e => e.target), [rival.i, other.i, rival.i]);
+    assert.equal(rival.hand.length, 2); // Only one empty hand slot this turn.
+    assert.match(D.skillsForVersion(62).拷問, /對每人限一次/);
+    assert.doesNotMatch(D.skillsForVersion(61).拷問, /限一次/);
+});
+
+test('v62 empty targets and declining 拷問 leave it available for a later probe', () => {
+    const g = factionTable(62, '六姐', '大美女', '刀鋒', '老金');
+    const [six, ally, rival] = g.players;
+    six.hand = [63, 18, 64];
+    g.pile = [0, 1, 2, 3, 4, 5];
+    g.turn = ally.i;
+    assert.equal(g.canInterrogate(six, ally), false);
+    beginEffect(g, g.runTurn(six));
+    choose(g, six, 'use/試探/63');
+    choose(g, six, rival.i);
+    assert.ok(g.canInterrogate(six, rival));
+    choose(g, six, 'use/試探/18');
+    choose(g, six, ally.i);
+    choose(g, six, 'pass');
+    assert.ok(g.canInterrogate(six, ally));
+    choose(g, six, 'use/試探/64');
+    choose(g, six, ally.i);
+    assert.equal(ally.hand.length, 2);
+    choose(g, six, 'yes');
+    assert.equal(ally.hand.length, 0);
+    assert.equal(g.canInterrogate(six, ally), false);
+});

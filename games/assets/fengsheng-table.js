@@ -324,7 +324,7 @@
             pill('blue', '藍', c.藍, 3, wanted === '藍' && c.藍 >= 2) + pill('black', '黑', c.黑, 3, c.黑 >= 2) + breakdown;
     }
 
-    function seatHtml(p, v, me, isTarget, receiptCount, prediction, cards) {
+    function seatHtml(p, v, me, targetHint, prediction, cards) {
         const h = D.heroes[p.hero];
         const isActive = v.active === p.i && p.alive && !v.over;
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
@@ -338,8 +338,8 @@
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill) : p.concealed ? '潛伏' : '亮出';
         const statusText = !p.alive || v.over
             ? ''
-            : isTarget
-              ? receiptCount ? D.intelCountChange('若收下', receiptCount) : '點此指定'
+            : targetHint
+              ? targetHint
               : v.transit?.holder === p.i
                 ? '情報在面前'
                 : isResponding
@@ -352,7 +352,7 @@
             'seat',
             isActive ? 'active' : '',
             isResponding ? 'responding' : '',
-            isTarget ? 'target' : '',
+            targetHint ? 'target' : '',
             p.alive ? '' : 'dead',
             p.concealed ? 'concealed-agent' : ''
         ]
@@ -581,7 +581,7 @@
                     : eight
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
                     : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
-                if (version >= 61) $('privateProbeRules').textContent += '六姐可用【探底】互換【試探】和【退回】。試探結算後，可用【拷問】隨機抽取對方兩張手牌。';
+                if (version >= 61) $('privateProbeRules').textContent += '六姐可用【探底】互換【試探】和【退回】。【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 59) $('privateProbeRules').textContent += '六姐【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
                 $('deathRules').textContent = version >= 43
@@ -1117,8 +1117,14 @@
             const targetChoice = (i) => v.options.find((o) => o.key === String(i) && o.target === i);
             const isTarget = (i) => !playing && (targetChoice(i) || directOpt?.directTargets?.includes(i));
             const probs = this.predictionsAtEvent();
-            const renderSeat = (p) => seatHtml(p, v, this.seat, isTarget(p.i),
-                directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount, rolePrediction(probs?.[p.i], p.probeResult), this.cards);
+            const probing = directOpt?.key.startsWith('use/試探/') || v.prompt?.startsWith('【試探】');
+            const targetHint = (p) => {
+                if (!isTarget(p.i)) return '';
+                if (probing && p.interrogated) return '已拷問，僅試探';
+                const count = directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount;
+                return count ? D.intelCountChange('若收下', count) : '點此指定';
+            };
+            const renderSeat = (p) => seatHtml(p, v, this.seat, targetHint(p), rolePrediction(probs?.[p.i], p.probeResult), this.cards);
             const n = ps.length;
             const rivalOffsets = Array.from({ length: n - 1 }, (_, k) => n - 1 - k);
             $('field').classList.toggle('is-targeting', ps.some((p) => isTarget(p.i)));
