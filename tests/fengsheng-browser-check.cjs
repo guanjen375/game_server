@@ -785,7 +785,7 @@ async function checkInterrogation(page) {
         const g = game.match;
         const six = g.players[0];
         const target = g.players.find(p => p.ai && p.role === six.role && p.hero !== '情報處長');
-        const rival = g.players.find(p => p.role !== six.role && p.role !== '打醬油');
+        const rival = g.players.find(p => p.role !== six.role && p.role !== '打醬油' && !['情報處長', '老鬼'].includes(p.hero));
         target.hand = [];
         rival.hand = [4, 5, 6, 10, 11];
         const back = g.cards.find(c => c.name === '退回').id;
@@ -1690,7 +1690,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
         assert.match(await b.$eval('#roseBurnRules', el => el.textContent), /每滿兩次/);
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前/);
-        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。閃靈、貝雷帽限紅、藍陣營選用。');
+        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。閃靈、貝雷帽、黑玫瑰限紅、藍陣營選用。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -1790,16 +1790,16 @@ async function checkCardFaces(frame, regularColumns) {
         await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        // Three of the five remaining red/blue seats oppose us. Only six seats can hold the two soy BOTs.
+        // Three of the five remaining red/blue seats oppose us. Only five seats can hold the two soy BOTs.
         const openingBadges = await b.$$eval('#rivals .seat', seats => seats.map(el => ({
             hero: game.view.players[Number(el.dataset.seat)].hero, badge: el.querySelector('.identity').textContent
         })));
         assert.equal(openingBadges.length, 7);
         const opposing = myDealtRole === '潛伏戰線' ? '偏藍 ' : '偏紅 ';
-        const factionOnly = openingBadges.filter(p => ['閃靈', '貝雷帽'].includes(p.hero));
-        assert.equal(factionOnly.length, 1);
+        const factionOnly = openingBadges.filter(p => ['閃靈', '貝雷帽', '黑玫瑰'].includes(p.hero));
+        assert.deepEqual(factionOnly.map(p => p.hero).sort(), ['貝雷帽', '黑玫瑰'].sort());
         for (const p of openingBadges) {
-            assert.equal(p.badge, opposing + (p === factionOnly[0] ? '60%' : '40%'));
+            assert.equal(p.badge, factionOnly.includes(p) ? opposing + '60%' : '偏打醬油 40%');
         }
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
