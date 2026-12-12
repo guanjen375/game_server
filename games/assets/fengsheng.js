@@ -38,7 +38,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 56;
+    const currentRulesVersion = 57;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1135,10 +1135,26 @@
             return this.rulesVersion >= 21 && this.rulesVersion < 54 && viewer.i !== target.i && this.roleProbs(viewer)[target.i].打醬油 >= 0.9;
         }
 
-        loveThreat(viewer, target, givenRole, odds) {
+        // Red and blue gain no progress toward victory by eliminating a soy seat.
+        // Keep soy's probability mass unassigned so an uncertain target is worth less.
+        blackScoringRoles(role) {
+            return this.rulesVersion >= 57 && role !== soyRole ? campRoles : this.strategyFactions;
+        }
+
+        blackOpponentChance(role, odds) {
+            if (this.blackScoringRoles(role).includes(soyRole)) return 1 - odds[role];
+            return odds[role === campRoles[0] ? campRoles[1] : campRoles[0]];
+        }
+
+        avoidBlackAttack(role, odds) {
+            return this.rulesVersion >= 57 && role !== soyRole &&
+                odds[soyRole] >= Math.max(odds[campRoles[0]], odds[campRoles[1]]);
+        }
+
+        loveThreat(viewer, target, givenRole, odds, factions = this.strategyFactions) {
             if (this.rulesVersion < 31 || target.hero !== '大美女' || !target.alive || target.concealed || viewer.i === target.i) return 0;
             const blocker = this.isBlocker(viewer);
-            const rivals = this.rulesVersion >= 54 ? this.strategyFactions.filter(role => role !== viewer.role) :
+            const rivals = this.rulesVersion >= 54 ? factions.filter(role => role !== viewer.role) :
                 [viewer.role === campRoles[0] ? campRoles[1] : campRoles[0]];
             if (blocker && !this.blockerProgress(target)) return 0;
             if (givenRole && (blocker ? givenRole === '打醬油' : !rivals.includes(givenRole))) return 0;
@@ -1155,10 +1171,11 @@
             if (!q || !q.alive || q.i === actor.i || this.likelyIndependent(actor, q)) return -30;
             if (q.hero === '偽造師') return this.specialIntelValue(actor, q, '黑');
             if (this.isBlocker(actor)) return this.blockerIntelValue(actor, q, '黑', undefined, kill && this.rulesVersion >= 27);
+            const pr = this.roleProbs(actor)[q.i];
+            if (this.avoidBlackAttack(actor.role, pr)) return -30;
             // Passing beats an attack without an expected faction gain.
             if (kill && this.rulesVersion >= 21) return this.blackReceiptValue(actor, q, actor, undefined, this.rulesVersion >= 27) - 1;
             if ((this.rulesVersion >= 34 && this.intelCount(q, '黑') >= 2) || this.turnBurnSkill(q)) return this.blackReceiptValue(actor, q, actor);
-            const pr = this.roleProbs(actor)[q.i];
             const pAlly = this.allyProb(actor, q);
             if (pAlly >= 0.72) return -22;
             const qBlack = this.intelCount(q, '黑');
@@ -1186,8 +1203,7 @@
                     score += 1.5;
                 }
             } else {
-                const oppRole = actor.role === '潛伏戰線' ? '軍情處' : '潛伏戰線';
-                const pOpp = this.rulesVersion >= 54 ? 1 - pAlly : pr[oppRole] || 0;
+                const pOpp = this.blackOpponentChance(actor.role, pr);
                 const pBys = this.rulesVersion < 54 ? pr.打醬油 || 0 : 0;
                 score = pOpp * 8.0 + pBys * 4.8 - pAlly * 12.0 + danger * 0.75;
                 // Only focus-fire high-black targets once they are likely enemies or actively dangerous;
@@ -1211,7 +1227,7 @@
                 score -= 1.4;
             }
             score += Math.min(q.hand.length, 5) * 0.12;
-            return score + this.loveThreat(actor, q);
+            return score + this.loveThreat(actor, q, undefined, pr, this.blackScoringRoles(actor.role));
         }
 
         isBlocker(p) {
@@ -1252,14 +1268,16 @@
             }
             const shoot = this.canUseReceiptSkill(player, '英雄本色');
             if (!shoot && !(this.canUseReceiptSkill(player, '陽謀') && this.handSpace(player))) return 0;
-            const rivals = this.strategyFactions.filter(r => r !== role);
+            const factions = shoot ? this.blackScoringRoles(role) : this.strategyFactions;
+            const rivals = factions.filter(r => r !== role);
             const beliefs = this.roleProbs(viewer);
             const collector = this.assumedPlayer(player, role);
             let best = 0;
             for (const target of this.players) {
                 if (!target.alive || target.i === player.i) continue;
                 const odds = beliefs[target.i];
-                const priority = this.loveThreat(collector, target, undefined, odds);
+                if (shoot && this.avoidBlackAttack(role, odds)) continue;
+                const priority = this.loveThreat(collector, target, undefined, odds, factions);
                 if (shoot) {
                     if (this.rulesVersion >= 56 && target.hero === '偽造師') {
                         const wild = campRoles.reduce((sum, camp) => sum + odds[camp] * this.specialIntelValue(collector, target, '黑', camp), 0);
@@ -1372,7 +1390,8 @@
             const intended = this.rulesVersion >= 23 && rewarded && before < 2 && tr && sender?.i === tr.sender &&
                 (tr.informedClaim === q.i || (q.i === tr.sender && tr.delivery === '文本' && tr.faceUp)) &&
                 this.transitColor(tr, viewer === this.players[viewer.i] ? viewer.i : null) === '黑';
-            for (const role of this.strategyFactions) {
+            const factions = this.blackScoringRoles(viewer.role);
+            for (const role of factions) {
                 if (!roles[role] || (givenRole && givenRole !== role)) continue;
                 const stake = this.rulesVersion >= 54 ? this.winningProgress(q, role) : this.intelCount(q, campColors[role]);
                 const harm = (black) => this.blackIntelHarm(black, stake);
@@ -1393,8 +1412,7 @@
                 if (this.rulesVersion >= 34 && before >= 2 && q.i !== viewer.i && role === viewer.role) {
                     // A weak faction read is a poor reason to risk eliminating an ally.
                     // Only the ambiguous probability mass is charged. A verified target adds no uncertainty.
-                    const rival = role === campRoles[0] ? campRoles[1] : campRoles[0];
-                    cost += Math.min(roles[role], this.rulesVersion >= 54 ? 1 - roles[role] : roles[rival]) * harm(before);
+                    cost += Math.min(roles[role], this.blackOpponentChance(role, roles)) * harm(before);
                 }
                 if (stake >= 2 && !burnsOnUse) {
                     const otherCollectors = this.players.filter((p) => p.i !== q.i && p.alive && (this.rulesVersion >= 54 ? this.atMatchPoint(p, role) : this.intelCount(p, campColors[role]) >= 2));
@@ -1414,7 +1432,7 @@
                 }
                 value += role === viewer.role ? -cost : cost;
             }
-            return (givenRole ? (roles[givenRole] ? value / roles[givenRole] : 0) : value) + this.loveThreat(viewer, q, givenRole, roles);
+            return (givenRole ? (roles[givenRole] ? value / roles[givenRole] : 0) : value) + this.loveThreat(viewer, q, givenRole, roles, factions);
         }
 
         credibleWinningAlly(viewer, target) {
@@ -1837,7 +1855,6 @@
             if (love && this.rulesVersion >= 43) {
                 const ally = this.allyProb(actor, q);
                 if (ally < 0.6) return -Infinity;
-                const rival = campRoles.find(role => role !== actor.role);
                 const progress = this.winningProgress(q, actor.role);
                 const protectedUntilLove = !!priority && !(this.rulesVersion >= 53 && b === 1 && q.roseBurnPending && this.firstRoseIntel(q) != null);
                 const danger = this.blackIntelHarm(b - 1, progress) / 2 *
@@ -1866,7 +1883,7 @@
                     const kill = this.hasSkill(q, '擊殺');
                     const rose = this.hasSkill(q, '血染玫瑰') && q.roseUsesLeft > 0 && q.hand.length > 0;
                     if ((kill || rose) && this.alivePlayers().some(p => p.i !== q.i && p.hero !== '偽造師' &&
-                        this.intelCount(p, '黑') >= 2 && (this.rulesVersion >= 54 ? 1 - this.allyProb(actor, p) : this.roleProbs(actor)[p.i][rival]) >= 0.6))
+                        this.intelCount(p, '黑') >= 2 && this.blackOpponentChance(actor.role, this.roleProbs(actor)[p.i]) >= 0.6))
                         future += campProgressValue(true, 0) * (kill ? 1 : 0.5);
                     if (this.hasSkill(q, '密令') && q.hand.length && this.alivePlayers().some(p => p.i !== q.i &&
                         this.atMatchPoint(p, actor.role) && this.allyProb(actor, p) >= 0.6))
@@ -1875,6 +1892,7 @@
                     const prevention = this.rulesVersion >= 53 ? this.lovePreventionValue(actor, q) : 0;
                     return (danger + race + future + priority + prevention) * (0.75 + 0.25 * ally);
                 }
+                const rival = campRoles.find(role => role !== actor.role);
                 return (danger + future + priority) * (ally - this.roleProbs(actor)[q.i][rival]);
             }
             if (q.i === actor.i) {
@@ -2734,7 +2752,7 @@
             for (const q of this.alivePlayers()) {
                 if (q.i === sender.i || q.i === target.i || !q.hand.length) continue;
                 const intercept = 1 - (1 - interceptRate) ** q.hand.length;
-                noHostileCatch *= 1 - intercept * (1 - odds[q.i][sender.role]) * (1 - this.blackSupportCapacity(q));
+                noHostileCatch *= 1 - intercept * this.blackOpponentChance(sender.role, odds[q.i]) * (1 - this.blackSupportCapacity(q));
                 if (q.hero === '偽造師') {
                     for (const role of campRoles) {
                         if (role !== sender.role && this.oneFromWin(q, role, '黑')) forgeRisk += intercept * odds[q.i][role];
@@ -4602,9 +4620,9 @@
                     if (this.rulesVersion >= 34 && score > 0 && !this.isBlocker(actor) && q.hero !== '偽造師') {
                         const rival = actor.role === campRoles[0] ? campRoles[1] : campRoles[0];
                         const odds = this.roleProbs(actor)[q.i];
-                        const pursuing = this.rulesVersion >= 54 ? this.strategyFactions.some(role =>
+                        const pursuing = this.rulesVersion >= 54 ? this.blackScoringRoles(actor.role).some(role =>
                             role !== actor.role && odds[role] && this.winningProgress(q, role)) : this.winningProgress(q, rival);
-                        const hostile = this.rulesVersion >= 54 ? 1 - odds[actor.role] : odds[rival];
+                        const hostile = this.blackOpponentChance(actor.role, odds);
                         if (!pursuing && hostile <= 2 * odds[actor.role]) score = 0;
                     }
                     return choice(q.i, q.hero, score, { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) });

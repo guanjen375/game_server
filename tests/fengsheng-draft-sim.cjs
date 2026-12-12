@@ -48,6 +48,14 @@ class SimulationMatch extends Match {
         return removed;
     }
 
+    event(kind, actor, text, detail = {}) {
+        const id = super.event(kind, actor, text, detail);
+        // A sealed direct can be intercepted. Count the original address while the face is available.
+        if (kind === 'transmit' && detail.interceptOnly && this.cards[this.transit.cardId].color === '黑')
+            (this.blackOrders ||= new Set()).add(id);
+        return id;
+    }
+
     // Nobody is watching the simulation. Private UI timelines never feed gameplay.
     recordSeatReports() {}
 }
@@ -55,6 +63,24 @@ class SimulationMatch extends Match {
 const heroes = {}, neutralAppearances = {}, factionWins = {}, skipped = [];
 const roseUsage = { appearances: 0, neverUsed: 0, unusedChargesAtEnd: 0, firstUseTurnTotal: 0 };
 const urgentLove = { burns: 0, self: 0, oneBlackElsewhere: 0 };
+const blackTargets = Object.fromEntries(['英雄本色', '密令', '血染玫瑰'].map(skill => [skill, { ally: 0, rival: 0, soy: 0 }]));
+const maBlackReceipts = { games: 0, received: 0, fromSoy: 0 };
+function tallyBlackIntel(match, lineup) {
+    const ma = match.players.find(p => lineup[p.i] === '小馬哥' && D.campColors[p.role]);
+    if (ma) maBlackReceipts.games++;
+    for (const e of match.events) {
+        if (ma && e.kind === 'intel' && e.seat === ma.i && e.color === '黑') {
+            maBlackReceipts.received++;
+            if (match.players[e.from]?.role === '打醬油') maBlackReceipts.fromSoy++;
+        }
+        const skill = e.placing ? e.skill : match.blackOrders?.has(e.id) ? '密令' : null;
+        if (!blackTargets[skill]) continue;
+        const actor = match.players[e.seat], target = match.players[e.target];
+        if (!D.campColors[actor.role] || !actor.ai) continue;
+        const relation = target.role === actor.role ? 'ally' : D.campColors[target.role] ? 'rival' : 'soy';
+        blackTargets[skill][relation]++;
+    }
+}
 let totalTurns = 0, firstRoundWins = 0, botKillerAppearances = 0;
 const opening = () => ({ strengthGap: 0, score: 0, matchupCounts: model?.rules.map(() => 0) || [] });
 const openingTotals = { uniform: opening(), balanced: opening() };
@@ -91,6 +117,7 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
         skipped.push({ seed, turn: match.turnNo, steps: match.actions.length });
         continue;
     }
+    tallyBlackIntel(match, lineup);
     const rose = match.players.find(p => lineup[p.i] === '黑玫瑰');
     if (rose && version >= 45) {
         roseUsage.appearances++;
@@ -121,5 +148,5 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
 }
 for (const row of Object.values(heroes)) row.winRate = 100 * row.wins / row.games;
 console.log(JSON.stringify({ mode, version, firstSeed, games, maxSteps, completed: games - skipped.length,
-    skipped, heroes, neutralAppearances, botKillerAppearances, factionWins, totalTurns, firstRoundWins,
+    skipped, heroes, neutralAppearances, botKillerAppearances, factionWins, totalTurns, firstRoundWins, blackTargets, maBlackReceipts,
     ...(version >= 45 ? { roseUsage, urgentLove } : {}), ...(balanced && model ? { openingTotals } : {}) }, null, 2));

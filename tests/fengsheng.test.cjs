@@ -9023,3 +9023,86 @@ test('v56 the perfume BOT opens blocked draw slots with expendable cards and kee
     choose(g, p, 'pass');
     assert.equal(p.hand.length, 3);
 });
+
+test('v57 red and blue aim 英雄本色, black 密令 and 血染玫瑰 at a rival over a known soy seat with two black', () => {
+    const black = D.cards.find(c => c.name === '直達情報' && c.color === '黑').id;
+    for (const version of [56, 57]) for (const hero of ['小馬哥', '刀鋒', '黑玫瑰']) for (const blue of [false, true]) {
+        const g = factionTable(version, '六姐', blue ? '老金' : hero, blue ? hero : '老金', '老鬼', '大美女', '老槍', '致命香水', '情報處長');
+        const actor = g.players[blue ? 2 : 1], rival = g.players[blue ? 1 : 2], soy = g.players[4];
+        actor.hand = [black];
+        rival.intel = [D.cards.find(c => c.color === D.campColors[rival.role]).id];
+        const benefit = g.blackSkillBenefit(actor, actor, actor.role);
+        soy.intel = D.blackMarkers[soy.i].slice(0, 2);
+        if (version === 57) {
+            assert.equal(g.blackReceiptValue(actor, soy, actor), 0);
+            assert.ok(g.attackTargetScore(actor, soy) <= 0);
+            assert.equal(g.blackSkillBenefit(actor, actor, actor.role), benefit);
+        }
+        // 血染玫瑰 already requires a credible red or blue threat in v56.
+        const target = version === 56 && hero !== '黑玫瑰' ? soy : rival;
+        if (hero === '小馬哥') {
+            beginEffect(g, g.placeBlackIntel(actor, '英雄本色'));
+        } else {
+            beginEffect(g, g.runTurn(actor));
+            choose(g, actor, hero === '刀鋒' ? 'send/' + black : 'skill/血染玫瑰');
+        }
+        assert.equal(g.bot().key, String(target.i), hero + ' v' + version + ' ' + actor.role);
+        if (hero === '刀鋒') {
+            choose(g, actor, g.bot().key);
+            assert.equal(g.bot().key, 'seal');
+        }
+    }
+});
+
+test('v57 black attacks use inferred rival odds and do not count soy collection as a threat', () => {
+    const g = factionTable(57, '六姐', '小馬哥', '老金', '老鬼', '情報處長', '老槍', '致命香水', '刀鋒');
+    const [, ma, hiddenRival, knownRival, hiddenSoy] = g.players;
+    for (const i of [2, 4, 7]) g.publicClues[i].confirmed = null;
+    for (const p of [hiddenRival, hiddenSoy, knownRival]) p.intel = D.blackMarkers[p.i].slice(0, 1);
+    const odds = g.roleProbs(ma)[hiddenRival.i];
+    assert.ok(odds.軍情處 > 0 && odds.軍情處 < odds.打醬油);
+    assert.equal(g.attackTargetScore(ma, hiddenRival), g.attackTargetScore(ma, hiddenSoy));
+    assert.ok(g.attackTargetScore(ma, hiddenRival) <= 0);
+    assert.ok(g.blackReceiptValue(ma, hiddenRival, ma) > 0);
+    assert.ok(g.blackReceiptValue(ma, hiddenRival, ma) < g.blackReceiptValue(ma, knownRival, ma));
+    beginEffect(g, g.placeBlackIntel(ma, '英雄本色'));
+    assert.equal(g.bot().key, String(knownRival.i));
+
+    const table = factionTable(57, '六姐', '小馬哥', '老金', '老鬼', '情報處長', '老槍', '致命香水', '刀鋒');
+    const [, shooter, , , collector] = table.players;
+    for (const i of [0, 2, 3, 4]) table.publicClues[i].confirmed = null;
+    collector.intel = [D.cards.find(c => c.color === '紅').id];
+    assert.ok(table.attackTargetScore(shooter, collector) > 0);
+    beginEffect(table, table.placeBlackIntel(shooter, '英雄本色'));
+    assert.equal(table.prompt.options.find(o => o.key === String(collector.i)).score, 0);
+});
+
+test('v57 小馬哥 can pass when the only tempting target was privately probed as soy', () => {
+    const g = factionTable(57, '六姐', '小馬哥', '老金', '老鬼', '大美女', '老槍', '致命香水', '情報處長');
+    const [, ma, , , soy] = g.players;
+    for (const clue of g.publicClues) clue.confirmed = null;
+    ma.probeResults.set(soy.i, { role: '打醬油' });
+    ma.intel = D.blackMarkers[ma.i].slice(0, 1);
+    soy.intel = D.blackMarkers[soy.i].slice(0, 2);
+    soy.hand = D.cards.slice(0, 5).map(c => c.id);
+    assert.equal(g.blackReceiptValue(ma, soy, ma), 0);
+    beginEffect(g, g.placeBlackIntel(ma, '英雄本色'));
+    assert.equal(g.bot().key, 'pass');
+    choose(g, ma, 'pass');
+    assert.equal(g.intelCount(soy, '黑'), 2);
+});
+
+test('v57 a soy 小馬哥 still defends against either color and supports the other soy BOT', () => {
+    for (const i of [1, 2]) {
+        const g = factionTable(57, '六姐', '老金', '老鬼', '情報處長', '小馬哥', '老槍', '致命香水', '禮服蒙面人');
+        const ma = g.players[4], partner = g.players[7], target = g.players[i];
+        target.intel = D.cards.filter(c => c.color === D.campColors[target.role]).slice(0, 2).map(c => c.id);
+        const black = D.cards.find(c => c.name === '直達情報' && c.color === '黑').id;
+        ma.hand = [black];
+        g.pile = D.cards.filter(c => c.id !== black && !target.intel.includes(c.id)).slice(0, 8).map(c => c.id);
+        assert.ok(g.directSendTargetScore(ma, partner, black) > g.directSendTargetScore(ma, g.players[3], black));
+        partner.intel = D.blackMarkers[partner.i].slice(0, 2);
+        beginEffect(g, g.placeBlackIntel(ma, '英雄本色'));
+        assert.equal(g.bot().key, String(target.i));
+    }
+});
