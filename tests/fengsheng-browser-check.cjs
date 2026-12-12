@@ -305,6 +305,27 @@ async function checkEndTurnDiscard(page) {
     assert.equal(await page.evaluate(() => game.match.turnNo), 2);
 }
 
+async function checkPerfumeDraw(page) {
+    const { old, incoming } = await page.evaluate(() => {
+        game.start(132);
+        game.choose({ hero: '致命香水' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+        return { old: [...game.match.players[0].hand], incoming: game.match.pile.slice(-2).reverse() };
+    });
+    assert.equal(old.length, 3);
+    assert.match(await page.$eval('#decision', el => el.textContent), /調香.*至多 2 張/);
+    const keep = '#actions [data-choice="pass"]', discard = '#actions [data-choice="discard/' + old[0] + '"]';
+    await checkViewport(page, ['#hand [data-card]', keep]);
+    await page.click('#hand [data-card="' + old[0] + '"]');
+    await checkViewport(page, [discard, keep]);
+    await page.click(discard);
+    await page.waitForFunction(() => game.view.prompt.includes('已棄 1 張'));
+    await page.click(keep);
+    await page.waitForFunction(() => game.view.phase === '佈局');
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [...old.slice(1), ...incoming]);
+}
+
 async function checkPrivateProbe(page) {
     const card = await page.evaluate(() => {
         const lineup = ['刀鋒', '黑玫瑰', '老金', '六姐', '小馬哥', '閃靈'];
@@ -1785,6 +1806,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkJinRefill(b);
         await checkJinGift(b);
         await checkEndTurnDiscard(b);
+        await checkPerfumeDraw(b);
         await checkDirectSendAndSwap(b);
         await checkBladeSeal(b);
         await checkRecipientPreview(b);

@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -516,7 +516,8 @@
         skills: [skill], i: v32Agents.length + index
     }));
     const v37Agents = [...v32Agents, ...specialAgents];
-    const agents = v37Agents.map(a => a.name === '刀鋒' ? { ...a, skills: [...a.skills, '密令'] } : a);
+    const v55Agents = v37Agents.map(a => a.name === '刀鋒' ? { ...a, skills: [...a.skills, '密令'] } : a);
+    const agents = v55Agents.map(a => a.name === '致命香水' ? { ...a, skills: [...a.skills, '調香'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
@@ -524,6 +525,7 @@
     const v26Heroes = Object.fromEntries(v26Agents.map(a => [a.name, a]));
     const v32Heroes = Object.fromEntries(v32Agents.map(a => [a.name, a]));
     const v37Heroes = Object.fromEntries(v37Agents.map(a => [a.name, a]));
+    const v55Heroes = Object.fromEntries(v55Agents.map(a => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     function humanOnlyClassicHeroes(version = Infinity) {
@@ -728,10 +730,14 @@
         偷天: '自己回合摸牌前，可指定一名其他存活角色，從他面前選一張真情報收入手牌。若他有手牌且你還有空位，接著從他手中隨機抽一張。',
         陰謀: v49Skills.陰謀 + '你打出的每張【真偽莫辨】只在開始分配情報時觸發一次。'
     };
-    const skills = {
+    const v55Skills = {
         ...v51Skills,
         ...receiptSkills(turnBurnRule + roseTurnBurnRule),
         血染玫瑰: v45Skills.血染玫瑰 + roseRemovalRule + '置入與因此陣亡時均略過收黑技能。'
+    };
+    const skills = {
+        ...v55Skills,
+        調香: '每次從牌庫摸牌前，你可以先棄置至多等同本次應摸張數的手牌，再依原效果摸牌，手牌上限八張。自己的摸牌階段與回合外摸牌皆可發動。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -805,7 +811,7 @@
         factionOnlyBotHeroes,
         canDraftHero,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
-            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : byName,
+            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
@@ -813,7 +819,7 @@
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
-            version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : skills,
+            version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

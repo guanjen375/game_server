@@ -1355,7 +1355,7 @@
             let opts = v.options;
             if (this.selected != null && selectedUses.length) {
                 opts = opts.filter((o) => o.card === this.selected || o.key === 'pass');
-            } else if (v.phase === '棄牌') {
+            } else if (v.phase === '棄牌' || (me.skills?.includes('調香') && opts.some(o => o.mode === 'discard'))) {
                 opts = opts.filter((o) => o.card == null);
             } else if (v.phase === '佈局' && opts.some((o) => o.mode === 'send')) {
                 // Keep only character active skills in the bar until a hand card is clicked

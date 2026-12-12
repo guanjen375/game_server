@@ -8837,3 +8837,189 @@ test('v54 soy support skills prioritize their recognized teammate and 狙擊 def
         assert.equal(g.winner, null);
     }
 });
+
+test('v56 black-receipt heroes normally claim blind intel, but can pass a winning return or refuse a lethal black', () => {
+    const direct = color => D.cards.find(c => c.name === '直達情報' && c.color === color).id;
+    for (const hero of ['小馬哥', '怪盜九九', '禮服蒙面人']) {
+        let blindScores;
+        for (const [color, seen, black, winningPass, expected] of [
+            ['紅', false, 0, false, 'accept'], ['藍', false, 0, false, 'accept'], ['黑', false, 0, false, 'accept'],
+            ['黑', true, 1, false, 'accept'], ['黑', true, 2, false, 'reject'], ['紅', true, 0, true, 'reject']
+        ]) {
+            const g = factionTable(56, '六姐', hero, '老金', '老鬼', '情報處長', '老槍', '大美女', '刀鋒');
+            const [ally, holder, rival] = g.players, sender = winningPass || black ? ally : rival;
+            const id = direct(color);
+            sender.hand = [id, 0, 1];
+            if (winningPass) ally.intel = D.cards.filter(c => c.color === '紅' && c.id !== id).slice(0, 2).map(c => c.id);
+            holder.intel = D.blackMarkers[holder.i].slice(0, black);
+            beginEffect(g, g.transmitIntel(sender, id, holder.i));
+            assert.equal(g.prompt.seat, holder.i);
+            if (seen) {
+                g.transit.knownTo.push(holder.i);
+                beginEffect(g, g.holderDecide(holder, sender));
+            } else {
+                const scores = g.prompt.options.map(o => [o.key, o.score]);
+                if (blindScores) assert.deepEqual(scores, blindScores);
+                blindScores = scores;
+            }
+            assert.equal(g.bot().key, expected, hero + ' with ' + black + ' black receiving ' + color);
+        }
+    }
+});
+
+test('v56 小馬哥 takes a lethal black to eliminate the last rival and 禮服 values his death draw', () => {
+    const g = factionTable(56, '六姐', '小馬哥', '老金', '老鬼', '情報處長', '老槍', '大美女', '刀鋒');
+    const [sender, ma, rival] = g.players;
+    for (const i of [3, 6]) g.players[i].alive = false;
+    const id = D.cards.find(c => c.name === '直達情報' && c.color === '黑').id;
+    ma.intel = D.blackMarkers[ma.i].slice(0, 2);
+    rival.intel = D.blackMarkers[rival.i].slice(0, 2);
+    sender.hand = [id];
+    beginEffect(g, g.transmitIntel(sender, id, ma.i));
+    g.transit.knownTo.push(ma.i);
+    const decision = g.holderDecide(ma, sender).next().value;
+    assert.ok(decision.options.find(o => o.key === 'accept').score > decision.options.find(o => o.key === 'reject').score);
+    choose(g, ma, 'accept');
+    assert.equal(ma.alive, false);
+    assert.equal(g.bot().key, String(rival.i));
+    choose(g, ma, g.bot().key);
+    assert.equal(rival.alive, false);
+    assert.equal(g.winner, sender.role);
+
+    const other = factionTable(56, '禮服蒙面人', '老金', '六姐', '刀鋒', '老鬼', '致命香水', '大美女', '情報處長');
+    const mask = other.players[0];
+    mask.hand = D.cards.slice(0, 8).map(c => c.id);
+    mask.intel = D.blackMarkers[mask.i].slice(0, 2);
+    assert.ok(other.blackSkillBenefit(mask, mask, mask.role, true) > 0);
+    assert.equal(other.blackSkillBenefit(mask, mask, mask.role), 0);
+});
+
+test('v56 a black direct is addressed to a trusted black processor and still benefits an intercepting Forger at match point', () => {
+    const black = D.cards.find(c => c.name === '直達情報' && c.color === '黑').id;
+    const red = D.cards.find(c => c.name === '直達情報' && c.color === '紅').id;
+    for (const hero of ['小馬哥', '怪盜九九', '禮服蒙面人', '偽造師', '大美女']) {
+        const g = factionTable(56, '六姐', hero, '老金', '老鬼', '情報處長', '譯電員', '老槍', '刀鋒');
+        const [sender, target, rival] = g.players;
+        if (hero === '偽造師') {
+            target.ai = false;
+            assert.ok(g.assignHero(target, hero));
+        }
+        const deck = D.cards.filter(c => c.id !== black && c.id !== red).map(c => c.id);
+        for (const p of g.players.slice(1)) p.hand = deck.splice(0, 3);
+        g.pile = deck;
+        sender.hand = [black, red];
+        const score = () => g.directSendTargetScore(sender, target, black);
+        assert.ok(score() > g.directSendTargetScore(sender, rival, black), hero);
+        assert.ok(score() > g.directSendTargetScore(sender, target, red), hero);
+        const collector = g.players[5];
+        collector.intel = D.cards.filter(c => c.color === '紅' && c.id !== red).slice(0, 2).map(c => c.id);
+        assert.ok(g.directSendTargetScore(sender, collector, red) > score(), 'a credible winning direct takes priority');
+        collector.intel = [];
+        beginEffect(g, g.runTurn(sender));
+        choose(g, sender, 'send/' + black);
+        assert.equal(g.bot().key, String(target.i), hero);
+        if (hero === '偽造師') continue;
+        const safe = score();
+        rival.ai = false;
+        g.setActiveHero(rival, '偽造師');
+        rival.intel = D.cards.filter(c => c.color === '藍').slice(0, 2).map(c => c.id);
+        assert.ok(score() < safe);
+        assert.ok(score() < g.directSendTargetScore(sender, target, red));
+        target.intel = D.blackMarkers[target.i].slice(0, 2);
+        assert.ok(g.blackReceiptValue(sender, target, sender) < 0, 'ordinary third black threatens the ally');
+    }
+});
+
+test('v56 an intercepted black direct to a teammate settles as black on the rival', () => {
+    const g = factionTable(56, '六姐', '禮服蒙面人', '老金', '老鬼', '刀鋒', '大美女', '老槍', '情報處長');
+    const [sender, ally, rival] = g.players;
+    const black = D.cards.find(c => c.name === '直達情報' && c.color === '黑').id;
+    const intercept = D.cards.find(c => c.name === '截獲').id;
+    sender.hand = [black];
+    rival.hand = [intercept];
+    beginEffect(g, g.transmitIntel(sender, black, ally.i));
+    choose(g, ally, 'accept');
+    choose(g, rival, 'intercept/' + intercept);
+    assert.deepEqual(rival.intel, [black]);
+    assert.equal(g.intelCount(rival, '黑'), 1);
+    assert.deepEqual(ally.intel, []);
+});
+
+test('v56 調香 on a full turn-start hand can discard zero, one or two old cards before drawing', () => {
+    assert.deepEqual(D.heroesForVersion(55).致命香水.skills, ['攻守兼備']);
+    assert.deepEqual(D.heroesForVersion(56).致命香水.skills, ['攻守兼備', '調香']);
+    assert.match(D.skillsForVersion(56).調香, /摸牌前.*棄置/);
+    for (const count of [0, 1, 2]) {
+        const g = factionTable(56, '致命香水'), p = g.players[0];
+        const ids = D.cards.slice(0, 11).map(c => c.id), old = ids.slice(0, 8), draws = ids.slice(8);
+        p.hand = [...old];
+        g.pile = [...draws].reverse();
+        beginEffect(g, g.runTurn(p));
+        assert.equal(g.phase, '摸牌');
+        assert.match(g.prompt.text, /【調香】.*至多 2 張/);
+        assert.deepEqual(g.view(1).options, []);
+        assert.equal(g.move(p.i, { key: 'discard/' + draws[0] }), false);
+        for (let i = 0; i < count; i++) {
+            assert.equal(g.pile.at(-1), draws[0]);
+            choose(g, p, 'discard/' + old[i]);
+        }
+        if (count < 2) choose(g, p, 'pass');
+        assert.equal(g.phase, '佈局');
+        assert.deepEqual(p.hand, [...old.slice(count), ...draws.slice(0, count)]);
+        assert.deepEqual(g.discard, old.slice(0, count));
+        assert.equal(g.events.filter(e => e.kind === 'draw').at(-1).count, count);
+    }
+});
+
+test('v56 調香 covers successful interference, private allied probes, 死亡贈牌 and a refill to eight', () => {
+    const g = factionTable(56, '老金', '致命香水', '禮服蒙面人'), [jin, p, mask] = g.players;
+    const ids = D.cards.slice(0, 25).map(c => c.id);
+    p.hand = ids.slice(0, 8);
+    g.pile = ids.slice(8);
+    beginEffect(g, g.afterInterference(p, { sender: mask.i }, '截獲'));
+    assert.match(g.prompt.text, /【調香】.*至多 2 張/);
+    choose(g, p, 'discard/' + p.hand[0]);
+    choose(g, p, 'pass');
+    assert.equal(p.hand.at(-1), ids[24]);
+    const logStart = g.events.length;
+    const probe = D.cards.find(c => c.name === '試探').id;
+    beginEffect(g, g.resolveProbe(jin, probe, p));
+    assert.match(g.prompt.text, /【調香】.*至多 1 張/);
+    choose(g, p, 'discard/' + p.hand[0]);
+    assert.equal(p.hand.at(-1), ids[23]);
+    assert.ok(g.events.slice(logStart).every(e => e.skill !== '調香' && e.kind !== 'draw' && e.card == null));
+    assert.equal(p.probeResults.get(jin.i).role, p.role);
+    beginEffect(g, g.grantDraw(mask, '英雄', true));
+    assert.ok(g.prompt.options.some(o => o.key === String(p.i)), 'a full perfume hand can receive 英雄');
+    choose(g, mask, p.i);
+    assert.match(g.prompt.text, /【調香】.*至多 3 張/);
+    choose(g, p, 'pass');
+    p.hand = p.hand.slice(0, 6);
+    const old = [...p.hand], top = g.pile.slice(-4).reverse();
+    g.turn = jin.i;
+    g.turnNo++;
+    beginEffect(g, g.triggerQizu(jin, '干擾'));
+    choose(g, jin, p.i);
+    for (const id of old.slice(0, 2)) choose(g, p, 'discard/' + id);
+    assert.deepEqual(p.hand, [...old.slice(2), ...top]);
+});
+
+test('v56 the perfume BOT opens blocked draw slots with expendable cards and keeps its final contest card', () => {
+    const g = factionTable(56, '致命香水'), p = g.players[0];
+    const intercept = D.cards.find(c => c.name === '截獲').id;
+    const filler = D.cards.filter(c => c.name === '直達情報').slice(0, 7).map(c => c.id);
+    p.hand = [intercept, ...filler];
+    beginEffect(g, g.drawCards(p, 2));
+    for (let i = 0; i < 2; i++) {
+        const key = g.bot().key;
+        assert.ok(filler.some(id => key === 'discard/' + id));
+        choose(g, p, key);
+    }
+    assert.equal(p.hand.length, 8);
+    assert.ok(p.hand.includes(intercept));
+    p.hand = [intercept];
+    beginEffect(g, g.drawCards(p, 2));
+    assert.equal(g.bot().key, 'pass');
+    choose(g, p, 'pass');
+    assert.equal(p.hand.length, 3);
+});
