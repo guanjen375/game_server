@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -746,13 +746,18 @@
         ...v55Skills,
         調香: '每次從牌庫摸牌前，你可以先棄置至多等同本次應摸張數的手牌，再依原效果摸牌，手牌上限八張。自己的摸牌階段與回合外摸牌皆可發動。'
     };
-    const skills = {
+    const v59Skills = {
         ...v58Skills,
         英雄本色: '每次獲得普通黑情報，你可在另一名存活角色面前放一張黑情報。若因此陣亡，仍可放黑。存活時，每次發報傳出黑情報或以本技能放黑，立即摸一張牌。' + turnBurnRule + roseTurnBurnRule,
         血染玫瑰: '自己回合開始時，可在一名存活角色（可選自己）面前直接放一張玫瑰黑情報，無須出牌或翻牌。每局限三次。' + roseRemovalRule + '置入與因此陣亡時均略過收黑技能。',
         拷問: '佈局階段可將【退回】當作【試探】使用。每次你使用【試探】，私下查明目標陣營。同陣營的目標摸兩張牌，不同陣營的目標自行棄置兩張手牌，手牌不足兩張則全棄。'
     };
-    delete skills.探底;
+    delete v59Skills.探底;
+    const skills = {
+        ...v59Skills,
+        英雄本色: '每次獲得普通黑情報，你可在另一名存活角色面前放一張黑情報。若因此陣亡，仍可放黑。存活時，每次以【英雄本色】放黑，立即摸一張牌。一般發報傳黑不摸牌。' + turnBurnRule + roseTurnBurnRule,
+        拷問: v59Skills.拷問 + '每個自己的回合首次成功結算【拷問】後，你摸一張牌。【拷問】不限發動次數，只有你的補牌效果每回合限一次。'
+    };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
     const handLimitLabel = limit => ({ 6: '六張', 8: '八張' })[limit];
@@ -834,7 +839,8 @@
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
-            version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills : version < 59 ? v58Skills : skills,
+            version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
+            version < 59 ? v58Skills : version < 60 ? v59Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

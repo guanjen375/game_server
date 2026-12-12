@@ -790,7 +790,7 @@ async function checkInterrogation(page) {
         rival.hand = [4, 5, 6];
         const back = g.cards.find(c => c.name === '退回').id;
         six.hand = [back, 0, 63];
-        g.pile = [7, 8, 9];
+        g.pile = [3, 7, 8, 9];
         g.prompt.options = g.buildPlayOptions(six);
         game.refresh(g.view(six.i), true);
         return { back, camp: target.camp, ally: target.i, rival: rival.i };
@@ -802,18 +802,21 @@ async function checkInterrogation(page) {
     const action = '#actions [data-choice="use/試探/' + back + '"]';
     assert.match(await page.$eval(action, el => el.textContent), /拷問.*退回.*試探/);
     await page.click(action);
-    assert.match(await page.$eval('#decision', el => el.textContent), /同陣營摸兩張.*異陣營棄兩張.*只有你會得知他的陣營/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /同陣營摸兩張.*異陣營棄兩張.*只有你會得知他的陣營.*結算後你再摸一張/);
     await page.click('#rivals .seat.target[data-seat="' + ally + '"]');
     await page.waitForFunction(() => !game.running && !game.items.length && game.view.phase === '佈局');
     assert.equal(await page.evaluate(i => game.view.players[i].handCount, ally), 2);
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 63, 7]);
+    assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /拷問本回合補牌已用/);
     assert.equal(await page.$eval('#rivals [data-seat="' + ally + '"] .identity', el => el.textContent), '私查確認・' + camp);
     await page.click('#hand [data-card="63"]');
     const probe = '#actions [data-choice="use/試探/63"]';
     assert.match(await page.$eval(probe, el => el.textContent), /拷問.*同陣營摸兩張.*異陣營棄兩張/);
     await page.click(probe);
+    assert.doesNotMatch(await page.$eval('#decision', el => el.textContent), /結算後你再摸一張/);
     await page.click('#rivals .seat.target[data-seat="' + rival + '"]');
     await page.waitForFunction(i => !game.running && !game.items.length && game.view.players[i].handCount === 1, {}, rival);
-    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0]);
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 7]);
 }
 
 async function checkLove(page) {
@@ -1734,9 +1737,9 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#detailDialog [data-close]');
         await b.evaluate(() => game.start(1));
         for (const [hero, rule] of [
-            ['小馬哥', /發報傳出黑情報或以本技能放黑.*摸一張牌/], ['閃靈', /狙擊.*每局可用兩次.*判定勝負或陣亡前/], ['黑玫瑰', /血染玫瑰.*回合開始.*每局限三次/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得普通黑情報/],
+            ['小馬哥', /以【英雄本色】放黑.*摸一張牌.*一般發報傳黑不摸牌/], ['閃靈', /狙擊.*每局可用兩次.*判定勝負或陣亡前/], ['黑玫瑰', /血染玫瑰.*回合開始.*每局限三次/], ['怪盜九九', /傳出一張情報.*陽謀.*獲得普通黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
-            ['六姐', /拷問.*退回.*試探.*同陣營的目標摸兩張牌.*不同陣營的目標自行棄置兩張手牌/],
+            ['六姐', /拷問.*退回.*試探.*同陣營的目標摸兩張牌.*不同陣營的目標自行棄置兩張手牌.*首次成功結算.*摸一張牌.*不限發動次數/],
             ['職業殺手', /擊殺.*只有大美女的【愛情】能燒毀.*直接陣亡/],
             ['老槍', /指定一名其他存活角色.*抽取他的兩張手牌/], ['大美女', /愛情.*佈局階段限一次.*可選自己.*燒毀.*摸兩張牌.*【擊殺】與【血染玫瑰】/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]

@@ -9357,7 +9357,7 @@ test('v59 六姐 probes with 退回 or 試探, giving an ally two cards or makin
     assert.equal(g.view(six.i).players[ally.i].probeResult.role, ally.role);
     assert.equal(g.view(other.i).players[ally.i].probeResult, undefined);
     assert.equal(g.view(other.i).events.find(e => e.as === '試探').card, undefined);
-    assert.equal(g.view(six.i).events.find(e => e.as === '試探').effect, D.skills.拷問);
+    assert.equal(g.view(six.i).events.find(e => e.as === '試探').effect, D.skillsForVersion(59).拷問);
     assert.deepEqual(listener.hand, [9]);
     choose(g, six, 'use/試探/63');
     choose(g, six, rival.i);
@@ -9449,4 +9449,93 @@ test('v59 拷問 resolves 城府 first, offers one two-card 調香, and treats t
     choose(table, rival, table.bot().key);
     assert.deepEqual(rival.hand, []);
     assert.deepEqual(actor.hand, []);
+});
+
+test('v60 小馬哥 only draws for a successful 英雄本色 placement, including after his own black returns', () => {
+    for (const delivery of ['直達', '密電', '文本']) {
+        const g = factionTable(60, '小馬哥', '大美女');
+        const [ma, ally] = g.players;
+        const id = D.cards.find(c => c.delivery === delivery && c.color === '黑').id;
+        ma.hand = [id];
+        g.pile = [0];
+        beginEffect(g, g.transmitIntel(ma, id, delivery === '直達' ? ally.i : null));
+        assert.deepEqual(ma.hand, []);
+        choose(g, ally, 'accept');
+        assert.deepEqual(ally.intel, [id]);
+        assert.deepEqual(g.pile, [0]);
+        assert.ok(!g.events.some(e => e.skill === '英雄本色'));
+    }
+    for (const activate of [false, true]) {
+        const g = factionTable(60, '小馬哥', '大美女', '刀鋒');
+        const [ma, ally, rival] = g.players;
+        ma.hand = [11];
+        g.pile = [0, 1];
+        beginEffect(g, g.transmitIntel(ma, 11, ally.i));
+        choose(g, ally, 'reject');
+        assert.deepEqual(ma.hand, []);
+        choose(g, ma, activate ? rival.i : 'pass');
+        assert.deepEqual(ma.hand, activate ? [1] : []);
+        assert.equal(rival.intel.length, Number(activate));
+        beginEffect(g, g.receiveIntel(ma, 10, rival));
+        choose(g, ma, rival.i);
+        assert.deepEqual(ma.hand, activate ? [1, 0] : [1]);
+        assert.equal(rival.intel.length, Number(activate) + 1);
+    }
+});
+
+test('v60 拷問 draws after both discards, shares the bonus across 試探 and 退回 and refreshes next turn', () => {
+    const g = factionTable(60, '六姐', '大美女', '刀鋒', '老金', '情報處長');
+    const [six, ally, rival, , listener] = g.players;
+    six.hand = [18, 63, 64];
+    rival.hand = [12, 13, 14];
+    g.pile = [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+    beginEffect(g, g.runTurn(six));
+    choose(g, six, 'use/試探/18');
+    choose(g, six, 'cancel');
+    assert.ok(g.canDrawForInterrogation(six));
+    choose(g, six, 'use/試探/63');
+    choose(g, six, rival.i);
+    choose(g, rival, 13);
+    assert.deepEqual(six.hand, [18, 64, 0, 1]);
+    assert.equal(g.view(six.i).players[six.i].usedTurnSkill, undefined);
+    choose(g, rival, 12);
+    assert.deepEqual(rival.hand, [14]);
+    assert.deepEqual(six.hand, [18, 64, 0, 1, 2]);
+    assert.deepEqual(listener.hand, [3]);
+    assert.equal(g.view(six.i).players[six.i].usedTurnSkill, '拷問');
+    assert.deepEqual(g.events.filter(e => e.kind === 'probe' || e.skill).map(e => e.skill || e.kind),
+        ['probe', '拷問', '隔牆有耳']);
+    choose(g, six, 'use/試探/18');
+    choose(g, six, ally.i);
+    assert.deepEqual(ally.hand, [4, 5]);
+    assert.deepEqual(six.hand, [64, 0, 1, 2]);
+    assert.equal(g.events.filter(e => e.skill === '拷問').length, 1);
+    beginEffect(g, g.runTurn(six));
+    assert.equal(g.view(six.i).players[six.i].usedTurnSkill, undefined);
+    choose(g, six, 'use/試探/64');
+    choose(g, six, ally.i);
+    assert.deepEqual(ally.hand, [4, 5, 8, 9]);
+    assert.deepEqual(six.hand, [0, 1, 2, 6, 7, 10]);
+    assert.deepEqual(listener.hand, [3, 11]);
+    assert.equal(g.events.filter(e => e.skill === '拷問').length, 2);
+});
+
+test('v60 拷問 rewards a completed private check even when no cards can move, only on 六姐’s own turn', () => {
+    for (const ownTurn of [false, true]) for (const sameCamp of [false, true]) {
+        const g = factionTable(60, '六姐', '大美女', '刀鋒', '老金');
+        const [six, ally, rival] = g.players, target = sameCamp ? ally : rival;
+        g.turn = ownTurn ? six.i : ally.i;
+        g.turnNo = 10;
+        six.hand = [18, 63, 0, 1, 2, 3, 4, 5];
+        ally.hand = [10, 11, 12, 13, 14, 15, 16, 17];
+        g.pile = [7, 6];
+        const before = g.factionProbeValue(six, six, target);
+        beginEffect(g, g.useFunctionCard(six, 18, g.resolveProbe(six, 18, target)));
+        assert.equal(six.probeResults.get(target.i).role, target.role);
+        assert.equal(six.hand.length, ownTurn ? 8 : 7);
+        assert.equal(before > g.factionProbeValue(six, six, target), ownTurn);
+        beginEffect(g, g.useFunctionCard(six, 63, g.resolveProbe(six, 63, target)));
+        assert.equal(six.probeResults.get(target.i).history.length, 2);
+        assert.deepEqual(g.pile, ownTurn ? [7] : [7, 6]);
+    }
 });

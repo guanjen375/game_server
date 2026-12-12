@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 59;
+    const currentRulesVersion = 60;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1671,6 +1671,11 @@
             return this.rulesVersion >= 59 && this.hasSkill(actor, '拷問') ? 2 : 1;
         }
 
+        canDrawForInterrogation(actor) {
+            return this.rulesVersion >= 60 && this.turn === actor.i && this.hasSkill(actor, '拷問') &&
+                actor.lastInterrogationDrawTurn !== this.turnNo;
+        }
+
         factionProbeValue(viewer, actor, target) {
             const castle = this.hasSkill(target, '城府') ? this.drawableCount(target, 2) : 0;
             const hand = target.hand.length + castle;
@@ -1710,7 +1715,8 @@
                 const extra = Math.min(this.interrogationDrawCount, actorSpace - 1, stock);
                 value += canSteal * (3.5 * (actorAlly - this.allyProb(viewer, target)) + extra * (2 * actorAlly - 1) * 3.5);
             }
-            if (this.hasSkill(actor, '隔牆有耳') && actor.lastEavesdropTurn !== this.turnNo && actorSpace > 0 && stock > 0) {
+            if ((this.canDrawForInterrogation(actor) || (this.hasSkill(actor, '隔牆有耳') && actor.lastEavesdropTurn !== this.turnNo)) &&
+                actorSpace > 0 && stock > 0) {
                 value += (2 * actorAlly - 1) * 3.5;
             }
             return value;
@@ -2849,7 +2855,7 @@
             }
             let value = values[colors.indexOf(color)] - this.handKeepValue(p, cardId) * 0.45 +
                 this.quickDecryptHandValue(p, route[0], true);
-            if (this.rulesVersion >= 59 && color === '黑' && this.hasSkill(p, '英雄本色')) value += 4;
+            if (this.rulesVersion === 59 && color === '黑' && this.hasSkill(p, '英雄本色')) value += 4;
             const address = route[0];
             if (this.rulesVersion >= 47 && interceptOnly && (this.rulesVersion >= 54 || color === campColors[p.role]) && !this.specialScoringColor(address, color) &&
                 this.oneFromWin(address, p.role, color) && this.credibleWinningAlly(p, address)) {
@@ -4063,6 +4069,7 @@
         }
 
         usedTurnSkill(p) {
+            if (p.lastInterrogationDrawTurn === this.turnNo && this.hasSkill(p, '拷問')) return '拷問';
             if (p.lastQuickTheftTurn === this.turnNo && this.hasSkill(p, '速譯')) return '速譯';
             if (p.lastQizuTurn === this.turnNo && this.hasSkill(p, '棄卒保帥')) return '棄卒保帥';
         }
@@ -5456,7 +5463,7 @@
             // Snapshot the choice before any reveal, rescue or draw changes the public information.
             const history = this.rulesVersion >= 25 && actor.ai ? policy.probeHistory(this, actor, target, this.policyCounts) : null;
             actor.usedTurn.試探 = (actor.usedTurn.試探 || 0) + 1;
-            const condition = count === 2 ? D.skills.拷問 : unified ? c.shortRule :
+            const condition = count === 2 ? D.skillsForVersion(this.rulesVersion).拷問 : unified ? c.shortRule :
                 target.hero + '若是' + spec.targetRole + '，由他' + (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌');
             this.probeEvent('card', actor, target, actor.hero + '對' + target.hero + (converted ? '以【退回】當作' : '打出') + '【' + title + '】' +
                 (this.rulesVersion >= 7 ? '。' + condition + (unified ? '' : '。') : ''), {
@@ -5530,7 +5537,10 @@
                 this.probeEvent('probe', actor, target, text, {}, spec.targetRole, history);
             }
 
-            if (this.rulesVersion === 16 && this.hasSkill(actor, '拷問')) {
+            if (this.canDrawForInterrogation(actor)) {
+                actor.lastInterrogationDrawTurn = this.turnNo;
+                yield* this.drawForSkill(actor, '拷問', 1);
+            } else if (this.rulesVersion === 16 && this.hasSkill(actor, '拷問')) {
                 const count = this.drawableCount(actor, 2);
                 if (count) {
                     const key = yield* this.ask(actor, '【試探】已結算，是否發動【拷問】摸 ' + count + ' 張牌？', [
@@ -5968,7 +5978,7 @@
                     targets: [initialHolder]
                 }
             );
-            if (this.rulesVersion >= 59 && c.color === '黑' && this.hasSkill(sender, '英雄本色'))
+            if (this.rulesVersion === 59 && c.color === '黑' && this.hasSkill(sender, '英雄本色'))
                 yield* this.drawForSkill(sender, '英雄本色', 1);
             if (this.rulesVersion >= 26 && this.hasSkill(sender, '陰謀')) yield* this.stealRandomHand(sender, '陰謀');
             if (locking) {
@@ -6691,7 +6701,8 @@
                     const targets = this.alivePlayers().filter((q) => q.i !== p.i);
                     const target = yield* this.chooseTargetFor(
                         p,
-                        this.probeEffectCount(p) === 2 ? '【拷問】試探一名其他存活角色。同陣營摸兩張，異陣營棄兩張。只有你會得知他的陣營。' :
+                        this.probeEffectCount(p) === 2 ? '【拷問】試探一名其他存活角色。同陣營摸兩張，異陣營棄兩張。只有你會得知他的陣營。' +
+                            (this.canDrawForInterrogation(p) ? '結算後你再摸一張。' : '') :
                         this.rulesVersion >= 32 ? '【試探】選擇一名其他存活角色。只有你會得知他的陣營。' :
                         '【' + spec.title + '】請點選試探目標（' + spec.summary + '）' +
                             (this.rulesVersion >= 9 ? '只有你看得到試探條件和結果。' : ''),
