@@ -528,6 +528,7 @@
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
+                $('blackPlacementRules').hidden = version < 59;
                 $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
                 $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
@@ -576,7 +577,8 @@
                     : eight
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
                     : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
-                if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
+                if (version >= 59) $('privateProbeRules').textContent += '六姐【拷問】' + this.skillDescriptions.拷問;
+                else if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
                 $('deathRules').textContent = version >= 43
                     ? '收到第三張黑情報時，閃靈仍可在收件結算時發動【狙擊】。結算後仍有三張黑情報，該角色直接陣亡並公開身分。'
                     : version >= 14
@@ -1265,6 +1267,16 @@
             return info;
         }
 
+        cardEffect(id, uses) {
+            const me = this.view.players[this.seat], card = this.cards[id];
+            if (this.rulesVersion >= 59 && me.skills?.includes('拷問') && me.hand?.includes(id)) {
+                if (card.name === '試探') return '【拷問】' + this.skillDescriptions.拷問;
+                if (card.name === '退回' && uses.some(o => o.skill === '拷問'))
+                    return card.shortRule + '佈局時可用【拷問】當【試探】。';
+            }
+            return uses.length === 1 ? uses[0].effect : undefined;
+        }
+
         renderBoard() {
             const v = this.view;
             if (!v || v.phase === '選將') return;
@@ -1299,7 +1311,7 @@
                     if (canSend) status = this.cards[id].locksOnSend ? '鎖定直達 · 指定必收' : canAction ? '可發動功能／傳情報' : '可傳情報';
                     else if (canAction) status = '可發動功能';
                     else if (uses.some((o) => o.mode === 'discard')) status = '可棄置';
-                    const b = cardNode(this.cards[id], { status, effect: uses.length === 1 ? uses[0].effect : undefined });
+                    const b = cardNode(this.cards[id], { status, effect: this.cardEffect(id, uses) });
                     b.setAttribute('aria-pressed', String(this.selected === id));
                     if (!uses.length) b.classList.add('inactive');
                     return b;
@@ -1372,7 +1384,8 @@
                 b.dataset.choice = o.key;
                 const color = this.cards[o.card]?.color;
                 const distinguish = o.effect && opts.some((other) => other.label === o.label && this.cards[other.card]?.color !== color);
-                const label = this.rulesVersion >= 36 && o.key === 'use/試探/' + this.selected ? '使用【試探】查驗陣營' : o.label;
+                const label = this.rulesVersion >= 36 && o.key === 'use/試探/' + this.selected && o.skill !== '拷問'
+                    ? '使用【試探】查驗陣營' : o.label;
                 b.textContent = (distinguish ? '用' + color + '牌 · ' : '') + label;
                 if (o.mode === 'action' || o.skill) b.className = 'action-play';
                 if (o.mode === 'send' || o.key === 'accept' || o.key === 'yes') b.className = 'confirm';
@@ -1507,7 +1520,7 @@
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
             const probs = this.predictionsAtEvent();
             if (!probs) return;
-            const privateClues = this.rulesVersion >= 27 ? '、你用【試探】、【探底】或【速譯】取得的私人線索' :
+            const privateClues = this.rulesVersion >= 27 && this.rulesVersion < 59 ? '、你用【試探】、【探底】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
@@ -1582,7 +1595,7 @@
             gallery.className = 'intel-gallery card-inspection';
             const playing = this.running || this.items.length > 0;
             const uses = playing ? [] : this.view.options.filter((o) => o.card === id);
-            gallery.append(cardNode(this.cards[id], { effect: uses.length === 1 ? uses[0].effect : undefined }));
+            gallery.append(cardNode(this.cards[id], { effect: this.cardEffect(id, uses) }));
             $('detail').replaceChildren(gallery);
             if (!playing && !uses.length && this.view.players[this.seat].hand?.includes(id)) {
                 const reason = document.createElement('p');

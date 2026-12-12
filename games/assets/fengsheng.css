@@ -918,6 +918,7 @@ button:disabled {
 .fs-card[data-action='識破'] { --art-pos: 75% 100%; }
 .fs-card[data-action='調包'] { --art-pos: 100% 100%; }
 .fs-card[data-action='直達情報'] .fs-art { background: var(--card-back-art) center / cover; }
+.fs-card[data-action='血染玫瑰'] .fs-art,
 .fs-card[data-action='英雄本色'] .fs-art { display: none; }
 .fs-card-body {
     flex: 1;

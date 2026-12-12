@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -358,11 +358,11 @@
     }
     v21Cards.filter((c) => c.name === '退回').forEach(addBladeFaces);
     // A seat can hold at most three black intel before death or rescue.
-    function addBlackMarkers(skill, hero) {
+    function addBlackMarkers(skill, hero, faces = intelFaces, properties = {}) {
         return roles.map(() => Array.from({ length: 3 }, () => {
-            const id = intelFaces.length;
-            intelFaces.push({ id, marker: true, color: '黑', name: skill, delivery: '置入', deliveryShort: '技能情報',
-                timing: hero + '的技能', shortRule: '直接置入的黑情報，可被燒毀。' });
+            const id = faces.length;
+            faces.push({ id, marker: true, color: '黑', name: skill, delivery: '置入', deliveryShort: '技能情報',
+                timing: hero + '的技能', shortRule: '直接置入的黑情報，可被燒毀。', ...properties });
             return id;
         }));
     }
@@ -397,6 +397,11 @@
     const roseRemovalRule = '【愛情】可燒毀玫瑰黑情報。小馬哥、怪盜九九、禮服蒙面人若持有玫瑰黑，每到自己摸牌前計一次，每兩次自動燒一張。';
     const v53Faces = v49Faces.map(c => c.placedBy === '血染玫瑰' ? { ...c,
         shortRule: roseRemovalRule + '置入與因此陣亡時均略過收黑技能。' } : c);
+    const v59Faces = v53Faces.slice();
+    const roseMarkers = addBlackMarkers('血染玫瑰', '黑玫瑰', v59Faces, {
+        placedBy: '血染玫瑰', deliveryShort: '血染玫瑰 · 置入', protectedIntel: true, removableBy: '愛情',
+        shortRule: roseRemovalRule + '置入與因此陣亡時均略過收黑技能。'
+    });
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -517,7 +522,8 @@
     }));
     const v37Agents = [...v32Agents, ...specialAgents];
     const v55Agents = v37Agents.map(a => a.name === '刀鋒' ? { ...a, skills: [...a.skills, '密令'] } : a);
-    const agents = v55Agents.map(a => a.name === '致命香水' ? { ...a, skills: [...a.skills, '調香'] } : a);
+    const v58Agents = v55Agents.map(a => a.name === '致命香水' ? { ...a, skills: [...a.skills, '調香'] } : a);
+    const agents = v58Agents.map(a => a.name === '六姐' ? { ...a, skills: ['拷問'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
@@ -526,6 +532,7 @@
     const v32Heroes = Object.fromEntries(v32Agents.map(a => [a.name, a]));
     const v37Heroes = Object.fromEntries(v37Agents.map(a => [a.name, a]));
     const v55Heroes = Object.fromEntries(v55Agents.map(a => [a.name, a]));
+    const v58Heroes = Object.fromEntries(v58Agents.map(a => [a.name, a]));
     const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
 
     function humanOnlyClassicHeroes(version = Infinity) {
@@ -735,10 +742,17 @@
         ...receiptSkills(turnBurnRule + roseTurnBurnRule),
         血染玫瑰: v45Skills.血染玫瑰 + roseRemovalRule + '置入與因此陣亡時均略過收黑技能。'
     };
-    const skills = {
+    const v58Skills = {
         ...v55Skills,
         調香: '每次從牌庫摸牌前，你可以先棄置至多等同本次應摸張數的手牌，再依原效果摸牌，手牌上限八張。自己的摸牌階段與回合外摸牌皆可發動。'
     };
+    const skills = {
+        ...v58Skills,
+        英雄本色: '每次獲得普通黑情報，你可在另一名存活角色面前放一張黑情報。若因此陣亡，仍可放黑。存活時，每次發報傳出黑情報或以本技能放黑，立即摸一張牌。' + turnBurnRule + roseTurnBurnRule,
+        血染玫瑰: '自己回合開始時，可在一名存活角色（可選自己）面前直接放一張玫瑰黑情報，無須出牌或翻牌。每局限三次。' + roseRemovalRule + '置入與因此陣亡時均略過收黑技能。',
+        拷問: '佈局階段可將【退回】當作【試探】使用。每次你使用【試探】，私下查明目標陣營。同陣營的目標摸兩張牌，不同陣營的目標自行棄置兩張手牌，手牌不足兩張則全棄。'
+    };
+    delete skills.探底;
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
     const handLimitLabel = limit => ({ 6: '六張', 8: '八張' })[limit];
@@ -798,20 +812,21 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
         victoryThreshold,
         blackMarkers,
         killMarkers,
+        roseMarkers,
         agents,
         heroes: byName,
         humanOnlyClassicHeroes,
         factionOnlyBotHeroes,
         canDraftHero,
         heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
-            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes : byName,
+            version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes : version < 59 ? v58Heroes : byName,
         skills,
         skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
@@ -819,7 +834,7 @@
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
-            version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills : skills,
+            version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills : version < 59 ? v58Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

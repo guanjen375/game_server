@@ -143,7 +143,7 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
     if (rose && version >= 45) {
         roseUsage.appearances++;
         const first = match.events.find(e => e.seat === rose.i && e.kind === 'skill' &&
-            e.skill === '血染玫瑰' && e.card != null && !e.placing);
+            e.skill === '血染玫瑰' && e.card != null && (version >= 59 ? e.placing : !e.placing));
         if (first) roseUsage.firstUseTurnTotal += first.turnNo;
         else roseUsage.neverUsed++;
         if (rose.roseUsesLeft > 0) roseUsage.unusedChargesAtEnd++;

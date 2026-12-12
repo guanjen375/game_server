@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 58;
+    const currentRulesVersion = 59;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -249,7 +249,7 @@
             p.female = h.female;
             p.concealed = !!h.stealth;
             if (this.rulesVersion >= 18 && hero === '閃靈') p.sniperUsesLeft = this.rulesVersion >= 42 ? 2 : 3;
-            if (this.rulesVersion >= 45 && hero === '黑玫瑰') p.roseUsesLeft = 2;
+            if (this.rulesVersion >= 45 && hero === '黑玫瑰') p.roseUsesLeft = this.rulesVersion >= 59 ? 3 : 2;
         }
 
         factionBotRoster(shuffled, vacancies) {
@@ -1300,6 +1300,7 @@
                     best = Math.max(best, 4 * ((lethal ? 0 : 1 - odds[role]) + rivals.reduce((sum, r) => sum + odds[r], 0)) + priority * 0.5);
                 }
             }
+            if (this.rulesVersion >= 59 && shoot && best > 0 && !lethal) best += 4 * this.drawableCount(player, 1);
             return best;
         }
 
@@ -1666,13 +1667,20 @@
             return best;
         }
 
+        probeEffectCount(actor) {
+            return this.rulesVersion >= 59 && this.hasSkill(actor, '拷問') ? 2 : 1;
+        }
+
         factionProbeValue(viewer, actor, target) {
             const castle = this.hasSkill(target, '城府') ? this.drawableCount(target, 2) : 0;
             const hand = target.hand.length + castle;
             const stock = this.drawStock - castle;
-            const draws = hand < this.handLimit && stock > 0;
-            const drawValue = draws ? 4 : stock > 0 && this.hasSkill(target, '調香') ? 2 : 0;
-            const discard = hand ? 4.5 + (hand <= 2 ? 2 : 0) : 0;
+            const count = this.probeEffectCount(actor);
+            const draws = Math.min(count, this.handLimit - hand, stock);
+            const exchanges = this.hasSkill(target, '調香') ? Math.min(count, stock) - draws : 0;
+            const drawValue = draws * 4 + exchanges * 2;
+            let discard = 0;
+            for (let i = 0; i < Math.min(count, hand); i++) discard += 4.5 + (hand - i <= 2 ? 2 : 0);
             if (viewer.i === actor.i && this.isBlocker(viewer)) {
                 // Everyone discards for a neutral actor. 城府 may first replenish the target's hand.
                 return discard * (1 - castle) + (hand && !castle ? this.playerWinDanger(viewer, target) * 0.35 : 0);
@@ -1697,7 +1705,7 @@
             }
             const actorAlly = this.allyProb(viewer, actor);
             const actorSpace = this.handSpace(actor) + Number(viewer.i === actor.i);
-            if (this.hasSkill(actor, '拷問') && actorSpace > 0) {
+            if (this.rulesVersion < 59 && this.hasSkill(actor, '拷問') && actorSpace > 0) {
                 const canSteal = sameCamp * Number(hand + Number(draws) > 0) + (1 - sameCamp) * Number(hand > 1);
                 const extra = Math.min(this.interrogationDrawCount, actorSpace - 1, stock);
                 value += canSteal * (3.5 * (actorAlly - this.allyProb(viewer, target)) + extra * (2 * actorAlly - 1) * 3.5);
@@ -1826,8 +1834,9 @@
                     1 - (1 - this.swapRate * this.swapColorRates[2]) ** Math.max(0, hand - 1) : 0;
                 const send = (delivery + (1 - delivery) * swap) * focus(p, alliedSeats) * ordinaryRisk;
                 let first = 0, second = 0;
-                if (this.hasSkill(p, '擊殺')) first = focus(p, exposedAllies);
-                if (this.hasSkill(p, '血染玫瑰') && p.roseUsesLeft > 0 && hand) {
+                if (this.hasSkill(p, '擊殺') || (this.rulesVersion >= 59 && this.hasSkill(p, '血染玫瑰') && p.roseUsesLeft > 0))
+                    first = focus(p, exposedAllies);
+                if (this.rulesVersion < 59 && this.hasSkill(p, '血染玫瑰') && p.roseUsesLeft > 0 && hand) {
                     const noBlack = (1 - this.blackRate) ** hand;
                     const oneBlack = hand * this.blackRate * (1 - this.blackRate) ** (hand - 1);
                     first = (1 - noBlack) * focus(p, exposedAllies);
@@ -1882,10 +1891,10 @@
                     const matchPoint = this.atMatchPoint(q, actor.role);
                     const race = matchPoint ? campProgressValue(true, 1) : 4.5 * progress;
                     const kill = this.hasSkill(q, '擊殺');
-                    const rose = this.hasSkill(q, '血染玫瑰') && q.roseUsesLeft > 0 && q.hand.length > 0;
+                    const rose = this.hasSkill(q, '血染玫瑰') && q.roseUsesLeft > 0 && (this.rulesVersion >= 59 || q.hand.length > 0);
                     if ((kill || rose) && this.alivePlayers().some(p => p.i !== q.i && p.hero !== '偽造師' &&
                         this.intelCount(p, '黑') >= 2 && this.blackOpponentChance(actor.role, this.roleProbs(actor)[p.i]) >= 0.6))
-                        future += campProgressValue(true, 0) * (kill ? 1 : 0.5);
+                        future += campProgressValue(true, 0) * (kill || this.rulesVersion >= 59 ? 1 : 0.5);
                     if (this.hasSkill(q, '密令') && q.hand.length && this.alivePlayers().some(p => p.i !== q.i &&
                         this.atMatchPoint(p, actor.role) && this.allyProb(actor, p) >= 0.6))
                         future += campProgressValue(true, 0) / 2;
@@ -2840,6 +2849,7 @@
             }
             let value = values[colors.indexOf(color)] - this.handKeepValue(p, cardId) * 0.45 +
                 this.quickDecryptHandValue(p, route[0], true);
+            if (this.rulesVersion >= 59 && color === '黑' && this.hasSkill(p, '英雄本色')) value += 4;
             const address = route[0];
             if (this.rulesVersion >= 47 && interceptOnly && (this.rulesVersion >= 54 || color === campColors[p.role]) && !this.specialScoringColor(address, color) &&
                 this.oneFromWin(address, p.role, color) && this.credibleWinningAlly(p, address)) {
@@ -4663,7 +4673,9 @@
         *placeBlackIntel(actor, skill, hint = '') {
             if (this.winner || actor.usedRoundSkill === skill) return;
             const kill = skill === '擊殺';
-            const markers = kill ? D.killMarkers : D.blackMarkers;
+            const rose = skill === '血染玫瑰';
+            if (rose && (!actor.roseUsesLeft || actor.usedTurn.血染玫瑰)) return;
+            const markers = rose ? D.roseMarkers : kill ? D.killMarkers : D.blackMarkers;
             const openingBotKill = this.rulesVersion >= 30 && kill && actor.ai && this.roundNo === 1;
             const blind = openingBotKill && this.rulesVersion < 39;
             let target;
@@ -4672,10 +4684,10 @@
                 if (!bots.length) return;
                 target = bots[Math.floor(this.random() * bots.length)];
             } else {
-                const targets = this.alivePlayers().filter(q => openingBotKill ? q.ai && q !== actor : kill || q !== actor);
+                const targets = this.alivePlayers().filter(q => openingBotKill ? q.ai && q !== actor : kill || rose || q !== actor);
                 if (!targets.length) return;
                 const opts = targets.map(q => {
-                    let score = this.attackTargetScore(actor, q, { kill });
+                    let score = this.attackTargetScore(actor, q, { kill: kill || rose });
                     if (this.rulesVersion >= 34 && score > 0 && !this.isBlocker(actor) && q.hero !== '偽造師') {
                         const rival = actor.role === campRoles[0] ? campRoles[1] : campRoles[0];
                         const odds = this.roleProbs(actor)[q.i];
@@ -4687,21 +4699,30 @@
                     return choice(q.i, q.hero, score, { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) });
                 });
                 // A second black is a concrete reason for 小馬哥 to use his available burn even on a quiet board.
-                const needsBurn = !kill && actor.alive && this.intelCount(actor, '黑') === 2 && this.canAutoBurnReceipt(actor);
+                const needsBurn = !kill && !rose && actor.alive && this.intelCount(actor, '黑') === 2 && this.canAutoBurnReceipt(actor);
                 const hold = this.rulesVersion >= 34 && !needsBurn && opts.every(o => o.score <= 0);
                 opts.push(choice('pass', '不置入黑情報', hold ? 1 : 0));
-                const prompt = kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色' + (openingBotKill ? '' : '（可選自己）') + '，置入一張只有【愛情】能燒毀的黑情報。' :
+                const prompt = rose ? '【血染玫瑰】選一名存活角色（可選自己），直接置入一張玫瑰黑情報（本局剩 ' + actor.roseUsesLeft + ' 次）。' :
+                    kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色' + (openingBotKill ? '' : '（可選自己）') + '，置入一張只有【愛情】能燒毀的黑情報。' :
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
+                    this.rulesVersion >= 59 ? '【英雄本色】可在另一名存活角色面前放一張黑情報，並摸一張牌。' :
                     '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
                 const key = yield* this.ask(actor, prompt + hint, opts, { onDeath: !actor.alive });
                 if (!key || key === 'pass') return;
                 target = this.players[Number(key)];
             }
             const id = markers[target.i].find((cid) => !target.intel.includes(cid));
-            this.event('skill', actor, actor.hero + '以【' + skill + '】將黑情報置於' + target.hero + '面前',
+            if (rose) {
+                actor.roseUsesLeft--;
+                actor.usedTurn.血染玫瑰 = true;
+                this.revealHero(actor, skill);
+            }
+            this.event('skill', actor, actor.hero + '以【' + skill + '】將黑情報置於' + target.hero + '面前' +
+                (rose ? '（本局剩 ' + actor.roseUsesLeft + ' 次）' : ''),
                 { skill, target: target.i, targets: [target.i], card: id, placing: true });
+            if (this.rulesVersion >= 59 && skill === '英雄本色' && actor.alive) yield* this.drawCards(actor, 1);
             yield* this.receiveIntel(target, id, actor, { randomTarget: blind });
             return true;
         }
@@ -5428,13 +5449,16 @@
             const c = this.cards[cardId];
             const unified = this.rulesVersion >= 32;
             const spec = probeKinds[c.probe];
-            const title = c.probeTitle || c.name;
+            const count = this.probeEffectCount(actor);
+            const converted = count === 2 && c.name === '退回';
+            const title = converted ? '試探' : c.probeTitle || c.name;
             const privateProbe = this.rulesVersion >= 9;
             // Snapshot the choice before any reveal, rescue or draw changes the public information.
             const history = this.rulesVersion >= 25 && actor.ai ? policy.probeHistory(this, actor, target, this.policyCounts) : null;
             actor.usedTurn.試探 = (actor.usedTurn.試探 || 0) + 1;
-            const condition = unified ? c.shortRule : target.hero + '若是' + spec.targetRole + '，由他' + (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌');
-            this.probeEvent('card', actor, target, actor.hero + '對' + target.hero + '打出【' + title + '】' +
+            const condition = count === 2 ? D.skills.拷問 : unified ? c.shortRule :
+                target.hero + '若是' + spec.targetRole + '，由他' + (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌');
+            this.probeEvent('card', actor, target, actor.hero + '對' + target.hero + (converted ? '以【退回】當作' : '打出') + '【' + title + '】' +
                 (this.rulesVersion >= 7 ? '。' + condition + (unified ? '' : '。') : ''), {
                 card: cardId,
                 as: '試探',
@@ -5468,31 +5492,28 @@
                     // Observers can model what the recipient could learn, without seeing which effect happened.
                     const received = this.receivedProbes[target.i], prior = received.get(actor.i);
                     received.set(actor.i, {
-                        draw: prior?.draw || this.drawableCount(target, 1) > 0,
+                        draw: prior?.draw || this.drawableCount(target, count) > 0,
                         discard: prior?.discard || target.hand.length > 0
                     });
                 }
                 if (draws) {
-                    const got = yield* this.drawCards(target, 1, { silent: privateProbe });
-                    const result = this.rulesVersion < 5 || got.length ? '摸了 1 張牌' : this.handSpace(target) ? '牌庫已空' : '手牌已滿' + D.handLimitLabel(this.handLimit);
+                    const got = yield* this.drawCards(target, count, { silent: privateProbe });
+                    const result = this.rulesVersion < 5 || got.length ? '摸了 ' + (got.length || 1) + ' 張牌' :
+                        this.handSpace(target) ? '牌庫已空' : '手牌已滿' + D.handLimitLabel(this.handLimit);
                     this.probeEvent('probe', actor, target, resultPrefix + result, {
                         target: target.i
                     }, null, history, got.length || this.hasSkill(target, '調香') ? 'draw' : null);
                 } else if (target.hand.length > 0) {
-                    const dOpts = target.hand.map((id) =>
-                        choice(
-                            String(id),
-                            '棄置 · ' + this.cardSummary(id),
-                            5 - this.handKeepValue(target, id, true) + (this.cards[id].color === '黑' ? 1.5 : 0),
-                            { card: id }
-                        )
-                    );
-                    const dropId = Number(
-                        yield* this.ask(target, privateProbe ? '請為【試探】棄置一張手牌' : '你身為' + target.role + '，須依試探棄置 1 張手牌', dOpts)
-                    );
-                    if (this.discardHandCard(target, dropId)) {
-                        this.probeEvent('probe', actor, target, resultPrefix + '棄置了 1 張手牌', { target: target.i }, null, history, 'discard');
+                    const limit = Math.min(count, target.hand.length);
+                    for (let i = 0; i < limit; i++) {
+                        const dOpts = target.hand.map(id => choice(id, '棄置 · ' + this.cardSummary(id),
+                            5 - this.handKeepValue(target, id, true) + (this.cards[id].color === '黑' ? 1.5 : 0), { card: id }));
+                        const prompt = count === 2 ? '六姐【拷問】請為【試探】棄置手牌（第 ' + (i + 1) + ' / ' + limit + ' 張）' :
+                            privateProbe ? '請為【試探】棄置一張手牌' : '你身為' + target.role + '，須依試探棄置 1 張手牌';
+                        const dropId = yield* this.ask(target, prompt, dOpts);
+                        if (!this.discardHandCard(target, Number(dropId))) return;
                     }
+                    this.probeEvent('probe', actor, target, resultPrefix + '棄置了 ' + limit + ' 張手牌', { target: target.i }, null, history, 'discard');
                 } else {
                     this.probeEvent('probe', actor, target, this.rulesVersion >= 7 ? resultPrefix + '手上無牌可棄' :
                         target.hero + '符合【' + spec.targetRole + '】試探條件，但沒有手牌可棄置', {}, null, history);
@@ -5517,7 +5538,7 @@
                     ]);
                     if (key === 'yes') yield* this.drawForSkill(actor, '拷問', 2);
                 }
-            } else if (this.hasSkill(actor, '拷問') && this.handSpace(actor) > 0 && target.alive && target.hand.length > 0) {
+            } else if (this.rulesVersion < 59 && this.hasSkill(actor, '拷問') && this.handSpace(actor) > 0 && target.alive && target.hand.length > 0) {
                 const bonusDraw = this.rulesVersion >= 17;
                 const count = bonusDraw ? Math.min(this.interrogationDrawCount, this.handSpace(actor) - 1, this.drawStock) : 0;
                 const prompt = bonusDraw ? '【拷問】可隨機抽取' + target.hero + '一張手牌，再從牌庫摸牌（本次可摸 ' + count + ' 張）。是否發動？' :
@@ -5947,6 +5968,8 @@
                     targets: [initialHolder]
                 }
             );
+            if (this.rulesVersion >= 59 && c.color === '黑' && this.hasSkill(sender, '英雄本色'))
+                yield* this.drawForSkill(sender, '英雄本色', 1);
             if (this.rulesVersion >= 26 && this.hasSkill(sender, '陰謀')) yield* this.stealRandomHand(sender, '陰謀');
             if (locking) {
                 yield* this.triggerJiuji(this.players[directTarget], '鎖定');
@@ -6250,6 +6273,7 @@
         // Build all Play-Phase (佈局階段) options for active player p
         buildPlayOptions(p) {
             const opts = [];
+            const interrogate = this.probeEffectCount(p) === 2;
             const others = this.alivePlayers().filter((q) => q.i !== p.i);
             const lockCandidates = this.rulesVersion < 5 ? others.filter((q) => !this.lockedSeats.has(q.i)) : [];
             const lockTargets = lockCandidates.map((q) => q.i);
@@ -6297,7 +6321,8 @@
                     opts.push(choice('use/探底/' + id, '【探底】查看一人的陣營，再摸' + amount, score,
                         { card: id, skill: '探底', mode: 'action', directTargets: others.map(q => q.i) }));
                 }
-                if (c.name === '試探' && others.length) {
+                const convertedProbe = interrogate && c.name === '退回';
+                if ((c.name === '試探' || convertedProbe) && others.length) {
                     const spec = probeKinds[c.probe];
                     const title = c.probeTitle || c.name;
                     const bestProbe = Math.max(...others.map((q) => this.probeTargetScore(p, q, spec)));
@@ -6306,8 +6331,11 @@
                     const probeScore =
                         bestProbe - oppLoss * 0.85 - this.handKeepValue(p, id, true) - reserve - (p.usedTurn.試探 || 0) * 1.5;
                     opts.push(
-                        choice('use/試探/' + id, this.rulesVersion >= 7 ? '【' + title + '】' + c.shortRule : '功能 · ' + title, probeScore, {
+                        choice('use/試探/' + id, convertedProbe ? '【拷問】將【退回】當作【試探】使用' :
+                            interrogate ? '【拷問】試探，同陣營摸兩張，異陣營棄兩張' :
+                            this.rulesVersion >= 7 ? '【' + title + '】' + c.shortRule : '功能 · ' + title, probeScore, {
                             card: id,
+                            ...(interrogate ? { skill: '拷問' } : {}),
                             mode: 'action',
                             directTargets: others.map((q) => q.i)
                         })
@@ -6409,7 +6437,7 @@
             }
             const snipe = this.sniperOption(p);
             if (snipe) opts.push(snipe);
-            if (this.rulesVersion >= 45 && this.hasSkill(p, '血染玫瑰') && this.turn === p.i && this.phase === '佈局' &&
+            if (this.rulesVersion >= 45 && this.rulesVersion < 59 && this.hasSkill(p, '血染玫瑰') && this.turn === p.i && this.phase === '佈局' &&
                 p.roseUsesLeft > 0 && !p.usedTurn.血染玫瑰 && others.length) {
                 const scores = this.roseUseScores(p, others);
                 opts.push(choice('skill/血染玫瑰', '【血染玫瑰】指定一人並翻牌判色（剩 ' + p.roseUsesLeft + ' 次）',
@@ -6587,6 +6615,7 @@
             this.burnAtTurnStart(p);
             if (this.rulesVersion >= 16) {
                 if (this.hasSkill(p, '擊殺')) yield* this.placeBlackIntel(p, '擊殺');
+                if (this.rulesVersion >= 59 && this.hasSkill(p, '血染玫瑰')) yield* this.placeBlackIntel(p, '血染玫瑰');
                 if (this.hasSkill(p, '偷天')) yield* this.takeTableIntel(p);
                 if (!p.alive || this.winner) return;
             }
@@ -6662,6 +6691,7 @@
                     const targets = this.alivePlayers().filter((q) => q.i !== p.i);
                     const target = yield* this.chooseTargetFor(
                         p,
+                        this.probeEffectCount(p) === 2 ? '【拷問】試探一名其他存活角色。同陣營摸兩張，異陣營棄兩張。只有你會得知他的陣營。' :
                         this.rulesVersion >= 32 ? '【試探】選擇一名其他存活角色。只有你會得知他的陣營。' :
                         '【' + spec.title + '】請點選試探目標（' + spec.summary + '）' +
                             (this.rulesVersion >= 9 ? '只有你看得到試探條件和結果。' : ''),

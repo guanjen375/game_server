@@ -9220,3 +9220,233 @@ test('v58 two-black 九九 can decline a risky direct and a defensive self-swap 
         assert.equal(g.intelCount(rose, '藍'), version === 58 ? 2 : 3);
     }
 });
+
+test('v59 小馬哥 draws once on each black send and once again if the returned black leads to a placement', () => {
+    for (const version of [58, 59]) for (const skill of [true, false]) {
+        const g = factionTable(version, '小馬哥', '大美女', '刀鋒');
+        const [ma, ally, rival] = g.players;
+        ma.hand = [11];
+        g.pile = [0, 1, 2];
+        beginEffect(g, g.transmitIntel(ma, 11, ally.i));
+        assert.deepEqual(ma.hand, version === 59 ? [2] : []);
+        choose(g, ally, 'reject');
+        assert.match(g.prompt.text, /英雄本色/);
+        assert.deepEqual(ma.intel, [11]);
+        choose(g, ma, skill ? rival.i : 'pass');
+        assert.deepEqual(rival.intel, skill ? [D.blackMarkers[rival.i][0]] : []);
+        assert.deepEqual(ma.hand, version === 59 ? (skill ? [2, 1] : [2]) : []);
+        assert.equal(g.events.filter(e => e.kind === 'draw' && e.seat === ma.i).length, version === 59 ? 1 + Number(skill) : 0);
+    }
+    for (const color of ['黑', '紅', '藍']) for (const delivery of ['直達', '密電', '文本']) {
+        const g = factionTable(59, '小馬哥', '大美女');
+        const [ma, ally] = g.players;
+        const id = D.cards.find(c => c.color === color && c.delivery === delivery).id;
+        ma.hand = [id];
+        g.pile = [9];
+        beginEffect(g, g.transmitIntel(ma, id, delivery === '直達' ? ally.i : null));
+        assert.deepEqual(ma.hand, color === '黑' ? [9] : [], color + delivery);
+        choose(g, ally, 'accept');
+        assert.deepEqual(ally.intel, [id]);
+        assert.deepEqual(ma.hand, color === '黑' ? [9] : []);
+    }
+});
+
+test('v59 英雄本色 still places black with a full hand or after death without exceeding the hand limit', () => {
+    for (const lethal of [false, true]) {
+        const g = factionTable(59, '小馬哥', '大美女', '刀鋒');
+        const [ma, , rival] = g.players;
+        ma.hand = [0, 1, 2, 3, 4, 5, 6, 7];
+        if (lethal) ma.intel = [9, 10];
+        g.pile = [8];
+        beginEffect(g, g.receiveIntel(ma, 11, rival));
+        assert.equal(ma.alive, !lethal);
+        choose(g, ma, rival.i);
+        assert.deepEqual(rival.intel, [D.blackMarkers[rival.i][0]]);
+        assert.equal(ma.hand.length, lethal ? 0 : 8);
+        assert.deepEqual(g.pile, [8]);
+    }
+});
+
+test('v59 血染玫瑰 costs no card, offers one placement before drawing and spends exactly three charges', () => {
+    const g = factionTable(59, '黑玫瑰', '大美女', '小馬哥', '閃靈');
+    const [rose, , ma, sniper, soy] = g.players;
+    g.pile = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    ma.intel = D.blackMarkers[ma.i].slice(0, 2);
+    soy.intel = D.blackMarkers[soy.i].slice(0, 2);
+    assert.equal(rose.roseUsesLeft, 3);
+    beginEffect(g, g.runTurn(rose));
+    assert.equal(g.phase, '摸牌');
+    assert.equal(rose.hand.length, 0);
+    assert.equal(g.bot().key, String(ma.i));
+    assert.ok(g.prompt.options.some(o => o.target === rose.i));
+    choose(g, rose, 'pass');
+    assert.equal(rose.roseUsesLeft, 3);
+    assert.equal(rose.concealed, true);
+    assert.deepEqual(rose.hand, [9, 8]);
+    const targets = [ma, sniper, rose];
+    for (const [i, target] of targets.entries()) {
+        const before = rose.hand.slice(), pile = g.pile.slice();
+        beginEffect(g, g.runTurn(rose));
+        assert.match(g.prompt.text, /血染玫瑰/);
+        assert.deepEqual(g.pile, pile);
+        choose(g, rose, target.i);
+        assert.equal(rose.roseUsesLeft, 2 - i);
+        assert.equal(rose.concealed, false);
+        assert.equal(g.phase, '佈局');
+        assert.ok(!g.prompt.options.some(o => o.key === 'skill/血染玫瑰'));
+        assert.deepEqual(rose.hand, [...before, pile.pop(), pile.pop()]);
+        assert.deepEqual(g.pile, pile);
+        assert.equal(g.firstRoseIntel(target), D.roseMarkers[target.i][0]);
+        assert.equal(g.events.filter(e => e.skill === '血染玫瑰' && e.placing).length, i + 1);
+    }
+    assert.equal(ma.alive, false);
+    assert.equal(sniper.sniperUsesLeft, 2);
+    assert.ok(!g.events.some(e => e.skill === '英雄本色'));
+    assert.deepEqual(g.discard, []);
+    beginEffect(g, g.runTurn(rose));
+    assert.equal(g.phase, '佈局');
+    assert.equal(rose.roseUsesLeft, 0);
+    const old = factionTable(58, '黑玫瑰');
+    beginEffect(old, old.runTurn(old.players[0]));
+    assert.equal(old.players[0].roseUsesLeft, 2);
+    assert.ok(old.prompt.options.some(o => o.key === 'skill/血染玫瑰'));
+});
+
+test('v59 rose markers keep their removal rules, skip ordinary triggers and stay out of the discard pile', () => {
+    for (const hero of ['小馬哥', '怪盜九九', '禮服蒙面人']) {
+        const g = factionTable(59, '黑玫瑰', hero, '大美女', '閃靈');
+        const [rose, recipient] = g.players;
+        const [a, b] = D.roseMarkers[recipient.i];
+        beginEffect(g, g.receiveIntel(recipient, a, rose));
+        beginEffect(g, g.receiveIntel(recipient, b, rose));
+        assert.deepEqual(recipient.intel, [a, b]);
+        assert.equal(g.canRemoveIntel(a, '狙擊', recipient), false);
+        assert.ok(g.removeIntelCard(recipient, a, true, '愛情'));
+        g.turn = recipient.i;
+        g.phase = '摸牌';
+        g.burnAtTurnStart(recipient);
+        assert.deepEqual(recipient.intel, [b]);
+        g.burnAtTurnStart(recipient);
+        assert.deepEqual(recipient.intel, []);
+        assert.deepEqual(g.discard, []);
+        assert.equal(g.events.some(e => e.kind === 'draw'), false);
+    }
+});
+
+test('v59 六姐 probes with 退回 or 試探, giving an ally two cards or making a rival choose two discards', () => {
+    const g = factionTable(59, '六姐', '大美女', '刀鋒', '老金', '情報處長');
+    const [six, ally, rival, other, listener] = g.players;
+    assert.deepEqual(g.heroes.六姐.skills, ['拷問']);
+    assert.deepEqual(D.heroesForVersion(58).六姐.skills, ['拷問', '探底']);
+    assert.ok(D.skillsForVersion(58).探底 && !D.skills.探底);
+    g.publicClues[ally.i].confirmed = null;
+    six.hand = [18, 63];
+    rival.hand = [0, 5, 6];
+    other.hand = [7];
+    g.pile = [8, 9, 1, 2, 3, 4];
+    beginEffect(g, g.runTurn(six));
+    assert.ok(!g.prompt.options.some(o => o.key.startsWith('use/探底/')));
+    assert.match(g.prompt.options.find(o => o.key === 'use/試探/18').label, /拷問.*退回.*試探/);
+    choose(g, six, 'use/試探/18');
+    choose(g, six, 'cancel');
+    assert.ok(six.hand.includes(18));
+    choose(g, six, 'use/試探/18');
+    choose(g, six, ally.i);
+    assert.deepEqual(ally.hand, [2, 1]);
+    assert.deepEqual(six.hand, [63, 4, 3]);
+    assert.equal(g.view(six.i).players[ally.i].probeResult.role, ally.role);
+    assert.equal(g.view(other.i).players[ally.i].probeResult, undefined);
+    assert.equal(g.view(other.i).events.find(e => e.as === '試探').card, undefined);
+    assert.equal(g.view(six.i).events.find(e => e.as === '試探').effect, D.skills.拷問);
+    assert.deepEqual(listener.hand, [9]);
+    choose(g, six, 'use/試探/63');
+    choose(g, six, rival.i);
+    assert.match(g.prompt.text, /拷問.*第 1 \/ 2 張/);
+    choose(g, rival, 6);
+    assert.match(g.prompt.text, /拷問.*第 2 \/ 2 張/);
+    assert.deepEqual(g.prompt.options.map(o => o.card), [0, 5]);
+    assert.equal(g.events.filter(e => e.kind === 'probe').length, 1);
+    choose(g, rival, 0);
+    assert.deepEqual(rival.hand, [5]);
+    assert.deepEqual(six.hand, [4, 3]);
+    assert.deepEqual(g.pile, [8]);
+    assert.deepEqual(g.discard, [18, 6, 0, 63]);
+    assert.equal(six.usedTurn.試探, 2);
+    const results = seat => g.view(seat).events.filter(e => e.kind === 'probe').map(e => e.text);
+    assert.match(results(six.i)[0], /摸了 2 張牌/);
+    assert.match(results(six.i)[1], /棄置了 2 張手牌/);
+    assert.doesNotMatch(results(other.i).join(''), /摸了|棄置了|查明/);
+    assert.equal(six.probeResults.get(rival.i).history.length, 1);
+    assert.equal(g.events.filter(e => e.skill === '隔牆有耳').length, 1);
+    assert.equal(g.events.filter(e => e.skill === '拷問').length, 0);
+});
+
+test('v59 拷問 respects hand limits, reveals even empty targets privately, and does not change other players’ probes', () => {
+    for (const size of [0, 1, 7, 8]) {
+        const g = factionTable(59, '六姐', '大美女', '刀鋒', '老金');
+        const [six, ally, rival] = g.players;
+        const target = size > 1 ? ally : rival;
+        g.publicClues[target.i].confirmed = null;
+        target.hand = Array.from({ length: size }, (_, i) => i);
+        six.hand = [18];
+        g.pile = [8, 9];
+        beginEffect(g, g.useFunctionCard(six, 18, g.resolveProbe(six, 18, target)));
+        if (size === 1) choose(g, rival, 0);
+        assert.ok(!g.prompt);
+        assert.equal(six.probeResults.get(target.i).role, target.role);
+        assert.equal(g.publicClues[target.i].confirmed, null);
+        assert.deepEqual(six.hand, []);
+        assert.equal(target.hand.length, target === ally ? 8 : 0);
+        assert.equal(g.pile.length, size === 7 ? 1 : 2);
+        assert.equal(g.discard.length, size === 1 ? 2 : 1);
+    }
+    const g = factionTable(59, '六姐', '大美女', '刀鋒');
+    const [six, ally, rival] = g.players;
+    ally.hand = [18, 63, 64];
+    g.turn = ally.i;
+    g.pile = [2, 3];
+    assert.ok(!g.buildPlayOptions(ally).some(o => o.key === 'use/試探/18'));
+    beginEffect(g, g.useFunctionCard(ally, 63, g.resolveProbe(ally, 63, six)));
+    assert.deepEqual(six.hand, [3]);
+    rival.hand = [0, 1];
+    beginEffect(g, g.useFunctionCard(ally, 64, g.resolveProbe(ally, 64, rival)));
+    choose(g, rival, 0);
+    assert.deepEqual(rival.hand, [1]);
+    assert.ok(!g.prompt);
+});
+
+test('v59 拷問 resolves 城府 first, offers one two-card 調香, and treats the two soy seats as allies', () => {
+    const g = factionTable(59, '六姐', '致命香水', '老鬼', '刀鋒', '大美女', '老金', '老槍', '黑玫瑰');
+    const [six, perfume, ghost] = g.players;
+    six.hand = [18, 63];
+    g.pile = [5, 6, 7, 8];
+    perfume.hand = [0, 1];
+    beginEffect(g, g.useFunctionCard(six, 18, g.resolveProbe(six, 18, perfume)));
+    assert.match(g.prompt.text, /調香.*至多 2 張/);
+    choose(g, perfume, 'discard/1');
+    choose(g, perfume, 'discard/0');
+    assert.deepEqual(perfume.hand, [8, 7]);
+    beginEffect(g, g.useFunctionCard(six, 63, g.resolveProbe(six, 63, ghost)));
+    assert.deepEqual(ghost.hand, [6, 5]);
+    choose(g, ghost, 5);
+    choose(g, ghost, 6);
+    assert.deepEqual(ghost.hand, []);
+    assert.deepEqual(six.hand, []);
+    assert.ok(!g.prompt);
+
+    const table = factionTable(59, '老金', '刀鋒', '老槍', '致命香水', '六姐', '老鬼', '黑玫瑰', '大美女');
+    const actor = table.players[4], friend = table.players[7], rival = table.players[1];
+    table.pile = [4, 5];
+    actor.hand = [18, 63];
+    rival.hand = [0];
+    const single = table.factionProbeValue(actor, actor, rival);
+    rival.hand.push(1);
+    assert.ok(table.factionProbeValue(actor, actor, rival) > single);
+    beginEffect(table, table.useFunctionCard(actor, 63, table.resolveProbe(actor, 63, friend)));
+    assert.deepEqual(friend.hand, [5, 4]);
+    beginEffect(table, table.useFunctionCard(actor, 18, table.resolveProbe(actor, 18, rival)));
+    choose(table, rival, table.bot().key);
+    choose(table, rival, table.bot().key);
+    assert.deepEqual(rival.hand, []);
+    assert.deepEqual(actor.hand, []);
+});
