@@ -9106,3 +9106,117 @@ test('v57 a soy 小馬哥 still defends against either color and supports the ot
         assert.equal(g.bot().key, String(target.i));
     }
 });
+
+test('v58 調包 prices an off-route rival who can intercept the replacement for a win', () => {
+    for (const version of [57, 58]) {
+        const g = factionTable(version, '刀鋒', '大美女', '致命香水', '老鬼', '小馬哥', '情報處長', '老金', '六姐');
+        const [blade, ally, perfume, rival, sender] = g.players;
+        const black = findCard(c => c.color === '黑' && c.delivery === '文本', new Set(), D.cards);
+        const blue = findCard(c => c.color === '藍' && c.name === '調包', new Set(), D.cards);
+        const red = findCard(c => c.color === '紅' && c.name === '調包', new Set(), D.cards);
+        const tr = { sender: sender.i, holder: ally.i, cardId: black, delivery: '文本', faceUp: true, knownTo: [] };
+        ally.intel = D.blackMarkers[ally.i].slice(0, 1);
+        perfume.intel = [3, 4];
+        blade.hand = [blue, red];
+        const safe = g.swapValue(blade, tr, blue);
+        assert.ok(safe > 0);
+        perfume.hand = [12, 13, 14];
+        const exposed = g.swapValue(blade, tr, blue);
+        assert.equal(exposed < 0, version === 58);
+        assert.ok(g.swapValue(blade, tr, red) > 0, 'another color still helps');
+        perfume.hand = [26, 27, 28];
+        assert.equal(g.swapValue(blade, tr, blue), exposed, 'the contents of a rival hand remain private');
+        if (version === 57) continue;
+        assert.equal(g.swapValue(blade, { ...tr, sender: perfume.i }, blue), safe, 'the sender cannot intercept');
+        rival.intel = [5, 21];
+        rival.hand = [15, 16];
+        assert.ok(g.swapValue(blade, tr, blue) < exposed, 'both eligible rivals count');
+        perfume.alive = rival.alive = false;
+        assert.equal(g.swapValue(blade, tr, blue), safe);
+    }
+});
+
+test('v58 respects a two-black ally accepting a blind direct but can still rescue a forced or known lethal receipt', () => {
+    let swappedScore;
+    for (const version of [57, 58]) for (const mode of ['blind', 'seen', 'forced', 'swapped']) {
+        const g = factionTable(version, '大美女', '刀鋒', '黑玫瑰', '六姐', '小馬哥', '情報處長', '老金', '致命香水');
+        const [beauty, blade, , , , chief] = g.players;
+        for (const i of [2, 3, 4, 5, 7]) g.publicClues[i].confirmed = null;
+        beauty.intel = [1, 7, 8];
+        blade.intel = [9];
+        blade.hand = [29];
+        chief.hand = [mode === 'seen' ? 6 : 0, 18, 19];
+        if (mode === 'forced') g.lockedSeats.add(beauty.i);
+        beginEffect(g, g.transmitIntel(chief, chief.hand[0], beauty.i));
+        if (mode !== 'forced') choose(g, beauty, 'accept');
+        assert.equal(g.prompt.seat, blade.i);
+        const tr = g.transit;
+        if (mode === 'seen') tr.knownTo.push(blade.i);
+        if (mode === 'swapped') {
+            tr.cardId = 58;
+            tr.swappedBy = 2;
+            tr.knownTo = [2];
+            delete tr.choiceEvidence;
+        }
+        if (mode === 'seen' || mode === 'swapped') {
+            const opts = g.responseOptions(blade, [{ actor: beauty, label: '收件' }], tr);
+            const score = opts.find(o => o.key === 'intercept/29').score;
+            if (mode === 'seen') assert.ok(score > 0);
+            else if (version === 57) swappedScore = score;
+            else assert.equal(score, swappedScore, 'the voluntary claim applied to the original card only');
+        } else {
+            assert.equal(g.bot().key, version === 58 && mode === 'blind' ? 'pass' : 'intercept/29');
+        }
+    }
+});
+
+test('v58 調度 saves the last direct that can finish a teammate, including when giving to a different ally', () => {
+    for (const version of [57, 58]) for (const count of [1, 2]) {
+        const g = factionTable(version, '六姐', '情報處長', '黑玫瑰', '老鬼', '大美女', '老槍', '老金', '致命香水');
+        const [recipient, chief, , , , collector] = g.players;
+        const directs = D.cards.filter(c => c.color === '紅' && c.name === '直達情報').slice(0, count).map(c => c.id);
+        chief.hand = [...directs, 7];
+        collector.intel = [18, 19];
+        g.pile = [22, 23, 24, 25];
+        beginEffect(g, g.runTurn(chief));
+        choose(g, chief, 'skill/調度');
+        choose(g, chief, recipient.i);
+        const gift = g.bot().key;
+        assert.equal(directs.includes(Number(gift)), version === 57 || count === 2);
+        choose(g, chief, gift);
+        if (version === 58) {
+            const send = g.bot().key;
+            assert.ok(directs.some(id => send === 'send/' + id));
+            choose(g, chief, send);
+            assert.equal(g.bot().key, String(collector.i));
+        }
+    }
+});
+
+test('v58 two-black 九九 can decline a risky direct and a defensive self-swap no longer lures it to a rival finish', () => {
+    for (const version of [57, 58]) for (const winningSwap of [false, true]) {
+        const g = factionTable(version, '六姐', '怪盜九九', '黑玫瑰', '大美女', '老鬼', '老槍', '禮服蒙面人', '情報處長');
+        const [, thief, rose, , ghost] = g.players;
+        rose.intel = [3, 4, 7];
+        thief.intel = [0, 1, ...D.blackMarkers[thief.i].slice(0, 2)];
+        ghost.intel = [2, 5, 21, 22, 9];
+        thief.hand = [51, winningSwap ? 46 : 52, 18, 19, 20, 23];
+        ghost.hand = [14, 63, 64];
+        rose.hand = [6];
+        beginEffect(g, g.transmitIntel(rose, 6, thief.i));
+        assert.equal(g.transitColor(g.transit, thief.i), null);
+        assert.equal(g.bot().key, version === 58 && !winningSwap ? 'reject' : 'accept');
+        // Recreate the same second decision even if the first decision has changed.
+        choose(g, thief, 'accept');
+        if (winningSwap) {
+            assert.equal(g.bot().key, 'swap/46');
+            continue;
+        }
+        choose(g, thief, 'swap/51');
+        assert.equal(g.transitColor(g.transit, ghost.i), null);
+        assert.equal(g.bot().key, version === 58 ? 'pass' : 'lure/14/' + thief.i);
+        choose(g, ghost, g.bot().key);
+        assert.equal(g.winner, version === 58 ? null : rose.role);
+        assert.equal(g.intelCount(rose, '藍'), version === 58 ? 2 : 3);
+    }
+});

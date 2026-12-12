@@ -34,11 +34,12 @@
     const blockerTrueIntelValue = count => count === 2 ? -100 : count === 1 ? -24 : count === 0 ? -5 : 0;
     // A whole faction result outweighs even a likely individual casualty.
     const factionWinValue = 1000;
+    const blindInterceptChance = 0.65;
     // BOTs overwhelmingly favor their own color in a deliberate red/blue self-swap
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 57;
+    const currentRulesVersion = 58;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1912,6 +1913,13 @@
             return ally >= 0.55 ? ally * 10 : -5;
         }
 
+        // A handoff does not deliver intel. Reserve a direct for a teammate who
+        // could finish on this transmission, even when giving to that same seat.
+        winningDirect(p, card) {
+            return card.delivery === '直達' && this.alivePlayers().some(q => q.i !== p.i &&
+                this.oneFromWin(q, p.role, card.color) && this.credibleWinningAlly(p, q));
+        }
+
         loveDrawScore(actor, target) {
             const value = this.conspireDrawValue(actor, target, target.hand.length);
             if (value <= 0) return -Infinity;
@@ -2469,8 +2477,16 @@
                 return v + claim - (surplus || (own && colors[i] !== own) ? passOpportunity : 0);
             });
             const prior = returned?.prior ?? this.hiddenColorWeights(holder, sender, delivery, locked, holder);
-            const blindTake = this.blindReceiptValue(holder, sender, delivery, take, prior);
+            let blindTake = this.blindReceiptValue(holder, sender, delivery, take, prior);
             const blindPass = meanValue(prior, expectedPass) + (this.rulesVersion >= 46 ? forwardedGain : 0);
+            // A two-black holder can still contest after refusing a direct. Do not risk
+            // elimination on a likely black just because the sender could be fishing for a return.
+            if (this.rulesVersion >= 58 && directReturn && this.intelCount(holder, '黑') === 2 &&
+                take[2] < 0 && prior[2] >= 0.6 && this.allyProb(holder, sender) <= 0.35) {
+                const canFinish = !this.transit?.protectedFromSwap && this.transit?.swappedBy == null &&
+                    holder.hand?.some(id => this.cards[id].name === '調包' && this.oneFromWin(holder, holder.role, this.cards[id].color));
+                if (!canFinish) blindTake = Math.min(blindTake, blindPass - 1.5);
+            }
             const privateInspection = this.rulesVersion >= 6 && (delivery !== '文本' || this.transit?.swappedBy != null);
             if (!this.isBlocker(holder) && (this.rulesVersion < 54 || holder.role !== soyRole) && (this.rulesVersion >= 8 || privateInspection)) {
                 // A visible rival color costs no black risk, including an open text.
@@ -2616,7 +2632,7 @@
             const loss = [0, 0, 0];
             const holds = (rate, slots) => 1 - (1 - rate) ** slots;
             // A collector can gamble on a face-down intercept even without a decrypt.
-            const read = visible ? 1 : 0.65;
+            const read = visible ? 1 : blindInterceptChance;
             for (const { roles, weight, sizes } of model.assignments) {
                 const collectors = model.collectors.filter(q => roles[q.i] === campRoles[rival] &&
                     (this.rulesVersion < 54 || this.atMatchPoint(q, campRoles[rival])));
@@ -2942,6 +2958,14 @@
             const locked = tr.interceptOnly ? this.players[tr.intended] : this.transitRoute(tr).find((q) => this.lockedSeats.has(q.i));
             const prior = this.hiddenColorWeights(viewer, sender, tr.delivery, locked, this.players[tr.directTarget]);
             let expected = meanValue(prior, change);
+            if (this.rulesVersion >= 58 && action === '截獲' && tr.delivery === '直達' && tr.swappedBy == null &&
+                tr.holder === tr.directTarget && !tr.forced && !tr.intercepted && !this.lockedSeats.has(tr.holder)) {
+                // A teammate who could refuse a third black has already chosen to take
+                // this card. Discount the speculative rescue, not a visible danger or win.
+                const holder = this.players[tr.holder], ally = this.allyProb(viewer, holder);
+                if (ally >= 0.6 && this.intelCount(holder, '黑') === 2 && !this.oneFromWin(viewer, viewer.role, '黑'))
+                    expected -= ally * prior[2] * Math.max(0, change[2]);
+            }
             const discounts = tr.swappedBy == null && tr.addressDiscounts?.[this.factions.indexOf(viewer.role)]?.[viewer.i];
             if (discounts && action === '截獲' && this.winningProgress(viewer, viewer.role) === this.victoryThreshold(viewer) - 1) {
                 const beliefs = this.roleProbs(viewer);
@@ -3342,9 +3366,7 @@
                     const needsRoom = this.handSpace(p) < count;
                     const options = p.hand.map(id => {
                         const card = this.cards[id];
-                        const finisher = this.oneFromWin(p, p.role, card.color) ||
-                            (card.delivery === '直達' && this.alivePlayers().some(q => q.i !== p.i &&
-                                this.oneFromWin(q, p.role, card.color) && this.credibleWinningAlly(p, q)));
+                        const finisher = this.oneFromWin(p, p.role, card.color) || this.winningDirect(p, card);
                         const score = (needsRoom ? 4 : refill ? 2 : -1) - this.handKeepValue(p, id, true) - (finisher ? 6 : 0);
                         return choice('discard/' + id, '棄置 ' + this.cardSummary(id), score, { card: id, mode: 'discard' });
                     });
@@ -3701,6 +3723,27 @@
             return 3 * gain * support;
         }
 
+        swapInterceptRisk(p, tr, color) {
+            // A swap closes the swap window, but the other seats can still intercept.
+            // Count eligible hands once per possible deal, without reading their cards.
+            const odds = this.roleProbs(p);
+            const collectors = this.alivePlayers().filter(q => q.i !== p.i && q.hand.length &&
+                !D.contestRestriction('截獲', tr, q.i) && campRoles.some(role =>
+                    role !== p.role && odds[q.i][role] && this.oneFromWin(q, role, color)));
+            if (!collectors.length) return 0;
+            const model = this.sendContestModel(p);
+            let risk = 0;
+            for (const { roles, weight } of model.assignments) {
+                let slots = 0;
+                for (const q of collectors) {
+                    const role = roles[q.i];
+                    if (role !== p.role && role !== soyRole && this.oneFromWin(q, role, color)) slots += q.hand.length;
+                }
+                risk += weight * (1 - (1 - model.intercept) ** slots);
+            }
+            return blindInterceptChance * risk;
+        }
+
         swapValue(p, tr, id) {
             const sender = this.players[tr.sender], holder = this.players[tr.holder];
             const known = tr.faceUp || !!tr.publicColor || tr.knownTo.includes(p.i);
@@ -3746,6 +3789,15 @@
                 const current = known ? before[colors.indexOf(this.cards[tr.cardId].color)] :
                     meanValue(this.hiddenColorWeights(p, sender, tr.delivery, locked, holder), before);
                 gain = after - current;
+            }
+            if (this.rulesVersion >= 58) {
+                const risk = this.swapInterceptRisk(p, tr, colors[replacement]);
+                if (risk) {
+                    // Replacing a card with the same color does not create a new winning out.
+                    const same = known ? Number(this.cards[tr.cardId].color === colors[replacement]) :
+                        this.hiddenColorWeights(p, sender, tr.delivery, locked, holder)[replacement];
+                    gain -= (1 - same) * risk * factionWinValue;
+                }
             }
             if (this.rulesVersion >= 43 && holder.i === p.i && tr.swappedBy == null && !tr.protectedFromSwap &&
                 this.oneFromWin(p, p.role, colors[replacement])) {
@@ -4263,7 +4315,14 @@
                     return policy.handRates(this.policyCounts, context).slice(0, 3);
                 });
                 if (this.rulesVersion >= 47) seen.collecting = actor.i === holder.i;
-                return policy.announce(this, seen);
+                const evidence = policy.announce(this, seen);
+                if (this.rulesVersion >= 58 && actor.i === holder.i && this.intelCount(holder, '黑') === 2 &&
+                    this.cards[tr.cardId].color === '黑') {
+                    // The discarded black is revealed with the swap. Escaping a third black
+                    // explains either true color, even if the holder is also at match point.
+                    for (const weights of evidence.rows[0].byRole) weights[0] = weights[1] = (weights[0] + weights[1]) / 2;
+                }
+                return evidence;
             }
             const knewOld = tr.faceUp || !!tr.publicColor || tr.knownTo.includes(actor.i);
             const oldColor = knewOld ? colors.indexOf(this.cards[tr.cardId].color) : null;
@@ -6771,13 +6830,15 @@
                         );
                         if (dest && p.hand.length) {
                             const susp = this.suspectedOwnColor(p, dest);
+                            const finishers = this.rulesVersion >= 58 ? p.hand.filter(id => this.winningDirect(p, this.cards[id])) : [];
                             const gOpts = p.hand.map((id) => {
                                 const col = this.cards[id].color;
                                 const fit = susp && col === susp ? 5 : col !== '黑' ? 2.5 : 0.5;
+                                const reserve = finishers.length === 1 && finishers[0] === id;
                                 return choice(
                                     String(id),
                                     '交給' + dest.hero + ' · ' + this.cardSummary(id),
-                                    4 + fit - this.handKeepValue(p, id, true) * 0.5,
+                                    reserve ? -factionWinValue : 4 + fit - this.handKeepValue(p, id, true) * 0.5,
                                     { card: id }
                                 );
                             });

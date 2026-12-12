@@ -56,6 +56,24 @@ class SimulationMatch extends Match {
         return id;
     }
 
+    observeSupport(actor, target, action, ...args) {
+        // The choice is committed, but the card has not yet left the giver's hand.
+        const color = D.campColors[actor.role];
+        if (action === '調度' && actor.ai && color && this.rulesVersion >= 47) {
+            const directs = actor.hand.filter(id => this.cards[id].delivery === '直達' && this.cards[id].color === color);
+            if (directs.length && this.alivePlayers().some(q => q.i !== actor.i &&
+                this.oneFromWin(q, actor.role, color) && this.credibleWinningAlly(actor, q))) {
+                const stats = this.dispatchFinishers ||= { opportunities: 0, sole: 0, gaveAwayLast: 0 };
+                stats.opportunities++;
+                if (directs.length === 1) {
+                    stats.sole++;
+                    if (Number(this.actions.at(-1).key) === directs[0]) stats.gaveAwayLast++;
+                }
+            }
+        }
+        return super.observeSupport(actor, target, action, ...args);
+    }
+
     // Nobody is watching the simulation. Private UI timelines never feed gameplay.
     recordSeatReports() {}
 }
@@ -65,6 +83,7 @@ const roseUsage = { appearances: 0, neverUsed: 0, unusedChargesAtEnd: 0, firstUs
 const urgentLove = { burns: 0, self: 0, oneBlackElsewhere: 0 };
 const blackTargets = Object.fromEntries(['英雄本色', '密令', '血染玫瑰'].map(skill => [skill, { ally: 0, rival: 0, soy: 0 }]));
 const maBlackReceipts = { games: 0, received: 0, fromSoy: 0 };
+const dispatchFinishers = { opportunities: 0, sole: 0, gaveAwayLast: 0 };
 function tallyBlackIntel(match, lineup) {
     const ma = match.players.find(p => lineup[p.i] === '小馬哥' && D.campColors[p.role]);
     if (ma) maBlackReceipts.games++;
@@ -118,6 +137,8 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
         continue;
     }
     tallyBlackIntel(match, lineup);
+    if (match.dispatchFinishers)
+        for (const key of Object.keys(dispatchFinishers)) dispatchFinishers[key] += match.dispatchFinishers[key];
     const rose = match.players.find(p => lineup[p.i] === '黑玫瑰');
     if (rose && version >= 45) {
         roseUsage.appearances++;
@@ -149,4 +170,5 @@ for (let seed = firstSeed; seed < firstSeed + games; seed++) {
 for (const row of Object.values(heroes)) row.winRate = 100 * row.wins / row.games;
 console.log(JSON.stringify({ mode, version, firstSeed, games, maxSteps, completed: games - skipped.length,
     skipped, heroes, neutralAppearances, botKillerAppearances, factionWins, totalTurns, firstRoundWins, blackTargets, maBlackReceipts,
-    ...(version >= 45 ? { roseUsage, urgentLove } : {}), ...(balanced && model ? { openingTotals } : {}) }, null, 2));
+    ...(version >= 45 ? { roseUsage, urgentLove } : {}), ...(version >= 47 ? { dispatchFinishers } : {}),
+    ...(balanced && model ? { openingTotals } : {}) }, null, 2));
