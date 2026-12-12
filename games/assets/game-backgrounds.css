@@ -1,0 +1,35 @@
+/* 房間和單人、多人牌桌共用各遊戲的美術。面板、棋盤、牌背仍由主題配色。 */
+[data-game="banqi"]          { --game-art: url("banqi.webp");          --game-tone: 66 27 21; }
+[data-game="xiangqi"]        { --game-art: url("xiangqi.webp");        --game-tone: 59 35 17; }
+[data-game="reversi"]        { --game-art: url("reversi.webp");        --game-tone: 6 42 41; }
+[data-game="mahjong"]        { --game-art: url("mahjong.webp");        --game-tone: 8 38 26; --game-focus: 70%; }
+[data-game="mahjong-me"]     { --game-art: url("mahjong-me.webp");     --game-tone: 61 35 59; }
+[data-game="gongzhu"]        { --game-art: url("gongzhu.webp");        --game-tone: 66 16 31; }
+[data-game="bigtwo"]         { --game-art: url("bigtwo.webp");         --game-tone: 20 36 58; }
+[data-game="paipaizhan"]     { --game-art: url("paipaizhan.webp");     --game-tone: 26 37 21; --game-focus: 70%; }
+[data-game="balatro"]        { --game-art: url("balatro.webp");        --game-tone: 9 34 36; --game-focus: 73%; }
+[data-game="splendor"]       { --game-art: url("splendor.webp");       --game-tone: 12 41 43; }
+[data-game="criminal-dance"] { --game-art: url("criminal-dance.webp"); --game-tone: 13 30 50; }
+[data-game="sanguosha"]      { --game-art: url("sanguosha.webp");      --game-tone: 35 34 24; }
+[data-game="sanguosha-ol"]   { --game-art: url("sanguosha-battlefield.webp"); --game-tone: 29 39 52; }
+[data-game="fengsheng"] {
+    --game-art: var(--table-art, url("fengsheng.webp"));
+    --game-tone: 16 32 41;
+    --game-wash: linear-gradient(145deg, #0b1e2b66, #0c213187 50%, #091921ad);
+}
+
+:root[data-game], .room-main[data-game] {
+    --game-background:
+        var(--game-wash, linear-gradient(165deg, rgb(var(--game-tone) / .58), rgb(var(--game-tone) / .76) 52%, rgb(var(--game-tone) / .88))),
+        var(--game-art) var(--game-focus, 50%) center / cover no-repeat rgb(var(--game-tone));
+}
+
+/* 桌布固定在可視範圍，長頁面與手機轉向時仍保留原圖比例。 */
+:root[data-game]::before, body:not(.native-room) > .room-main:not(.playing)::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--game-background);
+}

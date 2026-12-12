@@ -1,14 +1,9 @@
 :root {
     --serif: 'Noto Serif TC', 'PingFang TC', 'PMingLiU', serif;
-    /* Dossiers and tabletop surfaces adapt to all seven lobby themes. */
+    /* Dossiers and cards adapt to all seven lobby themes. */
     --dossier-scheme: light;
     --red-camp: #9c2b27;
     --blue-camp: #225587;
-    --table-fill: #123328;
-    --stage-ink: #f7f4e8;
-    --stage-muted: #cbe0d3;
-    --draft-wash: linear-gradient(108deg, #103025eb, #173e31d6 55%, #0e2a21ef);
-    --field-wash: linear-gradient(108deg, #0f2e24ee, #184033c9 54%, #0d271ff0);
     --emblem-bg: linear-gradient(135deg, #8e2824, #204b78);
     --emblem-border: #d4b06a;
     --fs-card-bg: #f8f2e4;
@@ -25,11 +20,6 @@
     --fs-card-inactive-foot-ink: #544b3d;
 }
 :root[data-theme="paper"] {
-    --table-fill: #ece4d3;
-    --stage-ink: var(--ink);
-    --stage-muted: var(--muted);
-    --draft-wash: linear-gradient(108deg, #f3ede0eb, #e8dfd0d9 55%, #efe8d8f0);
-    --field-wash: linear-gradient(108deg, #f2ece0ee, #e6dccad1 54%, #eee6d6f2);
     --fs-card-bg: #fffcf5;
     --fs-card-ink: #233332;
     --fs-card-timing: #4f635e;
@@ -44,11 +34,6 @@
     --fs-card-inactive-foot-ink: #4e5d59;
 }
 :root[data-theme="harbor"] {
-    --table-fill: #dbe9f0;
-    --stage-ink: var(--ink);
-    --stage-muted: var(--muted);
-    --draft-wash: linear-gradient(108deg, #e7f1f5eb, #d4e5edd9 55%, #e1edf3f0);
-    --field-wash: linear-gradient(108deg, #e5eff4ee, #d0e2ebd1 54%, #deebf1f2);
     --fs-card-bg: #fafdff;
     --fs-card-ink: #173344;
     --fs-card-timing: #415e6e;
@@ -63,11 +48,6 @@
     --fs-card-inactive-foot-ink: #415b6a;
 }
 :root[data-theme="sakura"] {
-    --table-fill: #f1dde2;
-    --stage-ink: var(--ink);
-    --stage-muted: var(--muted);
-    --draft-wash: linear-gradient(108deg, #f8eaeced, #edd8e0db 55%, #f4e3e7f0);
-    --field-wash: linear-gradient(108deg, #f7e8ebee, #ebd4ddd1 54%, #f3e0e5f2);
     --fs-card-bg: #fffaf9;
     --fs-card-ink: #422934;
     --fs-card-timing: #6b4c58;
@@ -87,11 +67,6 @@
     --blue-camp: var(--info);
 }
 :root[data-theme="night"] {
-    --table-fill: #191e2e;
-    --stage-ink: var(--ink);
-    --stage-muted: var(--muted);
-    --draft-wash: linear-gradient(108deg, #171c2ceb, #232a40d8 55%, #161a29f0);
-    --field-wash: linear-gradient(108deg, #171b2bee, #242c43cc 54%, #151927f2);
     --fs-card-bg: #262c40;
     --fs-card-ink: #eef1fc;
     --fs-card-timing: #b7c0de;
@@ -106,11 +81,6 @@
     --fs-card-inactive-foot-ink: #b9c1dd;
 }
 :root[data-theme="amber"] {
-    --table-fill: #2e221c;
-    --stage-ink: var(--ink);
-    --stage-muted: var(--muted);
-    --draft-wash: linear-gradient(108deg, #2a1e19eb, #3d2c22d8 55%, #271c17f0);
-    --field-wash: linear-gradient(108deg, #291d18ee, #3f2d23cc 54%, #261b16f2);
     --fs-card-bg: #3b2b22;
     --fs-card-ink: #fdf1dd;
     --fs-card-timing: #d8bea0;
@@ -125,11 +95,6 @@
     --fs-card-inactive-foot-ink: #d6bda0;
 }
 :root[data-theme="graphite"] {
-    --table-fill: #212327;
-    --stage-ink: var(--ink);
-    --stage-muted: var(--muted);
-    --draft-wash: linear-gradient(108deg, #1e2024eb, #2d3136d8 55%, #1c1e22f0);
-    --field-wash: linear-gradient(108deg, #1d1f23ee, #2f3338cc 54%, #1b1d21f2);
     --fs-card-bg: #2e3136;
     --fs-card-ink: #f4f5f3;
     --fs-card-timing: #c1c6c9;
@@ -229,8 +194,6 @@ body {
     height: 100dvh;
     display: flex;
     flex-direction: column;
-    background: var(--backdrop);
-    background-color: var(--canvas);
     color: var(--ink);
     font-family: var(--sans, system-ui, -apple-system, 'PingFang TC', 'Microsoft JhengHei', sans-serif);
 }
@@ -274,9 +237,8 @@ button:disabled {
     flex-direction: column;
     margin: 0 auto;
     padding: clamp(10px, 1.8vw, 22px) max(clamp(12px, 2.4vw, 28px), calc((100% - 1340px) / 2));
-    background: var(--draft-wash), var(--table-art) center / cover;
-    background-color: var(--table-fill);
-    color: var(--stage-ink);
+    background: var(--game-background);
+    color: #f7f4e8;
 }
 .draft-head {
     display: flex;
@@ -353,12 +315,17 @@ button:disabled {
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--surface);
+    background: #0b192a42;
     color: var(--ink);
     border: 1px solid var(--line);
     border-radius: 10px;
     padding: 14px;
     box-shadow: 0 6px 20px #0002;
+}
+.roster-heading, .roster .page-nav {
+    background: var(--surface);
+    border-radius: 6px;
+    box-shadow: 0 0 0 3px var(--surface);
 }
 .roster-heading {
     display: flex;
@@ -690,9 +657,8 @@ button:disabled {
     isolation: isolate;
     border: 1px solid var(--line);
     border-radius: 11px;
-    background: var(--field-wash), var(--table-art) center / cover;
-    background-color: var(--table-fill);
-    color: var(--stage-ink);
+    background: var(--game-background);
+    color: #f7f4e8;
     box-shadow: 0 8px 28px #0004;
 }
 .table-meta {
@@ -1058,11 +1024,12 @@ button:disabled {
 .player-zone {
     min-height: 0;
     padding: 5px clamp(6px, 1vw, 16px);
-    border-top: 1px solid var(--line);
-    background: var(--inset);
     color: var(--ink);
 }
 .hand-heading {
+    border-radius: 5px;
+    background: var(--inset);
+    box-shadow: 0 0 0 2px var(--inset);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -1208,21 +1175,27 @@ button:disabled {
     .desk-zone:has(.transit-panel[hidden] + .card-lane:empty) + .decision-bar {
         grid-column: 1 / -1;
         display: grid;
+        background: transparent;
+        border-color: transparent;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
         align-items: center;
         gap: 4px clamp(14px, 2vw, 34px);
     }
     .decision-bar > .page-panel { max-height: 100%; }
+    .desk-zone:has(.transit-panel[hidden] + .card-lane:empty) + .decision-bar > :is(.page-panel, .action-feed) {
+        background: var(--surface);
+        border-radius: 6px;
+        box-shadow: 0 0 0 5px var(--surface), 0 5px 14px #0004;
+    }
     .desk-zone:has(.transit-panel[hidden] + .card-lane:empty) + .decision-bar .action-feed {
         grid-area: 1 / 2;
         display: flex;
         flex-direction: column;
         justify-content: center;
         margin: 0;
-        padding: 2px 0 2px clamp(14px, 2vw, 34px);
+        padding: 2px 6px;
         border-top: 0;
-        border-inline-start: 1px solid var(--line);
     }
     .desk-zone:has(.transit-panel[hidden] + .card-lane:empty) + .decision-bar #recentNotices:not(:empty) {
         display: grid;

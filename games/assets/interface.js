@@ -97,7 +97,10 @@
                 }
             }
             const src = '/assets/' + coverFiles[art];
-            for (const cover of covers) if (cover.getAttribute('src') !== src) cover.src = src;
+            for (const cover of covers) {
+                if (cover.getAttribute('src') !== src) cover.src = src;
+                cover.closest('.room-main')?.style.setProperty('--table-art', 'url("' + src + '")');
+            }
         }
         function restore() {
             let value = root.dataset.fengshengArt;

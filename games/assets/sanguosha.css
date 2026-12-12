@@ -23,10 +23,13 @@
     --paper: #f5eedc;
     --serif: 'Noto Serif TC', 'Songti TC', 'PMingLiU', serif;
 }
+:root:is([data-theme="night"], [data-theme="amber"], [data-theme="graphite"]) {
+    --muted-ink: var(--muted);
+    --skill-ink: var(--accent);
+}
 body {
     margin: 0;
     min-height: 100dvh;
-    background: #252b27;
     color: #f6efdb;
     font-family: system-ui, 'Microsoft JhengHei', sans-serif;
 }
@@ -89,9 +92,6 @@ main {
 .draft-shell {
     padding: clamp(15px, 3vw, 42px);
     min-height: calc(100dvh - 58px);
-    background:
-        linear-gradient(90deg, #252c27e8, #353b2fe8),
-        url('sanguosha.webp') center/cover;
 }
 .draft-head,
 .roster-heading,
@@ -328,7 +328,7 @@ h3,
     margin: 6px 0;
 }
 .skill-list b {
-    color: #834329;
+    color: var(--skill-ink, #834329);
     margin-right: 0.5em;
     font-family: var(--serif);
     font-size: 16px;

@@ -2,10 +2,9 @@
     --canvas: #102b29; --surface: #193b37; --inset: #102e2b; --ink: #fcf4df; --muted: #c3d3c6;
     --line: #50695b; --hover-line: #dec18a; --tint: #354a38; --hover-surface: #304d42;
     --accent: #f0c780; --mark: #ecc384; --mark-ink: #30251a; --grid: #81988a;
-    --backdrop: radial-gradient(ellipse at 70% 20%, #245047, transparent 68%), #102b29;
 }
 * { box-sizing: border-box; }
-body { min-height: 100vh; margin: 0; background: var(--backdrop); color: var(--ink); font: 15px/1.5 var(--sans); }
+body { min-height: 100vh; margin: 0; color: var(--ink); font: 15px/1.5 var(--sans); }
 button, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; }

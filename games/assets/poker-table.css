@@ -238,6 +238,11 @@ main.gz-layout {
     justify-content: center;
     padding: calc(var(--lift) * 1.8 + 5px) 3px 4px;
 }
+.hand-controls .selection-row:not(:empty) {
+    padding-inline: 8px;
+    border-radius: 5px;
+    background: var(--surface);
+}
 .gz-hand-slot {
     position: relative;
     flex: 0 1 calc(var(--cw) + var(--hand-gap));

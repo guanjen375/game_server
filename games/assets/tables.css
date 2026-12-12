@@ -1,3 +1,5 @@
+@import url("game-backgrounds.css");
+
 /* 棋盤與牌背沿用主題色。棋子正面的陣營、牌面花色及提示都由遊戲決定。 */
 :root[data-theme="paper"] {
     --board: linear-gradient(145deg, #f7ecd4, #e8d8b6);
@@ -64,9 +66,9 @@
     --warning-bg: #494136; --negative-bg: #503539; --positive-bg: #34463d;
 }
 
-html, body { background-color: var(--canvas); }
+html { background-color: rgb(var(--game-tone)); }
 body.felt-table, .app {
-    background: var(--backdrop);
+    background: transparent;
     color: var(--ink);
     font-family: var(--sans);
     box-shadow: none;
@@ -176,7 +178,9 @@ body.felt-table, .app {
 }
 .board-grid .board-cell, .board-grid .board-cell:nth-child(8n+4), .rv-board .rv-cell { border-color: var(--grid); }
 .rv-star { background: var(--grid); }
-.coord, .xq-label { color: var(--muted); }
+.coord { color: var(--muted); }
+.xq-labels { background: #20160c80; border-radius: 6px; }
+.xq-label { color: #fff4dc; }
 .xq-lines [stroke] { stroke: var(--grid); }
 .xq-lines text { fill: var(--grid); }
 :root:is([data-theme="paper"], [data-theme="harbor"], [data-theme="sakura"]) :is(.move-dot, .xq-dot),

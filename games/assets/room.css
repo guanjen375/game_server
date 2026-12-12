@@ -1,3 +1,6 @@
+@import url("game-backgrounds.css");
+
+body { isolation: isolate; }
 .room-main { max-width: 900px; padding-block: clamp(24px, 6vh, 64px); }
 .room-main [hidden] { display: none !important; }
 .room-card { display: grid; grid-template-columns: minmax(180px, .72fr) minmax(0, 1fr); border: 1px solid var(--rule); border-radius: 18px; overflow: hidden; background: var(--card); }

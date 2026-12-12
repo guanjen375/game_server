@@ -21,6 +21,7 @@ button:focus-visible, select:focus-visible { outline: 3px solid var(--accent); o
 .sp-heading small, .reserve-title small, .help, .seat-line small, .last-move, .log-line small { color: var(--muted); }
 .sp-heading small, .reserve-title small { font-size: 12px; }
 .market-panel { grid-area: market; min-width: 0; }
+.market-panel > .sp-heading { background: var(--surface); border-radius: 6px; padding-inline: 8px; }
 .side-panel { min-width: 0; padding: 14px 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; }
 .bank-panel { grid-area: bank; }
 .wallet-panel { grid-area: wallet; }
