@@ -198,12 +198,12 @@
         );
     }
 
-    function skillStatus(p, name) {
+    function skillStatus(p, name, version) {
         if (name === '易容' && p.usedDisguise) return '本輪已使用';
         if (p.roseBurnPending && ['英雄', '英雄本色', '陽謀'].includes(name)) return '玫瑰黑 1/2';
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
-        if (p.usedTurnSkill === name && name === '拷問') return '本回合補牌已用';
+        if (version === 60 && p.usedTurnSkill === name && name === '拷問') return '本回合補牌已用';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '血染玫瑰' && p.roseUsesLeft != null)
@@ -212,11 +212,11 @@
         return p.usedOnce?.[name] ? '已使用' : '';
     }
 
-    function skillList(names, descriptions, mission = '', highlightMission = false, player = {}) {
+    function skillList(names, descriptions, mission = '', highlightMission = false, player = {}, version) {
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
-                const status = skillStatus(player, k);
+                const status = skillStatus(player, k, version);
                 return '<p><b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>' + esc(descriptions[k] || '') + '</p>';
             }).join('') +
             (mission
@@ -333,9 +333,9 @@
         const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
-        const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn) :
+        const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn, v.rulesVersion) :
             p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
-            trackedSkill ? trackedSkill + skillStatus(p, trackedSkill) : p.concealed ? '潛伏' : '亮出';
+            trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, v.rulesVersion) : p.concealed ? '潛伏' : '亮出';
         const statusText = !p.alive || v.over
             ? ''
             : targetHint
@@ -530,7 +530,8 @@
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
                 $('blackPlacementRules').hidden = version < 59;
-                $('heroicDrawRule').textContent = version >= 61 ? '小馬哥以【英雄本色】放黑後摸兩張牌。若已陣亡，仍可放黑。' :
+                $('heroicDrawRule').textContent = version >= 63 ? '小馬哥以【英雄本色】放黑後摸三張牌。若已陣亡，仍可放黑。' :
+                    version >= 61 ? '小馬哥以【英雄本色】放黑後摸兩張牌。若已陣亡，仍可放黑。' :
                     version >= 60 ? '小馬哥存活時，每次以【英雄本色】放黑就摸一張牌。一般發報傳黑不摸牌。' :
                     '小馬哥存活時，每次發報傳黑或以【英雄本色】放黑，都立即摸一張牌。';
                 $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
@@ -1120,7 +1121,7 @@
             const probing = directOpt?.key.startsWith('use/試探/') || v.prompt?.startsWith('【試探】');
             const targetHint = (p) => {
                 if (!isTarget(p.i)) return '';
-                if (probing && p.interrogated) return '已拷問，僅試探';
+                if (probing && (v.rulesVersion >= 63 ? ps[this.seat].usedTurnSkill === '拷問' : p.interrogated)) return '已拷問，僅試探';
                 const count = directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount;
                 return count ? D.intelCountChange('若收下', count) : '點此指定';
             };
@@ -1447,7 +1448,7 @@
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(p.skills || h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p) +
+                skillList(p.skills || h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p, this.rulesVersion) +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +

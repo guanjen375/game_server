@@ -789,9 +789,14 @@
         捷報: '你收集到三張真情報就獲勝，紅藍可混搭。',
         易容: '自己回合內，可化身為另一名存活角色，保留手牌、情報與陣營。每輪一次。'
     };
-    const skills = {
+    const v62Skills = {
         ...v61Skills,
         拷問: v61Skills.拷問 + '自己的回合內，對每人限一次。'
+    };
+    const skills = {
+        ...v62Skills,
+        拷問: '你的【試探】結算後，可隨機抽取對方兩張手牌，再摸兩張牌。每回合一次。',
+        英雄本色: '收到普通黑情報時，可在另一人面前放一張黑情報，再摸三張牌。若因此陣亡，仍可放黑。' + autoBurn
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -876,7 +881,8 @@
             version < 33 ? v32Skills : version < 35 ? v33Skills : version < 36 ? v35Skills : version < 38 ? v36Skills :
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
-            version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills : skills,
+            version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
+            version < 63 ? v62Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

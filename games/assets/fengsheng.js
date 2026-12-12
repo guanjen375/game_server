@@ -113,7 +113,7 @@
             this.rulesVersion = rulesVersion;
             this.handLimit = D.handLimitForVersion(rulesVersion);
             this.perfumeDrawCount = rulesVersion >= 12 && rulesVersion < 18 ? 3 : 2;
-            this.heroicDrawCount = rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
+            this.heroicDrawCount = rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
             this.interrogationDrawCount = rulesVersion >= 26 && rulesVersion < 46 ? 3 : 2;
             this.rng = this.seed || 1;
             let dealtRoles;
@@ -1683,8 +1683,11 @@
         }
 
         canInterrogate(actor, target) {
-            return this.rulesVersion >= 61 && this.hasSkill(actor, '拷問') && target.alive &&
-                (this.rulesVersion === 61 || (this.turn === actor.i && target.lastInterrogatedTurn !== this.turnNo));
+            if (this.rulesVersion < 61 || !this.hasSkill(actor, '拷問') || !target.alive) return false;
+            if (this.rulesVersion === 61) return true;
+            if (this.turn !== actor.i) return false;
+            // v63：自己的回合內總共只能發動一次。v62：對每人限一次。
+            return this.rulesVersion >= 63 ? actor.lastInterrogationTurn !== this.turnNo : target.lastInterrogatedTurn !== this.turnNo;
         }
 
         factionProbeValue(viewer, actor, target) {
@@ -1725,6 +1728,8 @@
                 // The target discards first. Once the role is known, decline theft from an ally.
                 const take = Math.min(2, actorSpace, Math.max(0, hand - 1));
                 value += (2 * actorAlly - 1) * (1 - sameCamp) * take * 6.5;
+                if (this.rulesVersion >= 63 && take > 0)
+                    value += (2 * actorAlly - 1) * (1 - sameCamp) * 3.5 * Math.min(2, Math.max(0, actorSpace - take), stock);
             } else if (this.rulesVersion < 59 && this.hasSkill(actor, '拷問') && actorSpace > 0) {
                 const canSteal = sameCamp * Number(hand + Number(draws) > 0) + (1 - sameCamp) * Number(hand > 1);
                 const extra = Math.min(this.interrogationDrawCount, actorSpace - 1, stock);
@@ -4085,7 +4090,8 @@
         }
 
         usedTurnSkill(p) {
-            if (p.lastInterrogationDrawTurn === this.turnNo && this.hasSkill(p, '拷問')) return '拷問';
+            const interrogationTurn = this.rulesVersion >= 63 ? p.lastInterrogationTurn : p.lastInterrogationDrawTurn;
+            if (interrogationTurn === this.turnNo && this.hasSkill(p, '拷問')) return '拷問';
             if (p.lastQuickTheftTurn === this.turnNo && this.hasSkill(p, '速譯')) return '速譯';
             if (p.lastQizuTurn === this.turnNo && this.hasSkill(p, '棄卒保帥')) return '棄卒保帥';
         }
@@ -4734,6 +4740,7 @@
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
+                    this.rulesVersion >= 63 ? '【英雄本色】選一人放一張黑情報，再摸三張牌。' :
                     this.rulesVersion >= 61 ? '【英雄本色】選一人放一張黑情報，再摸兩張牌。' :
                     this.rulesVersion >= 59 ? '【英雄本色】可在另一名存活角色面前放一張黑情報，並摸一張牌。' :
                     '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
@@ -5561,13 +5568,19 @@
             if (this.canInterrogate(actor, target)) {
                 const take = Math.min(2, target.hand.length, this.handSpace(actor));
                 if (take) {
-                    const ans = yield* this.ask(actor, '【拷問】要隨機抽取' + target.hero + '的 ' + take + ' 張手牌嗎？', [
-                        choice('yes', '發動【拷問】', this.handTheftTargetValue(actor, target) * take),
+                    // v63：偷到牌後再摸兩張，受手牌上限限制。
+                    const bonus = this.rulesVersion >= 63 ? Math.min(2, Math.max(0, this.handSpace(actor) - take), this.drawStock) : 0;
+                    const ans = yield* this.ask(actor, '【拷問】要隨機抽取' + target.hero + '的 ' + take + ' 張手牌' + (this.rulesVersion >= 63 ? '，再摸兩張牌' : '') + '嗎？', [
+                        choice('yes', '發動【拷問】', this.handTheftTargetValue(actor, target) * take + 3.5 * bonus),
                         choice('pass', '略過', 0.5)
                     ]);
                     if (ans === 'yes') {
                         const stolen = this.stealHandCards(actor, target, '拷問', take);
                         if (stolen && this.rulesVersion >= 62) target.lastInterrogatedTurn = this.turnNo;
+                        if (stolen && this.rulesVersion >= 63) {
+                            actor.lastInterrogationTurn = this.turnNo;
+                            yield* this.drawCards(actor, 2);
+                        }
                     }
                 }
             } else if (this.canDrawForInterrogation(actor)) {

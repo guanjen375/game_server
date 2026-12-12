@@ -817,18 +817,22 @@ async function checkInterrogation(page) {
     await page.click(probe);
     await page.click('#rivals .seat.target[data-seat="' + rival + '"]');
     await page.waitForFunction(() => !game.running && !game.items.length && game.view.prompt.includes('拷問'));
-    assert.match(await page.$eval('#decision', el => el.textContent), /拷問.*2 張手牌/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /拷問.*2 張手牌，再摸兩張牌/);
     assert.equal(await page.evaluate(i => game.view.players[i].handCount, rival), 4);
     await page.click('#actions [data-choice="yes"]');
     await page.waitForFunction(() => !game.running && !game.items.length);
     assert.equal(await page.evaluate(i => game.view.players[i].handCount, rival), 2);
     const hand = await page.evaluate(() => game.view.players[0].hand);
-    assert.equal(hand.length, 4);
-    assert.ok(hand.slice(2).every(id => [4, 5, 6, 10, 11].includes(id)));
+    assert.equal(hand.length, 6);
+    assert.ok(hand.slice(2, 4).every(id => [4, 5, 6, 10, 11].includes(id)));
+    assert.deepEqual(hand.slice(-2), [7, 3]);
+    assert.equal(await page.$eval('#self .skill-spent', el => el.textContent), '拷問本回合已發動');
+    await page.click('#inspectBtn');
+    assert.match(await page.$eval('#detail .skill-list', el => el.textContent), /拷問（本回合已發動）/);
+    await page.click('#detailDialog [data-close]');
     await page.click('#hand [data-card="64"]');
     await page.click('#actions [data-choice="use/試探/64"]');
-    assert.equal(await page.$eval('#rivals .seat.target[data-seat="' + rival + '"] .seat-status', el => el.textContent), '已拷問，僅試探');
-    assert.equal(await page.$eval('#rivals .seat.target[data-seat="' + ally + '"] .seat-status', el => el.textContent), '點此指定');
+    assert.deepEqual(await page.$$eval('#rivals .seat.target .seat-status', els => els.map(el => el.textContent)), Array(7).fill('已拷問，僅試探'));
     await page.click('#rivals .seat.target[data-seat="' + rival + '"]');
     await page.waitForFunction(i => !game.running && !game.items.length && game.view.players[i].handCount === 1, {}, rival);
     assert.doesNotMatch(await page.$eval('#decision', el => el.textContent), /拷問/);
@@ -1685,6 +1689,8 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油試探另一名打醬油時，對方摸一張.*棄哪張由目標決定.*第一張結算的【試探】/);
+        assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /【拷問】.*再摸兩張牌。每回合一次。/);
+        assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】放黑後摸三張牌/);
         assert.match(await b.$eval('#winRules', el => el.textContent), /自己面前紅、藍情報各 5 張.*黑情報少於 3 張.*牌局繼續.*只有紅、藍方能獲勝/);
         assert.ok(await b.$eval('#roundBurnRules', el => el.hidden));
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
@@ -1753,10 +1759,10 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#detailDialog [data-close]');
         await b.evaluate(() => game.start(1));
         for (const [hero, rule] of [
-            ['小馬哥', /英雄本色.*放一張黑情報，再摸兩張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次/],
+            ['小馬哥', /英雄本色.*放一張黑情報，再摸三張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次/],
             ['黑玫瑰', /血染玫瑰.*回合開始.*每局三次/], ['怪盜九九', /傳出情報.*陽謀.*收到普通黑情報/],
             ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
-            ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌.*對每人限一次/],
+            ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌，再摸兩張牌。每回合一次/],
             ['職業殺手', /擊殺.*只有【愛情】能燒毀/],
             ['老槍', /隨機抽取另一人的兩張手牌/], ['大美女', /愛情.*燒毀.*摸兩張牌.*可選自己.*每回合一次/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]

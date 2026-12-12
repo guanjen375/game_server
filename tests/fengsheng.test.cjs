@@ -9542,9 +9542,9 @@ test('v60 拷問 rewards a completed private check even when no cards can move, 
     }
 });
 
-test('v61 英雄本色 draws two only for placements, subject to available space', () => {
-    for (const held of [0, 7, 8]) {
-        const g = factionTable(61, '小馬哥', '大美女', '刀鋒');
+test('英雄本色 draws two in v61–62 and three in v63 only for placements, subject to available space', () => {
+    for (const version of [61, 62, 63]) for (const held of [0, 6, 7, 8]) {
+        const g = factionTable(version, '小馬哥', '大美女', '刀鋒');
         const [ma, ally, rival] = g.players;
         ma.hand = Array.from({ length: held }, (_, i) => i);
         g.pile = [12, 13, 14, 15];
@@ -9556,9 +9556,10 @@ test('v61 英雄本色 draws two only for placements, subject to available space
             choose(g, ally, 'reject');
         } else beginEffect(g, g.receiveIntel(ma, 11, rival));
         assert.deepEqual(ma.hand, original);
-        assert.match(g.prompt.text, /英雄本色.*摸兩張牌/);
+        assert.match(g.prompt.text, version === 63 ? /英雄本色.*摸三張牌/ : /英雄本色.*摸兩張牌/);
         choose(g, ma, rival.i);
-        assert.deepEqual(ma.hand, [...original, 15, 14].slice(0, 8));
+        const drawn = version === 63 ? [15, 14, 13] : [15, 14];
+        assert.deepEqual(ma.hand, [...original, ...drawn].slice(0, 8));
         assert.equal(rival.intel.length, 1);
         const after = ma.hand.slice();
         beginEffect(g, g.receiveIntel(ma, 10, rival));
@@ -9728,4 +9729,103 @@ test('v62 empty targets and declining 拷問 leave it available for a later prob
     choose(g, six, 'yes');
     assert.equal(ally.hand.length, 0);
     assert.equal(g.canInterrogate(six, ally), false);
+});
+
+test('v63 拷問 steals before drawing and spends one use across all targets until the next own turn', () => {
+    const g = factionTable(63, '六姐', '大美女', '刀鋒', '老金', '老槍', '小馬哥');
+    const [six, , rival, other] = g.players;
+    six.hand = [18, 63, 64];
+    rival.hand = [10, 11, 12];
+    other.hand = [13, 14, 15];
+    g.pile = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const probe = (id, target) => {
+        choose(g, six, 'use/試探/' + id);
+        choose(g, six, target.i);
+        choose(g, target, target.hand[0]);
+    };
+    g.turn = other.i;
+    assert.equal(g.canInterrogate(six, rival), false);
+    beginEffect(g, g.runTurn(six));
+    probe(18, rival); // 探底 converts 退回 to 試探.
+    assert.match(g.prompt.text, /2 張手牌，再摸兩張牌/);
+    assert.equal(g.prompt.options.find(o => o.key === 'yes').score, g.handTheftTargetValue(six, rival) * 2 + 7);
+    choose(g, six, 'yes');
+    assert.deepEqual(rival.hand, []);
+    assert.deepEqual(six.hand.slice(4, 6).sort(), [11, 12]);
+    assert.deepEqual(six.hand.slice(6), [7, 6]);
+    assert.equal(g.view(six.i).players[six.i].usedTurnSkill, '拷問');
+    assert.equal(g.canInterrogate(six, other), false);
+    probe(63, other);
+    assert.deepEqual(other.hand, [14, 15]);
+    assert.equal(six.probeResults.get(other.i).history.length, 1);
+    assert.equal(g.events.filter(e => e.skill === '拷問').length, 1);
+
+    beginEffect(g, g.runTurn(six));
+    assert.equal(g.view(six.i).players[six.i].usedTurnSkill, undefined);
+    probe(64, other);
+    assert.match(g.prompt.text, /1 張手牌/);
+    const pile = g.pile.slice();
+    choose(g, six, 'yes');
+    assert.equal(six.hand.length, 8);
+    assert.equal(six.hand.at(-1), 15);
+    assert.deepEqual(g.pile, pile);
+    assert.equal(g.canInterrogate(six, rival), false);
+    assert.equal(D.skillsForVersion(63).拷問, '你的【試探】結算後，可隨機抽取對方兩張手牌，再摸兩張牌。每回合一次。');
+});
+
+test('v63 拷問 skips empty targets and passes without spending the use or drawing', () => {
+    const g = factionTable(63, '六姐', '大美女', '刀鋒', '老金', '老槍', '小馬哥');
+    const [six, ally, rival, other] = g.players;
+    six.hand = [63, 18, 64];
+    other.hand = [10, 11];
+    g.pile = [0, 1, 2, 3, 4, 5];
+    beginEffect(g, g.runTurn(six));
+    choose(g, six, 'use/試探/63');
+    choose(g, six, rival.i);
+    assert.equal(g.canInterrogate(six, rival), true);
+    assert.deepEqual(six.hand, [18, 64, 5, 4]);
+    choose(g, six, 'use/試探/18');
+    choose(g, six, ally.i);
+    choose(g, six, 'pass');
+    assert.deepEqual(ally.hand, [3]);
+    assert.deepEqual(six.hand, [64, 5, 4]);
+    assert.equal(g.canInterrogate(six, ally), true);
+    choose(g, six, 'use/試探/64');
+    choose(g, six, other.i);
+    choose(g, other, 10);
+    choose(g, six, 'yes');
+    assert.deepEqual(six.hand, [5, 4, 11, 2, 1]);
+    assert.equal(g.canInterrogate(six, other), false);
+});
+
+test('v63 拷問 uses the last slot for a partial bonus draw after taking two cards', () => {
+    const g = factionTable(63, '六姐', '大美女', '刀鋒', '老金', '老槍', '小馬哥');
+    const [six, , rival] = g.players;
+    g.turn = six.i;
+    six.hand = [63, 0, 1, 2, 3, 4];
+    rival.hand = [5, 6, 7];
+    g.pile = [8, 9];
+    beginEffect(g, g.useFunctionCard(six, 63, g.resolveProbe(six, 63, rival)));
+    choose(g, rival, 5);
+    assert.equal(g.prompt.options.find(o => o.key === 'yes').score, g.handTheftTargetValue(six, rival) * 2 + 3.5);
+    choose(g, six, 'yes');
+    assert.deepEqual(rival.hand, []);
+    assert.equal(six.hand.length, 8);
+    assert.equal(six.hand.at(-1), 9);
+    assert.deepEqual(g.pile, [8]);
+});
+
+test('v63 BOT values the 拷問 draw only when a card can be stolen, capped by remaining hand space', () => {
+    function probeValue(version, held, targetCards) {
+        const g = factionTable(version, '六姐', '大美女', '刀鋒', '老金', '老槍', '小馬哥');
+        const [six, , rival] = g.players;
+        g.turn = six.i;
+        six.hand = [63, 0, 1, 2, 3, 4, 5, 6].slice(0, held);
+        rival.hand = [10, 11, 12].slice(0, targetCards);
+        return g.factionProbeValue(six, six, rival);
+    }
+    for (const [held, targetCards, bonus] of [[5, 3, 2], [6, 3, 1], [7, 3, 0], [6, 2, 2], [3, 1, 0]]) {
+        const base = probeValue(62, held, targetCards);
+        assert.equal(probeValue(63, held, targetCards), base + 3.5 * bonus);
+    }
 });
