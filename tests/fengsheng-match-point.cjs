@@ -6,6 +6,7 @@ const os = require('node:os');
 const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
 const { roles, campColors } = require('../games/assets/fengsheng-data.js');
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
+const interferes = key => /^(?:swap|intercept|lure|tuihui)\//.test(key);
 
 // Use the recorded deal to compare policies with identical seats, starter and deck.
 class Opening extends Match {
@@ -29,6 +30,9 @@ class Observed extends Match {
     bot() {
         const move = super.bot();
         const tr = this.transit;
+        if (tr && interferes(move.key)) this.observeInterference(this.players[this.prompt.seat], tr, move);
+        if (tr && move.key.startsWith('swap/'))
+            this.observeSwap(this.players[this.prompt.seat], tr, Number(move.key.slice(5)));
         if (tr?.delivery !== '直達' || tr.holder !== tr.sender ||
             !this.prompt.options.some(o => o.key.startsWith('intercept/'))) return move;
         const ma = this.players[tr.sender], p = this.players[this.prompt.seat];
@@ -62,6 +66,89 @@ class Observed extends Match {
         return move;
     }
 
+    observeInterference(actor, tr, move) {
+        const sender = this.players[tr.sender];
+        const ally = actor !== sender && this.canRefillOnInterference(sender) &&
+            actor.role === sender.role && this.ally(actor, sender);
+        const perfume = this.hasSkill(actor, '攻守兼備');
+        if (!ally && !perfume) return;
+        // Reprice the exact same decision without one incentive. Preserve unrelated
+        // options, their order and the tie breaker. Never submit the alternate move.
+        const stillPlays = overrides => {
+            const alt = Object.assign(Object.create(this), overrides);
+            const chain = this.responseChain || [{ actor: this.players[tr.holder], label: '收件' }];
+            const options = move.key.startsWith('tuihui/') ?
+                alt.holderDecide(actor, sender, tr.visited).next().value.options : alt.responseOptions(actor, chain, tr);
+            alt.prompt = { ...this.prompt, options: this.prompt.options.map(o =>
+                interferes(o.key) ? options.find(v => v.key === o.key) : o) };
+            return interferes(Match.prototype.bot.call(alt).key);
+        };
+        if (ally) {
+            this.count('allyPlays');
+            if (!stillPlays({ refillInterferenceValue: () => 0 })) this.count('forJin');
+        }
+        if (perfume) {
+            this.count('perfumePlays');
+            if (!stillPlays({ perfumeDrawCount: 0 })) this.count('forDraw');
+        }
+    }
+
+    observeSwap(actor, tr, id) {
+        const holder = this.players[tr.holder], sender = this.players[tr.sender];
+        const old = this.cards[tr.cardId].color, same = old === this.cards[id].color;
+        const known = this.transitColor(tr, actor.i) != null;
+        const protects = actor.role === holder.role && this.oneFromWin(holder, holder.role, old);
+        const helpsJin = sender !== actor && this.canRefillOnInterference(sender) &&
+            actor.role === sender.role && this.ally(actor, sender);
+        if (same && known && !protects && helpsJin) this.count('supportSwap');
+        if (!this.hasSkill(actor, '攻守兼備')) return;
+        this.count('perfumeSwap');
+        if (!same) {
+            if (holder.role !== actor.role && this.oneFromWin(holder, holder.role, old)) this.count('stopWin');
+            return;
+        }
+        this.count('same');
+        if (!known) this.count('blind');
+        else if (protects) this.count('protect');
+        else if (helpsJin) this.count('enable');
+        else this.count('otherSwap');
+    }
+
+    *afterInterference(actor, tr, action) {
+        const jin = this.players[tr.sender];
+        if (jin !== actor && this.canRefillOnInterference(jin) && actor.role === jin.role)
+            this.count('allyTrigger');
+        yield* super.afterInterference(actor, tr, action);
+    }
+
+    observeRefill(jin, target) {
+        this.count('refills');
+        if (target.role !== jin.role) this.count('wrongTeam');
+        const next = this.nextSeat(jin.i);
+        if (next.role === jin.role && this.hasSkill(next, '合謀')) {
+            this.count('gunNext');
+            if (next === target) this.count('gunChosen');
+        }
+        const ghost = this.alivePlayers().find(q => q.role === jin.role && this.hasSkill(q, '鬼手') &&
+            !q.usedOnce.鬼手 && q.hand.length <= 4);
+        if (ghost) {
+            this.count('ghostAvailable');
+            if (ghost === target) this.count('ghostChosen');
+        }
+        if (this.handSpace(target)) (this.refilled ??= new Set()).add(target.i);
+    }
+
+    draw(p, count = 1, silent = false) {
+        const cards = super.draw(p, count, silent);
+        // A second refill before the next draw must not count the same lost card twice.
+        if (!silent && this.phase === '摸牌' && p.i === this.turn && this.refilled?.delete(p.i)) {
+            this.count('nextDraw');
+            if (cards.length < count) this.count('capped');
+            this.count('missed', count - cards.length);
+        }
+        return cards;
+    }
+
     observeSend(sender, tr) {
         const target = this.players[tr.holder], card = this.cards[tr.cardId];
         const direct = tr.delivery === '直達';
@@ -88,6 +175,8 @@ class Observed extends Match {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
         if (kind === 'transmit') this.observeSend(actor, tr);
+        if (kind === 'skill' && detail.skill === '棄卒保帥' && detail.target != null)
+            this.observeRefill(actor, this.players[detail.target]);
         if (kind === 'reject' && tr.delivery === '直達' && tr.holder === tr.directTarget) this.rejectedDirect = tr;
         // A later lure resets tr.intercepted and sends this same card back again.
         if (kind === 'intercept') this.rejectedDirect = null;
@@ -208,6 +297,18 @@ async function main() {
     report('雙方未聽牌時回手的黑被截獲', 'quietBlackTaken', 'quietBlack');
     report('其中直接拒收、未調包的黑被截獲', 'refusedBlackTaken', 'refusedBlack');
     report('這些截黑決策中出手前看不到牌色', 'refusedBlind', 'refusedBlackTaken');
+    report('隊友觸發棄卒保帥', 'allyTrigger', 'refills');
+    report('認出老金的隊友出手中，拿掉補牌收益就不干擾', 'forJin', 'allyPlays');
+    report('補給其他陣營', 'wrongTeam', 'refills');
+    report('老鬼隊友未用鬼手且手牌至多四張時選他', 'ghostChosen', 'ghostAvailable');
+    report('下一位是隊友老槍時選他', 'gunChosen', 'gunNext');
+    report('補牌後下次正常摸牌受上限限制', 'capped', 'nextDraw');
+    console.log('共少摸', totals.missed || 0, '張，隊友已知同色且非保勝的調包觸發老金', totals.supportSwap || 0, '次');
+    report('香水出手中，拿掉攻守兼備就不干擾', 'forDraw', 'perfumePlays');
+    report('香水同色調包', 'same', 'perfumeSwap');
+    console.log('其中暗牌', totals.blind || 0, '次，已知同色保勝', totals.protect || 0, '次，配合老金',
+        totals.enable || 0, '次，其餘', totals.otherSwap || 0, '次');
+    console.log('香水調包換掉對方致勝色', totals.stopWin || 0, '次');
 }
 if (isMainThread) main().catch(error => { console.error(error); process.exitCode = 1; });
 else parentPort.postMessage(simulate(workerData));

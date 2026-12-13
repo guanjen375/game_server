@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 67;
+    const currentRulesVersion = 68;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -2250,9 +2250,8 @@
             const seen = policy.measure(this, actor, [holder, sender], model => {
                 const gains = this.transitActionChanges(model, model, action, known);
                 const margins = known ? gains : [this.blindTransitActionValue(model, action, gains)];
-                const draw = this.interferenceDrawValue(model, tr, action);
                 const reserve = this.rulesVersion >= 37 && changesRecipient(action) ? this.contestCardReserve(model) : 0;
-                return margins.map(m => this.scoredPlayChance(action, m + draw - reserve));
+                return margins.map(m => this.scoredPlayChance(action, m + this.interferenceDrawValue(model, tr, action, m) - reserve));
             });
             if (this.rulesVersion >= 47) seen.collecting = action === '截獲';
             this.observeColorDecision(tr, actor, seen, known);
@@ -3912,17 +3911,82 @@
                 this.responseName(play) + (play.canceled ? '（已抵銷）' : play.receipt ? '（情報已移走）' : ''));
         }
 
-        refillTargetScore(jin, target, space = this.handSpace(target)) {
-            if (jin.i === target.i) return space + 0.1;
-            return this.isBlocker(jin) ? -space : space * (2 * this.allyProb(jin, target) - 1);
+        nextTurnIncome(target, seats, handSize = q => q.hand.length) {
+            // Only count thefts that have a public source. 合謀 takes both cards from one seat.
+            let income = this.hasSkill(target, '精明') ? 3 : 2;
+            if (this.hasSkill(target, '合謀'))
+                income += Math.min(2, Math.max(0, ...seats.filter(q => q.i !== target.i).map(handSize)));
+            if (this.hasSkill(target, '偷天')) {
+                const sources = seats.filter(q => this.transferableTrueIntel(q, target).length);
+                if (sources.length) income += sources.some(q => handSize(q)) ? 2 : 1;
+            }
+            return income;
         }
 
-        refillInterferenceValue(actor, sender, perfumeGain) {
+        refillBenefit(jin, target, space, tr = this.transit, handSize = q => q.hand.length) {
+            if (this.rulesVersion < 68 || !space) return space;
+            const seats = this.orderFrom(jin.i);
+            const wait = (target.i === jin.i ? seats.length : seats.findIndex(q => q.i === target.i)) - 1;
+            const income = this.nextTurnIncome(target, seats, handSize);
+            const held = this.handLimit - space;
+            // Each intervening turn is another chance to spend a response before drawing.
+            const retained = (1 - this.contestCardRate) ** wait;
+            const blocked = Math.min(space, income) * retained;
+            let value = space - blocked;
+            // Marginal chance of finding a particular out. No other hand faces are visible.
+            const find = (rate, already = held) => (1 - rate) ** already - (1 - rate) ** this.handLimit;
+            const afterDraw = Math.min(this.handLimit, held + income);
+            const ready = this.atMatchPoint(target, jin.role);
+            const teamReady = ready || seats.some(q => this.atMatchPoint(q, jin.role) && this.ally(jin, q));
+            const progress = campProgressValue(true, teamReady ? 2 : 0) / 3;
+            if (this.hasSkill(target, '鬼手') && !target.usedOnce.鬼手) {
+                // A matching placement can close the game without a contest.
+                value += progress * find((1 - this.blackRate) / 2, afterDraw);
+            }
+            if (this.hasSkill(target, '亮劍') && jin.role !== soyRole)
+                value += progress * find(this.probeRate + this.returnRate, afterDraw);
+            if (this.hasSkill(target, '拷問') && seats.some(q => q !== target && handSize(q))) {
+                // A probe spends one slot but the follow-up can fill four.
+                const probe = this.probeRate + this.returnRate;
+                const already = 1 - (1 - probe) ** afterDraw;
+                value += 2 * find(probe, afterDraw) - already * Math.min(3, value) * retained;
+            }
+
+            // A refill also buys responses now, even for the very next player.
+            if (tr?.nextRecipient != null) tr = { ...tr, holder: tr.nextRecipient };
+            const holder = this.players[tr?.holder];
+            const danger = this.intelCount(target, '黑') >= 2;
+            const rival = seats.some(q => this.rivalFinishChance(jin, q) >= 0.5);
+            if (teamReady || rival || danger) {
+                const legal = name => !holder || !D.contestRestriction(name, tr, target.i, this.lockedSeats.has(holder.i));
+                const rate = (legal('截獲') ? this.contestCardRate - this.lureRate : 0) +
+                    (legal('調虎離山') ? this.lureRate : 0) + (legal('調包') ? this.swapRate : 0);
+                const urgent = ready || (danger && holder?.i === target.i) || (holder && this.rivalFinishChance(jin, holder) >= 0.5);
+                // Only Jin knows whether his own hand already covers the response.
+                const covered = jin.i === target.i && jin.hand?.some(id => {
+                    const name = this.cards[id].name;
+                    return (changesRecipient(name) || name === '調包') && legal(name);
+                });
+                if (!covered) value += find(rate) * campProgressValue(true, urgent ? 2 : 0) / 3;
+            }
+            return value;
+        }
+
+        refillTargetScore(jin, target, space = this.handSpace(target), benefit = this.refillBenefit(jin, target, space)) {
+            if (jin.i === target.i) return benefit + 0.1;
+            const support = this.isBlocker(jin) ? -1 : 2 * this.allyProb(jin, target) - 1;
+            // A mistaken refill can hand a rival their last contest card.
+            const risk = this.rulesVersion >= 68 ? this.rivalFinishChance(jin, target) * space : 0;
+            return support * benefit - risk;
+        }
+
+        refillInterferenceValue(actor, sender, perfumeGain, tr, impact) {
             const beliefs = this.roleProbs(actor);
             const candidates = this.alivePlayers();
             // Project the card spent on interference and the perfume draw, both resolved before the refill.
-            const spaces = candidates.map(q => q.i === actor.i ?
-                Math.min(this.handLimit, Math.max(0, this.handSpace(q) + 1 - perfumeGain)) : this.handSpace(q));
+            const actorSpace = Math.min(this.handLimit, Math.max(0, this.handSpace(this.players[actor.i]) + 1 - perfumeGain));
+            const handSize = q => q.i === actor.i ? this.handLimit - actorSpace : q.hand.length;
+            const spaces = candidates.map(q => q.i === actor.i ? actorSpace : this.handSpace(q));
             const utility = role => this.isBlocker(actor) ? -Number(role !== '打醬油') :
                 role === actor.role ? 1 : this.rulesVersion < 54 && role === soyRole ? 0 : -1;
             let value = 0;
@@ -3930,47 +3994,60 @@
                 const chance = beliefs[sender.i][role];
                 if (!chance) continue;
                 const jin = this.assumedPlayer(sender, role);
-                let best = -Infinity, pick = 0;
+                let best = -Infinity, pick = 0, gain = 0;
                 for (const [i, q] of candidates.entries()) {
-                    const score = this.refillTargetScore(jin, q, spaces[i]);
+                    const benefit = this.refillBenefit(jin, q, spaces[i], tr, handSize);
+                    const score = this.refillTargetScore(jin, q, spaces[i], benefit);
                     if (score > best) {
                         best = score;
                         pick = i;
+                        gain = benefit;
                     }
                 }
                 const target = candidates[pick];
-                const benefit = target.i === actor.i ? 1 : target.i === sender.i ? utility(role) :
+                const support = target.i === actor.i ? 1 : target.i === sender.i ? utility(role) :
                     this.factions.reduce((sum, r) => sum + beliefs[target.i][r] * utility(r), 0);
-                value += chance * benefit * spaces[pick];
+                value += chance * support * gain;
+            }
+            if (this.rulesVersion >= 68 && value > 0) {
+                // A cheap intervention can deliberately enable an allied Jin. Don't
+                // trade away a useful delivery or bet on an unconfirmed sender.
+                if (!this.ally(actor, sender) || impact < -3) return 0;
+                return 4 * value;
             }
             return 3 * value;
         }
 
-        interferenceDrawValue(actor, tr, action) {
+        interferenceDrawValue(actor, tr, action, impact = Infinity) {
             const sender = this.players[tr.sender];
             if (this.rulesVersion < 16 || (this.rulesVersion < 35 && sender.i === actor.i)) return 0;
             const available = this.drawStock + Number(action === '調包' || action === '退回');
             const gain = this.hasSkill(actor, '攻守兼備') ? Math.min(this.perfumeDrawCount, this.handSpace(actor) + 1, available) : 0;
             const helpsSender = sender.i !== actor.i && this.canRefillOnInterference(sender);
             let value = 3 * gain;
-            if (this.hasSkill(actor, '調香')) value += 1.5 * (Math.min(this.perfumeDrawCount, available) - gain);
+            if (this.rulesVersion >= 68) {
+                // The first draw replaces the card spent. Only let the surplus
+                // discount a play that is useful even before 攻守兼備.
+                value = Math.min(3 * Math.max(0, gain - 1), Math.max(0, impact));
+            } else if (this.hasSkill(actor, '調香')) value += 1.5 * (Math.min(this.perfumeDrawCount, available) - gain);
+            const holder = this.players[tr.holder];
+            let dest;
+            if (this.rulesVersion >= 45) {
+                if (action === '截獲') dest = actor;
+                if (action === '調包') dest = holder;
+                if (holder && (action === '調虎離山' || action === '退回')) dest = action === '退回' ?
+                    this.routeAfter(sender, holder, tr.delivery, -tr.dir)[0] : this.routeAfter(sender, holder, tr.delivery, tr.dir, tr.visited)[0];
+            }
             if (helpsSender && this.rulesVersion >= 49) {
-                value += this.refillInterferenceValue(actor, sender, gain);
+                const after = action === '調包' ? { ...tr, swappedBy: actor.i } : { ...tr, holder: dest?.i };
+                value += this.refillInterferenceValue(actor, sender, gain, after, impact);
             } else if (helpsSender) {
                 const refill = Math.min(this.handSpace(sender), available - gain);
                 const exchange = this.rulesVersion >= 46 && sender.hand.length ? 1 : 0;
                 const support = refill || exchange ? 2 * this.allyProb(actor, sender) - 1 : 0;
                 value = 3 * (gain + support * refill) + support * exchange;
             }
-            if (this.rulesVersion >= 45) {
-                const holder = this.players[tr.holder];
-                let dest;
-                if (action === '截獲') dest = actor;
-                if (action === '調包') dest = holder;
-                if (holder && (action === '調虎離山' || action === '退回')) dest = action === '退回' ?
-                    this.routeAfter(sender, holder, tr.delivery, -tr.dir)[0] : this.routeAfter(sender, holder, tr.delivery, tr.dir, tr.visited)[0];
-                value += this.quickDecryptHandValue(actor, dest, true);
-            }
+            if (this.rulesVersion >= 45) value += this.quickDecryptHandValue(actor, dest, true);
             return value;
         }
 
@@ -4088,7 +4165,10 @@
             }
             if (this.rulesVersion >= 66 && !pressure && replacement === 2 && p.i !== holder.i)
                 gain -= campProgressValue(true, 2);
-            if (this.rulesVersion >= 16) return gain + this.interferenceDrawValue(p, tr, '調包') - this.handKeepValue(p, id, true) - 2;
+            if (this.rulesVersion >= 16) {
+                const bonus = this.interferenceDrawValue(p, tr, '調包', gain);
+                return gain + bonus - this.interferenceCardCost(p, id, gain) - 2;
+            }
             const helpsJin = p !== sender && (this.rulesVersion >= 12 ? this.canUseLimited(sender, '棄卒保帥') :
                 sender.concealed && this.hasSkill(sender, '棄卒保帥'));
             // The replaced card enters the discard pile before 老金 decides whether to draw.
@@ -4096,6 +4176,24 @@
             const benefit = this.rulesVersion >= 12 ? drawn * 3 : Math.max(0, (drawn - 2) * 3 + Math.min(drawn, 2));
             const drawValue = helpsJin ? (2 * this.allyProb(p, sender) - 1) * benefit : 0;
             return gain + drawValue - this.handKeepValue(p, id, true) - 2;
+        }
+
+        interferenceCardCost(p, id, impact) {
+            let cost = this.handKeepValue(p, id, true);
+            if (this.rulesVersion < 68 || impact >= campProgressValue(true, 2)) return cost;
+            const sender = this.players[this.transit?.sender];
+            const helping = sender && sender.i !== p.i && this.canRefillOnInterference(sender) && this.ally(p, sender);
+            if (!helping && !this.hasSkill(p, '攻守兼備')) return cost;
+            const card = this.cards[id];
+            if (this.winningDirect(p, card) && !p.hand.some(other => other !== id &&
+                this.cards[other].delivery === '直達' && this.cards[other].color === card.color)) cost += campProgressValue(true, 2);
+            if (card.name === '調包' && !p.hand.some(other => other !== id &&
+                this.cards[other].name === card.name && this.cards[other].color === card.color)) {
+                // Another color cannot replace our last black attack or rescue swap.
+                if (card.color === '黑' ? this.rivalCollectors(p).length : this.intelCount(p, '黑') === 2)
+                    cost += campProgressValue(true, 0);
+            }
+            return cost;
         }
 
         responseOptions(p, chain, transit) {
@@ -4122,16 +4220,18 @@
                     const color = this.cards[id].color;
                     const effect = D.swapEffect(this.visibleTransitCard(transit, p.i), transit.publicColor, color, holder.hero);
                     options.push(this.cardEffectChoice('swap/' + id, '調包，換入' + colorLabel(color), this.swapValue(p, transit, id), { card: id }, effect));
-                } else if (label === '截獲' && receiving) {
-                    const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true) + this.interferenceDrawValue(p, transit, label);
-                    options.push(this.cardEffectChoice('intercept/' + id, '截獲' + holder.hero + '面前的情報', value - 4.5,
-                        { card: id, ...(this.rulesVersion >= 7 ? { nextRecipient: p.i } : {}) }, recipientChange(holder, p, this.players[transit.sender])));
-                } else if (label === '調虎離山' && receiving) {
-                    const value = this.transitActionValue(p, p, label) - this.handKeepValue(p, id, true) + this.interferenceDrawValue(p, transit, label);
+                } else if (changesRecipient(label) && receiving) {
+                    const impact = this.transitActionValue(p, p, label);
+                    const value = impact - this.interferenceCardCost(p, id, impact) + this.interferenceDrawValue(p, transit, label, impact);
                     const sender = this.players[transit.sender];
-                    const next = this.routeAfter(sender, holder, transit.delivery, transit.dir, transit.visited)[0];
-                    options.push(this.cardEffectChoice('lure/' + id + '/' + holder.i, '調虎離山，跳過' + holder.hero, value - 4.5,
-                        { card: id, target: holder.i, ...(this.rulesVersion >= 7 ? { nextRecipient: next.i } : {}) }, recipientChange(holder, next, sender)));
+                    if (label === '截獲') {
+                        options.push(this.cardEffectChoice('intercept/' + id, '截獲' + holder.hero + '面前的情報', value - 4.5,
+                            { card: id, ...(this.rulesVersion >= 7 ? { nextRecipient: p.i } : {}) }, recipientChange(holder, p, sender)));
+                    } else {
+                        const next = this.routeAfter(sender, holder, transit.delivery, transit.dir, transit.visited)[0];
+                        options.push(this.cardEffectChoice('lure/' + id + '/' + holder.i, '調虎離山，跳過' + holder.hero, value - 4.5,
+                            { card: id, target: holder.i, ...(this.rulesVersion >= 7 ? { nextRecipient: next.i } : {}) }, recipientChange(holder, next, sender)));
+                    }
                 } else if (label === '燒毀') {
                     for (const q of this.alivePlayers()) {
                         const blacks = this.burnableIntel(q, '黑');
@@ -6423,7 +6523,9 @@
                         reverseScore = knows ? values[color] : meanValue(policy.prior, values);
                     }
                     for (const rid of returns) {
-                        const score = reverseScore - 2 - this.handKeepValue(holder, rid, true) + this.interferenceDrawValue(holder, tr, '退回');
+                        const impact = reverseScore - Math.max(acceptScore, rejectScore);
+                        const score = reverseScore - 2 - this.interferenceCardCost(holder, rid, impact) +
+                            this.interferenceDrawValue(holder, tr, '退回', impact);
                         if (this.cards[rid].name === '試探') {
                             opts.push(choice('tuihui/' + rid, '【探底】以【試探】當【退回】，' + effect, score,
                                 { card: rid, skill: '探底', as: '退回', nextRecipient, effect }));

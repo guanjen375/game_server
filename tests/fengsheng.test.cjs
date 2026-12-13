@@ -10275,3 +10275,189 @@ test('v67 soy expects no draw if Ma will decline and stops after one predicted �
     target.usedRoundSkill = '英雄本色';
     assert.equal(impact(), first);
 });
+
+function supportTable(version, ...heroes) {
+    const g = factionTable(version, ...heroes);
+    // The initial randomized soy seats can exclude a hero before factionTable
+    // assigns its fixed camps. These scenarios need the specified skills.
+    for (const p of g.players) if (!p.hero) g.setActiveHero(p, heroes[p.i]);
+    g.turn = 0;
+    return g;
+}
+
+function jinTable(version, next, later = '黑玫瑰') {
+    const g = supportTable(version, '老金', next, '情報處長', '大美女', '譯電員', later, '六姐', '刀鋒');
+    const [jin, early, , , , late] = g.players;
+    jin.hand = D.cards.slice(0, 6).map(c => c.id);
+    early.hand = [12, 13];
+    late.hand = [14, 15, 16];
+    return g;
+}
+
+test('v68 棄卒保帥 leaves room for normal draws and thefts, skipping dead seats across the turn boundary', () => {
+    for (const version of [67, 68]) {
+        const g = jinTable(version, '老槍');
+        const [jin, gun, , , , later] = g.players;
+        assert.equal(g.nextTurnIncome(gun, g.alivePlayers()), 4);
+        beginEffect(g, g.triggerQizu(jin, '退回'));
+        assert.equal(g.bot().key, String(version === 67 ? gun.i : later.i));
+        if (version === 68) {
+            const before = g.refillTargetScore(jin, later);
+            for (let i = 1; i < later.i; i++) g.players[i].alive = false;
+            assert.ok(g.refillTargetScore(jin, later) < before);
+            g.players[6].alive = g.players[7].alive = false;
+            assert.equal(g.refillTargetScore(later, jin), 0);
+        }
+    }
+});
+
+test('v68 the extra value of 鬼手 expires when spent and ignores hidden hand faces', () => {
+    for (const spent of [false, true]) {
+        const g = jinTable(68, '老鬼');
+        const [jin, ghost, , , , later] = g.players;
+        if (spent) ghost.usedOnce.鬼手 = true;
+        const value = g.refillTargetScore(jin, ghost);
+        ghost.hand = [threatCard('調包', '黑'), threatCard('直達情報', '黑')];
+        assert.equal(g.refillTargetScore(jin, ghost), value);
+        beginEffect(g, g.triggerQizu(jin, '調包'));
+        assert.equal(g.bot().key, String(spent ? later.i : ghost.i));
+    }
+});
+
+test('v68 refill accounts for live sources of extra cards, including 精明, 偷天 and 拷問', () => {
+    const g = jinTable(68, '老槍', '貝雷帽');
+    const [jin, gun, , beauty, , beret, six] = g.players;
+    const alive = g.alivePlayers();
+    assert.equal(g.nextTurnIncome(beauty, alive), 3);
+    assert.equal(g.nextTurnIncome(beret, alive), 2);
+    gun.intel = [threatCard('調包', '紅')];
+    assert.equal(g.nextTurnIncome(beret, alive), 4);
+    gun.hand = [];
+    assert.equal(g.nextTurnIncome(beret, alive), 3);
+    const withVictims = g.refillBenefit(jin, six, 4);
+    for (const p of alive) p.hand = [];
+    assert.equal(g.nextTurnIncome(gun, alive), 2);
+    assert.ok(g.refillBenefit(jin, six, 4) > withVictims);
+});
+
+test('v68 current danger can outweigh the next draw only if a response is legal', () => {
+    const g = jinTable(68, '老槍');
+    const [jin, gun, , , , later] = g.players;
+    gun.intel = D.blackMarkers[gun.i].slice(0, 2);
+    const tr = { sender: jin.i, holder: gun.i, delivery: '直達', knownTo: [] };
+    const legal = g.refillBenefit(jin, gun, g.handSpace(gun), tr);
+    const sealed = g.refillBenefit(jin, gun, g.handSpace(gun), { ...tr, interceptOnly: true });
+    assert.ok(legal > g.refillTargetScore(jin, later));
+    assert.ok(sealed < g.refillTargetScore(jin, later));
+    assert.ok(g.refillTargetScore(jin, g.players[2]) < 0);
+});
+
+function perfumeContest(version, senderHero, options = {}) {
+    const g = supportTable(version, senderHero, options.responder || '致命香水', '老槍', '大美女', '譯電員', '黑玫瑰', '六姐', '刀鋒');
+    const [sender, responder, rival] = g.players;
+    const text = threatCard('調虎離山', options.winning ? '紅' : '藍');
+    if (options.enemy) {
+        [sender.role, rival.role] = [rival.role, sender.role];
+        for (const p of [sender, rival]) {
+            p.camp = D.camps[p.role];
+            g.publicClues[p.i].confirmed = p.role;
+        }
+    }
+    if (options.full) for (const q of g.players)
+        q.hand = D.cards.filter(c => c.name === '直達情報').slice(0, 8).map(c => c.id);
+    sender.hand = [text, ...sender.hand.slice(0, 7)];
+    if (options.used) sender.lastQizuTurn = g.turnNo;
+    responder.hand = options.hand ?? D.cards.filter(c => c.name === '調包' && c.color === '藍').map(c => c.id);
+    if (options.winning) {
+        responder.intel = D.cards.filter(c => c.delivery === '密電' && c.color === '紅').slice(0, 2).map(c => c.id);
+        responder.hand = [threatCard('調包', '紅')];
+        rival.hand = [threatCard('調包', '黑')];
+    }
+    beginEffect(g, g.transmitIntel(sender, text));
+    if (!options.returns) choose(g, responder, 'accept');
+    assert.equal(g.prompt.seat, responder.i);
+    return g;
+}
+
+test('v68 香水 keeps a routine same-color swap but can secure a winning receipt against a hostile swap', () => {
+    assert.match(perfumeContest(67, '老鬼').bot().key, /^swap\//);
+    assert.equal(perfumeContest(68, '老鬼').bot().key, 'pass');
+    const g = perfumeContest(68, '老鬼', { winning: true });
+    const holder = g.players[1];
+    assert.match(g.bot().key, /^swap\//);
+    choose(g, holder, g.bot().key);
+    assert.equal(g.winner, holder.role);
+});
+
+test('v68 teammates can intentionally trigger an allied Jin with a cheap swap, just once', () => {
+    for (const responder of ['致命香水', '老鬼']) {
+        const g = perfumeContest(68, '老金', { responder, hand: [51, 52] });
+        const [jin, actor] = g.players;
+        assert.match(g.bot().key, /^swap\//);
+        choose(g, actor, g.bot().key);
+        if (g.prompt?.text.includes('調香')) choose(g, actor, 'pass');
+        assert.equal(g.prompt.seat, jin.i);
+        assert.match(g.prompt.text, /棄卒保帥/);
+        choose(g, jin, jin.i);
+        assert.equal(jin.hand.length, 8);
+        assert.equal(g.canRefillOnInterference(jin), false);
+        assert.equal(perfumeContest(68, '老金', { responder, hand: [51, 52], used: true }).bot().key, 'pass');
+    }
+    assert.equal(perfumeContest(68, '老金', { enemy: true, hand: [51, 52] }).bot().key, 'pass');
+    assert.equal(perfumeContest(68, '老金', { full: true, hand: [51, 52, 3, 4, 5, 6, 7, 8] }).bot().key, 'pass');
+});
+
+test('v68 香水 can enable an allied Jin with a spare 退回 while keeping her only matching color', () => {
+    const red = threatCard('退回', '紅'), blue = threatCard('退回', '藍');
+    const options = { hand: [red, blue], returns: true };
+    assert.equal(perfumeContest(68, '老金', options).bot().key, 'tuihui/' + blue);
+    assert.equal(perfumeContest(68, '老金', { ...options, used: true }).bot().key, 'accept');
+});
+
+test('v68 the response to a blind direct cannot inspect its color or the sender’s hand', () => {
+    const decisions = ['紅', '藍', '黑'].map(color => {
+        const g = supportTable(68, '老金', '致命香水', '老槍', '大美女', '譯電員', '黑玫瑰', '六姐', '刀鋒');
+        const [jin, p] = g.players;
+        const direct = threatCard('直達情報', color);
+        jin.hand = [direct, threatCard('退回', color)];
+        p.hand = [46, 51, 56];
+        beginEffect(g, g.transmitIntel(jin, direct, p.i));
+        choose(g, p, 'accept');
+        assert.equal(g.transitColor(g.transit, p.i), null);
+        return g.prompt.options.map(o => [o.key, o.score]);
+    });
+    assert.deepEqual(decisions[0], decisions[1]);
+    assert.deepEqual(decisions[1], decisions[2]);
+});
+
+test('v68 攻守兼備 prices only useful interference and respects a full hand across all four actions', () => {
+    const g = perfumeContest(68, '老鬼');
+    const [, p] = g.players;
+    for (const action of ['調包', '調虎離山', '截獲', '退回']) {
+        p.hand = [12, 13];
+        const bonus = impact => g.interferenceDrawValue(p, g.transit, action, impact);
+        assert.equal(bonus(-2), 0);
+        assert.equal(bonus(0), 0);
+        assert.equal(bonus(1), 1);
+        assert.equal(bonus(20), 3);
+        p.hand = D.cards.slice(0, 8).map(c => c.id);
+        assert.equal(bonus(20), 0);
+    }
+});
+
+test('v68 keeps scarce defenses and a winning direct, but a real emergency can justify spending them', () => {
+    const g = perfumeContest(68, '老金', { hand: [46, 51, 56] });
+    const [, perfume, rival, , , teammate] = g.players;
+    perfume.intel = D.blackMarkers[perfume.i].slice(0, 2);
+    teammate.intel = [18, 19];
+    rival.intel = [21, 22];
+    const extraCost = id => g.interferenceCardCost(perfume, id, 0) - g.handKeepValue(perfume, id, true);
+    assert.ok(extraCost(46) > extraCost(51), 'red is also the only direct for a teammate at match point');
+    assert.ok(extraCost(51) > 0 && extraCost(56) > 0, 'reserve a rescue and a black swap');
+    for (const id of perfume.hand)
+        assert.equal(g.interferenceCardCost(perfume, id, 1000), g.handKeepValue(perfume, id, true));
+    perfume.hand.push(57);
+    assert.equal(extraCost(56), 0, 'a second black swap can cover the same attack');
+    assert.ok(g.interferenceDrawValue(perfume, g.transit, '調包', 0) > 0);
+    assert.equal(g.interferenceDrawValue(perfume, g.transit, '調包', -30), 0, 'never trade a valuable delivery for a refill');
+});

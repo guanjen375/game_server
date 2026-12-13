@@ -57,7 +57,8 @@ class CalibrationMatch extends Match {
             const actor = this.players[seat], options = this.prompt.options;
             for (const [prefix, label] of [['intercept/', '截獲'], ['lure/', '調虎離山']]) {
                 if (!options.some(o => o.key.startsWith(prefix))) continue;
-                const gain = this.transitActionValue(actor, actor, label) + this.interferenceDrawValue(actor, tr, label);
+                const impact = this.transitActionValue(actor, actor, label);
+                const gain = impact + this.interferenceDrawValue(actor, tr, label, impact);
                 const reserve = this.rulesVersion >= 43 ? this.contestCardReserve(actor) : 0;
                 sample(scoreContext(label, gain - reserve), move.key.startsWith(prefix) ? '紅' : null);
             }
