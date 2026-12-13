@@ -10737,3 +10737,134 @@ test('v69 a blind interception can leave the card with a teammate who clears bla
     assert.equal(response(69, 0, false), response(69, 6, false));
     assert.ok(response(69, 0, true) > 0 && response(69, 6, true) < 0);
 });
+
+test('v70 a two-black collector prices a fresh hostile swap after a blind intercept using public hand sizes', () => {
+    function cost(version, cards, { spent = false, protectedCard = false, cover = false } = {}) {
+        const g = supportTable(version, '老槍', '老鬼', '老金', '六姐', '大美女', '情報處長', '刀鋒', '致命香水');
+        const [collector, holder, sender, rival] = g.players;
+        collector.intel = [0, 1, 6, 7];
+        collector.hand = cover ? [28, threatCard('調包', '紅')] : [28];
+        rival.hand = cards;
+        g.transit = { sender: sender.i, holder: holder.i, knownTo: [], protectedFromSwap: protectedCard, swappedBy: spent ? sender.i : null };
+        return g.blindEliminationCost(collector, [0.4, 0.5, 0.1], [{ player: holder, chance: [1, 1, 1] }], 1000, true);
+    }
+    const black = threatCard('調包', '黑');
+    const baseline = cost(69, [black]);
+    assert.equal(cost(70, []), baseline);
+    assert.ok(cost(70, [black]) > baseline);
+    assert.equal(cost(70, [black]), cost(70, [3]));
+    assert.ok(cost(70, [3, 4, 5]) > cost(70, [black]));
+    assert.equal(cost(70, [black], { spent: true }), baseline);
+    assert.equal(cost(70, [black], { protectedCard: true }), baseline);
+    assert.equal(cost(70, [black], { cover: true }), 0);
+});
+
+test('v70 soy avoids voluntarily feeding 英雄本色 but can allow a return or deliver a third black', () => {
+    function send(version, black) {
+        const g = supportTable(version, '老鬼', '小馬哥', '情報處長', '六姐', '老槍', '老金', '大美女', '刀鋒');
+        const [, ma, rival, , soy] = g.players;
+        ma.intel = [7, 8].slice(0, black);
+        rival.intel = [9, 10];
+        soy.hand = [6];
+        g.turn = soy.i;
+        g.pile = [0, 1, 2];
+        return g.blackReceiptValue(soy, ma, soy);
+    }
+    assert.ok(send(70, 0) < send(69, 0) && send(70, 0) < 0);
+    assert.equal(send(70, 2), send(69, 2));
+    assert.ok(send(70, 2) > 0);
+    assert.equal(maReturn(70, '怪盜九九').bot().key, 'pass');
+});
+
+test('v70 棄卒保帥 weighs the immediate discard and passive draws without inspecting other hands', () => {
+    const g = supportTable(70, '老金', '老槍', '大美女', '刀鋒', '六姐', '情報處長', '閃靈', '老鬼');
+    const [jin, gun, , , , chief] = g.players;
+    jin.hand = [0, 1, 2, 3, 4, 5];
+    gun.hand = [12, 13];
+    chief.hand = [14, 15, 16];
+    const self = g.refillTargetScore(jin, jin);
+    const before = g.refillTargetScore(jin, chief);
+    gun.hand = [67, 68];
+    assert.equal(g.refillTargetScore(jin, chief), before);
+    gun.hand = [];
+    assert.ok(g.refillTargetScore(jin, chief) > before);
+    assert.equal(g.usefulDraws(jin, gun, 8), 4);
+    assert.ok(self < g.handSpace(jin));
+    assert.ok(g.refillTargetScore(jin, chief) > self);
+});
+
+test('v70 調度 chooses a matching card and recipient together, keeping the winning direct', () => {
+    const g = supportTable(70, '情報處長', '老金', '大美女', '老槍', '致命香水', '老鬼', '刀鋒', '六姐');
+    const [chief, , , , , ghost] = g.players;
+    const swap = threatCard('調包', '紅');
+    chief.hand = [0, swap, 4];
+    ghost.intel = [18, 19];
+    g.pile = [21, 22, 23];
+    beginEffect(g, g.runTurn(chief));
+    choose(g, chief, 'skill/調度');
+    assert.equal(g.bot().key, String(ghost.i));
+    choose(g, chief, g.bot().key);
+    assert.equal(g.bot().key, String(swap));
+    choose(g, chief, g.bot().key);
+    assert.ok(chief.hand.includes(0) && ghost.hand.includes(swap));
+});
+
+test('v70 愛情 prioritizes a lasting burn over a single black the next ally will clear', () => {
+    const g = supportTable(70, '大美女', '禮服蒙面人', '老鬼', '刀鋒', '情報處長', '老金', '六姐', '致命香水');
+    const [beauty, tux, , , , jin] = g.players;
+    tux.intel = [6];
+    jin.intel = [7];
+    g.pile = [0, 1, 2];
+    const { burn } = g.loveChoices(beauty);
+    const ordinary = burn(tux);
+    assert.ok(burn(jin) > ordinary);
+    tux.intel.push(8);
+    assert.ok(burn(tux) > ordinary);
+    tux.intel = [D.killMarkers[tux.i][0]];
+    assert.ok(burn(tux) > ordinary);
+});
+
+test('v70 刀鋒 waits on speculative first-round directs without delaying a winning one', () => {
+    const g = supportTable(70, '刀鋒', '老槍', '老鬼', '大美女', '六姐', '老金', '黑玫瑰', '致命香水');
+    const [blade, target] = g.players;
+    blade.hand = [0, 64];
+    uncertainSeat(g, blade, target, 0.53, 0.4);
+    const score = round => {
+        g.roundNo = round;
+        return g.directSendScores(blade, target, 0, new Map());
+    };
+    assert.ok(score(1).open < score(2).open);
+    assert.ok(score(1).sealed < score(2).sealed);
+    target.intel = [1, 2];
+    assert.deepEqual(score(1), score(2));
+});
+
+test('v70 血染玫瑰 accounts for automatic removal without losing an immediate elimination', () => {
+    const g = supportTable(70, '黑玫瑰', '老鬼', '禮服蒙面人', '大美女', '六姐', '老槍', '閃靈', '老金');
+    const [rose, , target] = g.players;
+    function options() {
+        return g.placeBlackIntel(rose, '血染玫瑰').next().value.options;
+    }
+    const score = () => options().find(o => o.target === target.i).score;
+    const first = score();
+    target.roseBurnPending = true;
+    assert.ok(score() < first);
+    target.intel = [D.roseMarkers[target.i][0], 7];
+    assert.equal(options().sort((a, b) => b.score - a.score)[0].target, target.i);
+});
+
+test('v70 makes room with a useful spare and keeps the last defense when using 調香', () => {
+    const g = supportTable(70, '致命香水', '禮服蒙面人', '老鬼', '老槍', '六姐', '情報處長', '刀鋒', '老金');
+    const [perfume, tux] = g.players;
+    tux.hand = [28, 29, 6, 7, 8, 9, 10, 11];
+    assert.ok(g.interferenceCardCost(tux, 28, 6) < g.interferenceCardCost(tux, 28, 0));
+    tux.hand[1] = 3;
+    assert.equal(g.interferenceCardCost(tux, 28, 6), g.interferenceCardCost(tux, 28, 0));
+    perfume.hand = [26, 14, 34, 44, 4, 5, 21, 22];
+    g.pile = [23, 24];
+    beginEffect(g, g.drawCards(perfume, 2));
+    assert.ok(g.prompt.options.find(o => o.key === 'discard/14').score < 0);
+    assert.ok(g.prompt.options.find(o => o.key === 'discard/4').score > 0);
+    assert.equal(perfumeContest(70, '老鬼').bot().key, 'pass');
+    assert.match(perfumeContest(70, '老鬼', { winning: true }).bot().key, /^swap\//);
+});

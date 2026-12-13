@@ -1,0 +1,220 @@
+'use strict';
+
+// node tests/fengsheng-skill-audit.cjs [pool version | random] [rounds] [first seed] [versions] [workers]
+const { Worker, isMainThread, workerData, parentPort } = require('node:worker_threads');
+const { availableParallelism, cpus } = require('node:os');
+const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
+const { roles, campColors } = require('../games/assets/fengsheng-data.js');
+const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
+
+function add(row, key, n = 1) {
+    row[key] = (row[key] || 0) + n;
+}
+
+// Compare the same unbalanced deal or each pool row exactly once per round.
+// Observe after choosing the action. Never supply a BOT with the actual card or camp.
+class Deal extends Match {
+    recordSeatReports() {}
+    factionBotRoster(shuffled) { return shuffled; }
+}
+
+class Audit extends Deal {
+    *run() {
+        this.deal = JSON.stringify([this.turn, this.players.map(p => [p.role, p.hero, p.hand]), this.pile, this.rng]);
+        this.counts = {};
+        this.decisions = {};
+        yield* super.run();
+    }
+
+    bot() {
+        const move = super.bot(), t = this.transit;
+        if (!t) return move;
+        const p = this.players[this.prompt.seat], q = this.players[t.holder];
+        const face = this.transitColor(t, p.i), color = this.cards[t.cardId].color;
+        if (/^(swap|intercept|lure|tuihui)\//.test(move.key)) {
+            add(this.counts, p.hero + '.responses');
+            if (move.key.startsWith('swap/') && face && face === this.cards[Number(move.key.split('/')[1])].color) {
+                add(this.counts, p.hero + '.same');
+                if (p.hero === '致命香水' && campColors[p.role])
+                    this.decisions.swap ??= { index: this.actions.length, seat: p.i, role: p.role, alternative: 'pass' };
+                if (p.role === q.role && this.oneFromWin(q, q.role, face)) add(this.counts, p.hero + '.sameWinning');
+                else if (p.role === this.players[t.sender].role && this.canRefillOnInterference(this.players[t.sender]))
+                    add(this.counts, p.hero + '.sameJin');
+            }
+        }
+        if (!face && campColors[p.role] && p.hero !== '偽造師' && this.atMatchPoint(p, p.role) && this.intelCount(p, '黑') === 2) {
+            const intercept = move.key.startsWith('intercept/');
+            if (intercept || move.key === 'accept') {
+                const key = intercept ? 'catch' : 'take';
+                this.decisions[key] ??= { index: this.actions.length, seat: p.i, role: p.role, alternative: intercept ? 'pass' : 'reject' };
+                add(this.counts, key);
+                if (color === '黑') add(this.counts, key + '.black');
+                this.gamble = { p, key };
+            }
+        }
+        return move;
+    }
+
+    draw(p, n = 1, silent = false) {
+        const reason = this.events.at(-1)?.skill || this.phase;
+        const cards = super.draw(p, n, silent);
+        if (!silent && p.alive && cards.length < n) {
+            add(this.counts, 'blocked', n - cards.length);
+            add(this.counts, p.hero + '.blocked', n - cards.length);
+            add(this.counts, p.hero + '.blocked.' + reason, n - cards.length);
+        }
+        return cards;
+    }
+
+    event(kind, p, text, detail = {}) {
+        const result = super.event(kind, p, text, detail);
+        if (!this.counts) return result;
+        const s = this.counts;
+        if (kind === 'transmit') {
+            const t = this.transit, q = this.players[t.holder], color = this.cards[t.cardId].color;
+            this.gamble = null;
+            if (this.roundNo === 1 && this.hasSkill(p, '密令') && campColors[p.role]) {
+                add(s, 'blade.opening');
+                if (t.blade) {
+                    add(s, 'blade.convert');
+                    if (q.role === p.role) add(s, 'blade.convertAlly');
+                }
+                if (t.interceptOnly && color === campColors[p.role]) {
+                    add(s, 'blade.order');
+                    if (q.role === p.role) add(s, 'blade.orderAlly');
+                }
+                if (t.delivery === '直達' && color === campColors[p.role]) {
+                    add(s, 'blade.direct');
+                    if (q.role === p.role) add(s, 'blade.ally');
+                }
+            }
+            if (p.role === '打醬油' && q.hero === '小馬哥' && campColors[q.role] &&
+                t.delivery === '直達' && color === '黑') {
+                add(s, 'soy.directMa');
+                if (this.intelCount(q, '黑') < 2 && this.canUseReceiptSkill(q, '英雄本色')) add(s, 'soy.safeMa');
+            }
+        }
+        if (kind === 'intel' && detail.delivery) {
+            const sender = this.players[detail.from];
+            if (p === this.gamble?.p) {
+                const key = this.gamble.key;
+                add(s, key + '.landed');
+                if (detail.color === '黑') add(s, key + '.thirdBlack');
+                if (this.winningProgress(p, p.role) === this.victoryThreshold(p)) add(s, key + '.thirdColor');
+            }
+            if (sender?.role === '打醬油' && p.hero === '小馬哥' && campColors[p.role] && detail.color === '黑')
+                add(s, 'soy.landedMa');
+        }
+        if (kind === 'discard' && this.phase === '棄牌') {
+            add(s, 'discard');
+            add(s, p.hero + '.discard');
+        }
+        if (kind === 'skill' && detail.target != null) {
+            const q = this.players[detail.target];
+            if (detail.skill === '棄卒保帥') {
+                add(s, p === q ? 'jin.self' : p.role === q.role ? 'jin.ally' : 'jin.other');
+                add(s, 'jin.cards', this.handSpace(q));
+            }
+            if (detail.skill === '血染玫瑰') {
+                add(s, 'rose');
+                if (p.role !== q.role && campColors[q.role]) add(s, 'rose.rival');
+                if (p.role !== q.role && campColors[q.role] && q.hero !== '偽造師' && this.intelCount(q, '黑') === 2)
+                    add(s, 'rose.lethal');
+            }
+            if (['調度', '愛情'].includes(detail.skill)) {
+                const key = detail.skill === '調度' ? 'give' : detail.card == null ? 'love.draw' : 'love.burn';
+                add(s, key);
+                if (q !== p) add(s, key + (q.role === p.role ? '.ally' : '.other'));
+                // The burn event follows removal. Dispatch has already added the card to the recipient's hand.
+                const black = this.intelCount(q, '黑') + Number(key === 'love.burn');
+                if (black >= 2) add(s, key + '.danger');
+                if (key === 'love.burn' && black === 1 && this.turnBurnSkill(q) && !this.cards[detail.card].protectedIntel)
+                    add(s, 'love.burn.auto');
+                if (key === 'give' && p.role === q.role) {
+                    const card = this.cards[q.hand.at(-1)];
+                    if (card.name === '調包' && this.oneFromWin(q, q.role, card.color)) add(s, 'give.finishSwap');
+                    if (this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手 && this.advancesFaction(q, q.role, card.color))
+                        add(s, 'give.ghost');
+                }
+            }
+        }
+        return result;
+    }
+}
+
+function play(m) {
+    while (m.prompt && !m.winner && m.actions.length < 2000)
+        if (!m.move(m.prompt.seat, m.bot())) throw Error('Invalid action for seed ' + m.seed);
+}
+
+// Branch once per decision type and game. Play out both lines from the
+// identical prompt. Only the chosen action is forced to pass or reject.
+function compareChoice(m, opening, seed, key, { index, seat, role, alternative }) {
+    const branch = new Deal(seats, seed, m.rulesVersion, opening);
+    for (const move of m.actions.slice(0, index))
+        if (!branch.move(move.seat, move)) throw Error('Replay mismatch for seed ' + seed);
+    if (!branch.move(seat, { key: alternative })) throw Error('Cannot ' + alternative + ' for seed ' + seed);
+    play(branch);
+    if (!branch.winner) return;
+    add(m.counts, key + '.paired');
+    const win = m.winner === role, passWin = branch.winner === role;
+    if (win) add(m.counts, key + '.won');
+    if (passWin) add(m.counts, key + '.alternativeWon');
+    if (win !== passWin) add(m.counts, key + (win ? '.only' : '.alternativeOnly'));
+}
+
+function run({ pool, rounds, first, versions, workers, index }) {
+    const rows = pool === 'random' ? [null] : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings;
+    const totals = versions.map(() => ({}));
+    const pairs = versions.slice(1).map(() => ({}));
+    for (let i = index; i < rounds * rows.length; i += workers) {
+        const row = rows[i % rows.length], seed = first + i;
+        const opening = row && { roles: row.roles, heroes: row.heroes, firstSeat: row.firstSeat };
+        const matches = versions.map(v => new Audit(seats, seed, v, opening));
+        if (new Set(matches.map(g => g.deal)).size > 1) throw Error('Different deals for seed ' + seed);
+        matches.forEach(play);
+        if (matches.some(m => !m.winner)) continue;
+        for (const [j, m] of matches.entries()) {
+            for (const [key, decision] of Object.entries(m.decisions)) compareChoice(m, opening, seed, key, decision);
+            const s = totals[j];
+            add(s, 'games');
+            for (const [k, n] of Object.entries(m.counts)) add(s, k, n);
+            for (const p of m.players) {
+                add(s, p.hero + '.games');
+                if (!campColors[p.role]) continue;
+                add(s, p.hero + '.camp');
+                if (m.winner === p.role) add(s, p.hero + '.wins');
+                if (j && m.winner !== matches[0].winner)
+                    add(pairs[j - 1], p.hero + (m.winner === p.role ? '.gained' : '.lost'));
+            }
+        }
+    }
+    return [...totals, ...pairs];
+}
+
+async function main() {
+    const [pool = '69', roundsArg = '6', firstArg = '210000', list = '67,69,' + currentRulesVersion,
+        threads = availableParallelism?.() ?? cpus().length] = process.argv.slice(2);
+    const rounds = Number(roundsArg), first = Number(firstArg), workers = Number(threads);
+    const versions = [...new Set(list.split(',').map(Number))];
+    if (![rounds, first, workers, ...versions].every(Number.isSafeInteger) || rounds < 1 || first < 0 ||
+        workers < 1 || versions.some(v => v < 67 || v > currentRulesVersion) ||
+        !(pool === 'random' || (/^\d+$/.test(pool) && Number(pool) >= 64 && Number(pool) <= currentRulesVersion)))
+        throw Error('Expected a pool version or random, rounds, first seed, comma-separated BOT versions and workers');
+    const result = Array.from({ length: 2 * versions.length - 1 }, () => ({}));
+    const size = pool === 'random' ? 1 : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings.length;
+    await Promise.all(Array.from({ length: Math.min(workers, rounds * size) }, (_, index) => new Promise((resolve, reject) => {
+        const worker = new Worker(__filename, { workerData: { pool, rounds, first, versions, workers, index } });
+        worker.once('error', reject);
+        worker.once('message', rows => {
+            rows.forEach((row, i) => Object.entries(row).forEach(([key, n]) => add(result[i], key, n)));
+            resolve();
+        });
+    })));
+    const keys = [...new Set(result.flatMap(row => Object.keys(row)))].sort();
+    console.log(['metric', ...versions.map(v => 'v' + v), ...versions.slice(1).map(v => versions[0] + '→' + v)].join('\t'));
+    for (const k of keys) console.log([k, ...result.map(row => row[k] || 0)].join('\t'));
+}
+
+if (!isMainThread) parentPort.postMessage(run(workerData));
+else main().catch(e => { console.error(e); process.exitCode = 1; });
