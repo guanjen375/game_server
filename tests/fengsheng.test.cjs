@@ -10461,3 +10461,279 @@ test('v68 keeps scarce defenses and a winning direct, but a real emergency can j
     assert.ok(g.interferenceDrawValue(perfume, g.transit, '調包', 0) > 0);
     assert.equal(g.interferenceDrawValue(perfume, g.transit, '調包', -30), 0, 'never trade a valuable delivery for a refill');
 });
+
+function uncertainSeat(g, viewer, seat, ally, rival) {
+    const original = g.roleProbs.bind(g);
+    g.roleProbs = player => {
+        const beliefs = original(player);
+        if (player !== viewer) return beliefs;
+        const projected = beliefs.slice();
+        projected[seat.i] = { 潛伏戰線: ally, 軍情處: rival, 打醬油: 1 - ally - rival };
+        return projected;
+    };
+}
+
+test('v69 閃靈 holds either shot against a single collector, then stops the sealed third in settlement', () => {
+    for (const shots of [2, 1]) {
+        const g = supportTable(69, '閃靈', '大美女', '老金', '刀鋒', '六姐', '老槍', '老鬼', '怪盜九九');
+        const [flash, , collector, blade] = g.players;
+        flash.sniperUsesLeft = shots;
+        collector.intel = [3, 4];
+        assert.ok(g.sniperOption(flash).score <= 0);
+        flash.hand = [60, 17];
+        assert.ok(g.buildPlayOptions(flash).find(o => o.key === 'skill/狙擊').score <= 0);
+        flash.hand = [];
+        g.turn = blade.i;
+        blade.hand = [64];
+        beginEffect(g, g.transmitIntel(blade, 64, collector.i, '亮劍'));
+        choose(g, blade, 'seal');
+        assert.equal(g.phase, '結算');
+        assert.equal(g.bot().key, 'skill/狙擊');
+        choose(g, flash, g.bot().key);
+        assert.equal(g.bot().key, String(collector.i));
+        choose(g, flash, g.bot().key);
+        choose(g, flash, g.bot().key);
+        assert.equal(g.intelCount(collector, '藍'), 2);
+        assert.equal(flash.sniperUsesLeft, shots - 1);
+        assert.equal(g.winner, null);
+    }
+    const old = supportTable(68, '閃靈', '大美女', '老金');
+    old.players[2].intel = [3, 4];
+    assert.ok(old.sniperOption(old.players[0]).score > 0);
+});
+
+test('v69 狙擊 can save the uncertain 老鬼 while refusing to rescue a likely opposing collector', () => {
+    for (const [ally, rival, progress, save] of [[0.2496, 0.2314, [0], true], [0.59, 0.1, [0], true],
+        [0.25, 0.65, [3, 4], false], [0.01, 0.98, [], false]]) {
+        const g = supportTable(69, '閃靈', '老鬼', '禮服蒙面人', '老槍', '致命香水', '老金', '大美女', '六姐');
+        const [flash, ghost, rivalSeat] = g.players;
+        ghost.intel = [...progress, 6, 7];
+        rivalSeat.intel = [22, 23];
+        ghost.hand = [28, 18];
+        uncertainSeat(g, flash, ghost, ally, rival);
+        g.turn = rivalSeat.i;
+        beginEffect(g, g.receiveIntel(ghost, 8, rivalSeat));
+        assert.equal(g.bot().key, save ? 'skill/狙擊' : 'pass');
+        if (!save) continue;
+        for (let step = 0; step < 3; step++) choose(g, flash, g.bot().key);
+        assert.ok(ghost.alive);
+        assert.equal(g.intelCount(ghost, '黑'), 2);
+        assert.equal(flash.sniperUsesLeft, 1);
+    }
+});
+
+test('v69 狙擊 anticipates only the protected placements that bypass a later rescue', () => {
+    const g = supportTable(69, '閃靈', '老鬼', '黑玫瑰', '偽造師', '老金', '六姐', '大美女', '老槍');
+    const [flash, ally, rose, forger] = g.players;
+    ally.intel = [6, 7];
+    forger.intel = [3, 4];
+    const score = target => g.sniperCardBurnScore(flash, target, target.intel[0]);
+    assert.ok(score(ally) > 0 && score(forger) > 0);
+    rose.roseUsesLeft = 0;
+    assert.ok(score(ally) <= 0 && score(forger) <= 0);
+    assert.equal(g.sniperCardBurnScore(flash, ally, D.roseMarkers[ally.i][0]), -Infinity);
+});
+
+test('v69 血染玫瑰 saves a scarce placement for a stronger attack and 鬼手 can still finish immediately', () => {
+    const g = supportTable(69, '黑玫瑰', '老鬼', '老金', '大美女', '六姐', '老槍', '閃靈', '禮服蒙面人');
+    const [rose, ghost, target] = g.players;
+    const best = () => g.placeBlackIntel(rose, '血染玫瑰').next().value.options.sort((a, b) => b.score - a.score)[0];
+    const early = g.limitedSkillReserve(rose, '血染玫瑰');
+    assert.ok(best().score > 0 && best().key !== 'pass');
+    rose.roseUsesLeft = 1;
+    assert.ok(g.limitedSkillReserve(rose, '血染玫瑰') > early);
+    assert.ok(g.blackPlacementScore(rose, target, true) > 0);
+    assert.equal(best().key, 'pass');
+    target.intel = [6, 7];
+    assert.equal(best().target, target.i);
+    const reserve = g.limitedSkillReserve(ghost, '鬼手');
+    ghost.intel = [8, 9];
+    assert.ok(g.limitedSkillReserve(ghost, '鬼手') < reserve);
+    ghost.intel = [0, 1];
+    ghost.hand = [2, 22];
+    g.turn = ghost.i;
+    assert.ok(g.buildPlayOptions(ghost).find(o => o.key === 'skill/鬼手').score > 100);
+});
+
+test('v69 愛情 weighs a two-black ally below 60% against drawing and a likely enemy against helping self', () => {
+    function decide(ally, rival) {
+        const g = supportTable(69, '大美女', '老鬼', '老槍', '黑玫瑰', '老金', '閃靈', '刀鋒', '六姐');
+        const [beauty, target] = g.players;
+        beauty.hand = [3, 4, 5, 11, 12];
+        target.intel = [0, 1, 6, 7];
+        target.hand = [20, 22, 26];
+        uncertainSeat(g, beauty, target, ally, rival);
+        const { burn, draw } = g.loveChoices(beauty);
+        const options = g.buildPlayOptions(beauty);
+        const score = key => options.find(o => o.key === key).score;
+        assert.ok(Number.isFinite(burn(target)) && Number.isFinite(draw(beauty)));
+        return { value: burn(target), save: score('skill/愛情') > score('skill/愛情/摸牌') };
+    }
+    const below = decide(0.59, 0.2), above = decide(0.61, 0.18);
+    assert.ok(below.save && above.save);
+    assert.ok(above.value > below.value && above.value - below.value < 5);
+    assert.equal(decide(0.17, 0.75).save, false);
+});
+
+test('v69 密令 setup and 調度 use confidence, recipient need and the spare card at hand', () => {
+    function rate(ally, size) {
+        const g = supportTable(69, '刀鋒', '老鬼', '老槍', '大美女', '六姐', '情報處長', '閃靈', '老金');
+        const [blade, target, , , , chief] = g.players;
+        target.hand = [3, 4, 7, 8, 9, 10, 11].slice(0, size);
+        target.intel = [0];
+        uncertainSeat(g, blade, target, ally, 1 - ally);
+        uncertainSeat(g, chief, target, ally, 1 - ally);
+        const setup = g.bladeSetupValue(blade, target, '紅');
+        const handoff = g.dispatchTargetScore(chief, target);
+        blade.hand = [3, 4, 7, 8, 9, 10, 11, 12];
+        chief.hand = [1, 2];
+        g.turn = chief.i;
+        const activate = g.buildPlayOptions(chief).find(o => o.key === 'skill/調度').score;
+        return { setup, handoff, activate };
+    }
+    const below = rate(0.57, 1), above = rate(0.61, 1), wrong = rate(0.25, 1);
+    assert.ok(below.setup > 0 && above.setup > below.setup && wrong.setup <= 0);
+    assert.ok(below.handoff > rate(0.57, 7).handoff);
+    assert.ok(below.activate > 7 && above.activate > below.activate && wrong.activate < 7);
+});
+
+test('v69 調度 keeps the only winning direct while handing off a spare', () => {
+    const g = supportTable(69, '情報處長', '老鬼', '大美女', '老槍', '致命香水', '老金', '刀鋒', '六姐');
+    const [chief, ghost, , , , collector] = g.players;
+    chief.hand = [0, 3, 4];
+    collector.intel = [18, 19];
+    g.pile = [23, 24];
+    beginEffect(g, g.runTurn(chief));
+    choose(g, chief, 'skill/調度');
+    choose(g, chief, ghost.i);
+    assert.notEqual(g.bot().key, '0');
+    choose(g, chief, g.bot().key);
+    assert.ok(chief.hand.includes(0));
+});
+
+test('v69 near the cap, spares cost less than the last defense or a winning direct', () => {
+    const g = supportTable(69, '老槍', '老鬼', '大美女', '刀鋒', '六姐', '老金', '閃靈', '怪盜九九');
+    const [gun, ghost] = g.players;
+    gun.hand = [0, 20, 28];
+    ghost.hand = [21, 22];
+    ghost.intel = [1, 2];
+    const costs = () => [0, 20, 28].map(id => g.handKeepValue(gun, id, true));
+    const low = costs();
+    gun.hand.push(60, 61);
+    const near = costs();
+    ghost.hand = [];
+    assert.ok(costs()[1] > near[1], 'no public source for the two extra cards');
+    ghost.hand = [21, 22];
+    gun.hand.push(23, 24, 25);
+    const full = costs();
+    assert.ok(low[1] > near[1] && near[1] > full[1]);
+    assert.equal(low[2], full[2]);
+    assert.equal(near[0], full[0]);
+    const end = g.endTurnDiscard(gun, 2).next().value.options;
+    assert.ok(end.find(o => o.key === 'discard/0').score < 0);
+    assert.ok(end.find(o => o.key === 'discard/28').score < 0);
+});
+
+test('v69 刀鋒 seals a winning direct or 亮劍 and preserves a lethal black order', () => {
+    for (const [id, skill] of [[0, null], [64, '亮劍'], [6, null]]) {
+        const g = supportTable(69, '刀鋒', '老槍', '老鬼', '六姐', '情報處長', '老金', '黑玫瑰', '致命香水');
+        const [blade, ally, rival] = g.players;
+        const target = id === 6 ? rival : ally;
+        ally.intel = [1, 2];
+        rival.intel = [3, 4, 7, 8];
+        blade.hand = [id, 60, 22];
+        g.players[3].hand = [12, 26, 27, 28];
+        g.players[4].hand = [29, 30, 31];
+        const score = () => g.directSendScores(blade, target, id, new Map(), skill);
+        const before = score();
+        g.players[3].hand = [13, 14, 15, 16];
+        assert.deepEqual(score(), before);
+        assert.ok(before.sealed > before.open);
+        beginEffect(g, g.transmitIntel(blade, id, target.i, skill));
+        assert.equal(g.bot().key, 'seal');
+    }
+});
+
+test('v69 刀鋒 weighs revealing a partnership on an uncertain opening, without taxing a known ally', () => {
+    function exposure(version, certainty) {
+        const g = supportTable(version, '刀鋒', '老槍', '老鬼', '大美女', '六姐', '老金', '黑玫瑰', '致命香水');
+        const [blade, ally] = g.players;
+        blade.hand = [64, 0];
+        delete g.publicClues[blade.i].confirmed;
+        delete g.publicClues[g.players[2].i].confirmed;
+        uncertainSeat(g, blade, ally, certainty, 1 - certainty);
+        const raw = g.sendScore(blade, 64, [ally], new Map(), '直達', false, '紅', { interceptOnly: true });
+        const converted = g.directSendScores(blade, ally, 64, new Map(), '亮劍');
+        const ordinary = g.directSendScores(blade, ally, 0, new Map());
+        return { conversion: raw - converted.sealed, extra: ordinary.sealed - converted.sealed };
+    }
+    assert.equal(exposure(68, 0.53).conversion, 0);
+    assert.equal(exposure(69, 1).conversion, 0);
+    const risky = exposure(69, 0.53);
+    assert.ok(risky.conversion > exposure(69, 0.8).conversion && risky.extra > 0);
+});
+
+test('v69 a match-point collector can wait for a safe receipt, but still takes known wins and can swap to finish', () => {
+    function direct(version, incoming, swap, race) {
+        const g = supportTable(version, '老槍', '老金', '老鬼', '六姐', '大美女', '情報處長', '刀鋒', '致命香水');
+        const [collector, , sender, rival] = g.players;
+        collector.intel = [1, 2, 7, 8];
+        if (race) rival.intel = [3, 4];
+        sender.hand = [incoming];
+        collector.hand = swap ? [46] : [];
+        g.turn = sender.i;
+        g.hiddenColorWeights = () => [0.23, 0.25, 0.52];
+        beginEffect(g, g.transmitIntel(sender, incoming, collector.i));
+        const blind = g.bot().key;
+        const shown = g.transit;
+        shown.knownTo.push(collector.i);
+        const seen = g.holderDecide(collector, sender).next().value;
+        g.prompt = seen;
+        return { blind, known: g.bot().key };
+    }
+    assert.equal(direct(68, 0).blind, 'accept');
+    assert.deepEqual(direct(69, 0), { blind: 'reject', known: 'accept' });
+    assert.deepEqual(direct(69, 6), { blind: 'reject', known: 'reject' });
+    assert.equal(direct(69, 0, true).blind, 'accept');
+    assert.equal(direct(69, 0, false, true).blind, 'accept');
+});
+
+test('v69 a possible auto-burner matters only in proportion to their chance of taking a survivable black', () => {
+    const g = supportTable(69, '老槍', '怪盜九九', '老鬼', '六姐', '大美女', '老金', '刀鋒', '致命香水');
+    const [holder, ally, rival] = g.players;
+    holder.intel = [0, 1, 6, 7];
+    const cost = chance => g.blindEliminationCost(holder, [0.4, 0.1, 0.5],
+        [{ player: ally, chance: [0, 0, chance] }], 1000);
+    assert.ok(cost(1) > cost(0.5) && cost(0.5) > cost(0));
+    const withoutCover = cost(0);
+    ally.intel = [8, 9];
+    assert.equal(cost(1), withoutCover);
+    rival.intel = [3, 4];
+    assert.equal(cost(1), 0);
+    ally.intel = [];
+    assert.ok(cost(1) > 0);
+    holder.intel.pop();
+    assert.equal(cost(1), 0);
+});
+
+test('v69 a blind interception can leave the card with a teammate who clears black, without hiding a known win', () => {
+    function response(version, id, known) {
+        const g = supportTable(version, '老槍', '怪盜九九', '刀鋒', '老鬼', '大美女', '六姐', '老金', '情報處長');
+        const [viewer, ally, sender] = g.players;
+        viewer.intel = [1, 2, 7, 8];
+        viewer.hand = [28];
+        sender.hand = [id];
+        g.turn = sender.i;
+        g.hiddenColorWeights = () => [0.23, 0.25, 0.52];
+        beginEffect(g, g.transmitIntel(sender, id, ally.i));
+        choose(g, sender, 'seal');
+        const tr = g.transit;
+        assert.equal(tr.holder, ally.i);
+        if (known) tr.knownTo.push(viewer.i);
+        return g.transitActionValue(viewer, viewer, '截獲');
+    }
+    assert.ok(response(68, 0, false) > 0);
+    assert.ok(response(69, 0, false) < 0);
+    assert.equal(response(69, 0, false), response(69, 6, false));
+    assert.ok(response(69, 0, true) > 0 && response(69, 6, true) < 0);
+});

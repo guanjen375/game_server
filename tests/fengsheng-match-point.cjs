@@ -1,6 +1,6 @@
 'use strict';
 
-// node tests/fengsheng-match-point.cjs [games] [first seed] [version] [opening version] [workers]
+// node tests/fengsheng-match-point.cjs [--orders] [games] [first seed] [version] [opening version] [workers]
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const os = require('node:os');
 const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
@@ -30,12 +30,23 @@ class Observed extends Match {
     bot() {
         const move = super.bot();
         const tr = this.transit;
+        const p = this.players[this.prompt.seat];
+        if (tr && this.ready(p) && this.intelCount(p, '黑') === 2 && p.hero !== '偽造師' &&
+            this.transitColor(tr, p.i) == null && this.prompt.options.some(o => o.key === 'accept')) {
+            this.count('gamble');
+            if (move.key === 'accept') {
+                this.count('gambleTaken');
+                const color = this.cards[tr.cardId].color;
+                if (color === '黑') this.count('gambleBlack');
+                if (this.oneFromWin(p, p.role, color)) this.count('gambleWin');
+            }
+        }
         if (tr && interferes(move.key)) this.observeInterference(this.players[this.prompt.seat], tr, move);
         if (tr && move.key.startsWith('swap/'))
             this.observeSwap(this.players[this.prompt.seat], tr, Number(move.key.slice(5)));
         if (tr?.delivery !== '直達' || tr.holder !== tr.sender ||
             !this.prompt.options.some(o => o.key.startsWith('intercept/'))) return move;
-        const ma = this.players[tr.sender], p = this.players[this.prompt.seat];
+        const ma = this.players[tr.sender];
         if (ma.hero !== '小馬哥' || !campColors[ma.role] || p.role !== '打醬油') return move;
         const color = this.cards[tr.cardId].color, taken = move.key.startsWith('intercept/');
         this.count('maReturns');
@@ -140,6 +151,10 @@ class Observed extends Match {
 
     draw(p, count = 1, silent = false) {
         const cards = super.draw(p, count, silent);
+        if (!silent && this.phase === '摸牌' && p.i === this.turn) {
+            this.count('drawRequested', count);
+            this.count('drawBlocked', count - cards.length);
+        }
         // A second refill before the next draw must not count the same lost card twice.
         if (!silent && this.phase === '摸牌' && p.i === this.turn && this.refilled?.delete(p.i)) {
             this.count('nextDraw');
@@ -149,10 +164,37 @@ class Observed extends Match {
         return cards;
     }
 
+    *transmitIntel(p, id, target, skill) {
+        this.bladeFeed = null;
+        if (campColors[p.role] && this.hasSkill(p, '密令')) {
+            const teammates = this.alivePlayers().filter(q => q !== p && q.role === p.role && this.ready(q));
+            const canFinish = color => teammates.some(q => this.oneFromWin(q, p.role, color));
+            if (teammates.length && p.hand.some(cid => {
+                const card = this.cards[cid], convert = this.directSendSkill(p, card);
+                return (card.delivery === '直達' && canFinish(card.color)) ||
+                    (convert && canFinish(this.sendFace(p, cid, convert).color));
+            })) this.count('bladeChance');
+            if (this.roundNo === 1) this.count('bladeOpening');
+        }
+        return yield* super.transmitIntel(p, id, target, skill);
+    }
+
     observeSend(sender, tr) {
         const target = this.players[tr.holder], card = this.cards[tr.cardId];
         const direct = tr.delivery === '直達';
         const hand = sender.hand.concat(tr.cardId);
+        if (campColors[sender.role] && this.hasSkill(sender, '密令') && direct) {
+            if (this.roundNo === 1 && card.color === campColors[sender.role] && (tr.blade || tr.interceptOnly)) {
+                this.count('earlyBlade');
+                if (sender.role !== target.role) this.count('misdirected');
+            }
+            if (sender.role === target.role && this.oneFromWin(target, sender.role, card.color)) {
+                this.count('bladeFeeds');
+                if (tr.interceptOnly) this.count('sealed');
+                this.bladeFeed = { sender, target, card };
+                this.firstOrder ??= { index: this.actions.length - 1, seat: sender.i, target: target.i, color: card.color };
+            }
+        }
         const rivals = this.alivePlayers().filter(q => q.role !== sender.role && this.ready(q));
         if (hand.some(id => this.cards[id].delivery === '直達' && this.cards[id].color === '黑') &&
             rivals.some(q => this.intelCount(q, '黑') === 2)) {
@@ -174,6 +216,32 @@ class Observed extends Match {
     event(kind, actor, text, detail = {}) {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
+        if (kind === 'skill' && detail.target != null) {
+            const q = this.players[detail.target];
+            if (detail.skill === '血染玫瑰') {
+                this.count('rose');
+                if (this.intelCount(q, '黑') === 2 && q.hero !== '偽造師') this.count('roseThird');
+                if (actor.role !== q.role && campColors[q.role]) this.count('roseRival');
+            }
+            if (detail.skill === '調度' || (detail.skill === '愛情' && detail.card != null && actor !== q)) {
+                this.count(detail.skill);
+                if (actor.role === q.role) this.count(detail.skill + 'Ally');
+            }
+        }
+        if (kind === 'discard' && this.phase === '棄牌') this.count('discards');
+        if (kind === 'burn' && this.hasSkill(actor, '狙擊') && !detail.skill) {
+            const q = this.players[detail.target], color = this.cards[detail.card].color;
+            this.count('shots');
+            const before = { ...q, intel: [...q.intel, detail.card] };
+            if (this.phase !== '結算' && color !== '黑' && this.ready(before) &&
+                this.advancesFaction(before, q.role, color) && actor.role !== q.role)
+                this.count('early');
+            if (this.phase === '結算' && color === '黑' && q.hero !== '偽造師' && q !== actor) {
+                this.count('saves');
+                if (q.role === actor.role) this.count('rescued');
+                else if (campColors[q.role]) this.count('rivalSaved');
+            }
+        }
         if (kind === 'transmit') this.observeSend(actor, tr);
         if (kind === 'skill' && detail.skill === '棄卒保帥' && detail.target != null)
             this.observeRefill(actor, this.players[detail.target]);
@@ -204,10 +272,30 @@ class Observed extends Match {
             }
         }
         if (kind === 'intel' && detail.delivery) {
+            if (this.bladeFeed) {
+                const { sender, target, card } = this.bladeFeed;
+                if (actor === target && detail.color === card.color) this.count('bladeLanded');
+                if (actor === sender) this.count('bladeBack');
+                this.bladeFeed = null;
+            }
             if (actor === this.feed && detail.color === '黑') this.count('poison');
             this.feed = this.pendingBlack = null;
         }
         return id;
+    }
+
+    *offerReceiptSniper(q, card) {
+        const shooter = this.players.find(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft > 0);
+        const block = shooter && q.role !== shooter.role && campColors[q.role] &&
+            this.winningProgress(q, q.role) === this.victoryThreshold(q);
+        const rescue = shooter && shooter !== q && shooter.role === q.role && q.hero !== '偽造師' &&
+            this.intelCount(q, '黑') >= 3;
+        yield* super.offerReceiptSniper(q, card);
+        if (block) {
+            this.count('third');
+            if (this.winningProgress(q, q.role) < this.victoryThreshold(q)) this.count('stopped');
+        }
+        if (rescue) this.count('saveChance');
     }
 
     *decideTransitStop(tr, sender) {
@@ -240,7 +328,35 @@ function merge(total, row) {
     for (const [key, value] of Object.entries(row)) total[key] = (total[key] || 0) + value;
 }
 
-function simulate({ games, first, version, pool, workers, index }) {
+// Pair the first qualifying transmission in each game with the exact opposite
+// order. Neither the card nor the target is reselected. All later moves are BOTs.
+function compareOrders(m) {
+    const { index, seat, target, color } = m.firstOrder;
+    const key = m.actions[index].key;
+    if (!['seal', 'unlocked'].includes(key)) throw Error('Missing order at seed ' + m.seed);
+    class Branch extends Match { recordSeatReports() {} }
+    const alt = new Branch(seats, m.seed, m.rulesVersion, m.opening, m.openingStatus);
+    for (const action of m.actions.slice(0, index))
+        if (!alt.move(action.seat, action)) throw Error('Invalid replay at seed ' + m.seed);
+    const start = alt.events.length;
+    if (!alt.move(seat, { key: key === 'seal' ? 'unlocked' : 'seal' })) throw Error('Cannot change order at seed ' + m.seed);
+    while (!alt.winner && alt.prompt && alt.actions.length < 2000)
+        if (!alt.move(alt.prompt.seat, alt.bot())) throw Error('Invalid continuation at seed ' + m.seed);
+    if (!alt.winner) return;
+    m.count('pairs');
+    for (const g of [m, alt]) {
+        const order = g.actions[index].key;
+        const receipt = g.events.slice(start).find(e => e.kind === 'intel' && e.delivery);
+        if (receipt?.seat === target && receipt.color === color) m.count(order + 'Landed');
+        if (receipt?.seat === seat) m.count(order + 'Back');
+        if (g.winner === g.players[seat].role) {
+            m.count(order + 'Won');
+            if (m.winner !== alt.winner) m.count(order + 'Only');
+        }
+    }
+}
+
+function simulate({ games, first, version, pool, workers, index, orders }) {
     const total = {};
     for (let i = index; i < games; i += workers) {
         const seed = first + i;
@@ -251,6 +367,12 @@ function simulate({ games, first, version, pool, workers, index }) {
             if (!m.move(m.prompt.seat, m.bot())) throw Error('Invalid BOT move at seed ' + seed);
         if (!m.winner) continue;
         m.count('finished');
+        if (orders && m.firstOrder) compareOrders(m);
+        const blade = m.players.find(p => p.hero === '刀鋒' && campColors[p.role]);
+        if (blade) {
+            m.count('bladeGames');
+            if (m.winner === blade.role) m.count('bladeWins');
+        }
         if (m.players.some(p => p.hero === '小馬哥' && campColors[p.role])) m.count('campMa');
         for (const [seat, turn] of (m.reached || []).entries()) {
             if (turn == null) continue;
@@ -263,14 +385,15 @@ function simulate({ games, first, version, pool, workers, index }) {
 }
 
 async function main() {
+    const orders = process.argv[2] === '--orders';
     const [games = 2000, first = 10001, version = currentRulesVersion, pool = 65, threads = os.availableParallelism?.() ?? os.cpus().length] =
-        process.argv.slice(2).map(Number);
+        process.argv.slice(orders ? 3 : 2).map(Number);
     if (![games, first, version, pool, threads].every(Number.isSafeInteger) || first < 0 || games < 1 ||
         version < 65 || pool < 65 || Math.max(version, pool) > currentRulesVersion || threads < 1)
         throw Error('Expected games, first seed, rules version, opening version and workers (v65 or later)');
     const workers = Math.min(threads, games), totals = {};
     await Promise.all(Array.from({ length: workers }, (_, index) => new Promise((resolve, reject) => {
-        const worker = new Worker(__filename, { workerData: { games, first, version, pool, workers, index } });
+        const worker = new Worker(__filename, { workerData: { games, first, version, pool, workers, index, orders } });
         worker.once('error', reject);
         worker.once('message', row => { merge(totals, row); resolve(); });
     })));
@@ -309,6 +432,34 @@ async function main() {
     console.log('其中暗牌', totals.blind || 0, '次，已知同色保勝', totals.protect || 0, '次，配合老金',
         totals.enable || 0, '次，其餘', totals.otherSwap || 0, '次');
     console.log('香水調包換掉對方致勝色', totals.stopWin || 0, '次');
+    report('狙擊主動燒掉對手聽牌真情報', 'early', 'shots');
+    report('狙擊有機會時擋住對手致勝情報', 'stopped', 'third');
+    report('狙擊有機會時救下第三黑隊友（不含自己）', 'rescued', 'saveChance');
+    report('狙擊救別人時救到敵方陣營', 'rivalSaved', 'saves');
+    report('血染玫瑰放在對方陣營', 'roseRival', 'rose');
+    report('血染玫瑰放第三黑（排除偽造師）', 'roseThird', 'rose');
+    report('愛情為他人燒黑時選到隊友', '愛情Ally', '愛情');
+    report('調度給隊友', '調度Ally', '調度');
+    report('陣營聽牌且兩黑時選收暗牌', 'gambleTaken', 'gamble');
+    report('其中宣告收下時是黑', 'gambleBlack', 'gambleTaken');
+    report('其中宣告收下時是致勝色', 'gambleWin', 'gambleTaken');
+    console.log('回合末棄牌', totals.discards || 0, '張');
+    report('正常摸牌因手牌上限少摸', 'drawBlocked', 'drawRequested');
+    report('刀鋒可直達隊友致勝色時送出', 'bladeFeeds', 'bladeChance');
+    report('其中下密令', 'sealed', 'bladeFeeds');
+    report('其中致勝色送達（狙擊前）', 'bladeLanded', 'bladeFeeds');
+    report('其中最後回到刀鋒', 'bladeBack', 'bladeFeeds');
+    report('刀鋒首輪用亮劍或密令送己方色', 'earlyBlade', 'bladeOpening');
+    report('其中指定非隊友', 'misdirected', 'earlyBlade');
+    report('陣營方刀鋒的隊伍獲勝', 'bladeWins', 'bladeGames');
+    if (orders) {
+        for (const [key, label] of [['seal', '下令'], ['unlocked', '不下令']]) {
+            report('同局首次餵牌' + label + '送達', key + 'Landed', 'pairs');
+            report('同局首次餵牌' + label + '回手', key + 'Back', 'pairs');
+            report('同局首次餵牌' + label + '後獲勝', key + 'Won', 'pairs');
+        }
+        console.log('只在下令時獲勝', totals.sealOnly || 0, '局，只在不下令時獲勝', totals.unlockedOnly || 0, '局');
+    }
 }
 if (isMainThread) main().catch(error => { console.error(error); process.exitCode = 1; });
 else parentPort.postMessage(simulate(workerData));
