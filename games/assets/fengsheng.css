@@ -224,6 +224,8 @@ button:disabled {
     box-shadow: 0 2px 6px #0004;
 }
 .table-header .table-tools { margin-inline-start: auto; }
+#openingMode { font: 650 12px/1.4 system-ui, sans-serif; color: var(--accent); white-space: nowrap; }
+#openingMode[data-status="missing"], #openingMode[data-status="stale"] { color: var(--negative); }
 .table-header .table-tool:disabled { background: var(--surface); color: var(--muted); border-style: dashed; opacity: 1; }
 .table-menu[open] {
     z-index: 12;

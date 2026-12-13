@@ -708,12 +708,27 @@ def page_version(page):
     return hashlib.sha1(b"blob %d\0" % len(page) + page).hexdigest()
 
 
+def fengsheng_sources():
+    """Keep the input order in sync with openingSourceHash in fengsheng.js."""
+    return sorted(p for p in ASSETS_DIR.glob("fengsheng*.js")
+                  if re.fullmatch(r"fengsheng(?:-data|-policy[^.]*)?\.js", p.name))
+
+
+def fengsheng_source_hash():
+    digest = hashlib.sha256()
+    for path in fengsheng_sources():
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
 def add_lobby_links(page, game, table_config="", room_table=False):
     """組裝伺服器提供的外觀與功能。對局版本始終取自原始遊戲 HTML。"""
     services = ""
     if not room_table:
         services = (RECORDER.replace("__GAME__", game["slug"]).replace("__BUILD__", page_version(page))
                     + BOT.replace("__GAME__", game["slug"]))
+        if game["slug"] == "fengsheng":
+            services += f'<script>window.FengshengOpeningHash="{fengsheng_source_hash()}"</script>'
     head = (table_config + f'<meta name="apple-mobile-web-app-title" content="{html.escape(game["name"])}">'
             f'<link rel="icon" href="{icon_uri(game["icon"])}">{services}')
     if game["slug"] in CATALOG:
@@ -1192,16 +1207,46 @@ class GameServer(ThreadingHTTPServer):
 
     def __init__(self, *args, **kwargs):
         self.next_reap = time.monotonic() + 60
+        self.opening_worker = None
+        self.opening_files = None
         super().__init__(*args, **kwargs)
         host, port = self.server_address[:2]
         self.rooms = rooms.Rooms(f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{port}")
 
+    def check_opening_pool(self):
+        """Only the production server starts the offline simulator, never a player request."""
+        if self.opening_worker:
+            result = self.opening_worker.poll()
+            if result is None:
+                return
+            if result:
+                print(f"風聲開局池更新失敗，結束碼 {result}，重新檢查中", flush=True)
+                self.opening_files = None
+            self.opening_worker = None
+        generator = BASE_DIR / "tests" / "fengsheng-opening-pool.cjs"
+        try:
+            paths = [generator, *fengsheng_sources(), *sorted(ASSETS_DIR.glob("fengsheng-openings-v*.js"))]
+            files = [(path, path.stat().st_mtime_ns) for path in paths]
+            if files == self.opening_files:
+                return
+            self.opening_worker = subprocess.Popen(["node", str(generator), "--ensure"], cwd=BASE_DIR,
+                                                   stdin=subprocess.DEVNULL)
+            self.opening_files = files
+        except OSError as error:
+            self.opening_files = []  # Retry on the next maintenance tick.
+            print(f"風聲開局池自動更新無法啟動，{error}", flush=True)
+
     def service_actions(self):
         if time.monotonic() >= self.next_reap:
             self.rooms.reap()
+            if self.opening_files is not None:
+                self.check_opening_pool()
             self.next_reap = time.monotonic() + 60
 
     def server_close(self):
+        if self.opening_worker and self.opening_worker.poll() is None:
+            self.opening_worker.terminate()
+            self.opening_worker.wait()
         self.rooms.reap(closing=True)
         super().server_close()
 
@@ -1327,6 +1372,7 @@ def run(host, port, data_dir=DATA_DIR, model_dir=None):
     if server.bots:
         print_models({game["name"]: server.bots.info(game["slug"]) for game in find_games()}, server.bots.folder)
     try:
+        server.check_opening_pool()
         server.serve_forever()
     except KeyboardInterrupt:
         pass

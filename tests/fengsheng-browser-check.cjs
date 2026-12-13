@@ -1727,6 +1727,11 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(freshCard.meter, /真 0\/3/);
         await b.evaluate(() => game.start(1));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /選角完成後決定 BOT 陣營與先手/);
+        assert.equal(await b.$eval('#openingMode', el => el.textContent), '待配對');
+        assert.ok(await b.evaluate(() => {
+            const pool = window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
+            return pool.sourceHash && pool.sourceHash === window.FengshengOpeningHash;
+        }));
         // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => game.start(144));
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), true);
@@ -1750,6 +1755,7 @@ async function checkCardFaces(frame, regularColumns) {
         }
         await b.click('#confirmDraft');
         assert.ok(await b.evaluate(() => game.match.players[0].hero === '千面人' && game.match.players.slice(1).every(p => !FengshengData.heroes[p.hero].special)));
+        assert.equal(await b.$eval('#openingMode', el => el.textContent), '一般配平');
         await b.waitForSelector('#actions [data-choice="skill/易容"]');
         await b.click('#actions [data-choice="skill/易容"]');
         const copied = await b.evaluate(() => game.view.players.find(p => p.ai));
@@ -1781,17 +1787,19 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('[data-hero="譯電員"]');
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /私下查看.*每回合首次查看時.*抽取另一人的一張手牌/);
         await draft(b, '黑玫瑰');
+        assert.equal(await b.$eval('#openingMode', el => el.textContent), '平衡開局');
         assert.ok(await b.evaluate(() => {
             const record = game.match.record();
             const first = game.match.events.find(e => e.kind === 'turn').seat;
             // Exercise replay with the pool removed. The subsequent seed-132 skill fixtures
             // also exercise the ordinary dealer, which puts the human on turn one.
-            delete window.FengshengOpeningsV64;
+            delete window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
             const replay = Fengsheng.Match.replay(record);
             return record.opening?.firstSeat === first && game.view.players.every(p => p.role) &&
                 JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
         }));
         await b.evaluate(() => game.start(132));
+        assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.
         await b.click('#showAllFactions');
@@ -1803,6 +1811,7 @@ async function checkCardFaces(frame, regularColumns) {
         const portrait = b.viewport();
         await b.setViewport({ ...portrait, width: 320, height: 568 });
         await draft(b, '老鬼');
+        assert.match(await b.$eval('#openingDetail', el => el.textContent), /缺少開局池，使用一般配平/);
         await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
@@ -1869,8 +1878,19 @@ async function checkCardFaces(frame, regularColumns) {
 
         // 3. Eight-seat room (2 humans + 6 BOTs) with hidden identities and free character choice
         await a.goto(base + '/fengsheng?solo=1');
+        // The new-round button can pick up a pool that was built while the page was open.
+        await a.evaluate(() => {
+            delete window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
+            game.start(132);
+            document.getElementById('restart').click();
+        });
+        await a.waitForFunction(() => game.view.openingStatus === 'ready');
         // Keep the same first-seat fixture for the wide and paged hand layouts.
-        await a.evaluate(() => { delete window.FengshengOpeningsV64; });
+        await a.evaluate(() => {
+            window['FengshengOpeningsV' + Fengsheng.currentRulesVersion].sourceHash = 'outdated';
+            game.start(132);
+        });
+        assert.equal(await a.$eval('#openingMode', el => el.textContent), '池待更新');
         await checkWideTable(a);
         await checkPagedScreens(a);
         await a.goto(base + '/fengsheng');
@@ -1917,6 +1937,8 @@ async function checkCardFaces(frame, regularColumns) {
         await draft(guest, '六姐');
         await guest.waitForFunction(() => game.view.events.some((e) => e.kind === 'turn'));
         const starter = await guest.evaluate(() => game.view.events.find(e => e.kind === 'deal').seat);
+        const mode = await guest.evaluate(() => game.view.openingStatus);
+        assert.ok(['pool', 'adapted'].includes(mode));
         await Promise.all([a.reload(), b.reload()]);
         [host, guest] = await Promise.all([a, b].map(roomFrame));
         assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
@@ -1937,6 +1959,7 @@ async function checkCardFaces(frame, regularColumns) {
 
         for (const [page, frame] of [[a, host], [b, guest]]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 8);
+            assert.equal(await frame.evaluate(() => game.view.openingStatus), mode);
             assert.equal(await frame.evaluate(() => game.view.events.find((e) => e.kind === 'turn').seat), starter);
             await checkViewport(frame, ['.seat', '#hand [data-card]']);
             const rivalBadges = await frame.$$eval('#rivals .seat', (els) => els.map((el) => ({

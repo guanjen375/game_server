@@ -14,7 +14,6 @@
         <script src="assets/fengsheng-policy-counts-v32.js" defer></script>
         <script src="assets/fengsheng-policy-counts-v43.js" defer></script>
         <script src="assets/fengsheng-policy.js" defer></script>
-        <script src="assets/fengsheng-openings-v64.js" defer></script>
         <script src="assets/fengsheng.js" defer></script>
         <script src="assets/fengsheng-pages.js" defer></script>
         <script src="assets/fengsheng-table.js" defer></script>
@@ -24,7 +23,7 @@
             <div class="table-identity">
                 <span class="table-emblem" data-game-mark aria-hidden="true">密</span>
                 <div>
-                    <h1>風聲</h1>
+                    <h1>風聲 <small id="openingMode" hidden></small></h1>
                     <p id="statusLine" class="table-round">八人暗身分局</p>
                 </div>
             </div>
@@ -202,6 +201,7 @@
             </div>
             <div class="modal-body">
                 <h3>暗身分與勝利條件</h3>
+                <p id="openingDetail" hidden></p>
                 <p><span id="setupRules"></span>身分暗發後，玩家各自挑選特工。</p>
                 <p><span id="winRules"></span><span id="deathRules"></span></p>
                 <p id="specialRules" hidden>偽造師面前的黑情報算作己方顏色。線報員收齊<span id="courierGoal">三</span>張真情報即可獲勝，紅、藍皆可。千面人化身為這兩名角色時，也會立即依新條件結算現有情報。</p>

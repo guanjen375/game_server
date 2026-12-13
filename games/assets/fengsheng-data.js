@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -113,6 +113,12 @@
         const rules = draftRules.filter(({ from, until }) => version >= from && (until == null || version < until));
         return { ...profile, rules };
     }
+
+    const maRoseTeam = team => team.includes('小馬哥') && team.includes('黑玫瑰');
+    const hasMaRosePair = ({ roles, heroes }) => {
+        const role = roles[heroes.indexOf('小馬哥')];
+        return !!campColors[role] && role === roles[heroes.indexOf('黑玫瑰')];
+    };
 
     const previousDescriptions = {
         鎖定: '指定一名他人。本回合情報傳到他面前時，他必須收下。',
@@ -839,7 +845,7 @@
         (count.consequence ? '（' + count.consequence + '）' : '');
 
     const exported = {
-        draftBalanceForVersion,
+        draftBalanceForVersion, maRoseTeam, hasMaRosePair,
         soyTeamRule: '兩名打醬油 BOT 同隊，開局各自只知道自己的身分。每人以自己面前紅、藍情報各 5 張且黑情報少於 3 張為目標。達標後牌局繼續，只有紅、藍方能獲勝。',
         handLimit, handLimitForVersion, handLimitLabel,
         blackReceiptBurnHint, roseTurnBurnRule,

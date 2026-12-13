@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const D = require('../games/assets/fengsheng-data.js');
-const { Match, currentRulesVersion, factionDraftScore } = require('../games/assets/fengsheng.js');
+const { Match, currentRulesVersion, factionDraftScore, openingSourceHash } = require('../games/assets/fengsheng.js');
 const { startTable } = require('../multiplayer/table.cjs');
 
 const tacticalRoles = ['潛伏戰線', '軍情處', '潛伏戰線', '軍情處', '軍情處', '潛伏戰線'];
@@ -568,6 +568,106 @@ test('v64 uses the same seed reproducibly and replays both selected and fallback
         assert.deepEqual(replay.view(0), g.view(0));
         assert.deepEqual(replay.pile, g.pile);
         assert.equal(replay.rng, g.rng);
+    }
+});
+
+test('the current opening pool matches the rules, BOT and published admission criteria', () => {
+    const pool = require('../games/assets/fengsheng-openings-v' + currentRulesVersion + '.js');
+    assert.equal(pool.rulesVersion, currentRulesVersion);
+    assert.equal(pool.sourceHash, openingSourceHash(), 'Run node tests/fengsheng-opening-pool.cjs --ensure');
+    assert.ok(pool.openings.length >= 200);
+    assert.ok(pool.gamesPerOpening >= 100);
+    for (const row of pool.openings) {
+        assert.deepEqual(row.roles.slice().sort(), D.roles.slice().sort());
+        assert.equal(new Set(row.heroes).size, 8);
+        assert.ok(row.heroes.every((hero, i) => D.canDraftHero(D.heroes[hero], { ai: true, role: row.roles[i] }, currentRulesVersion)));
+        assert.equal(D.hasMaRosePair(row), false);
+        assert.ok(row.games * 10 >= 9 * pool.gamesPerOpening);
+        assert.ok(Math.abs(100 * row.redWins - 50 * row.games) <= 5 * row.games);
+        assert.ok(row.eliminationWins >= 0 && row.eliminationWins <= row.games);
+    }
+});
+
+const testPool = { rulesVersion: 65, sourceHash: openingSourceHash(), openings: [poolRow] };
+function draftWithPool(pool, picks, seed = 1, version = 65) {
+    class CustomPool extends Match {
+        pickOpening() { return super.pickOpening(pool); }
+    }
+    const seats = botSeats(8).map((s, i) => ({ ...s, ai: ![1, 4, 5].includes(i) }));
+    const g = new CustomPool(seats, seed, version);
+    for (const [i, seat] of [1, 4, 5].entries()) assert.ok(g.move(seat, { hero: picks[i] }));
+    return g;
+}
+
+test('the current version identifies stale and missing pools and replays the original status even after replacement', () => {
+    const picks = ['貝雷帽', '閃靈', '黑玫瑰'];
+    const current = { ...testPool, rulesVersion: currentRulesVersion };
+    for (const [pool, status] of [[null, 'missing'], [{ ...current, sourceHash: 'older BOT' }, 'stale'],
+        [{ ...current, rulesVersion: 64 }, 'stale'], [{ ...current, openings: [] }, 'missing'], [current, 'pool']]) {
+        const g = draftWithPool(pool, picks, 1, currentRulesVersion);
+        assert.equal(g.view(1).openingStatus, status);
+        assert.equal(g.record().openingStatus, status);
+        assert.equal(!!g.opening, status === 'pool');
+        assert.deepEqual(Match.replay(g.record()).view(1), g.view(1));
+    }
+    const old = new Match(botSeats(8), 42, 64);
+    assert.ok(old.opening);
+    assert.ok(!('openingStatus' in old.record()));
+    assert.deepEqual(Match.replay(old.record()).events, old.events);
+});
+
+test('v65 prioritizes an exact match, otherwise changes just one human hero without moving the starter or BOTs', () => {
+    const picks = ['貝雷帽', '老金', '黑玫瑰'];
+    const adapted = draftWithPool(testPool, picks);
+    assert.equal(adapted.openingStatus, 'adapted');
+    assert.equal(adapted.events[0].seat, 2);
+    assert.match(adapted.events[0].text, /相近開局.*未單獨模擬/);
+    assert.deepEqual(adapted.players.map(p => p.hero), ['六姐', '貝雷帽', '刀鋒', '老鬼', '老金', '黑玫瑰', '小馬哥', '老槍']);
+    assert.deepEqual(adapted.opening.heroes, adapted.players.map(p => p.hero));
+    assert.deepEqual(adapted.opening.roles, adapted.players.map(p => p.role));
+    assert.equal(poolRow.heroes[1], '閃靈');
+    for (let i = 0; i < 40 && adapted.prompt; i++) assert.ok(adapted.move(adapted.prompt.seat, adapted.bot()));
+    const replay = Match.replay(JSON.parse(JSON.stringify(adapted.record())));
+    assert.deepEqual(replay.view(4), adapted.view(4));
+    assert.equal(replay.rng, adapted.rng);
+    const exact = { ...poolRow, heroes: poolRow.heroes.map(h => h === '閃靈' ? '老金' : h), firstSeat: 0 };
+    for (const openings of [[poolRow, exact], [exact, poolRow]]) {
+        const g = draftWithPool({ ...testPool, openings }, picks);
+        assert.equal(g.openingStatus, 'pool');
+        assert.equal(g.opening.firstSeat, 3);
+    }
+});
+
+test('v65 never adapts two heroes, a human-only pick, duplicate, conflicting faction or same-team 小馬哥 and 黑玫瑰', () => {
+    for (const picks of [['貝雷帽', '老金', '譯電員'], ['貝雷帽', '千面人', '黑玫瑰'], ['貝雷帽', '老鬼', '黑玫瑰']]) {
+        const g = draftWithPool(testPool, picks);
+        assert.equal(g.openingStatus, 'unmatched');
+        assert.equal(g.opening, null);
+        assert.deepEqual(g.players.filter(p => !p.ai).map(p => p.hero), picks);
+    }
+    assert.equal(draftWithPool(testPool, ['貝雷帽', '閃靈', '黑玫瑰'], 5).opening, null);
+    const row = { ...poolRow, heroes: poolRow.heroes.map(h => h === '黑玫瑰' ? '致命香水' : h) };
+    const g = draftWithPool({ ...testPool, openings: [row] }, ['黑玫瑰', '閃靈', '致命香水']);
+    assert.equal(g.openingStatus, 'unmatched');
+    const forced = draftWithPool(testPool, ['貝雷帽', '小馬哥', '黑玫瑰']);
+    assert.equal(forced.openingStatus, 'unmatched');
+    assert.equal(forced.players[4].role, forced.players[5].role);
+    assert.deepEqual(forced.players.slice(4, 6).map(p => p.hero), ['小馬哥', '黑玫瑰']);
+});
+
+test('v65 ordinary deals cannot pair a BOT with 小馬哥 or 黑玫瑰 on the same faction', () => {
+    const seats = botSeats(8);
+    for (const hero of [null, '小馬哥', '黑玫瑰']) {
+        seats[0].ai = !hero;
+        for (let seed = 1; seed <= 80; seed++) {
+            const g = new OpeningDeal(seats, seed, 65, null);
+            if (hero) assert.ok(g.move(0, { hero }));
+            assert.equal(new Set(g.players.map(p => p.hero)).size, 8);
+            for (const role of ['軍情處', '潛伏戰線']) {
+                const team = g.players.filter(p => p.role === role).map(p => p.hero);
+                assert.ok(!team.includes('小馬哥') || !team.includes('黑玫瑰'));
+            }
+        }
     }
 });
 

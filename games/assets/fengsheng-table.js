@@ -511,6 +511,14 @@
             $('predictionBtn').hidden = !v.rolePredictions;
             if (!v.rolePredictions && $('predictionDialog').open) $('predictionDialog').close();
             const version = v.rulesVersion ?? 1;
+            const mode = $('openingMode'), detail = $('openingDetail');
+            mode.hidden = detail.hidden = !v.openingStatus;
+            if (v.openingStatus) {
+                mode.dataset.status = v.openingStatus;
+                mode.textContent = ({ ready: '待配對', pool: '平衡開局', adapted: '相近開局', missing: '缺開局池', stale: '池待更新',
+                    unmatched: '一般配平' })[v.openingStatus];
+                mode.title = detail.textContent = 'v' + version + ' · ' + F.openingLabels[v.openingStatus] + '。';
+            }
             if (this.rulesVersion !== version) {
                 this.rulesVersion = version;
                 this.handLimit = D.handLimitForVersion(version);
@@ -561,7 +569,8 @@
                 document.title = '風聲｜' + this.tableTitle;
                 $('roleHeading').textContent = (version >= 35 ? '你的陣營（' : '你的秘密身分（') +
                     (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
-                const firstTurnRule = version >= 64 ? '真人選角後，從符合各席陣營與角色的平衡開局中抽出 BOT 陣容與先手。沒有符合的開局時照常分配。從先手起依座號輪流。' :
+                const firstTurnRule = version >= 65 ? '選角後優先抽取模擬過的平衡開局。多人房若無完全符合的陣容，可按真人選擇替換一角，標為「相近開局」。仍無法配對時使用一般配平。除非兩位真人自行選定，小馬哥與黑玫瑰不會同隊。從先手起依座號輪流。' :
+                    version >= 64 ? '真人選角後，從符合各席陣營與角色的平衡開局中抽出 BOT 陣容與先手。沒有符合的開局時照常分配。從先手起依座號輪流。' :
                     version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
                 $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，' + firstTurnRule +
                     (version >= 54 ? '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名同隊的打醬油 BOT。' :
@@ -1693,8 +1702,12 @@
             if ($('undoBtn')) $('undoBtn').onclick = () => this.undo();
             if ($('undoScoreBtn')) $('undoScoreBtn').onclick = () => this.undo();
             $('newBtn').onclick = () => this.open('newDialog');
-            $('restart').onclick = () => this.start();
-            $('nextBtn').onclick = () => (this.online ? window.RoomTable.next() : this.start());
+            const startSolo = () => {
+                if (['missing', 'stale'].includes(this.view?.openingStatus)) loadOpeningPool(() => this.start());
+                else this.start();
+            };
+            $('restart').onclick = startSolo;
+            $('nextBtn').onclick = () => (this.online ? window.RoomTable.next() : startSolo());
             $('confirmDraft').onclick = () => this.choose({ hero: this.hero });
             $('showAllFactions').onchange = (e) => this.choose({ showAllFactions: e.target.checked });
             $('generals').onclick = (e) => {
@@ -1797,5 +1810,14 @@
         }
     }
 
-    window.game = new Table();
+    // Retry on a new solo round if the background worker was still building the pool.
+    const poolURL = new URL('fengsheng-openings-v' + F.currentRulesVersion + '.js', document.currentScript.src);
+    function loadOpeningPool(done) {
+        const script = document.createElement('script');
+        script.src = poolURL;
+        script.onload = script.onerror = () => { script.remove(); done(); };
+        document.head.append(script);
+    }
+    if (window.RoomTable) window.game = new Table();
+    else loadOpeningPool(() => { window.game = new Table(); });
 })();

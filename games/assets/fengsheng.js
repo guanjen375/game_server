@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 64;
+    const currentRulesVersion = 65;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -68,10 +68,27 @@
 
     const nextRandomState = state => (Math.imul(1664525, state) + 1013904223) >>> 0;
 
+    // Same ordered rules and policy files as open_server.fengsheng_sources. A BOT
+    // change needs a new simulation even if the rules version did not change.
+    function openingSourceHash() {
+        if (typeof module !== 'object') return window.FengshengOpeningHash;
+        const fs = require('node:fs');
+        const hash = require('node:crypto').createHash('sha256');
+        for (const name of fs.readdirSync(__dirname).sort()) {
+            if (/^fengsheng(?:-data|-policy[^.]*)?\.js$/.test(name)) hash.update(fs.readFileSync(__dirname + '/' + name));
+        }
+        return hash.digest('hex');
+    }
+    const rulesHash = openingSourceHash();
+
     function openingPool(version) {
         if (typeof module !== 'object') return window['FengshengOpeningsV' + version];
         try {
-            return require('./fengsheng-openings-v' + version + '.js');
+            const file = require.resolve('./fengsheng-openings-v' + version + '.js');
+            const pool = require(file);
+            // A room may start another round after a background refresh finishes.
+            if (version === currentRulesVersion && pool.sourceHash !== rulesHash) delete require.cache[file];
+            return pool;
         } catch (error) {
             // A new rules version can be played before its first pool is generated.
             if (error.code !== 'MODULE_NOT_FOUND') throw error;
@@ -80,6 +97,21 @@
 
     const openingRole = (role, swap) => !swap || role === soyRole ? role :
         role === campRoles[0] ? campRoles[1] : campRoles[0];
+
+    const openingLabels = {
+        ready: '開局池已就緒，選角後配對',
+        pool: '平衡開局',
+        adapted: '相近開局，依真人選擇替換一名角色，未單獨模擬',
+        missing: '缺少開局池，使用一般配平',
+        stale: '開局池待更新，使用一般配平',
+        unmatched: '開局池無符合陣容，使用一般配平'
+    };
+
+    function poolStatus(pool, version) {
+        if (!pool?.openings?.length) return 'missing';
+        if (pool.rulesVersion !== version || (version === currentRulesVersion && rulesHash && pool.sourceHash !== rulesHash)) return 'stale';
+        return 'ready';
+    }
 
     class Match {
         blackIntelHarm(black, stake) {
@@ -92,7 +124,7 @@
             return this.rulesVersion >= 43 ? v43PolicyCounts : this.rulesVersion >= 32 ? v32PolicyCounts : previousPolicyCounts;
         }
 
-        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = currentRulesVersion, opening) {
+        constructor(seats, seed = (Math.random() * 0x100000000) >>> 0, rulesVersion = currentRulesVersion, opening, openingStatus) {
             const roles = rulesVersion < 3 ? D.legacy.roles : rulesVersion < 15 ? D.sixSeatRoles : D.roles;
             if (seats.length !== roles.length) throw Error('風聲須 ' + roles.length + ' 個座位');
             const deck = D.cardsForVersion(rulesVersion);
@@ -126,6 +158,7 @@
             this.rulesVersion = rulesVersion;
             // Undefined selects at launch. Null explicitly replays a deal without a pool.
             if (rulesVersion >= 64) this.opening = opening;
+            if (rulesVersion >= 65) this.openingStatus = openingStatus;
             this.handLimit = D.handLimitForVersion(rulesVersion);
             this.perfumeDrawCount = rulesVersion >= 12 && rulesVersion < 18 ? 3 : 2;
             this.heroicDrawCount = rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
@@ -286,6 +319,8 @@
                 if (candidates.has(key)) return;
                 const lineups = fixedLineups.map(team => team.slice());
                 roster.forEach((hero, slot) => lineups[seatTeams[slot]].push(hero));
+                // Never add a BOT to form this pair. Keep two humans' own picks.
+                if (this.rulesVersion >= 65 && lineups.some((team, i) => D.maRoseTeam(team) && !D.maRoseTeam(fixedLineups[i]))) return;
                 candidates.set(key, { roster, score: factionDraftScore(lineups[0], lineups[1], model) });
             };
             for (let i = 0; i < model.candidates; i++) {
@@ -293,8 +328,7 @@
                 addRoster(pool.slice(0, vacancies.length));
             }
             if (this.rulesVersion >= 45) {
-                // Even with five human picks, at least eight legal heroes remain for the last faction seat.
-                // Distinct first heroes complete the eight candidates if a random shuffle repeats a lineup.
+                // Fill the shortlist after duplicate or disallowed lineups were skipped.
                 for (let i = 1; i < shuffled.length && candidates.size < model.candidates; i++) {
                     addRoster(vacancies.map((_, slot) => shuffled[(i + slot) % shuffled.length]));
                 }
@@ -305,27 +339,58 @@
         }
 
         pickOpening(pool = openingPool(this.rulesVersion)) {
+            if (this.rulesVersion >= 65) {
+                const status = poolStatus(pool, this.rulesVersion);
+                if (status !== 'ready') {
+                    this.openingStatus = status;
+                    return null;
+                }
+            }
             if (pool?.rulesVersion !== this.rulesVersion) return null;
             const humans = this.players.filter(p => !p.ai);
             const size = this.players.length;
+            // Only approximate a multiplayer deal with heroes represented in the BOT simulations.
+            const allowChange = this.rulesVersion >= 65 && humans.length >= 2 && humans.every(p =>
+                D.canDraftHero(this.heroes[p.hero], { ai: true, role: p.role }, this.rulesVersion));
+            const strength = allowChange && D.draftBalanceForVersion(this.rulesVersion).strength;
             const matches = [];
+            let bestChange = Infinity;
             for (const row of pool.openings) {
+                if (this.rulesVersion >= 65 && D.hasMaRosePair(row)) continue;
                 for (let shift = 0; shift < size; shift++) {
                     // Source seat j moves to (j + shift) % size, including the first seat.
                     const source = i => (i + size - shift) % size;
-                    if (!humans.every(p => row.heroes[source(p.i)] === p.hero)) continue;
+                    const different = humans.filter(p => row.heroes[source(p.i)] !== p.hero);
+                    if (different.length && (!allowChange || different.length > 1 || bestChange < 0)) continue;
+                    let heroes = row.heroes;
+                    let change = -1; // Exact matches always outrank substitutions, even for equally rated heroes.
+                    if (different.length) {
+                        const [p] = different;
+                        if (heroes.includes(p.hero)) continue;
+                        const index = source(p.i);
+                        change = Math.abs(strength[heroes[index]] - strength[p.hero]);
+                        if (change > bestChange) continue;
+                        heroes = heroes.slice();
+                        heroes[index] = p.hero;
+                        if (D.hasMaRosePair({ roles: row.roles, heroes })) continue;
+                    }
                     for (const swap of [false, true]) {
-                        if (humans.every(p => openingRole(row.roles[source(p.i)], swap) === p.role))
-                            matches.push({ row, shift, swap });
+                        if (!humans.every(p => openingRole(row.roles[source(p.i)], swap) === p.role)) continue;
+                        if (change < bestChange) {
+                            matches.length = 0;
+                            bestChange = change;
+                        }
+                        matches.push({ row, heroes, shift, swap });
                     }
                 }
             }
             if (!matches.length) return null;
-            const { row, shift, swap } = matches[Math.floor(this.random() * matches.length)];
+            if (bestChange >= 0) this.openingStatus = 'adapted';
+            const { row, heroes, shift, swap } = matches[Math.floor(this.random() * matches.length)];
             const rotate = list => this.players.map(p => list[(p.i + size - shift) % size]);
             return {
                 roles: rotate(row.roles).map(role => openingRole(role, swap)),
-                heroes: rotate(row.heroes),
+                heroes: rotate(heroes),
                 firstSeat: (row.firstSeat + shift) % size
             };
         }
@@ -363,7 +428,9 @@
             const setup = this.rulesVersion >= 54 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。' + D.soyTeamRule + '由 ' + (this.turn + 1) + ' 號先行' :
                 this.rulesVersion >= 15 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。打醬油不屬於紅藍兩方，彼此不相認，不會獲勝，只阻止兩方集滿三張。由 ' + (this.turn + 1) + ' 號先行' :
                 this.rulesVersion < 3 ? '五人暗身分就位（兩紅、兩藍、一醬油）' : '六人暗身分就位（三紅、三藍）';
-            this.event('deal', this.players[this.turn], setup + '，每人配發 3 張起始手牌');
+            if (this.rulesVersion >= 65) this.openingStatus ??= this.opening ? 'pool' : 'unmatched';
+            const notice = this.rulesVersion >= 65 ? openingLabels[this.openingStatus] + '。' : '';
+            this.event('deal', this.players[this.turn], notice + setup + '，每人配發 3 張起始手牌');
             for (const p of this.players) this.draw(p, 3, true);
             this.driver = this.run();
             this.resume();
@@ -7116,6 +7183,8 @@
             const viewer = this.players[seat];
             return {
                 native: true,
+                ...(this.rulesVersion >= 65 ? { openingStatus: drafting ?
+                    poolStatus(openingPool(this.rulesVersion), this.rulesVersion) : this.openingStatus } : {}),
                 ...(viewer?.showAllFactions ? { showAllFactions: true } : {}),
                 ...(this.rulesVersion >= 3 ? { rulesVersion: this.rulesVersion } : {}),
                 ...(this.intelCopies?.length ? { intelCopies: this.intelCopies.slice() } : {}),
@@ -7203,7 +7272,7 @@
                 name: record.players[i].name,
                 ai: record.players[i].ai
             }));
-            const match = new Match(seats, record.seed, record.rulesVersion ?? 1, record.opening);
+            const match = new Match(seats, record.seed, record.rulesVersion ?? 1, record.opening, record.openingStatus);
             for (const move of record.actions) {
                 if (!match.move(move.seat, move)) {
                     throw Error('無法重播第 ' + (match.actions.length + 1) + ' 個動作');
@@ -7218,6 +7287,7 @@
                 finished: !!this.winner,
                 seed: this.seed,
                 ...(this.rulesVersion >= 64 && this.driver ? { opening: this.opening } : {}),
+                ...(this.rulesVersion >= 65 && this.driver ? { openingStatus: this.openingStatus } : {}),
                 winner: this.winner,
                 winReason: this.winReason,
                 turnNo: this.turnNo,
@@ -7238,7 +7308,7 @@
         }
     }
 
-    const exported = { Match, cardSummary, currentRulesVersion };
-    if (typeof module === 'object') module.exports = { ...exported, factionDraftScore };
+    const exported = { Match, cardSummary, currentRulesVersion, openingLabels };
+    if (typeof module === 'object') module.exports = { ...exported, factionDraftScore, openingSourceHash };
     else window.Fengsheng = exported;
 })();
