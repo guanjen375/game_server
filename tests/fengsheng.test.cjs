@@ -10028,3 +10028,145 @@ test('v63 BOT values the 拷問 draw only when a card can be stolen, capped by r
         assert.equal(probeValue(63, held, targetCards), base + 3.5 * bonus);
     }
 });
+
+function threatenedTable(version = 66, black = 0) {
+    const g = factionTable(version, '老鬼', '怪盜九九', '情報處長', '六姐', '老槍', '禮服蒙面人', '老金', '大美女');
+    const q = g.players[2];
+    q.intel = D.cards.filter(c => c.color === '藍' && c.delivery === '密電').slice(0, 2).map(c => c.id)
+        .concat(D.blackMarkers[q.i].slice(0, black));
+    return g;
+}
+
+const threatCard = (name, color) => findCard(c => c.name === name && (!color || c.color === color), new Set(), D.cards);
+
+test('v66 both a rival faction and soy aim a lethal black direct at a match-point player', () => {
+    for (const seat of [0, 4]) {
+        const g = threatenedTable(66, 2), p = g.players[seat], target = g.players[2];
+        const black = threatCard('直達情報', '黑');
+        p.hand = [black, threatCard('直達情報', '紅')];
+        const { rawSendById, bestRawSend } = g.scoreHandSends(p);
+        assert.equal(rawSendById.get(black), bestRawSend);
+        const hit = g.directSendTargetScore(p, target, black);
+        for (const q of g.players) if (q !== target && q !== p) assert.ok(hit > g.directSendTargetScore(p, q, black));
+        assert.equal(g.blackAttackPriority(g.players[3], target), 0);
+        target.hero = '偽造師';
+        assert.equal(g.blackAttackPriority(p, target), 0);
+    }
+});
+
+test('v66 poisons a winning direct and the next defender leaves the replacement alone without seeing it', () => {
+    for (const first of [4, 5]) {
+        const g = threatenedTable(66, 2), [, , target, sender] = g.players;
+        const blocker = g.players[first], helper = g.players[first === 4 ? 5 : 7];
+        const feed = threatCard('直達情報', '藍'), black = threatCard('調包', '黑');
+        sender.hand = [feed];
+        blocker.hand = [black, threatCard('截獲'), threatCard('調虎離山'), threatCard('調包', '紅')];
+        const used = new Set(blocker.hand);
+        helper.hand = ['截獲', '調虎離山'].map(name => findCard(c => c.name === name, used, D.cards));
+        beginEffect(g, g.transmitIntel(sender, feed, target.i));
+        choose(g, target, 'accept');
+        assert.equal(g.prompt.seat, blocker.i);
+        assert.equal(g.bot().key, 'swap/' + black);
+        choose(g, blocker, g.bot().key);
+        assert.equal(g.prompt.seat, helper.i);
+        const tr = g.transit;
+        assert.equal(g.transitColor(tr, helper.i), null);
+        assert.equal(g.bot().key, 'pass');
+        const options = () => g.responseOptions(helper, [{ actor: target, label: '收件' }], tr);
+        const unseen = options();
+        tr.cardId = threatCard('調包', '藍');
+        assert.deepEqual(options(), unseen);
+        tr.knownTo.push(helper.i);
+        assert.ok(options().some(o => o.score > 0));
+        tr.knownTo.pop();
+        tr.cardId = black;
+        while (g.prompt && g.phase === '爭奪') choose(g, g.players[g.prompt.seat], g.bot().key);
+        assert.ok(g.events.some(e => e.kind === 'intel' && e.seat === target.i && e.color === '黑'));
+        assert.equal(target.alive, false);
+    }
+});
+
+test('v66 keeps an apparent hostile direct on its addressee, but does not assume a self-swap is an attack', () => {
+    for (const color of ['黑', '藍']) {
+        const g = threatenedTable(), [sender, , target, , helper] = g.players;
+        sender.hand = [threatCard('直達情報', color)];
+        helper.hand = [threatCard('截獲'), threatCard('調虎離山'), threatCard('調包', '紅')];
+        beginEffect(g, g.transmitIntel(sender, sender.hand[0], target.i));
+        choose(g, target, 'accept');
+        const tr = g.transit;
+        assert.equal(g.prompt.seat, helper.i);
+        assert.equal(g.transitColor(tr, helper.i), null);
+        assert.equal(g.bot().key, 'pass');
+        assert.equal(g.likelyBlackAttack(helper, tr, target), true);
+        assert.equal(g.likelyBlackAttack(helper, { ...tr, intercepted: true }, target), false);
+        assert.equal(g.likelyBlackAttack(helper, { ...tr, swappedBy: target.i, previousColor: '紅' }, target), false);
+        assert.equal(g.likelyBlackAttack(helper, { ...tr, swappedBy: 3, previousColor: '紅' }, target), false);
+        assert.equal(g.likelyBlackAttack(helper, { ...tr, swappedBy: 1, previousColor: '紅' }, target), true);
+        assert.equal(g.likelyBlackAttack(helper, { ...tr, swappedBy: 1 }, target), false);
+        tr.knownTo.push(helper.i);
+        const moves = g.responseOptions(helper, [{ actor: target, label: '收件' }], tr);
+        assert.equal(moves.some(o => o.score > 0), color === '藍');
+    }
+});
+
+test('v66 a known teammate still rescues the collector from lethal black', () => {
+    const g = threatenedTable(66, 2), [sender, , target, helper] = g.players;
+    sender.hand = [threatCard('直達情報', '黑')];
+    helper.hand = [threatCard('調包', '藍'), threatCard('截獲')];
+    beginEffect(g, g.transmitIntel(sender, sender.hand[0], target.i));
+    g.transit.knownTo.push(helper.i);
+    choose(g, target, 'accept');
+    assert.equal(g.prompt.seat, helper.i);
+    assert.equal(g.bot().key, 'swap/' + helper.hand[0]);
+});
+
+test('v66 九九 and 禮服蒙面人 give a trusted 小馬哥 his safe open black return, protecting him at two black', () => {
+    for (const hero of ['怪盜九九', '禮服蒙面人']) {
+        for (const [version, danger, expected] of [[65, false, 'accept'], [66, false, 'reject'], [66, true, 'accept']]) {
+            const g = factionTable(version, '小馬哥', hero, '老鬼', '六姐', '老槍', '老金', '情報處長', '大美女');
+            const [ma, helper] = g.players;
+            if (danger) ma.intel = D.blackMarkers[ma.i].slice(0, 2);
+            ma.hand = [findCard(c => c.delivery === '文本' && c.color === '黑', new Set(), D.cards)];
+            beginEffect(g, g.transmitIntel(ma, ma.hand[0]));
+            assert.equal(g.prompt.seat, helper.i);
+            assert.equal(g.bot().key, expected, hero + ' v' + version + ' danger ' + danger);
+        }
+    }
+});
+
+test('v66 prices the first recipient’s public win even with a weak read, and still sends when every choice is blue text', () => {
+    const g = threatenedTable(), [ghost, , target] = g.players;
+    g.luredSeats.add(1);
+    const blue = D.cards.filter(c => c.delivery === '文本' && c.color === '藍').slice(0, 2).map(c => c.id);
+    const safe = threatCard('直達情報', '黑');
+    ghost.hand = [...blue, safe];
+    const scores = g.scoreHandSends(ghost);
+    assert.ok(scores.rawSendById.get(blue[0]) < -900);
+    assert.equal(scores.rawSendById.get(safe), scores.bestRawSend);
+    g.publicClues.forEach(c => { c.confirmed = null; });
+    g._inferCacheKey = '';
+    g.policyLogs[target.i][2] += 6;
+    assert.equal(g.knownRoleOf(ghost, target), null);
+    assert.ok(g.roleProbs(ghost)[target.i].打醬油 > 0.95);
+    assert.ok(g.ringSendScore(ghost, blue[0]) < -100);
+    assert.equal(g.scoreHandSends(ghost).bestRawSend, g.scoreHandSends(ghost).rawSendById.get(safe));
+    ghost.hand = blue;
+    const sends = g.buildPlayOptions(ghost).filter(o => o.mode === 'send');
+    assert.equal(sends.length, 2);
+    assert.equal(Math.max(...sends.map(o => o.score)), 7);
+});
+
+test('v66 values saving a black swap and does not sacrifice a certain friendly win for a black attack', () => {
+    const g = threatenedTable(66, 2), [p, ally] = g.players;
+    const win = threatCard('直達情報', '紅'), direct = threatCard('直達情報', '黑'), swap = threatCard('調包', '黑');
+    p.hand = [swap, direct, win];
+    ally.intel = D.cards.filter(c => c.color === '紅' && c.delivery === '密電').slice(0, 2).map(c => c.id);
+    const { rawSendById, bestRawSend } = g.scoreHandSends(p);
+    assert.equal(rawSendById.get(win), bestRawSend);
+    assert.ok(g.directSendTargetScore(p, g.players[3], swap) < g.directSendTargetScore(p, g.players[3], direct));
+    assert.ok(g.directSendTargetScore(p, g.players[2], swap) > g.directSendTargetScore(p, g.players[3], direct));
+    // Killing the last blue ends the game against soy.
+    g.players[3].alive = g.players[6].alive = false;
+    assert.equal(g.blackAttackPriority(g.players[4], g.players[2]), 0);
+    assert.ok(g.blackAttackPriority(p, g.players[2]) > 0);
+});
