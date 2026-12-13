@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 70;
+    const currentRulesVersion = 71;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -561,6 +561,17 @@
             return id;
         }
 
+        // A private mark conditions the same joint distribution used to display
+        // this viewer's odds. Never send the real deal or another seat's reads.
+        predictionFor(viewer, useCache) {
+            const result = this.inferRoles(viewer, useCache);
+            const prediction = { probs: result.probs };
+            if (this.rulesVersion >= 71 && !viewer.showAllFactions && this.phase !== '選將' && !this.winner) {
+                prediction.deals = result.weighted.map(({ ranks, weight }) => [ranks.join(''), weight]);
+            }
+            return prediction;
+        }
+
         recordSeatReports(id, kind, actor, detail, intelUpdate) {
             if (this.publicSeatHistory && this.seatReports.size) {
                 // Room updates may cover several BOT actions. Seat counters must agree with the intel shown for this event.
@@ -597,11 +608,13 @@
             }
             for (const [seat, report] of this.seatReports) {
                 // An event can occur partway through an action. Observing it must not prime the BOT's decision cache.
-                const probs = this.roleProbs(this.players[seat], false);
-                const previous = report.predictions.at(-1)?.probs;
-                if (!previous || probs.some((row, i) => this.factions.some((role) => row[role] !== previous[i][role]))) {
+                const next = this.predictionFor(this.players[seat], false);
+                const previous = report.predictions.at(-1);
+                if (!previous || next.probs.some((row, i) => this.factions.some((role) => row[role] !== previous.probs[i][role])) ||
+                    next.deals?.length !== previous.deals?.length ||
+                    next.deals?.some(([code, weight], i) => code !== previous.deals[i][0] || weight !== previous.deals[i][1])) {
                     if (report.predictions.at(-1)?.id === id) report.predictions.pop();
-                    report.predictions.push({ id, probs });
+                    report.predictions.push({ id, ...next });
                 }
                 if (this.rulesVersion < 7) continue;
                 if (intelUpdate) {
@@ -1429,7 +1442,26 @@
             return draw - effect;
         }
 
-        blackSkillBenefit(viewer, recipient, role, lethal = false) {
+        // Deaths reveal camps. For a surviving Ma, only the identity of the
+        // two-black target can still be uncertain. He gets one placement.
+        heroicFinishChance(viewer, recipient, role) {
+            if (this.rulesVersion < 71 || role === soyRole || viewer.role === soyRole ||
+                !this.canUseReceiptSkill(recipient, '英雄本色')) return 0;
+            const rival = campRoles.find(r => r !== role);
+            if (this.players.filter(p => !p.alive && p.role === rival).length !== this.roleCounts[rival] - 1) return 0;
+            const beliefs = this.roleProbs(viewer);
+            let chance = 0;
+            for (const q of this.players) {
+                if (!q.alive || q.i === recipient.i || q.hero === '偽造師' || this.intelCount(q, '黑') < 2) continue;
+                const odds = beliefs[q.i];
+                if (!this.avoidBlackAttack(role, odds) && odds[rival] > odds[role])
+                    chance = Math.max(chance, odds[rival]);
+            }
+            return chance;
+        }
+
+        blackSkillBenefit(viewer, recipient, role, lethal = false,
+            finish = lethal ? 0 : this.heroicFinishChance(viewer, recipient, role)) {
             // Projected seats have no private hand. The real hand size is public.
             const player = this.players[recipient.i];
             if (this.canUseReceiptSkill(player, '英雄')) {
@@ -1474,7 +1506,7 @@
                 }
             }
             if (this.heroicDrawCount && shoot && best > 0 && !lethal) best += 4 * this.drawableCount(player, this.heroicDrawCount);
-            return best;
+            return finish ? finish * factionWinValue + (1 - finish) * best : best;
         }
 
         independentBlackSkillValue(viewer, recipient) {
@@ -1572,8 +1604,9 @@
                 const harm = (black) => this.blackIntelHarm(black, stake);
                 let benefit = 0;
                 let burnsOnUse = false;
+                const finish = rewarded && before < 2 ? this.heroicFinishChance(viewer, q, role) : 0;
                 if (rewarded && (before < 2 || this.rulesVersion >= 56)) {
-                    benefit = this.rulesVersion >= 23 ? this.blackSkillBenefit(viewer, q, role, before >= 2) : 4;
+                    benefit = this.rulesVersion >= 23 ? this.blackSkillBenefit(viewer, q, role, before >= 2, finish) : 4;
                     if (this.rulesVersion >= 70 && viewer.role === soyRole && role !== soyRole && !tr &&
                         viewer.i === sender?.i && before < 2 && this.canUseReceiptSkill(q, '英雄本色')) {
                         // Choosing to fund a rival's shot is different from letting
@@ -1590,7 +1623,9 @@
                         benefit = Math.max(benefit, avoidedHarm + campProgressValue(true, 1));
                     }
                 }
-                let cost = roles[role] * (harm(before) * (1 - burnDiscount) - benefit);
+                // A win ends the game. Charge the extra black and the risk to
+                // the team's only collector only on the non-winning branch.
+                let cost = roles[role] * (harm(before) * (1 - burnDiscount) * (1 - finish) - benefit);
                 if (this.rulesVersion >= 34 && before >= 2 && q.i !== viewer.i && role === viewer.role) {
                     // A weak faction read is a poor reason to risk eliminating an ally.
                     // Only the ambiguous probability mass is charged. A verified target adds no uncertainty.
@@ -1599,7 +1634,7 @@
                 if (stake >= 2 && !burnsOnUse) {
                     const otherCollectors = this.players.filter((p) => p.i !== q.i && p.alive && (this.rulesVersion >= 54 ? this.atMatchPoint(p, role) : this.intelCount(p, campColors[role]) >= 2));
                     const onlyCollector = this.jointProb(viewer, (r) => r[q.i] === role && !otherCollectors.some((p) => r[p.i] === role));
-                    cost += onlyCollector * (before >= 2 ? 12 : before === 1 ? 6 : 3);
+                    cost += onlyCollector * (before >= 2 ? 12 : before === 1 ? 6 : 3) * (1 - finish);
                 }
                 if (role !== soyRole && before >= 2 && this.players.filter((p) => !p.alive).length >= 2) {
                     const last = this.jointProb(viewer, (r) => r[q.i] === role &&
@@ -2534,12 +2569,18 @@
             });
         }
 
+        originalDirectReturn(viewer, tr) {
+            return this.rulesVersion >= 71 && tr?.delivery === '直達' && tr.swappedBy == null &&
+                tr.holder === tr.sender && tr.sender !== viewer.i && viewer.role !== soyRole;
+        }
+
         // Keep color and the prospective recipient's role joint when pricing a swap.
         // A teammate who accepted after looking can be holding a safe blocking color.
         hiddenColorMass(viewer, sender, delivery, locked, directTarget, tr, recipient) {
             const swapped = tr?.swappedBy != null;
             const target = this.players[tr?.intended] || locked || (delivery === '直達' ? directTarget : this.nextSeat(sender.i, 1,
                 (q) => q.i === sender.i || !this.luredSeats.has(q.i))) || sender;
+            const returned = this.originalDirectReturn(viewer, tr) && target.i !== sender.i;
             const inference = this.inferRoles(viewer);
             let cache, key;
             if (this.rulesVersion >= 25) {
@@ -2547,7 +2588,7 @@
                 cache = snapshots.get(inference);
                 if (!cache) snapshots.set(inference, cache = new Map());
                 key = [sender.i, sender.hand.length, delivery, target.i, !!locked, recipient?.i, tr?.cardId,
-                    tr?.swappedBy, tr?.blade, tr?.colorClues?.length, !!tr?.choiceEvidence?.policy].join('/');
+                    tr?.swappedBy, tr?.blade, tr?.colorClues?.length, !!tr?.choiceEvidence?.policy, returned].join('/');
                 if (cache.has(key)) return cache.get(key);
             }
             const model = tr?.sendModel || [];
@@ -2562,6 +2603,7 @@
             const informed = tr?.choiceEvidence?.policy ? tr.choiceEvidence.rows[0].byRole : null;
             const readerSide = this.factions.indexOf(viewer.role);
             const discount = !swapped && tr?.addressDiscounts?.[readerSide]?.[viewer.i];
+            let friendlyReturn;
             for (const { roles, ranks, weight } of inference.weighted) {
                 const own = ranks ? ranks[sender.i] : this.factions.indexOf(roles[sender.i]);
                 const ally = (this.rulesVersion >= 54 || own < 2) && roles[sender.i] === roles[target.i];
@@ -2574,8 +2616,23 @@
                 if (!swapped && !model[pair]) {
                     model[pair] = normalize(this.sendColorWeights(sender, target, this.colorRates[delivery], own, ally, locked, delivery, sender.hand.length));
                 }
-                const weights = informed ? informed[swapped ? ranks[tr.swappedBy] : own] :
+                let weights = informed ? informed[swapped ? ranks[tr.swappedBy] : own] :
                     swapped ? this.swapColorRates : model[pair];
+                if (returned && own === readerSide && ally) {
+                    // The BOT hand policy marginalizes over the sender's read.
+                    // Condition on the original address in this roster instead.
+                    // Most deliberate black support stays with its recipient.
+                    if (!friendlyReturn) {
+                        // v70 returns (seeds 520000–520999) had about 2% black
+                        // on ordinary addresses, more on seats that clear black.
+                        const mix = model[pair];
+                        const support = this.turnBurnSkill(target) ? this.blackSupportCapacity(target) : 0;
+                        const black = sendMix.直達.ally[2] + 0.15 * support;
+                        const scale = (1 - black) / (mix[0] + mix[1]);
+                        friendlyReturn = [mix[0] * scale, mix[1] * scale, black];
+                    }
+                    weights = friendlyReturn;
+                }
                 if (cache) {
                     for (let i = 0; i < colors.length; i++) {
                         let mass = weight * (4 * weights[i] + counts[i]);
@@ -4306,7 +4363,8 @@
                 return { before, after };
             };
             let gain = 0;
-            if (!known && tr.colorClues?.length) {
+            const returning = this.originalDirectReturn(p, tr);
+            if (!known && (tr.colorClues?.length || returning)) {
                 const rows = this.hiddenColorMass(p, sender, tr.delivery, locked, holder, tr, holder);
                 let total = 0;
                 let allyGain, rivalPossible = false;
@@ -4314,14 +4372,21 @@
                     const mass = row[0] + row[1] + row[2];
                     if (!mass) continue;
                     const { before, after } = payoffs(this.factions[role]);
-                    const change = mass * after - meanValue(row, before);
+                    let change = mass * after - meanValue(row, before);
+                    if (returning && this.factions[role] === p.role && replacement !== role) {
+                        // The sender chose this card. Avoid trading allied progress
+                        // for a speculative skill trigger. Preserve an immediate win.
+                        const finish = replacement === 2 && this.intelCount(holder, '黑') < 2 ?
+                            this.heroicFinishChance(p, holder, p.role) : 0;
+                        change -= row[role] * (1 - finish) * Math.max(campProgressValue(true, 0), after);
+                    }
                     if (this.factions[role] === p.role) allyGain = change / mass;
                     else rivalPossible = true;
                     gain += change;
                     total += mass;
                 }
                 if (total) gain /= total;
-                const claimed = tr.intercepted || (!tr.forced && tr.knownTo.includes(holder.i));
+                const claimed = returning || tr.intercepted || (!tr.forced && tr.knownTo.includes(holder.i));
                 if (replacement === 2 && claimed && rivalPossible && allyGain != null) {
                     // Poisoning a voluntary claimant on a mistaken identity can hurt
                     // an ally twice: remove their chosen intel and add black. Price
@@ -7710,6 +7775,7 @@
             const myTurn = turn.includes(seat);
             const report = this.seatReports.get(seat);
             const viewer = this.players[seat];
+            const prediction = report && this.predictionFor(viewer, true);
             return {
                 native: true,
                 ...(this.rulesVersion >= 65 ? { openingStatus: drafting ?
@@ -7719,7 +7785,8 @@
                 ...(this.intelCopies?.length ? { intelCopies: this.intelCopies.slice() } : {}),
                 ...(report ? {
                     rolePredictions: report.predictions.slice(),
-                    roleProbs: this.roleProbs(this.players[seat]),
+                    roleProbs: prediction.probs,
+                    ...(prediction.deals ? { roleDeals: prediction.deals } : {}),
                     ...(this.rulesVersion >= 7 ? { intelHistory: report.intel.slice(),
                         publicSeatHistory: this.publicSeatHistory.map((history) => history.slice()) } : {})
                 } : {}),

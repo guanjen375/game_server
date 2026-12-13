@@ -245,6 +245,73 @@ async function checkPredictions(frame) {
     ]);
 }
 
+async function checkCampMarks(page) {
+    const marker = i => '#rivals [data-mark-seat="' + i + '"]';
+    const pick = async (seat, role) => {
+        await page.click(marker(seat));
+        await page.click('#campDialog [data-mark="' + role + '"]:enabled');
+    };
+    const raw = () => page.evaluate(() => ({
+        probs: game.view.roleProbs, inferred: game.match.roleProbs(game.match.players[game.seat]),
+        record: game.match.record(), decision: game.view.decision, selected: game.selected,
+        identities: game.view.players.map(p => p.role)
+    }));
+    const before = await raw();
+    assert.equal(await page.$$eval('#rivals .camp-button', es => es.length), 7);
+    assert.equal(await page.$('#self [data-mark-seat]'), null);
+    const original = await page.$eval(marker(7), el => el.textContent);
+    await page.click(marker(7));
+    await checkViewport(page, ['#campDialog[open] [data-mark]']);
+    assert.equal(await page.$eval('#campDialog [data-mark=""]', el => el.disabled), true);
+    await page.click('#campDialog [data-mark="潛伏戰線"]');
+    assert.equal(await page.$eval(marker(7), el => el.textContent), '紅方 100%');
+    const projected = () => page.evaluate(() => {
+        const count = { color: '紅', before: 2, after: 3, consequence: '若收件人是紅方，紅方獲勝' };
+        const details = game.intelDetails({ holder: 7, sender: 0, delivery: '直達', publicColor: '紅', count });
+        return details.querySelector('[data-field="count"]').textContent;
+    });
+    assert.match(await projected(), /（紅方獲勝）/);
+    await page.click('#predictionBtn');
+    assert.deepEqual(await page.$$eval('#predictionRows tr:last-child td', es => es.map(el => el.textContent)), ['100%', '0%', '0%']);
+    assert.equal(await page.$eval('#predictionRows tr:last-child .prediction-status', el => el.textContent), '標記・紅方');
+    await revealPage(page, '#predictionRows [data-mark-seat="7"]');
+    await page.click('#predictionRows [data-mark-seat="7"]');
+    await page.click('#campDialog [data-mark=""]');
+    assert.deepEqual(await page.evaluate(() => game.predictionsAtEvent()), before.probs);
+    await revealPage(page, '#predictionRows [data-mark-seat="7"]');
+    await page.click('#predictionRows [data-mark-seat="7"]');
+    await page.click('#campDialog [data-mark="潛伏戰線"]');
+    assert.deepEqual(await page.$$eval('#predictionRows tr:last-child td', es => es.map(el => el.textContent)), ['100%', '0%', '0%']);
+    await page.click('#predictionDialog [data-close]');
+    await page.click('#rivals [data-seat="7"] .seat-title');
+    await page.click('#detail [data-mark-seat="7"]');
+    assert.equal(await page.$eval('#campDialog [aria-pressed=true]', el => el.dataset.mark), '潛伏戰線');
+    await page.click('#campDialog [data-mark="軍情處"]');
+    assert.match(await page.$eval('#detailTitle', el => el.textContent), /標記・藍方 100%/);
+    assert.doesNotMatch(await projected(), /獲勝/);
+    await page.click('#detailDialog [data-close]');
+    const after = await page.evaluate(() => game.predictionsAtEvent());
+    assert.deepEqual(after[7], { 潛伏戰線: 0, 軍情處: 1, 打醬油: 0 });
+    assert.ok(after.slice(1, 7).some((row, j) => Math.abs(row.軍情處 - before.probs[j + 1].軍情處) > 0.01));
+    for (const [key, total] of Object.entries({ 潛伏戰線: 3, 軍情處: 3, 打醬油: 2 }))
+        assert.ok(Math.abs(after.reduce((s, row) => s + row[key], 0) - total) < 1e-10);
+    assert.deepEqual(await raw(), before);
+    await pick(7, '');
+    assert.equal(await page.$eval(marker(7), el => el.textContent), original);
+    const possible = before.probs.flatMap((p, i) => p.打醬油 ? [i] : []);
+    await pick(possible[0], '打醬油');
+    await pick(possible[1], '打醬油');
+    assert.deepEqual(await page.evaluate(() => game.predictionsAtEvent().map(row => row.打醬油)),
+        before.probs.map((_, i) => Number(possible.slice(0, 2).includes(i))));
+    await page.click(marker(possible[2]));
+    assert.equal(await page.$eval('#campDialog [data-mark="打醬油"]', el => el.disabled), true);
+    await page.click('#campDialog [data-close]');
+    await pick(possible[0], '');
+    await pick(possible[1], '');
+    assert.deepEqual(await page.evaluate(() => game.predictionsAtEvent()), before.probs);
+    assert.deepEqual(await raw(), before);
+}
+
 async function checkUndo(page) {
     const result = await page.evaluate(() => {
         game.undo();
@@ -400,8 +467,16 @@ async function checkFactionProbe(page) {
     await page.click(face);
     await page.click('#actions [data-choice="use/試探/' + card + '"]');
     assert.match(await page.$eval('#decision', el => el.textContent), /只有你會得知他的陣營/);
+    const actions = await page.evaluate(() => game.match.actions.length);
+    await page.click('#rivals .seat.target [data-mark-seat="' + target + '"]');
+    await page.click('#campDialog [data-mark="軍情處"]');
+    assert.equal(await page.evaluate(() => game.match.actions.length), actions);
+    assert.equal(await page.evaluate(i => game.predictionsAtEvent()[i].軍情處, target), 1);
     await page.click('#rivals .seat.target[data-seat="' + target + '"]');
     await page.waitForFunction(() => !game.running && !game.items.length);
+    assert.equal(await page.evaluate(i => game.campMarks.has(i), target), false);
+    assert.equal(await page.evaluate(i => game.predictionsAtEvent()[i].打醬油, target), 1);
+    assert.equal(await page.$('#rivals [data-mark-seat="' + target + '"]'), null);
     await page.evaluate(() => game.openHistory());
     const privateReport = await copyReport(page);
     await page.click('#logDialog [data-close]');
@@ -1831,12 +1906,18 @@ async function checkCardFaces(frame, regularColumns) {
         await checkRivals(b, 2);
         await checkPredictions(b);
         await checkCardFaces(b, 3);
+        await checkCampMarks(b);
 
         // Click first playable hand card -> verify action buttons & cancel button appear
         await b.click('#hand .sg-handcard:not(.inactive)');
         await b.waitForSelector('#actions [data-clear]');
         assert.equal(await b.$eval('#inspectBtn', (el) => el.textContent), '選牌詳情');
         const selected = await b.$eval('#hand [aria-pressed=true]', (el) => el.dataset.card);
+        await b.click('#rivals [data-mark-seat="1"]');
+        await b.click('#campDialog [data-mark="潛伏戰線"]');
+        assert.equal(await b.$eval('#hand [aria-pressed=true]', el => el.dataset.card), selected);
+        await b.click('#rivals [data-mark-seat="1"]');
+        await b.click('#campDialog [data-mark=""]');
         await b.click('#inspectBtn');
         await checkViewport(b, ['#detailDialog[open] .fs-card-timing', '#detailDialog[open] .fs-card-sub']);
         await b.click('#detailDialog [data-close]');
@@ -1983,6 +2064,33 @@ async function checkCardFaces(frame, regularColumns) {
         await checkCardFaces(host, 6);
         await b.bringToFront();
         assert.equal(await guest.$eval('#majorActionSeconds', (e) => e.value), '4');
+        await guest.waitForFunction(() => game.boardReady && !game.running);
+        const peer = await guest.$eval('#rivals [data-mark-seat]', el => Number(el.dataset.markSeat));
+        const marker = '#rivals [data-mark-seat="' + peer + '"]';
+        await guest.click(marker);
+        const mark = await guest.$eval('#campDialog [data-mark]:enabled', el => el.dataset.mark);
+        await guest.click('#campDialog [data-mark="' + mark + '"]');
+        assert.equal(await guest.evaluate(i => game.view.players[i].role, peer), null);
+        assert.equal(await host.$('[data-mark-seat]'), null);
+        assert.equal(await host.evaluate(() => game.campMarks.size), 0);
+        await b.reload();
+        guest = await roomFrame(b);
+        await guest.waitForSelector(marker);
+        assert.equal(await guest.evaluate((i, role) => game.predictionsAtEvent()[i][role], peer, mark), 1);
+        assert.match(await guest.$eval(marker, el => el.textContent), /100%/);
+        await guest.click(marker);
+        await guest.click('#campDialog [data-mark=""]');
+        assert.equal(await guest.evaluate(() => game.campMarks.size), 0);
+        await guest.click(marker);
+        await guest.click('#campDialog [data-mark="' + mark + '"]');
+        assert.equal(await guest.evaluate(() => {
+            const v = game.view;
+            if (!game.campMarks.size || !sessionStorage.getItem(game.markStorage)) return false;
+            game.syncRoom({ ...v, round: v.round + 1 }, game.seat);
+            const cleared = !game.campMarks.size && !sessionStorage.getItem(game.markStorage);
+            game.syncRoom(v, game.seat);
+            return cleared;
+        }), true);
         await checkRoomPlayback(guest);
         await guest.click('#rulesBtn');
         await guest.select('#majorActionSeconds', '5');

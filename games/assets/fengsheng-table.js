@@ -304,8 +304,8 @@
         return p.originalHero && p.originalHero !== p.hero ? p.originalHero + '・' + p.hero : p.hero || p.name;
     }
 
-    function intelMeters(p, version, cards) {
-        const c = p.counts, wanted = D.campColors[p.role || p.probeResult?.role];
+    function intelMeters(p, version, cards, mark) {
+        const c = p.counts, wanted = D.campColors[p.role || p.probeResult?.role || mark];
         const pill = (tone, name, value, limit, near) => '<i class="intel-pill ' + tone + (near ? ' is-near' : '') +
             '">' + name + ' ' + value + (limit ? '<span>/' + limit + '</span>' : '') + '</i>';
         const protectedIntel = Object.entries(protectedCounts(p.intel, cards)).map(([source, count]) => source + ' ' + count);
@@ -324,7 +324,34 @@
             pill('blue', '藍', c.藍, 3, wanted === '藍' && c.藍 >= 2) + pill('black', '黑', c.黑, 3, c.黑 >= 2) + breakdown;
     }
 
-    function seatHtml(p, v, me, targetHint, prediction, cards) {
+    // Each digit is a seat's faction index in a possible deal, in policy order.
+    const markRoles = ['潛伏戰線', '軍情處', '打醬油'];
+    function canMarkCamp(p, v, me) {
+        return v.rulesVersion >= 71 && p?.i !== me && p?.alive && !v.showAllFactions && !p.role && !p.probeResult?.role;
+    }
+
+    function markedReceipt(p, count, mark) {
+        if (!mark || count.color === '黑') return count;
+        const own = D.campColors[mark];
+        if (p.hero === '偽造師' && own && (count.color === own || count.color === '轉色')) {
+            const extra = count.color === own ? p.counts.己色 : p.counts[own];
+            const after = count.after + extra;
+            return { color: '己方情報', before: count.before + extra, after, consequence: after >= 3 ? mark + '獲勝' : '' };
+        }
+        if (!count.consequence) return count;
+        const wins = count.color === '真情報' || count.color === own;
+        return { ...count, consequence: wins && own ? D.camps[mark] + '獲勝' : '' };
+    }
+
+    function campButton(p, prediction, mark) {
+        const label = mark ? D.camps[mark] + ' 100%' : prediction?.label || '未知身分';
+        const title = '標記陣營 · ' + heroCaption(p) + ' · ' + label;
+        return '<button type="button" class="identity camp-button" data-camp="' + (D.camps[mark] || '未知') +
+            '" data-mark-seat="' + p.i + '" aria-haspopup="dialog" aria-controls="campDialog" title="' + esc(title) +
+            '" aria-label="' + esc(title) + '">' + esc(label) + '</button>';
+    }
+
+    function seatHtml(p, v, me, targetHint, prediction, cards, mark) {
         const h = D.heroes[p.hero];
         const isActive = v.active === p.i && p.alive && !v.over;
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
@@ -360,19 +387,19 @@
             .join(' ');
 
         return (
-            '<button type="button" class="' +
+            '<div class="' +
             cls +
             '" data-seat="' +
             p.i +
             '" data-camp="' +
-            esc(p.camp || '') +
+            esc(p.camp || D.camps[mark] || '') +
             '">' +
             '<span class="seat-avatar"><span class="agent-portrait" style="' +
             agentArt(h) +
             '"></span></span>' +
             '<span class="seat-main">' +
             '<span class="seat-top">' +
-            roleBadge(p.role, prediction?.label) +
+            (canMarkCamp(p, v, me) ? campButton(p, prediction, mark) : roleBadge(p.role, prediction?.label)) +
             '<span class="stealth-pill' +
             (p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') +
@@ -380,15 +407,16 @@
             esc(badge) +
             '</span>' +
             '</span>' +
-            '<span class="seat-title"><strong>' +
+            '<button type="button" class="seat-title" aria-label="' +
+            esc((targetHint ? '指定' : '查看') + ' ' + heroCaption(p) + ' · ' + (targetHint || '特工檔案')) + '"><strong>' +
             esc(heroCaption(p)) +
             '</strong><small>' +
             esc(p.i === me ? '你 · ' : '') +
             '手牌 ' +
             p.handCount +
-            '</small></span>' +
+            '</small></button>' +
             '<span class="intel-meters">' +
-            intelMeters(p, v.rulesVersion, cards) +
+            intelMeters(p, v.rulesVersion, cards, mark) +
             '</span>' +
             (locked || lured
                 ? '<span class="seat-flags">' +
@@ -399,7 +427,7 @@
             '</span>' +
             (statusText ? '<span class="seat-status">' + esc(statusText) + '</span>' : '') +
             (!p.alive ? '<span class="seal">暴露陣亡</span>' : '') +
-            '</button>'
+            '</div>'
         );
     }
 
@@ -456,6 +484,8 @@
             this.selected = null;
             this.detailSeat = null;
             this.pending = false;
+            this.campMarks = new Map();
+            this.markStorage = null;
             this.role = null;
             this.hero = null;
             this.pack = '所有角色';
@@ -484,6 +514,18 @@
             if (fresh) {
                 this.reset();
                 this.roomRound = view.round;
+                // A room reconnect can recreate this frame. Keep the notes in
+                // this tab only and scope them to this room, seat and round.
+                if (window.RoomTable?.code) {
+                    this.markStorage = 'fengsheng-marks/' + window.RoomTable.code + '/' + seat;
+                    try {
+                        const saved = JSON.parse(sessionStorage.getItem(this.markStorage));
+                        if (saved?.round === view.round && view.phase !== '選將' && !view.over) {
+                            for (const [i, role] of saved.marks)
+                                if (Number.isInteger(i) && Object.hasOwn(D.camps, role)) this.campMarks.set(i, role);
+                        } else sessionStorage.removeItem(this.markStorage);
+                    } catch {}
+                }
             }
             this.seat = seat;
             // A running room may already have built its choices with the old captions.
@@ -511,6 +553,7 @@
             $('predictionBtn').hidden = !v.rolePredictions;
             if (!v.rolePredictions && $('predictionDialog').open) $('predictionDialog').close();
             const version = v.rulesVersion ?? 1;
+            $('markRules').hidden = version < 71;
             const mode = $('openingMode'), detail = $('openingDetail');
             mode.hidden = detail.hidden = !v.openingStatus;
             if (v.openingStatus) {
@@ -1084,11 +1127,34 @@
             return this.view?.intelHistory?.findLast((entry) => entry.id <= this.presentedId)?.transit;
         }
 
-        predictionsAtEvent() {
+        predictionAtEvent() {
             const v = this.view;
             if (!v?.rolePredictions) return;
-            if (this.presentedId >= (v.events.at(-1)?.id || 0) && v.roleProbs) return v.roleProbs;
-            return v.rolePredictions.findLast((entry) => entry.id <= this.presentedId)?.probs;
+            if (this.presentedId >= (v.events.at(-1)?.id || 0) && v.roleProbs) return { probs: v.roleProbs, deals: v.roleDeals };
+            return v.rolePredictions.findLast((entry) => entry.id <= this.presentedId);
+        }
+
+        predictionsAtEvent(omitSeat) {
+            const snapshot = this.predictionAtEvent();
+            if (!this.campMarks.size || !snapshot?.deals?.length) return snapshot?.probs;
+            // Condition whole rosters, preserving all correlations and the 3/3/2 totals.
+            // The picker omits its own mark so changing it is always possible.
+            let deals = snapshot.deals;
+            for (const [seat, role] of this.campMarks) {
+                if (seat === omitSeat) continue;
+                const rank = String(markRoles.indexOf(role));
+                const matches = deals.filter(([code, weight]) => weight > 0 && code[seat] === rank);
+                if (matches.length) deals = matches;
+            }
+            if (deals === snapshot.deals) return snapshot.probs;
+            const rows = snapshot.probs.map(() => ({ 潛伏戰線: 0, 軍情處: 0, 打醬油: 0 }));
+            let total = 0;
+            for (const [code, weight] of deals) {
+                total += weight;
+                rows.forEach((row, i) => { row[markRoles[code[i]]] += weight; });
+            }
+            for (const row of rows) for (const role of markRoles) row[role] /= total;
+            return rows;
         }
 
         seatAtEvent(p) {
@@ -1123,6 +1189,23 @@
                     luredSeats: players.filter((p) => p.lured).map((p) => p.i) };
             }
             const ps = v.players;
+            if (this.campMarks.size) {
+                // New hard evidence (such as a probe or a death) takes priority.
+                // Keep independent marks when one is contradicted.
+                const priorSize = this.campMarks.size;
+                const deals = this.predictionAtEvent()?.deals;
+                for (const [i, role] of this.campMarks) {
+                    if (!canMarkCamp(ps[i], v, this.seat) ||
+                        (deals?.length && !deals.some(([code, weight]) => weight > 0 && markRoles[code[i]] === role)))
+                        this.campMarks.delete(i);
+                }
+                const odds = this.predictionsAtEvent();
+                for (const [i, role] of this.campMarks) if (odds?.[i]?.[role] !== 1) this.campMarks.delete(i);
+                if (priorSize !== this.campMarks.size) {
+                    this.saveCampMarks();
+                    if ($('predictionDialog').open) this.renderPredictions();
+                }
+            }
             const directOpt = !playing ? this.directSelectedOption() : null;
             const targetChoice = (i) => v.options.find((o) => o.key === String(i) && o.target === i);
             const isTarget = (i) => !playing && (targetChoice(i) || directOpt?.directTargets?.includes(i));
@@ -1132,9 +1215,10 @@
                 if (!isTarget(p.i)) return '';
                 if (probing && (v.rulesVersion >= 63 ? ps[this.seat].usedTurnSkill === '拷問' : p.interrogated)) return '已拷問，僅試探';
                 const count = directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount;
-                return count ? D.intelCountChange('若收下', count) : '點此指定';
+                return count ? D.intelCountChange('若收下', markedReceipt(p, count, this.campMarks.get(p.i))) : '點此指定';
             };
-            const renderSeat = (p) => seatHtml(p, v, this.seat, targetHint(p), rolePrediction(probs?.[p.i], p.probeResult), this.cards);
+            const renderSeat = (p) => seatHtml(p, v, this.seat, targetHint(p), rolePrediction(probs?.[p.i], p.probeResult),
+                this.cards, this.campMarks.get(p.i));
             const n = ps.length;
             const rivalOffsets = Array.from({ length: n - 1 }, (_, k) => n - 1 - k);
             $('field').classList.toggle('is-targeting', ps.some((p) => isTarget(p.i)));
@@ -1142,7 +1226,54 @@
                 .map((off) => renderSeat(ps[(this.seat + off) % n]))
                 .join('');
             $('self').innerHTML = renderSeat(ps[this.seat]);
+            if ($('campDialog').open) this.updateCampPicker(ps[this.markSeat], v);
             if ($('detailDialog').open && this.detailSeat != null) this.detail(this.detailSeat);
+        }
+
+        updateCampPicker(p, v) {
+            const dialog = $('campDialog');
+            if (!canMarkCamp(p, v, this.seat)) {
+                dialog.close();
+                return;
+            }
+            const mark = this.campMarks.get(p.i);
+            const odds = this.predictionsAtEvent(p.i)?.[p.i];
+            const ready = this.predictionAtEvent()?.deals?.length;
+            const prediction = rolePrediction(odds, p.probeResult);
+            $('campTitle').textContent = (p.i + 1) + ' 號 ' + heroCaption(p) + ' · 標記陣營';
+            $('campReading').textContent = (mark ? '清除這席標記後' : '目前推測') + ' · ' + (prediction?.label || '未知身分');
+            for (const b of dialog.querySelectorAll('[data-mark]')) {
+                if (!b.dataset.mark) b.disabled = !mark;
+                else {
+                    b.disabled = !ready || !odds?.[b.dataset.mark];
+                    b.title = b.disabled ? '與已知線索或陣營人數不符' : '';
+                    b.setAttribute('aria-pressed', String(b.dataset.mark === mark));
+                }
+            }
+            this.open('campDialog');
+        }
+
+        saveCampMarks() {
+            if (this.markStorage) {
+                try {
+                    if (this.campMarks.size) sessionStorage.setItem(this.markStorage,
+                        JSON.stringify({ round: this.roomRound, marks: [...this.campMarks] }));
+                    else sessionStorage.removeItem(this.markStorage);
+                } catch {}
+            }
+        }
+
+        setCampMark(role) {
+            const seat = this.markSeat;
+            if (role) this.campMarks.set(seat, role);
+            else this.campMarks.delete(seat);
+            this.saveCampMarks();
+            $('campDialog').close();
+            this.renderSeats();
+            this.renderTransit();
+            if ($('predictionDialog').open) this.renderPredictions();
+            const parent = $('detailDialog').open ? $('detail') : $('predictionDialog').open ? $('predictionRows') : $('rivals');
+            parent.querySelector('[data-mark-seat="' + seat + '"]')?.focus({ preventScroll: true });
         }
 
         renderTransit() {
@@ -1256,9 +1387,11 @@
             const intel = field('情報', (before ? before + ' → ' : '') + D.intelNature(color), 'intel');
             if (color) intel.dataset.intelColor = color;
             if (color && tr.count) {
+                const subject = this.running || this.items.length ? this.seatAtEvent(holder) : holder;
+                const projected = markedReceipt(subject, tr.count, this.campMarks.get(holder.i));
                 const count = field(tr.received ? '收下時的張數' : '收下後的張數',
-                    D.intelCountChange(holder.i === this.seat ? '你' : holder.hero, tr.count), 'count');
-                if (tr.count.before === 2) count.classList.add('third-intel');
+                    D.intelCountChange(holder.i === this.seat ? '你' : holder.hero, projected), 'count');
+                if (projected.before === 2) count.classList.add('third-intel');
             }
             info.append(status, facts);
             if (trail) {
@@ -1434,7 +1567,8 @@
             const h = this.heroes[p?.hero];
             if (!p || !h) return;
             this.detailSeat = i;
-            const roleText = p.role ? p.role + '（' + p.camp + '）' :
+            const mark = this.campMarks.get(i);
+            const roleText = p.role ? p.role + '（' + p.camp + '）' : mark ? '標記・' + D.camps[mark] + ' 100%' :
                 rolePrediction(this.predictionsAtEvent()?.[i], p.probeResult)?.label || '未知身分（暗置）';
             $('detailTitle').textContent = heroCaption(p) + ' · ' + roleText;
             const gallery = document.createElement('div');
@@ -1453,7 +1587,9 @@
                 (p.concealed ? '潛伏蓋伏中' : '已亮出') +
                 '</small><h3>' +
                 esc(heroCaption(p)) +
-                '</h3><span class="intel-meters">' + intelMeters(p, this.rulesVersion, this.cards) + '</span><span>手牌 ' +
+                '</h3>' + (canMarkCamp(p, this.view, this.seat) ?
+                    campButton(p, { label: '標記陣營' }, mark) : '') +
+                '<span class="intel-meters">' + intelMeters(p, this.rulesVersion, this.cards, mark) + '</span><span>手牌 ' +
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
@@ -1554,7 +1690,8 @@
             $('predictionPerspective').textContent = (this.rulesVersion >= 54 ? '依三紅、三藍、兩名打醬油同隊' : this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
                 '和目前播到的公開戰報推算。' + (v.showAllFactions ? (v.phase === '選將' && this.rulesVersion >= 64 ?
                     '選角完成後顯示 BOT 陣營。' : '各席同時標示實際陣營，百分比為推算結果。') :
-                    this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');
+                    this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '') +
+                (this.rulesVersion >= 71 && !v.showAllFactions ? '點身分標籤可標記陣營，標記視為 100% 確定。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
@@ -1562,9 +1699,14 @@
                 const roles = Object.keys(row);
                 const publicRole = caughtUp || v.showAllFactions ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
                 const probe = this.probeAtEvent(p);
-                const status = publicRole ? (v.showAllFactions ? '實際陣營・' : '已公開・') + D.camps[publicRole] : rolePrediction(row, probe).status;
-                return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(p.hero || p.name) + '</span>' +
-                    '<span class="prediction-status">' + status + '</span></th>' +
+                const mark = !publicRole && !probe?.role && this.campMarks.get(p.i);
+                const status = publicRole ? (v.showAllFactions ? '實際陣營・' : '已公開・') + D.camps[publicRole] :
+                    mark ? '標記・' + D.camps[mark] : rolePrediction(row, probe).status;
+                const editable = this.boardReady && canMarkCamp(caughtUp ? p : this.seatAtEvent(p), v, this.seat);
+                const label = editable ? '<button type="button" class="prediction-status" data-mark-seat="' + p.i +
+                    '" aria-haspopup="dialog" aria-controls="campDialog" aria-label="標記 ' + (p.i + 1) + ' 號陣營 · ' + status + '">' + status + '</button>' :
+                    '<span class="prediction-status">' + status + '</span>';
+                return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(p.hero || p.name) + '</span>' + label + '</th>' +
                     roles.map((role) => '<td>' + format(row[role], roles.reduce((s, r) => s + (r === role ? 0 : row[r]), 0)) + '</td>').join('') + '</tr>';
             }).join('');
         }
@@ -1751,7 +1893,22 @@
                     this.inspectCard(id);
                 }
             };
+            const openCampPicker = (button) => {
+                this.markSeat = Number(button.dataset.markSeat);
+                const p = this.view.players[this.markSeat];
+                this.updateCampPicker(this.running || this.items.length ? this.seatAtEvent(p) : p, this.view);
+            };
+            $('campDialog').onclick = (e) => {
+                const button = e.target.closest('[data-mark]');
+                if (button && !button.disabled) this.setCampMark(button.dataset.mark);
+            };
+            $('detail').onclick = $('predictionRows').onclick = (e) => {
+                const button = e.target.closest('[data-mark-seat]');
+                if (button) openCampPicker(button);
+            };
             const clickSeat = (e) => {
+                const marker = e.target.closest('[data-mark-seat]');
+                if (marker) return openCampPicker(marker);
                 const b = e.target.closest('[data-seat]');
                 if (!b || !this.view) return;
                 const seatIdx = Number(b.dataset.seat);

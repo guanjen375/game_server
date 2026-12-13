@@ -644,6 +644,34 @@ button:disabled {
     color: #cbd5e1;
     border-color: #64748b;
 }
+.camp-button {
+    position: relative;
+}
+.camp-button::after {
+    content: '';
+    position: absolute;
+    right: 3px;
+    top: calc(50% - 1px);
+    border: 3px solid transparent;
+    border-bottom: 0;
+    border-top-color: currentColor;
+}
+.seat-top .identity.camp-button { padding-inline: 3px 12px; letter-spacing: 0; }
+#detail .camp-button { display: block; margin-bottom: 6px; padding: 4px 16px 4px 8px; font-size: 14px; }
+.camp-button:hover { filter: brightness(1.2); }
+.camp-button:not([data-camp='未知']) { border-style: dashed; }
+#campDialog { max-width: min(360px, 94vw); }
+#campDialog h2 { font-size: 17px; }
+#campReading { margin: 0 0 12px; color: var(--pencil); font-size: 14px; }
+.camp-options { display: flex; gap: 8px; padding: 3px; }
+.camp-options button { flex: 1; padding: 8px 0; font-size: 17px; }
+.camp-options button:disabled { opacity: .45; filter: grayscale(1); }
+.camp-options small { display: block; font-size: 12px; font-weight: 500; }
+.camp-options button[aria-pressed='true'] { outline: 2px solid var(--letter); outline-offset: 2px; }
+.camp-options button[aria-pressed='true']::before { content: '✓ '; }
+.camp-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 14px; color: var(--pencil); }
+.camp-footer .quiet { color: var(--letter); background: var(--card); border-color: var(--rule); font-size: 14px; white-space: nowrap; }
+.camp-footer .quiet:disabled { opacity: .5; }
 
 /* Battle table */
 #battle {
@@ -709,6 +737,7 @@ button:disabled {
 #self .seat { border-bottom-color: var(--accent); --self-accent: inset 0 -1px 0 var(--accent); }
 .seat {
     position: relative;
+    cursor: pointer;
     display: grid;
     grid-template-columns: clamp(36px, 4.2vw, 64px) minmax(0, 1fr);
     grid-template-rows: 1fr auto;
@@ -762,6 +791,7 @@ button:disabled {
     line-height: 1.4;
 }
 .seat-top .identity { max-width: 100%; white-space: normal; }
+.seat-title { padding: 0; background: transparent; color: inherit; text-align: left; border: 0; }
 .stealth-pill {
     color: var(--accent);
 }
@@ -1384,9 +1414,22 @@ dialog .game-theme-setting { background: var(--wash); color: var(--letter); bord
 }
 .prediction-table th:first-child { text-align: left; }
 .prediction-status { display: block; color: var(--pencil); font-size: 0.85em; font-weight: 500; }
+button.prediction-status {
+    border: 0;
+    min-height: 28px;
+    padding: 2px 0;
+    background: transparent;
+    text-align: left;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+}
 .prediction-table thead th:nth-child(2) { color: var(--red-camp); }
 .prediction-table thead th:nth-child(3) { color: var(--blue-camp); }
 .eight-seats .prediction-table th:first-child { width: 37%; }
+@media (max-width: 560px) {
+    #predictionPerspective { font-size: 14px; }
+    .prediction-table :is(th, td) { padding-block: 5px; }
+}
 .prediction-precision { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin-inline: 16px; }
 .setting {
     display: flex;
@@ -1657,6 +1700,8 @@ dialog .game-theme-setting { background: var(--wash); color: var(--letter); bord
     .seat-main { padding-inline: 2px; }
     .seat-title strong { font-size: 13px; }
     .seat-top .identity { font-size: 10px; padding-inline: 2px; }
+    .seat-top .identity.camp-button { padding-inline: 1px 9px; }
+    .seat-top .camp-button::after { right: 1px; }
     .intel-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; }
     .intel-pill { padding: 0; font-size: 10px; text-align: center; }
     .actions button { padding: 3px 4px; font-size: 13px; line-height: 1.25; }

@@ -10868,3 +10868,142 @@ test('v70 makes room with a useful spare and keeps the last defense when using �
     assert.equal(perfumeContest(70, '老鬼').bot().key, 'pass');
     assert.match(perfumeContest(70, '老鬼', { winning: true }).bot().key, /^swap\//);
 });
+
+test('v71 only revises the original hidden direct on its return from an allied address', () => {
+    for (const version of [70, 71]) {
+        const g = supportTable(version, '情報處長', '老鬼', '六姐', '大美女', '老槍', '致命香水', '刀鋒', '譯電員');
+        const [sender, ally, rival, , , viewer] = g.players;
+        const tr = g.transit = {
+            delivery: '直達', sender: sender.i, holder: ally.i, intended: ally.i, directTarget: ally.i,
+            cardId: 0, knownTo: [sender.i], colorClues: [],
+            choiceEvidence: { policy: true, actor: sender.i, rows: [{ seat: sender.i, byRole: g.factions.map(() => [0.4, 0.1, 0.5]) }] }
+        };
+        const weights = () => g.hiddenColorWeights(viewer, sender, tr.delivery, null, g.players[tr.holder]);
+        assert.equal(weights()[2], 0.5);
+        tr.holder = sender.i;
+        tr.forced = true;
+        const blind = weights();
+        if (version === 70) assert.equal(blind[2], 0.5);
+        else {
+            assert.ok(blind[2] < 0.1 && blind[0] > 0.4);
+            const blue = threatCard('調包', '藍');
+            viewer.hand = [blue];
+            const score = g.swapValue(viewer, tr, blue);
+            assert.ok(score < 0);
+            tr.cardId = threatCard('直達情報', '黑');
+            assert.deepEqual(weights(), blind);
+            assert.equal(g.swapValue(viewer, tr, blue), score);
+            sender.intel = D.blackMarkers[sender.i].slice(0, 2);
+            tr.knownTo.push(viewer.i);
+            assert.ok(g.swapValue(viewer, tr, blue) > 0);
+        }
+        tr.swappedBy = rival.i;
+        assert.equal(weights()[2], 0.5);
+        tr.swappedBy = null;
+        tr.intended = tr.directTarget = rival.i;
+        assert.equal(weights()[2], 0.5);
+        tr.publicColor = '黑';
+        assert.deepEqual(weights(), [0, 0, 1]);
+    }
+});
+
+test('v71 leaves a public black for a surviving 小馬哥 to win by eliminating the last rival', () => {
+    for (const version of [70, 71]) for (const black of [0, 1]) {
+        const g = supportTable(version, '小馬哥', '致命香水', '老鬼', '禮服蒙面人', '六姐', '情報處長', '譯電員', '老槍');
+        const [ma, ally, rival] = g.players;
+        g.players[3].alive = g.players[6].alive = false;
+        ma.intel = [0, 1, ...D.blackMarkers[ma.i].slice(0, black)];
+        rival.intel = D.blackMarkers[rival.i].slice(0, 2);
+        const cardId = D.cards.find(c => c.delivery === '文本' && c.color === '黑').id;
+        const swap = threatCard('調包', '紅');
+        ma.hand = [cardId];
+        ally.hand = [swap];
+        beginEffect(g, g.transmitIntel(ma, cardId));
+        while (g.transit.holder !== ma.i) choose(g, g.players[g.prompt.seat], 'reject');
+        assert.equal(g.prompt.seat, ally.i);
+        const score = g.swapValue(ally, g.transit, swap);
+        if (version === 70) {
+            assert.ok(score > 800);
+            continue;
+        }
+        assert.equal(g.blackSkillBenefit(ally, ma, ma.role), 1000);
+        assert.ok(score < 0);
+        assert.equal(g.bot().key, 'pass');
+        choose(g, ally, 'pass');
+        assert.equal(g.bot().key, String(rival.i));
+        choose(g, ma, g.bot().key);
+        assert.equal(ma.alive, true);
+        assert.equal(rival.alive, false);
+        assert.equal(g.winner, ma.role);
+    }
+});
+
+test('v71 英雄本色 needs a vulnerable last rival and a usable skill to count as a win', () => {
+    const g = supportTable(71, '小馬哥', '致命香水', '老鬼', '禮服蒙面人', '六姐', '情報處長', '譯電員', '老槍');
+    const [ma, ally, rival] = g.players;
+    const value = () => g.blackSkillBenefit(ally, ma, ma.role);
+    rival.intel = D.blackMarkers[rival.i].slice(0, 2);
+    g.players[3].alive = false;
+    assert.ok(value() < 200);
+    g.players[6].alive = false;
+    rival.intel.pop();
+    assert.ok(value() < 200);
+    rival.intel.push(D.blackMarkers[rival.i][1]);
+    assert.equal(value(), 1000);
+    ma.usedRoundSkill = '英雄本色';
+    assert.equal(value(), 0);
+    ma.usedRoundSkill = null;
+    g.setActiveHero(rival, '偽造師');
+    assert.ok(value() < 1000);
+});
+
+test('v71 the value of an uncertain 英雄本色 finish depends on the observer’s evidence', () => {
+    const g = supportTable(71, '小馬哥', '致命香水', '老鬼', '禮服蒙面人', '六姐', '情報處長', '譯電員', '老槍');
+    const [ma, ally, target, , other] = g.players;
+    g.players[3].alive = g.players[6].alive = false;
+    target.intel = D.blackMarkers[target.i].slice(0, 2);
+    g.publicClues[target.i].confirmed = g.publicClues[other.i].confirmed = null;
+    g.publicClues[target.i].roleEvidence.軍情處 = Math.log(3);
+    const chance = g.roleProbs(ally)[target.i].軍情處;
+    assert.ok(chance > 0.5 && chance < 1);
+    const value = g.blackSkillBenefit(ally, ma, ma.role);
+    assert.ok(value >= chance * 1000 && value <= chance * 1000 + (1 - chance) * 150);
+    [target.role, other.role] = [other.role, target.role];
+    [target.camp, other.camp] = [other.camp, target.camp];
+    assert.equal(g.blackSkillBenefit(ally, ma, ma.role), value);
+});
+
+test('v71 private roster weights reproduce the viewer’s odds without identifying the real deal', () => {
+    const seats = botSeats(8);
+    seats[0].ai = seats[1].ai = false;
+    const g = new Match(seats, 132, 71);
+    assert.ok(g.move(0, { showAllFactions: false }));
+    assert.ok(g.move(0, { hero: '老鬼' }));
+    assert.equal(g.view(0).roleDeals, undefined);
+    assert.ok(g.move(1, { hero: '六姐' }));
+    const hidden = g.view(0);
+    assert.equal(g.view(1).roleDeals, undefined);
+    assert.equal(g.view(-1).roleDeals, undefined);
+    assert.ok(hidden.roleDeals.length > 1);
+    const compare = (deals, probs) => {
+        for (const [code] of deals) {
+            assert.equal([...code].sort().join(''), '00011122');
+            assert.equal(g.factions[code[0]], g.players[0].role);
+            assert.notEqual(code[1], '2');
+        }
+        for (const [i, row] of probs.entries()) for (const role of g.factions) {
+            const chance = deals.reduce((n, [code, weight]) => n + (g.factions[code[i]] === role ? weight : 0), 0);
+            assert.ok(Math.abs(chance - row[role]) < 1e-12);
+        }
+    };
+    compare(hidden.roleDeals, hidden.roleProbs);
+    const history = hidden.rolePredictions.filter(p => p.deals);
+    assert.ok(history.length > 0);
+    for (const { deals, probs } of history) compare(deals, probs);
+    assert.deepEqual(Match.replay(g.record()).view(0).roleDeals, hidden.roleDeals);
+    assert.doesNotMatch(JSON.stringify(g.record()), /roleDeals|campMarks|rolePredictions/);
+    // Changing two unobserved roles while keeping public facts fixed must not tell the viewer.
+    const rival = g.players.find(p => p.ai && p.role !== g.players[1].role && p.role !== '打醬油');
+    [rival.role, g.players[1].role] = [g.players[1].role, rival.role];
+    assert.deepEqual(g.predictionFor(g.players[0], false).deals, hidden.roleDeals);
+});

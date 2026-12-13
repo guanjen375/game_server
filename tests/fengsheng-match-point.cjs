@@ -108,6 +108,26 @@ class Observed extends Match {
         const holder = this.players[tr.holder], sender = this.players[tr.sender];
         const old = this.cards[tr.cardId].color, same = old === this.cards[id].color;
         const known = this.transitColor(tr, actor.i) != null;
+        // Inspect actual camps and colors only after the BOT has chosen.
+        const own = campColors[actor.role];
+        if (!known && own && actor !== holder && actor.role === holder.role) {
+            const displaced = old === own && !same;
+            this.count('blindAllySwap');
+            if (displaced) {
+                this.count('lostColor');
+                if (this.cards[id].color === '黑') this.count('lostToBlack');
+            }
+            if (tr.delivery === '直達' && sender === holder && tr.swappedBy == null) {
+                const address = this.players[tr.directTarget];
+                const key = address.role === sender.role ? 'friendly' : campColors[address.role] ? 'rival' : 'independent';
+                const locked = this.lockedSeats.has(holder.i) ? holder : null;
+                const black = this.hiddenColorWeights(actor, sender, tr.delivery, locked, address)[2];
+                this.count(key + 'Return');
+                this.count(key + 'Predicted', black);
+                if (old === '黑') this.count(key + 'Black');
+                if (displaced) this.count(key + 'Lost');
+            }
+        }
         const protects = actor.role === holder.role && this.oneFromWin(holder, holder.role, old);
         const helpsJin = sender !== actor && this.canRefillOnInterference(sender) &&
             actor.role === sender.role && this.ally(actor, sender);
@@ -409,6 +429,14 @@ async function main() {
     report('移走者是敵方或醬油', 'hostileRemoval', 'removed');
     report('隊友直達時首次防守換黑', 'blackSwap', 'defenses');
     report('隊友直達後最終吃黑', 'poison', 'feeds');
+    report('紅藍方盲調包換掉隊友面前的己方色', 'lostColor', 'blindAllySwap');
+    console.log('其中換成黑', totals.lostToBlack || 0, '次');
+    for (const [key, label] of [['friendly', '隊友'], ['rival', '敵方'], ['independent', '醬油']]) {
+        const n = totals[key + 'Return'] || 0;
+        if (!n) continue;
+        report('原直達給' + label + '，回手時隊友盲調包，原牌是黑', key + 'Black', key + 'Return');
+        console.log('平均估黑', (100 * totals[key + 'Predicted'] / n).toFixed(2) + '%，換掉己方色', totals[key + 'Lost'] || 0, '次');
+    }
     report('自燒隊友收走小馬哥可安全回手的黑文本', 'claimed', 'ma');
     report('送出首席致勝文本時另有別色或直達', 'alternative', 'gift');
     report('陣營方有小馬哥', 'campMa', 'finished');
