@@ -29,6 +29,7 @@ class CalibrationMatch extends Match {
     get policyCounts() { return this.rulesVersion >= 43 ? v32Counts : previousCounts; }
 
     // Estimate action likelihoods on uniform lineups so private draft preferences cannot become evidence.
+    pickOpening() { return null; }
     factionBotRoster(shuffled) { return shuffled; }
 
     *resolveProbe(actor, id, target) {

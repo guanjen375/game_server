@@ -477,6 +477,100 @@ test('v44 replays a balanced deal and v43 replays an original recorded opening',
     assert.equal(replay.rng, game.rng);
 });
 
+const poolRow = {
+    roles: ['打醬油', '潛伏戰線', '潛伏戰線', '軍情處', '打醬油', '潛伏戰線', '軍情處', '軍情處'],
+    heroes: ['老鬼', '閃靈', '黑玫瑰', '小馬哥', '老槍', '六姐', '貝雷帽', '刀鋒'],
+    firstSeat: 7
+};
+class SingleOpening extends OpeningDeal {
+    pickOpening() { return super.pickOpening({ rulesVersion: 64, openings: [poolRow] }); }
+}
+
+test('v64 rotates the whole table and its starter through all eight seats, swapping only red and blue', () => {
+    const seen = new Set();
+    for (let seed = 1; seed <= 64; seed++) {
+        const g = new SingleOpening(botSeats(8), seed, 64);
+        const shift = g.players.findIndex(p => p.hero === poolRow.heroes[0]);
+        const swap = g.players[g.turn].role === '潛伏戰線';
+        seen.add([shift, swap].join('/'));
+        assert.equal(g.turn, (poolRow.firstSeat + shift) % 8);
+        assert.equal(g.events[0].seat, g.turn);
+        for (const [i, role] of poolRow.roles.entries()) {
+            const p = g.players[(i + shift) % 8];
+            assert.equal(p.hero, poolRow.heroes[i]);
+            assert.equal(p.role, swap ? { 潛伏戰線: '軍情處', 軍情處: '潛伏戰線', 打醬油: '打醬油' }[role] : role);
+            assert.equal(p.camp, D.camps[p.role]);
+            assert.ok(D.canDraftHero(g.heroes[p.hero], p, 64));
+        }
+    }
+    assert.equal(seen.size, 16);
+});
+
+test('v64 waits for all nonadjacent human picks and matches their factions as well as their heroes', () => {
+    const seats = botSeats(8).map((s, i) => ({ ...s, ai: ![1, 4, 5].includes(i) }));
+    const g = new SingleOpening(seats, 1, 64);
+    assert.equal(g.view(1).active, null);
+    assert.deepEqual(g.view(1).players.filter(p => p.role).map(p => p.i), [1, 4, 5]);
+    assert.deepEqual(g.players.filter(p => !p.ai).map(p => p.role), ['潛伏戰線', '軍情處', '軍情處']);
+    assert.ok(g.move(1, { hero: '貝雷帽' }));
+    assert.ok(g.move(4, { hero: '閃靈' }));
+    assert.ok(g.players.every(p => !p.ai || !p.hero));
+    assert.ok(g.move(5, { hero: '黑玫瑰' }));
+    assert.deepEqual(g.record().opening, {
+        roles: ['軍情處', '潛伏戰線', '潛伏戰線', '打醬油', '軍情處', '軍情處', '潛伏戰線', '打醬油'],
+        heroes: ['六姐', '貝雷帽', '刀鋒', '老鬼', '閃靈', '黑玫瑰', '小馬哥', '老槍'],
+        firstSeat: 2
+    });
+    assert.equal(g.players[4].sniperUsesLeft, 2);
+    assert.equal(g.players[5].roseUsesLeft, 3);
+    assert.equal(g.turn, 2);
+});
+
+test('v64 preserves the v63 deal and RNG when the pool is missing, a hero is absent or one faction conflicts', () => {
+    class NoPool extends OpeningDeal {
+        pickOpening() { return super.pickOpening(null); }
+    }
+    const seats = botSeats(8).map((s, i) => ({ ...s, ai: ![1, 4, 5].includes(i) }));
+    for (const [Table, seed, last] of [[NoPool, 1, '黑玫瑰'], [SingleOpening, 1, '職業殺手'], [SingleOpening, 5, '黑玫瑰']]) {
+        const old = new OpeningDeal(seats, seed, 63);
+        const g = new Table(seats, seed, 64);
+        for (const game of [old, g]) {
+            for (const [seat, hero] of [[1, '貝雷帽'], [4, '閃靈'], [5, last]]) assert.ok(game.move(seat, { hero }));
+        }
+        assert.ok(!('opening' in old.record()));
+        assert.equal(g.record().opening, null);
+        assert.deepEqual(g.players, old.players);
+        assert.deepEqual(g.pile, old.pile);
+        assert.equal(g.turn, old.turn);
+        assert.equal(g.rng, old.rng);
+    }
+});
+
+test('v64 uses the same seed reproducibly and replays both selected and fallback deals without consulting the pool', t => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const games = [new Match(botSeats(8), 42, 64), new Match(seats, 132, 64), new Match(seats, 132, 64, null)];
+    for (const g of games.slice(1)) assert.ok(g.move(0, { hero: '老鬼' }));
+    assert.ok(games[0].record().opening);
+    assert.ok(games[1].record().opening);
+    assert.equal(games[2].record().opening, null);
+    const repeat = new Match(seats, 132, 64);
+    assert.ok(repeat.move(0, { hero: '老鬼' }));
+    assert.deepEqual(repeat.record(), games[1].record());
+    assert.deepEqual(repeat.players, games[1].players);
+    t.mock.method(Match.prototype, 'pickOpening', () => assert.fail('replay consulted the pool'));
+    for (const g of games) {
+        while (!g.winner && g.prompt && g.actions.length < 2000) assert.ok(g.move(g.prompt.seat, g.bot()));
+        assert.ok(g.winner);
+        const record = JSON.parse(JSON.stringify(g.record()));
+        const replay = Match.replay(record);
+        assert.deepEqual(replay.record(), record);
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.deepEqual(replay.pile, g.pile);
+        assert.equal(replay.rng, g.rng);
+    }
+});
+
 test('v43 deals and replenishes the same 63 faces, leaving the six printed burns in historical decks', () => {
     const old = D.cardsForVersion(42), current = D.cardsForVersion(43);
     assert.equal(old.length, 69);
@@ -3622,7 +3716,7 @@ test('v19 any of the eight seats can open without moving players or changing dra
         const seats = botSeats(8).map((p, i) => ({ ...p, ai: !humanSeats.includes(i) }));
         const starters = new Set();
         for (let sample = 0; sample < 32; sample++) {
-            const g = new Match(seats, 1 + sample * 9973);
+            const g = new Match(seats, 1 + sample * 9973, 19);
             const starter = g.view(0).active;
             starters.add(starter);
             for (const [i, seat] of humanSeats.entries()) {
@@ -5436,15 +5530,17 @@ test('all 14 BOT-eligible agents play complete seeded six-player matches, both c
 test('eight-seat room keeps both humans in the two camps, enforces turns and starts a new round', () => {
     const table = startTable('fengsheng', ['human', 'bot', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
     let state = table.start();
-    const starter = state.views[0].active;
-    assert.equal(state.views[2].active, starter);
+    assert.equal(state.views[0].active, null);
+    assert.equal(state.views[2].active, null);
     assert.ok(state.views[0].decision);
     assert.equal(state.views[2].decision, null);
     // Human seats enable showAllFactions by default in v50, and each seat can opt out privately during draft.
     assert.equal(state.views[0].showAllFactions, true);
     assert.equal(state.views[2].showAllFactions, true);
-    assert.ok(state.views[0].players.every((p) => p.role));
-    assert.ok(state.views[2].players.every((p) => p.role));
+    for (const seat of [0, 2]) {
+        assert.deepEqual(state.views[seat].players.filter(p => p.role).map(p => p.i), [0, 2]);
+    }
+    const humanRoles = [0, 2].map(i => state.views[i].players[i].role);
     state = table.command({
         action: 'move',
         seat: 0,
@@ -5487,7 +5583,10 @@ test('eight-seat room keeps both humans in the two camps, enforces turns and sta
         decision: state.views[2].decision,
         move: { hero: '情報處長' }
     });
+    const starter = state.views[0].events.find(e => e.kind === 'deal').seat;
     for (const seat of [0, 2]) assert.equal(state.views[seat].events.find((e) => e.kind === 'turn').seat, starter);
+    assert.deepEqual([0, 2].map(i => state.views[i].players[i].role), humanRoles);
+    if (state.record.opening) assert.equal(state.record.opening.firstSeat, starter);
 
     let steps = 0;
     while (!state.views[0].over) {

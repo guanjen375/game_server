@@ -90,8 +90,9 @@ class RoomHTTPTest(unittest.TestCase):
                     self.assertEqual(self.api(path + "/seat", self.host, {"target": 7, "kind": "open"})[0], 409)
                     self.assertEqual(self.api(path + "/seat", self.host, {"target": 5, "kind": "bot"})[0], 200)
                     self.assertEqual(self.api(path + "/seat", self.host, {"target": 7, "kind": "open"})[0], 200)
-                for _ in range(1, humans):
-                    self.assertEqual(self.api(path + "/join", secrets.token_hex(24), {})[0], 200)
+                guests = [secrets.token_hex(24) for _ in range(1, humans)]
+                for token in guests:
+                    self.assertEqual(self.api(path + "/join", token, {})[0], 200)
                 status, room = self.api(path + "/start", self.host, {})
                 self.assertEqual(status, 200)
                 self.assertEqual(room["phase"], "solo" if humans == 1 else "playing")
@@ -102,12 +103,23 @@ class RoomHTTPTest(unittest.TestCase):
                     self.assertEqual(len(table["players"]), 8)
                     self.assertIn(table["players"][0]["role"], ("潛伏戰線", "軍情處"))
                     self.assertIs(table.get("showAllFactions"), True)
-                    roles = [p["role"] for p in table["players"]]
-                    self.assertEqual((roles.count("潛伏戰線"), roles.count("軍情處"), roles.count("打醬油")), (3, 3, 2))
+                    self.assertIsNone(table["active"])
+                    human_roles = [p["role"] for p in table["players"] if not p["ai"]]
+                    self.assertTrue(all(role in ("潛伏戰線", "軍情處") for role in human_roles))
+                    self.assertTrue(all(p["role"] is None for p in table["players"] if p["ai"]))
                     status, opted_out = self.api(path + "/move", self.host,
                                                  {"decision": table["decision"], "move": {"showAllFactions": False}})
                     self.assertEqual(status, 200)
                     self.assertTrue(all(p["role"] is None for p in opted_out["table"]["players"][1:]))
+                    for token in [self.host, *guests]:
+                        view = self.api(path, token)[1]["table"]
+                        status, updated = self.api(path + "/move", token,
+                                                   {"decision": view["decision"], "move": {"hero": view["draft"]["heroes"][0]}})
+                        self.assertEqual(status, 200)
+                    players = updated["table"]["players"]
+                    self.assertEqual([p["role"] for p in players if not p["ai"]], human_roles)
+                    roles = [p["role"] for p in players]
+                    self.assertEqual((roles.count("潛伏戰線"), roles.count("軍情處"), roles.count("打醬油")), (3, 3, 2))
                 self.assertEqual(self.api(path + "/leave", self.host, {})[0], 200)
 
     def test_criminal_dance_fills_unoccupied_seats_only_when_the_host_starts(self):

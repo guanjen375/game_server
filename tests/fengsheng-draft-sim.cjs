@@ -115,18 +115,24 @@ function tallyOpening(total, players, lineup) {
 for (let seed = firstSeed; seed < firstSeed + games; seed++) {
     const human = seed % seats.length;
     const table = humanPick ? seats.map((s, i) => i === human ? { name: '玩家', ai: false } : s) : seats;
-    const match = new SimulationMatch(table, seed, version);
-    if (humanPick) {
-        const hero = killer ? '職業殺手' : restricted[seed % restricted.length];
-        if (!match.move(human, { hero })) throw Error('Rejected human pick at seed ' + seed);
-        match.sampleSeat = human;
+    function deal(opening) {
+        const game = new SimulationMatch(table, seed, version, opening);
+        if (humanPick) {
+            const hero = killer ? '職業殺手' : restricted[seed % restricted.length];
+            if (!game.move(human, { hero })) throw Error('Rejected human pick at seed ' + seed);
+            game.sampleSeat = human;
+        }
+        return game;
     }
+    const match = deal(balanced ? undefined : null);
     const lineup = match.players.map(p => p.originalHero || p.hero);
     if (version >= 45 && (new Set(lineup).size !== seats.length || match.players.some(p =>
         !D.canDraftHero(match.heroes[lineup[p.i]], p, version)))) throw Error('Illegal draft at seed ' + seed);
     botKillerAppearances += match.players.filter(p => p.ai && lineup[p.i] === '職業殺手').length;
     if (model && balanced) {
-        tallyOpening(openingTotals.uniform, match.players, match.uniformLineup);
+        // Pool picks replace the roles as well as the heroes. Rebuild the uniform control from the seed.
+        const control = match.opening ? deal(null) : match;
+        tallyOpening(openingTotals.uniform, control.players, control.uniformLineup);
         tallyOpening(openingTotals.balanced, match.players, lineup);
     }
     while (!match.winner && match.prompt && match.actions.length < maxSteps) {

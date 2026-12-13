@@ -561,7 +561,8 @@
                 document.title = '風聲｜' + this.tableTitle;
                 $('roleHeading').textContent = (version >= 35 ? '你的陣營（' : '你的秘密身分（') +
                     (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
-                const firstTurnRule = version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
+                const firstTurnRule = version >= 64 ? '真人選角後，從符合各席陣營與角色的平衡開局中抽出 BOT 陣容與先手。沒有符合的開局時照常分配。從先手起依座號輪流。' :
+                    version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
                 $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，' + firstTurnRule +
                     (version >= 54 ? '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名同隊的打醬油 BOT。' :
                     '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。') : legacy
@@ -745,10 +746,8 @@
             this.scored = false;
             if ($('scoreDialog')?.open) $('scoreDialog').close();
             if ($('detailDialog')?.open) $('detailDialog').close();
-            const seats = this.match.players.map(({ name, ai }) => ({ name, ai }));
-            const next = new F.Match(seats, this.match.seed, this.match.rulesVersion);
-            for (const a of this.match.actions.slice(0, targetLen)) next.move(a.seat, a);
-            this.match = next;
+            const record = this.match.record();
+            this.match = F.Match.replay({ ...record, actions: record.actions.slice(0, targetLen) });
             if (wasOver) window.GameRecorder?.reopen?.();
             this.lastId = 0;
             this.refresh(this.match.view(0), true);
@@ -974,7 +973,7 @@
             $('statusLine').textContent = this.tableTitle + ' · 挑選特工';
             $('draftSeats').innerHTML = v.players
                 .map((p) => {
-                    const fallback = p.ready ? '已選角 · 暗置' : p.ai ? 'BOT · 暗置' : '待選角 · 暗置';
+                    const fallback = p.ready ? '已選角 · 暗置' : p.ai ? (this.rulesVersion >= 64 ? 'BOT · 待分配' : 'BOT · 暗置') : '待選角 · 暗置';
                     return (
                         '<li data-draft-seat="' +
                         p.i +
@@ -993,7 +992,8 @@
                 : me.ready
                   ? '已選 ' + me.hero + '（秘密身分：' + me.role + '）。等候其他玩家選角（' + ready + '/' + humans + '）。'
                   : '等候' + (v.players[v.turn[0]]?.name || '其他玩家') + '先選擇特工角色。';
-            const firstTurn = this.rulesVersion >= 19 ? '本局由 ' + (v.active + 1) + ' 號先行。' : '';
+            const firstTurn = this.rulesVersion >= 64 ? '選角完成後決定 BOT 陣營與先手。' :
+                this.rulesVersion >= 19 ? '本局由 ' + (v.active + 1) + ' 號先行。' : '';
             $('draftStatus').textContent = firstTurn + draftNotice + draftPrompt;
 
             const available = v.draft?.heroes || [];
@@ -1543,7 +1543,8 @@
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
             $('predictionPerspective').textContent = (this.rulesVersion >= 54 ? '依三紅、三藍、兩名打醬油同隊' : this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
-                '和目前播到的公開戰報推算。' + (v.showAllFactions ? '各席同時標示實際陣營，百分比為推算結果。' :
+                '和目前播到的公開戰報推算。' + (v.showAllFactions ? (v.phase === '選將' && this.rulesVersion >= 64 ?
+                    '選角完成後顯示 BOT 陣營。' : '各席同時標示實際陣營，百分比為推算結果。') :
                     this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));

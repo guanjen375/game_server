@@ -111,6 +111,8 @@ async function copyReport(page, table = page) {
 
 async function draft(frame, hero) {
     await frame.waitForSelector('[data-hero="' + hero + '"]:enabled');
+    // ResizeObserver schedules pagination for the next frame after a viewport change.
+    await frame.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const overlappingRows = await frame.$$eval('#generals .hero-tile', tiles => {
         const boxes = tiles.map(tile => tile.getBoundingClientRect());
         return boxes.some((box, i) => i > 0 && box.top > boxes[i - 1].top + 1 && box.top < boxes[i - 1].bottom - 1);
@@ -1724,17 +1726,17 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(freshCard.inspected, freshCard.summary);
         assert.match(freshCard.meter, /真 0\/3/);
         await b.evaluate(() => game.start(1));
-        assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /8 號先行/);
+        assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /選角完成後決定 BOT 陣營與先手/);
         // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => game.start(144));
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), true);
         assert.deepEqual(await b.$$eval('#draftSeats .identity', els => els.map(el => el.textContent)),
-            await b.evaluate(() => game.match.players.map(p => p.role)));
+            await b.evaluate(() => game.match.players.map(p => p.ai ? 'BOT · 待分配' : p.role)));
         await b.click('#showAllFactions');
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), false);
         assert.equal(await b.evaluate(() => game.view.players.filter(p => p.role).length), 1);
         await b.click('#showAllFactions');
-        assert.equal(await b.evaluate(() => game.view.players.filter(p => p.role).length), 8);
+        assert.equal(await b.evaluate(() => game.view.showAllFactions && game.view.players.filter(p => p.role).length), 1);
         assert.deepEqual(await b.$$eval('#filters button', els => els.map(e => e.textContent)), ['所有角色', '特殊角色']);
         assert.equal(await b.$$eval('#generals [data-hero]', els => els.length), 20);
         await b.click('[data-pack="特殊角色"]');
@@ -1779,8 +1781,16 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('[data-hero="譯電員"]');
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /私下查看.*每回合首次查看時.*抽取另一人的一張手牌/);
         await draft(b, '黑玫瑰');
-        await b.waitForFunction(() => game.match.actions.some((action) => action.seat === 7 && action.key));
-        assert.deepEqual(await b.evaluate(() => [game.seat, game.match.events.find((e) => e.kind === 'turn').seat]), [0, 7]);
+        assert.ok(await b.evaluate(() => {
+            const record = game.match.record();
+            const first = game.match.events.find(e => e.kind === 'turn').seat;
+            // Exercise replay with the pool removed. The subsequent seed-132 skill fixtures
+            // also exercise the ordinary dealer, which puts the human on turn one.
+            delete window.FengshengOpeningsV64;
+            const replay = Fengsheng.Match.replay(record);
+            return record.opening?.firstSeat === first && game.view.players.every(p => p.role) &&
+                JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
+        }));
         await b.evaluate(() => game.start(132));
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.
@@ -1859,6 +1869,8 @@ async function checkCardFaces(frame, regularColumns) {
 
         // 3. Eight-seat room (2 humans + 6 BOTs) with hidden identities and free character choice
         await a.goto(base + '/fengsheng?solo=1');
+        // Keep the same first-seat fixture for the wide and paged hand layouts.
+        await a.evaluate(() => { delete window.FengshengOpeningsV64; });
         await checkWideTable(a);
         await checkPagedScreens(a);
         await a.goto(base + '/fengsheng');
@@ -1889,12 +1901,12 @@ async function checkCardFaces(frame, regularColumns) {
         await guest.click('#artDialog [data-close]');
         assert.equal(await host.evaluate(() => document.documentElement.dataset.fengshengArt), 'standard');
         await b.waitForSelector('.room-cover img[src="/assets/fengsheng-return-table.webp"]');
-        const starter = await host.evaluate(() => game.view.active);
-        assert.equal(await guest.evaluate(() => game.view.active), starter);
+        assert.equal(await host.evaluate(() => game.view.active), null);
+        assert.equal(await guest.evaluate(() => game.view.active), null);
         assert.equal(await host.$eval('#showAllFactions', el => el.checked), true);
         assert.equal(await guest.$eval('#showAllFactions', el => el.checked), true);
-        assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
-        assert.ok(await guest.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
+        assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => !!p.role === !p.ai)));
+        assert.ok(await guest.evaluate(() => game.view.showAllFactions && game.view.players.every(p => !!p.role === !p.ai)));
         await draft(host, '黑玫瑰');
         await guest.waitForFunction(() => !!game.view.draft);
         await guest.click('#showAllFactions');
@@ -1904,6 +1916,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(await guest.evaluate(() => game.view.players.filter(p => p.role).length), 1);
         await draft(guest, '六姐');
         await guest.waitForFunction(() => game.view.events.some((e) => e.kind === 'turn'));
+        const starter = await guest.evaluate(() => game.view.events.find(e => e.kind === 'deal').seat);
         await Promise.all([a.reload(), b.reload()]);
         [host, guest] = await Promise.all([a, b].map(roomFrame));
         assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));
