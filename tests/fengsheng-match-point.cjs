@@ -26,6 +26,42 @@ class Observed extends Match {
         this.totals[key] = (this.totals[key] || 0) + n;
     }
 
+    bot() {
+        const move = super.bot();
+        const tr = this.transit;
+        if (tr?.delivery !== '直達' || tr.holder !== tr.sender ||
+            !this.prompt.options.some(o => o.key.startsWith('intercept/'))) return move;
+        const ma = this.players[tr.sender], p = this.players[this.prompt.seat];
+        if (ma.hero !== '小馬哥' || !campColors[ma.role] || p.role !== '打醬油') return move;
+        const color = this.cards[tr.cardId].color, taken = move.key.startsWith('intercept/');
+        this.count('maReturns');
+        if (taken) this.count('maIntercepts');
+        if (this.oneFromWin(ma, ma.role, color)) {
+            this.count('maWins');
+            if (taken) this.count('maBlocked');
+        }
+        if (this.ready(ma) || this.atMatchPoint(p, p.role)) return move;
+        this.count('quietReturns');
+        const changes = this.transitActionChanges(p, p, '截獲', false);
+        if (changes[2] > 0) this.count('positiveBlack');
+        if (taken) {
+            this.count('quietIntercepts');
+            if (changes.every(value => value > 0)) this.count('allPositive');
+        }
+        if (color === '黑') {
+            this.count('quietBlack');
+            if (taken) this.count('quietBlackTaken');
+            if (tr === this.rejectedDirect && tr.swappedBy == null) {
+                this.count('refusedBlack');
+                if (taken) {
+                    this.count('refusedBlackTaken');
+                    if (this.transitColor(tr, p.i) == null) this.count('refusedBlind');
+                }
+            }
+        }
+        return move;
+    }
+
     observeSend(sender, tr) {
         const target = this.players[tr.holder], card = this.cards[tr.cardId];
         const direct = tr.delivery === '直達';
@@ -52,6 +88,9 @@ class Observed extends Match {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
         if (kind === 'transmit') this.observeSend(actor, tr);
+        if (kind === 'reject' && tr.delivery === '直達' && tr.holder === tr.directTarget) this.rejectedDirect = tr;
+        // A later lure resets tr.intercepted and sends this same card back again.
+        if (kind === 'intercept') this.rejectedDirect = null;
         if (kind === 'intel' && this.ready(actor)) (this.reached ??= [])[actor.i] ??= this.turnNo;
         if (kind === 'death' && this.reached?.[actor.i] != null) {
             this.count('dead');
@@ -123,6 +162,7 @@ function simulate({ games, first, version, pool, workers, index }) {
             if (!m.move(m.prompt.seat, m.bot())) throw Error('Invalid BOT move at seed ' + seed);
         if (!m.winner) continue;
         m.count('finished');
+        if (m.players.some(p => p.hero === '小馬哥' && campColors[p.role])) m.count('campMa');
         for (const [seat, turn] of (m.reached || []).entries()) {
             if (turn == null) continue;
             m.count('ready');
@@ -159,6 +199,15 @@ async function main() {
     report('隊友直達後最終吃黑', 'poison', 'feeds');
     report('自燒隊友收走小馬哥可安全回手的黑文本', 'claimed', 'ma');
     report('送出首席致勝文本時另有別色或直達', 'alternative', 'gift');
+    report('陣營方有小馬哥', 'campMa', 'finished');
+    report('小馬哥直達回手時醬油選擇截獲', 'maIntercepts', 'maReturns');
+    report('其中原可讓小馬哥獲勝的牌被截獲', 'maBlocked', 'maWins');
+    report('雙方未聽牌時截獲', 'quietIntercepts', 'quietReturns');
+    report('雙方未聽牌時截獲的黑色分量為正（未扣出牌成本）', 'positiveBlack', 'quietReturns');
+    report('雙方未聽牌且選擇截獲時三色分量全為正', 'allPositive', 'quietIntercepts');
+    report('雙方未聽牌時回手的黑被截獲', 'quietBlackTaken', 'quietBlack');
+    report('其中直接拒收、未調包的黑被截獲', 'refusedBlackTaken', 'refusedBlack');
+    report('這些截黑決策中出手前看不到牌色', 'refusedBlind', 'refusedBlackTaken');
 }
 if (isMainThread) main().catch(error => { console.error(error); process.exitCode = 1; });
 else parentPort.postMessage(simulate(workerData));

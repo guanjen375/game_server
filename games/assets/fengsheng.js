@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 66;
+    const currentRulesVersion = 67;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1385,6 +1385,36 @@
                 this.loveThreat(viewer, recipient, givenRole);
         }
 
+        blackPlacementScore(actor, q, kill = false) {
+            let score = this.attackTargetScore(actor, q, { kill });
+            if (this.rulesVersion >= 34 && score > 0 && !this.isBlocker(actor) && q.hero !== '偽造師') {
+                const rival = actor.role === campRoles[0] ? campRoles[1] : campRoles[0];
+                const odds = this.roleProbs(actor)[q.i];
+                const pursuing = this.rulesVersion >= 54 ? this.blackScoringRoles(actor.role).some(role =>
+                    role !== actor.role && odds[role] && this.winningProgress(q, role)) : this.winningProgress(q, rival);
+                const hostile = this.blackOpponentChance(actor.role, odds);
+                if (!pursuing && hostile <= 2 * odds[actor.role]) score = 0;
+            }
+            return score;
+        }
+
+        heroicImpactOnSoy(viewer, player, role, lethal) {
+            // Predict the shooter's choice without borrowing his private probes.
+            // Then value the likely placements from the soy observer's side.
+            const shooter = this.assumedPlayer(player, role);
+            const options = this.alivePlayers().filter(q => q.i !== player.i)
+                .map(q => ({ q, score: this.blackPlacementScore(shooter, q) }));
+            const best = Math.max(0, ...options.map(o => o.score));
+            if (!best) return 0; // Declining the placement also forfeits the draw.
+            const likely = options.filter(o => o.score > 0 && o.score >= best - 0.15);
+            const draw = lethal ? 0 : 4 * this.drawableCount(player, this.heroicDrawCount);
+            // Stop after one placement even if 千面人 also has 英雄本色.
+            const effect = likely.reduce((sum, { q }) =>
+                sum + this.blackReceiptValue(viewer, q, shooter, undefined, false, { projectHeroic: false }), 0) / likely.length;
+            // His draw helps a rival, but hurting another rival can help us.
+            return draw - effect;
+        }
+
         blackSkillBenefit(viewer, recipient, role, lethal = false) {
             // Projected seats have no private hand. The real hand size is public.
             const player = this.players[recipient.i];
@@ -1396,6 +1426,8 @@
             }
             const shoot = this.canUseReceiptSkill(player, '英雄本色');
             if (!shoot && !(this.canUseReceiptSkill(player, '陽謀') && this.handSpace(player))) return 0;
+            if (this.rulesVersion >= 67 && shoot && viewer.role === soyRole && role !== soyRole)
+                return this.heroicImpactOnSoy(viewer, player, role, lethal);
             const factions = shoot ? this.blackScoringRoles(role) : this.strategyFactions;
             const rivals = factions.filter(r => r !== role);
             const beliefs = this.roleProbs(viewer);
@@ -1488,7 +1520,7 @@
             return 0.65 - 0.35 * distance / this.players.length;
         }
 
-        blackReceiptValue(viewer, q, sender, givenRole, protectedIntel = false) {
+        blackReceiptValue(viewer, q, sender, givenRole, protectedIntel = false, { projectHeroic = true } = {}) {
             if (q.hero === '偽造師') return this.specialIntelValue(viewer, q, '黑', givenRole);
             if (this.isBlocker(viewer)) return this.blockerIntelValue(viewer, q, '黑', givenRole, protectedIntel);
             if (givenRole === soyRole && this.rulesVersion >= 15 && this.rulesVersion < 54) return this.rulesVersion >= 47 && !protectedIntel ?
@@ -1514,7 +1546,7 @@
             const fromOther = sender && sender.i !== q.i;
             const rewarded = !protectedIntel && (this.canUseReceiptSkill(q, '英雄') ||
                 ((this.rulesVersion >= 16 || fromOther) && this.canUseReceiptSkill(q, '陽謀')) ||
-                ((fromOther || (sender && this.rulesVersion >= 13) || this.rulesVersion >= 20) && this.canUseReceiptSkill(q, '英雄本色')));
+                (projectHeroic && (fromOther || (sender && this.rulesVersion >= 13) || this.rulesVersion >= 20) && this.canUseReceiptSkill(q, '英雄本色')));
             const tr = this.transit;
             const intended = this.rulesVersion >= 23 && rewarded && before < 2 && tr && sender?.i === tr.sender &&
                 (tr.informedClaim === q.i || (q.i === tr.sender && tr.delivery === '文本' && tr.faceUp)) &&
@@ -4930,15 +4962,7 @@
                 const targets = this.alivePlayers().filter(q => openingBotKill ? q.ai && q !== actor : kill || rose || q !== actor);
                 if (!targets.length) return;
                 const opts = targets.map(q => {
-                    let score = this.attackTargetScore(actor, q, { kill: kill || rose });
-                    if (this.rulesVersion >= 34 && score > 0 && !this.isBlocker(actor) && q.hero !== '偽造師') {
-                        const rival = actor.role === campRoles[0] ? campRoles[1] : campRoles[0];
-                        const odds = this.roleProbs(actor)[q.i];
-                        const pursuing = this.rulesVersion >= 54 ? this.blackScoringRoles(actor.role).some(role =>
-                            role !== actor.role && odds[role] && this.winningProgress(q, role)) : this.winningProgress(q, rival);
-                        const hostile = this.blackOpponentChance(actor.role, odds);
-                        if (!pursuing && hostile <= 2 * odds[actor.role]) score = 0;
-                    }
+                    const score = this.blackPlacementScore(actor, q, kill || rose);
                     return choice(q.i, q.hero, score, { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) });
                 });
                 // A second black is a concrete reason for 小馬哥 to use his available burn even on a quiet board.

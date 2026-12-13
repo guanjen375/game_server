@@ -10170,3 +10170,108 @@ test('v66 values saving a black swap and does not sacrifice a certain friendly w
     assert.equal(g.blackAttackPriority(g.players[4], g.players[2]), 0);
     assert.ok(g.blackAttackPriority(p, g.players[2]) > 0);
 });
+
+function maReturn(version, interceptor = '老槍', color = '黑', prepare = () => {}) {
+    const g = factionTable(version, '老鬼', '小馬哥', '情報處長', '六姐', interceptor, '老金', '大美女', '刀鋒');
+    const [, ma, rival, , soy] = g.players;
+    const direct = threatCard('直達情報', color);
+    ma.hand = [direct];
+    rival.intel = D.blackMarkers[rival.i].slice(0, 2);
+    soy.hand = [threatCard('截獲')];
+    prepare(g);
+    beginEffect(g, g.transmitIntel(ma, direct, rival.i));
+    choose(g, rival, 'reject');
+    assert.equal(g.prompt.seat, soy.i);
+    assert.equal(g.transit.holder, ma.i);
+    return g;
+}
+
+test('v67 soy leaves the Ma return alone when 英雄本色 threatens a rival, even with a turn burn', () => {
+    for (const hero of ['老槍', '怪盜九九', '禮服蒙面人']) {
+        const old = maReturn(66, hero), g = maReturn(67, hero);
+        const [, ma, rival, , soy] = g.players;
+        const before = old.transitActionChanges(old.players[4], old.players[4], '截獲', false);
+        const after = g.transitActionChanges(soy, soy, '截獲', false);
+        assert.deepEqual(after.slice(0, 2), before.slice(0, 2));
+        assert.ok(before[2] > 0 && after[2] < 0);
+        assert.match(old.bot().key, /^intercept\//);
+        assert.equal(g.bot().key, 'pass');
+        choose(g, soy, 'pass');
+        assert.match(g.prompt.text, /英雄本色/);
+        assert.equal(g.bot().key, String(rival.i));
+        choose(g, ma, g.bot().key);
+        assert.equal(g.intelCount(ma, '黑'), 1);
+        assert.equal(g.intelCount(soy, '黑'), 0);
+        assert.equal(rival.alive, false);
+    }
+});
+
+test('v67 soy sees the same blind return scores for all colors and still intercepts a potential finish', () => {
+    let scores;
+    for (const color of ['黑', '紅', '藍']) {
+        const g = maReturn(67, '老槍', color);
+        assert.equal(g.transitColor(g.transit, 4), null);
+        const options = g.prompt.options.map(o => [o.key, o.score]);
+        if (scores) assert.deepEqual(options, scores);
+        scores = options;
+    }
+    for (const seat of [1, 4]) {
+        const g = maReturn(67, '老槍', '紅', g => {
+            g.players[seat].intel = D.cards.filter(c => c.color === '紅' && c.delivery === '密電').slice(0, 2).map(c => c.id);
+        });
+        assert.match(g.bot().key, /^intercept\//);
+    }
+});
+
+test('v67 soy prices a likely 英雄本色 hit using its own probe without consulting Ma’s private evidence', () => {
+    const g = maReturn(67, '老槍', '黑', g => {
+        // Two blue seats and a soy partner look alike to the shooter. Only the
+        // soy observer has probed the two-black target.
+        for (const i of [2, 3, 7]) g.publicClues[i].confirmed = null;
+        g.players[2].intel = [];
+        g.players[7].intel = D.blackMarkers[7].slice(0, 2);
+        g.players[4].probeResults.set(7, { role: '打醬油' });
+    });
+    const [, ma, , , soy] = g.players;
+    const impact = () => g.blackSkillBenefit(soy, ma, '潛伏戰線');
+    const danger = impact();
+    assert.ok(danger > 0);
+    assert.match(g.bot().key, /^intercept\//);
+    ma.probeResults.set(7, { role: '打醬油' });
+    assert.equal(impact(), danger);
+    soy.probeResults.clear();
+    soy.probeResults.set(3, { role: '打醬油' });
+    assert.ok(impact() < 0);
+});
+
+test('v67 soy protects the last rival and counts only the cards a surviving Ma can draw', () => {
+    const g = maReturn(67, '老槍', '黑', g => { g.players[3].alive = g.players[6].alive = false; });
+    const [, ma, , , soy] = g.players;
+    assert.match(g.bot().key, /^intercept\//);
+    const lethal = g.blackSkillBenefit(soy, ma, ma.role, true);
+    assert.ok(lethal > 900);
+    assert.equal(g.blackSkillBenefit(soy, ma, ma.role), lethal + 12);
+    ma.hand = D.cards.slice(0, 7).map(c => c.id);
+    assert.equal(g.blackSkillBenefit(soy, ma, ma.role), lethal + 4);
+});
+
+test('v67 soy expects no draw if Ma will decline and stops after one predicted 英雄本色', () => {
+    const g = factionTable(67, '老鬼', '小馬哥', '情報處長', '六姐', '老槍', '老金', '大美女', '刀鋒');
+    const [, ma, , , soy] = g.players;
+    // All five potential red/blue targets look alike. Ma has no clear rival.
+    for (const i of [0, 2, 3, 5, 6]) g.publicClues[i].confirmed = null;
+    assert.equal(g.blackSkillBenefit(soy, ma, ma.role), 0);
+    beginEffect(g, g.placeBlackIntel(ma, '英雄本色'));
+    assert.equal(g.bot().key, 'pass');
+
+    const copied = maReturn(67, '老槍', '黑', m => {
+        m.assignHero(m.players[2], '千面人');
+        m.assignHero(m.players[2], '小馬哥');
+    });
+    const [, shooter, target, , observer] = copied.players;
+    const impact = () => copied.blackSkillBenefit(observer, shooter, shooter.role);
+    const first = impact();
+    assert.ok(Number.isFinite(first) && first < 0);
+    target.usedRoundSkill = '英雄本色';
+    assert.equal(impact(), first);
+});
