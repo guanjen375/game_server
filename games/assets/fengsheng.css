@@ -1784,6 +1784,9 @@ button.prediction-status {
     .seat-top .camp-button::after { right: 1px; }
     .intel-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; }
     .intel-pill { padding: 0; font-size: 10px; text-align: center; }
+    /* Keep both rows of target previews and a full hand clear of the action bar. */
+    .tight-table .seat.target .seat-status { padding-inline: 1px; font-size: 12px; line-height: 1.2; }
+    .compact-hand .hand .fs-card-foot { padding: 1px; line-height: 1.2; }
     .actions button { padding: 3px 4px; font-size: 13px; line-height: 1.25; }
     .hand .fs-card-title { font-size: 14px; }
 }

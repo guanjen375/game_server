@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 73;
+    const currentRulesVersion = 74;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1279,9 +1279,12 @@
                 const futureTurn = i > 0 && i < until;
                 let take = 0, triggerChance = 1;
                 let needsIntel = false;
-                if (futureTurn && this.hasSkill(q, '合謀')) {
-                    // 老槍 draws first. 貝雷帽 must fit the intel before taking a hand card.
-                    take = Math.min(2, Math.max(0, room - 2));
+                if (this.hasSkill(q, '合謀') && (futureTurn ||
+                    (this.rulesVersion >= 74 && q.i === this.turn && q.lastCollusionTurn !== this.turnNo))) {
+                    // From v74 老槍 can wait for the send to free a slot, even at a full hand.
+                    const afterDraw = futureTurn ? Math.max(0, room - 2) : room;
+                    const canSend = futureTurn || this.phase === '佈局';
+                    take = Math.min(2, afterDraw + Number(this.rulesVersion >= 74 && canSend));
                 } else if (futureTurn && this.hasSkill(q, '偷天') && room >= 2 && this.transferableTrueIntel(p, q).length) {
                     take = 1;
                     needsIntel = true;
@@ -3845,8 +3848,44 @@
             return this.turn === p.i && this.hasSkill(p, '易容') && p.disguiseRound !== this.roundNo;
         }
 
-        specialTurnOptions(p) {
+        canCollude(p) {
+            return this.rulesVersion >= 74 && this.turn === p.i && this.hasSkill(p, '合謀') &&
+                p.lastCollusionTurn !== this.turnNo && !this.winner && this.handSpace(p) > 0;
+        }
+
+        collusionOption(p, phase = this.phase) {
+            if (!this.canCollude(p)) return null;
+            const targets = this.handTheftOptions(p, 2);
+            if (!targets.length) return null;
+            // Keep room for the normal draw. With one slot, sending first may buy
+            // a second card. A pass leaves the skill available in the next phase.
+            const room = this.handSpace(p);
+            const wait = (phase === '摸牌' && room < 4) ||
+                (phase === '佈局' && room === 1 && targets.some(o => this.players[o.target].hand.length >= 2));
+            const best = Math.max(...targets.map(o => o.score));
+            // The best send scores 7 in 佈局, while skipping a skill elsewhere scores 0.
+            const score = wait || best <= 0.5 ? -1 : best + (phase === '佈局' ? 7 : 0);
+            return choice('skill/合謀', '【合謀】隨機抽取另一人至多兩張手牌', score, { skill: '合謀' });
+        }
+
+        // These stages normally advance without an action from the sender.
+        *offerCollusion(p, next) {
+            if (p.usedTurn.skipCollusionPrompts) return;
+            const option = this.collusionOption(p);
+            if (!option) return;
+            const opts = [option, choice('pass', next, 0)];
+            if (!p.ai) opts.push(choice('skip/合謀', '本回合不再提醒', -1));
+            while (true) {
+                const key = yield* this.ask(p, '現在可發動【合謀】。略過後仍可在本回合稍後發動。', opts);
+                if (key === 'skip/合謀') p.usedTurn.skipCollusionPrompts = true;
+                if (key !== option.key || (yield* this.playSpecialSkill(p, '合謀'))) return;
+            }
+        }
+
+        specialTurnOptions(p, phase = this.phase) {
             const options = [];
+            const collusion = this.collusionOption(p, phase);
+            if (collusion) options.push(collusion);
             if (this.canUseLimited(p, '復寫'))
                 options.push(choice('skill/復寫', '限定技 · 【復寫】複製一人的情報區', 0, { skill: '復寫' }));
             if (this.canDisguise(p))
@@ -3855,6 +3894,8 @@
         }
 
         *playSpecialSkill(p, skill) {
+            if (skill === '合謀' && this.rulesVersion >= 74)
+                return yield* this.stealRandomHand(p, skill, { count: 2 });
             const mirror = skill === '復寫';
             if (mirror ? !this.canUseLimited(p, skill) : skill !== '易容' || !this.canDisguise(p)) return false;
             const others = this.alivePlayers().filter(q => q.i !== p.i);
@@ -4823,6 +4864,7 @@
         }
 
         usedTurnSkill(p) {
+            if (p.lastCollusionTurn === this.turnNo && this.hasSkill(p, '合謀')) return '合謀';
             const interrogationTurn = this.rulesVersion >= 63 ? p.lastInterrogationTurn : p.lastInterrogationDrawTurn;
             if (interrogationTurn === this.turnNo && this.hasSkill(p, '拷問')) return '拷問';
             if (p.lastQuickTheftTurn === this.turnNo && this.hasSkill(p, '速譯')) return '速譯';
@@ -5016,11 +5058,9 @@
                 Math.min(q.hand.length, 4) * 0.35 + 0.5 * this.loveThreat(actor, q);
         }
 
-        *stealRandomHand(actor, skillName, { count = 1, mandatory = false, hint = '' } = {}) {
-            if (actor.usedRoundSkill === skillName) return;
+        handTheftOptions(actor, count) {
             const candidates = this.alivePlayers().filter((q) => q.i !== actor.i && q.hand.length > 0);
-            if (!candidates.length || !actor.alive || !this.handSpace(actor) || this.winner) return;
-            const opts = candidates.map((q) => {
+            return candidates.map((q) => {
                 const s = this.handTheftTargetValue(actor, q);
                 const take = Math.min(count, q.hand.length, this.handSpace(actor));
                 return choice(
@@ -5030,11 +5070,20 @@
                     { target: q.i }
                 );
             });
-            if (!mandatory) opts.push(choice('pass', '不發動', 0.5));
-            const prompt = mandatory ? '【' + skillName + '】選一名其他存活角色，隨機抽取他的' +
+        }
+
+        *stealRandomHand(actor, skillName, { count = 1, mandatory = false, hint = '' } = {}) {
+            if (actor.usedRoundSkill === skillName || !actor.alive || !this.handSpace(actor) || this.winner) return;
+            const active = this.rulesVersion >= 74 && skillName === '合謀';
+            if (active && !this.canCollude(actor)) return;
+            const opts = this.handTheftOptions(actor, count);
+            if (!opts.length) return;
+            if (active) opts.push(choice('cancel', '取消發動', -Infinity));
+            else if (!mandatory) opts.push(choice('pass', '不發動', 0.5));
+            const prompt = mandatory || active ? '【' + skillName + '】選一名其他存活角色，隨機抽取他的' +
                 (count === 2 ? '兩張手牌。' : '一張手牌。') : '是否發動【' + skillName + '】抽取一名其他角色的一張手牌？';
             const ans = mandatory && opts.length === 1 ? opts[0].key : yield* this.ask(actor, prompt + hint, opts);
-            if (!ans || ans === 'pass') return;
+            if (!ans || ans === 'pass' || ans === 'cancel') return;
             const victim = this.players[Number(ans)];
             if (!victim || !victim.hand.length) return;
             if (skillName === '合謀') this.revealHero(actor, skillName);
@@ -5049,6 +5098,7 @@
                 stolen++;
             }
             if (!stolen) return;
+            if (this.rulesVersion >= 74 && skillName === '合謀') actor.lastCollusionTurn = this.turnNo;
             const action = skillName === '速譯' ? '以【速譯】抽取了' : '發動【' + skillName + '】，抽取了';
             this.event('skill', actor, actor.hero + action + victim.hero + ' ' + stolen + ' 張手牌', {
                 skill: skillName,
@@ -5207,6 +5257,10 @@
             const prevPhase = this.phase;
             const trSnap = this.transit;
             this.phase = '結算';
+            // Close the contest before offering the skill. Do not interrupt the
+            // reveal, sniper response or victory check once the intel is placed.
+            if (this.rulesVersion >= 74 && sender && trSnap?.cardId === cardId)
+                yield* this.offerCollusion(sender, '繼續收件結算');
             this.transit = null;
             const c = this.cards[cardId];
             if (this.rulesVersion >= 8 && trSnap?.cardId === cardId && trSnap.delivery === '密電' && trSnap.swappedBy == null && c.color === '黑') {
@@ -6651,6 +6705,7 @@
                         const snipe = this.sniperOption(p);
                         if (snipe) opts.push(snipe);
                         if (this.rulesVersion >= 33) opts.push(...this.specialTurnOptions(p));
+                        if (p.usedTurn.skipCollusionPrompts && opts.length === 1 && opts[0].skill === '合謀') continue;
                     }
                     if (this.rulesVersion < 45 && p === holder && this.canQuickDecrypt(holder, tr)) {
                         opts.push(choice('suyi', quickDecryptLabel(this.rulesVersion), this.drawableCount(p, 1) || !tr.knownTo.includes(p.i) ? 6 : -1,
@@ -6668,7 +6723,7 @@
                     do {
                         key = yield* this.ask(p, prompt, opts);
                         cancelled = key === 'skill/狙擊' && !(yield* this.playSniper(p));
-                        if (key === 'skill/復寫' || key === 'skill/易容')
+                        if (key === 'skill/復寫' || key === 'skill/易容' || key === 'skill/合謀')
                             cancelled = !(yield* this.playSpecialSkill(p, key.slice(6)));
                     } while (cancelled);
                     if (!key || key === 'pass') continue;
@@ -6690,7 +6745,8 @@
                         yield* this.useFunctionCard(p, opt.card, this.settleResponse(play, [receipt], tr));
                         if (receipt.receipt) return receipt.receipt;
                     }
-                    first = this.nextSeat(p.i, 1)?.i ?? holder.i;
+                    // Rebuild this player's responses with the cards just taken.
+                    first = key === 'skill/合謀' ? p.i : this.nextSeat(p.i, 1)?.i ?? holder.i;
                     played = true;
                     break;
                 }
@@ -6838,6 +6894,7 @@
             );
             if (this.rulesVersion === 59 && c.color === '黑' && this.hasSkill(sender, '英雄本色'))
                 yield* this.drawForSkill(sender, '英雄本色', 1);
+            if (this.rulesVersion >= 74) yield* this.offerCollusion(sender, '繼續傳遞');
             if (this.rulesVersion >= 26 && this.hasSkill(sender, '陰謀')) yield* this.stealRandomHand(sender, '陰謀');
             if (locking) {
                 yield* this.triggerJiuji(this.players[directTarget], '鎖定');
@@ -7305,7 +7362,7 @@
             }
 
             // 2. Active character skills in Play Phase
-            if (this.rulesVersion >= 33) opts.push(...this.specialTurnOptions(p));
+            if (this.rulesVersion >= 33) opts.push(...this.specialTurnOptions(p, '佈局'));
             if (this.canUseLimited(p, '鬼手') && p.hand.length && (this.rulesVersion >= 16 || others.length)) {
                 const targets = this.rulesVersion >= 16 ? [p, ...others] : others;
                 const best = Math.max(...targets.flatMap((q) => p.hand.map((id) => this.ghostCardValue(p, q, id))));
@@ -7460,7 +7517,7 @@
 
         *endTurnDiscard(p, nextDraw) {
             while (p.alive && !this.winner) {
-                const skills = this.rulesVersion >= 33 ? this.specialTurnOptions(p) : [];
+                const skills = this.rulesVersion >= 33 ? this.specialTurnOptions(p, '棄牌') : [];
                 if (!p.hand.length && !skills.length) return;
                 this.phase = '棄牌';
                 const needsRoom = this.handSpace(p) < nextDraw && !this.hasSkill(p, '調香');
@@ -7517,11 +7574,12 @@
                 if (!p.alive || this.winner) return;
             }
             const drawCount = this.hasSkill(p, '精明') ? 3 : 2;
+            if (this.rulesVersion >= 74) yield* this.offerCollusion(p, '先摸牌');
             if (drawCount === 3) {
                 this.event('skill', p, p.hero + '發動【精明】' + (this.rulesVersion < 5 ? '摸 3 張牌' : ''), { skill: '精明' });
             }
             yield* this.drawCards(p, drawCount);
-            if (this.rulesVersion >= 12 && this.hasSkill(p, '合謀')) {
+            if (this.rulesVersion >= 12 && this.rulesVersion < 74 && this.hasSkill(p, '合謀')) {
                 this.phase = '佈局';
                 yield* this.grantDraw(p, '合謀');
             }
@@ -7609,7 +7667,7 @@
                     yield* this.useFunctionCard(p, cid, this.resolveZhenwei(p, cid));
                     continue;
                 }
-                if (ans === 'skill/復寫' || ans === 'skill/易容') {
+                if (ans === 'skill/復寫' || ans === 'skill/易容' || (this.rulesVersion >= 74 && ans === 'skill/合謀')) {
                     yield* this.playSpecialSkill(p, ans.slice(6));
                     continue;
                 }

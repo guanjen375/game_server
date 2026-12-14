@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -345,7 +345,7 @@
         if (version === 8) return publicProbeCards;
         if (version < 7) return lockedCards;
         return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards :
-            version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : cards;
+            version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards : cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
@@ -401,9 +401,13 @@
     }
     const v49Cards = v43Cards.map(c => v49Faces[c.id]);
     // Retire copies without renumbering any card or skill face used by replays.
-    const retiredSwaps = new Set(['紅', '藍'].flatMap(color =>
-        v49Cards.filter(c => c.name === '調包' && c.color === color).slice(3)));
-    const cards = v49Cards.filter(c => c.name !== '真偽莫辨' && !retiredSwaps.has(c));
+    function deckWithSwaps(perColor) {
+        const retired = new Set(['紅', '藍', '黑'].flatMap(color =>
+            v49Cards.filter(c => c.name === '調包' && c.color === color).slice(perColor[color])));
+        return v49Cards.filter(c => c.name !== '真偽莫辨' && !retired.has(c));
+    }
+    const v73Cards = deckWithSwaps({ 紅: 3, 藍: 3, 黑: 4 });
+    const cards = deckWithSwaps({ 紅: 4, 藍: 4, 黑: 4 });
     const roseRemovalRule = '【愛情】可燒毀玫瑰黑情報。小馬哥、怪盜九九、禮服蒙面人若持有玫瑰黑，每到自己摸牌前計一次，每兩次自動燒一張。';
     const v53Faces = v49Faces.map(c => c.placedBy === '血染玫瑰' ? { ...c,
         shortRule: roseRemovalRule + '置入與因此陣亡時均略過收黑技能。' } : c);
@@ -814,9 +818,13 @@
         棄卒保帥: v63Skills.棄卒保帥 + '指定他人時，你再摸兩張牌。',
         血染玫瑰: '自己回合開始時，可在任一人面前放一張玫瑰黑情報，再摸一張牌。每局最多三次。'
     };
-    const skills = {
+    const v73Skills = {
         ...v72Skills,
         陰謀: '傳出情報時，可隨機抽取另一人的一張手牌。'
+    };
+    const skills = {
+        ...v73Skills,
+        合謀: '自己回合的任意階段可發動一次。選一名其他存活角色，隨機抽取他的兩張手牌。張數以對方手牌和你的手牌空位為限。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -902,7 +910,7 @@
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
-            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : skills,
+            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

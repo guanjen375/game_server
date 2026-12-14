@@ -470,9 +470,58 @@ async function checkEndTurnDiscard(page) {
     assert.equal(await page.evaluate(() => game.match.turnNo), 2);
 }
 
+async function checkCollusion(page) {
+    await page.evaluate(() => {
+        window.startSoloFixture();
+        game.choose({ hero: '老槍' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+    });
+    const skill = '#actions [data-choice="skill/合謀"]';
+    const target = '#rivals .seat.target[data-seat="1"]';
+    assert.equal(await page.evaluate(() => game.view.phase), '摸牌');
+    await checkViewport(page, [skill, '#actions [data-choice="pass"]']);
+    await page.click('#actions [data-choice="pass"]');
+    await page.waitForFunction(() => !game.running && game.view.phase === '佈局');
+    const before = await page.evaluate(() => game.view.players[0].hand);
+    assert.equal(before.length, 5);
+    await page.click(skill);
+    assert.match(await page.$eval(target, el => el.textContent), /可抽 2 張/);
+    await page.click('#actions [data-choice="cancel"]');
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), before);
+    await page.click(skill);
+    await page.click(target);
+    await page.waitForFunction(() => !game.running && game.view.players[0].usedTurnSkill === '合謀');
+    assert.deepEqual(await page.evaluate(() => game.view.players.slice(0, 2).map(p => p.handCount)), [7, 1]);
+    assert.equal(await page.$(skill), null);
+    assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /合謀本回合已發動/);
+    await undoFromMenu(page);
+    await page.waitForSelector(skill);
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), before);
+
+    // Pass through the send and contest. The discard bar must switch to seat
+    // selection without showing a duplicate button for each target.
+    await page.evaluate(() => {
+        const g = game.match;
+        while (g.prompt && g.turnNo === 1 && g.phase !== '棄牌') {
+            const { seat, options } = g.prompt;
+            const pick = seat === 0 && (options.find(o => o.mode === 'send') || options.find(o => o.key === 'pass'));
+            if (!g.move(seat, pick ? { key: pick.key } : g.bot())) throw Error('Failed to advance to discard');
+        }
+        game.refresh(g.view(0), true);
+    });
+    assert.equal(await page.evaluate(() => game.view.phase), '棄牌');
+    await page.click(skill);
+    assert.deepEqual(await page.$$eval('#actions [data-choice]', els => els.map(e => e.dataset.choice)), ['cancel']);
+    await page.click(target);
+    await page.waitForFunction(() => !game.running && game.view.players[0].usedTurnSkill === '合謀');
+    assert.equal(await page.evaluate(() => game.view.players[0].handCount), 6);
+    assert.ok(await page.$('#actions [data-choice="pass"]'));
+}
+
 async function checkPerfumeDraw(page) {
     const { old, incoming } = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '致命香水' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
@@ -556,7 +605,7 @@ async function checkPrivateProbe(page) {
 
 async function checkFactionProbe(page) {
     const { card, target, observer } = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ showAllFactions: false });
         game.choose({ hero: '小馬哥' });
         game.clearPlayback();
@@ -806,7 +855,7 @@ async function checkDirectSendAndSwap(page) {
 
 async function checkBladeSeal(page) {
     const { direct, swap, lure, intercept } = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '刀鋒' });
         game.clearPlayback();
         const g = game.match;
@@ -937,7 +986,7 @@ async function checkRecipientPreview(page) {
 
 async function checkSpentSkill(page) {
     const card = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '老鬼' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
@@ -963,7 +1012,7 @@ async function checkSpentSkill(page) {
 
 async function checkInterrogation(page) {
     const { back, camp, ally, rival } = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ showAllFactions: false });
         game.choose({ hero: '六姐' });
         game.clearPlayback();
@@ -1026,7 +1075,7 @@ async function checkInterrogation(page) {
 
 async function checkLove(page) {
     const { target, ordinary, marker } = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '大美女' });
         game.clearPlayback();
         const g = game.match, beauty = g.players[0], target = g.players[1];
@@ -1050,7 +1099,7 @@ async function checkLove(page) {
     assert.equal(await page.$('#actions [data-choice="skill/愛情/摸牌"]'), null);
 
     const before = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '大美女' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
@@ -1244,7 +1293,7 @@ async function checkTurnBurnReport(page, version) {
 
 async function checkAutomaticTranslation(page) {
     const intel = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '譯電員' });
         game.clearPlayback();
         const g = game.match, reader = g.players[0];
@@ -1272,7 +1321,7 @@ async function checkAutomaticTranslation(page) {
 
 async function checkRoseUses(page) {
     await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '黑玫瑰' });
         game.clearPlayback();
         const g = game.match;
@@ -1296,7 +1345,7 @@ async function checkRoseUses(page) {
 
 async function checkSniperUses(page) {
     const cards = await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '閃靈' });
         game.clearPlayback();
         const g = game.match;
@@ -1344,7 +1393,7 @@ async function checkSniperUses(page) {
 
 async function checkJinRefill(page) {
     await page.evaluate(() => {
-        game.start(2229);
+        window.startSoloFixture();
         game.choose({ hero: '老金' });
         game.clearPlayback();
         const g = game.match, [jin, ally] = g.players;
@@ -1613,7 +1662,7 @@ async function checkWideTable(page) {
         assert.equal(await page.$eval('#copyHistory', el => el.disabled), true);
         await page.click('#logDialog [data-close]');
         await page.evaluate(() => {
-            game.start(2229);
+            window.startSoloFixture();
             const g = game.match;
             g.move(0, { hero: '大美女' });
             g.draw(g.players[0], g.handSpace(g.players[0]));
@@ -1664,7 +1713,7 @@ async function checkPagedScreens(page) {
     const previous = page.viewport();
     try {
         await page.setViewport({ width: 320, height: 568, deviceScaleFactor: 1 });
-        await page.evaluate(() => game.start(2229));
+        await page.evaluate(() => window.startSoloFixture());
         await page.click('#draftSeatsBtn');
         await checkViewport(page, ['#draftSeats li', '#draftSeatPanel .draft-file-close']);
         await page.click('#draftSeatPanel .draft-file-close');
@@ -1876,6 +1925,8 @@ async function checkCardFaces(frame, regularColumns) {
             [0, 1].map(async (n) => {
                 const ctx = await browser.createBrowserContext(),
                     p = await ctx.newPage();
+                // Keep the human in the first seat with the current deck and ordinary dealer.
+                await p.evaluateOnNewDocument(() => { window.startSoloFixture = () => game.start(619); });
                 await p.setViewport(
                     n ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1280, height: 800 }
                 );
@@ -1896,9 +1947,9 @@ async function checkCardFaces(frame, regularColumns) {
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
         await b.click('#rulesBtn');
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 56 張（密電 20、直達 22、文本 14，紅 16、藍 16、黑 24）/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調包】共 10 張（紅 3、藍 3、黑 4）/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /一副洗好的 56 張新牌/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 58 張（密電 20、直達 24、文本 14，紅 17、藍 17、黑 24）/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調包】共 12 張（紅 4、藍 4、黑 4）/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /一副洗好的 58 張新牌/);
         assert.match(await b.$eval('#deathRules', el => el.textContent), /【狙擊】.*仍有三張黑情報.*直接陣亡/);
         assert.match(await b.$eval('#handLimitRule', el => el.textContent), /上限八張/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
@@ -1925,7 +1976,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');
         const freshCard = await b.evaluate(() => {
-            game.start(2229);
+            window.startSoloFixture();
             const g = game.match, owner = g.players[0];
             g.discard.push(...g.pile.splice(0, g.pile.length - 1));
             g.move(0, { hero: '線報員' });
@@ -1955,7 +2006,7 @@ async function checkCardFaces(frame, regularColumns) {
             return pool.sourceHash && pool.sourceHash === window.FengshengOpeningHash;
         }));
         // Copy a legally dealt BOT and keep the original character on the seat title.
-        await b.evaluate(() => game.start(118));
+        await b.evaluate(() => window.startSoloFixture());
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), true);
         assert.deepEqual(await b.$$eval('#draftSeats .identity', els => els.map(el => el.textContent)),
             await b.evaluate(() => game.match.players.map(p => p.ai ? 'BOT · 待分配' : p.role)));
@@ -1995,7 +2046,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['致命香水', /攻守兼備.*每名玩家的回合首次摸三張牌.*之後每次摸兩張牌.*調香/],
             ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌，再摸兩張牌。每回合一次/],
             ['職業殺手', /擊殺.*只有【愛情】能燒毀/],
-            ['老槍', /隨機抽取另一人的兩張手牌/], ['大美女', /愛情.*燒毀.*摸兩張牌.*可選自己.*每回合一次/],
+            ['老槍', /自己回合的任意階段可發動一次.*隨機抽取他的兩張手牌/], ['大美女', /愛情.*燒毀.*摸兩張牌.*可選自己.*每回合一次/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
@@ -2015,14 +2066,14 @@ async function checkCardFaces(frame, regularColumns) {
         assert.ok(await b.evaluate(() => {
             const record = game.match.record();
             const first = game.match.events.find(e => e.kind === 'turn').seat;
-            // Exercise replay with the pool removed. The subsequent seed-2229 skill fixtures
+            // Exercise replay with the pool removed. The subsequent solo skill fixtures
             // also exercise the ordinary dealer, which puts the human on turn one.
             delete window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
             const replay = Fengsheng.Match.replay(record);
             return record.opening?.firstSeat === first && game.view.players.every(p => p.role) &&
                 JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
         }));
-        await b.evaluate(() => game.start(2229));
+        await b.evaluate(() => window.startSoloFixture());
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.
@@ -2096,6 +2147,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkJinRefill(b);
         await checkJinGift(b);
         await checkEndTurnDiscard(b);
+        await checkCollusion(b);
         await checkPerfumeDraw(b);
         await checkDirectSendAndSwap(b);
         await checkBladeSeal(b);
@@ -2113,14 +2165,14 @@ async function checkCardFaces(frame, regularColumns) {
         // The new-round button can pick up a pool that was built while the page was open.
         await a.evaluate(() => {
             delete window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
-            game.start(2229);
+            window.startSoloFixture();
             document.getElementById('restart').click();
         });
         await a.waitForFunction(() => game.view.openingStatus === 'ready');
         // Keep the same first-seat fixture for the wide and paged hand layouts.
         await a.evaluate(() => {
             window['FengshengOpeningsV' + Fengsheng.currentRulesVersion].sourceHash = 'outdated';
-            game.start(2229);
+            window.startSoloFixture();
         });
         assert.equal(await a.$eval('#openingMode', el => el.textContent), '池待更新');
         await checkWideTable(a);

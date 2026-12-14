@@ -1307,6 +1307,8 @@
             const probing = directOpt?.key.startsWith('use/試探/') || v.prompt?.startsWith('【試探】');
             const targetHint = (p) => {
                 if (!isTarget(p.i)) return '';
+                if (v.rulesVersion >= 74 && v.prompt?.startsWith('【合謀】'))
+                    return '可抽 ' + Math.min(2, p.handCount, this.handLimit - ps[this.seat].handCount) + ' 張';
                 if (probing && (v.rulesVersion >= 63 ? ps[this.seat].usedTurnSkill === '拷問' : p.interrogated)) return '已拷問，僅試探';
                 const count = directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount;
                 return count ? D.intelCountChange('若收下', markedReceipt(p, count, this.campMarks.get(p.i))) : '點此指定';
@@ -1635,14 +1637,14 @@
             let opts = v.options;
             if (this.selected != null && selectedUses.length) {
                 opts = opts.filter((o) => o.card === this.selected || o.key === 'pass');
+            } else if (opts.some((o) => o.target != null && o.key === String(o.target))) {
+                // Target step: seats glow on board, including skills used during discard.
+                opts = opts.filter((o) => o.target == null || o.key !== String(o.target));
             } else if (v.phase === '棄牌' || (me.skills?.includes('調香') && opts.some(o => o.mode === 'discard'))) {
                 opts = opts.filter((o) => o.card == null);
             } else if (v.phase === '佈局' && opts.some((o) => o.mode === 'send')) {
                 // Keep only character active skills in the bar until a hand card is clicked
                 opts = opts.filter((o) => o.card == null || !(me.hand || []).includes(o.card));
-            } else if (opts.some((o) => o.target != null && o.key === String(o.target))) {
-                // Target step: seats glow on board; keep cancel/pass in button bar
-                opts = opts.filter((o) => o.target == null || o.key !== String(o.target));
             }
 
             const frag = document.createDocumentFragment();
