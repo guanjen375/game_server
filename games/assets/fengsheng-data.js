@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -799,10 +799,16 @@
         ...v61Skills,
         拷問: v61Skills.拷問 + '自己的回合內，對每人限一次。'
     };
-    const skills = {
+    const v63Skills = {
         ...v62Skills,
         拷問: '你的【試探】結算後，可隨機抽取對方兩張手牌，再摸兩張牌。每回合一次。',
         英雄本色: '收到普通黑情報時，可在另一人面前放一張黑情報，再摸三張牌。若因此陣亡，仍可放黑。' + autoBurn
+    };
+    const skills = {
+        ...v63Skills,
+        攻守兼備: '用【截獲】、【調虎離山】、【調包】或【退回】成功干擾情報時，每名玩家的回合首次摸三張牌，同一回合之後每次摸兩張牌。',
+        棄卒保帥: v63Skills.棄卒保帥 + '指定他人時，你再摸兩張牌。',
+        血染玫瑰: '自己回合開始時，可在任一人面前放一張玫瑰黑情報，再摸一張牌。每局最多三次。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -888,7 +894,7 @@
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
-            version < 63 ? v62Skills : skills,
+            version < 63 ? v62Skills : version < 72 ? v63Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

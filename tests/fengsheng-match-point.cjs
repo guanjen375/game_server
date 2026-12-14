@@ -100,7 +100,7 @@ class Observed extends Match {
         }
         if (perfume) {
             this.count('perfumePlays');
-            if (!stillPlays({ perfumeDrawCount: 0 })) this.count('forDraw');
+            if (!stillPlays({ perfumeDrawCount: () => 0 })) this.count('forDraw');
         }
     }
 

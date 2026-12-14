@@ -205,6 +205,7 @@
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
         if (version === 60 && p.usedTurnSkill === name && name === '拷問') return '本回合補牌已用';
+        if (name === '攻守兼備' && p.usedTurnSkill === name) return '本回合後續每次摸 2 張';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '血染玫瑰' && p.roseUsesLeft != null)
@@ -363,6 +364,7 @@
             v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn, v.rulesVersion) :
             p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
+            trackedSkill === '攻守兼備' ? '攻守兼備後續 2 張' :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, v.rulesVersion) : p.concealed ? '潛伏' : '亮出';
         const statusText = !p.alive || v.over
             ? ''
@@ -592,6 +594,7 @@
                     '小馬哥存活時，每次發報傳黑或以【英雄本色】放黑，都立即摸一張牌。';
                 $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
+                $('roseDrawRule').hidden = $('refillBonusRule').hidden = $('perfumeRules').hidden = version < 72;
                 $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 if (version >= 55) $('humanOnlyHeroes').textContent += D.factionOnlyBotHeroes(version).join('、') + '限紅、藍陣營選用。';

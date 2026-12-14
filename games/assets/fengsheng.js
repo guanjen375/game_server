@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 71;
+    const currentRulesVersion = 72;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -160,7 +160,6 @@
             if (rulesVersion >= 64) this.opening = opening;
             if (rulesVersion >= 65) this.openingStatus = openingStatus;
             this.handLimit = D.handLimitForVersion(rulesVersion);
-            this.perfumeDrawCount = rulesVersion >= 12 && rulesVersion < 18 ? 3 : 2;
             this.heroicDrawCount = rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
             this.interrogationDrawCount = rulesVersion >= 26 && rulesVersion < 46 ? 3 : 2;
             this.rng = this.seed || 1;
@@ -4182,15 +4181,15 @@
             return value;
         }
 
-        refillBenefit(jin, target, space, tr = this.transit, handSize = q => q.hand.length) {
-            if (this.rulesVersion < 68 || !space) return space;
+        refillBenefit(jin, target, space, tr = this.transit, handSize = q => q.hand.length, count = space) {
+            if (this.rulesVersion < 68 || !count) return count;
             const forecast = this.drawForecast(jin, target, handSize);
             const { seats, income, retained } = forecast;
             const held = this.handLimit - space;
             const blocked = Math.min(space, income) * retained;
-            let value = this.rulesVersion >= 70 ? this.usefulDraws(jin, target, space, space, handSize, forecast) : space - blocked;
+            let value = this.rulesVersion >= 70 ? this.usefulDraws(jin, target, count, space, handSize, forecast) : space - blocked;
             // Marginal chance of finding a particular out. No other hand faces are visible.
-            const find = (rate, already = held) => (1 - rate) ** already - (1 - rate) ** this.handLimit;
+            const find = (rate, already = held) => (1 - rate) ** already - (1 - rate) ** (held + count);
             const afterDraw = Math.min(this.handLimit, held + income);
             const ready = this.atMatchPoint(target, jin.role);
             const teamReady = ready || seats.some(q => this.atMatchPoint(q, jin.role) && this.ally(jin, q));
@@ -4228,12 +4227,19 @@
             return value;
         }
 
-        refillTargetScore(jin, target, space = this.handSpace(target), benefit = this.refillBenefit(jin, target, space)) {
+        refillBonusValue(jin, tr, handSize) {
+            if (this.rulesVersion < 72) return 0;
+            const space = this.handSpace(jin);
+            return this.refillBenefit(jin, jin, space, tr, handSize, Math.min(2, space));
+        }
+
+        refillTargetScore(jin, target, space = this.handSpace(target), benefit = this.refillBenefit(jin, target, space),
+            bonus) {
             if (jin.i === target.i) return benefit + (this.rulesVersion >= 70 ? 0 : 0.1);
             const support = this.isBlocker(jin) ? -1 : 2 * this.allyProb(jin, target) - 1;
             // A mistaken refill can hand a rival their last contest card.
             const risk = this.rulesVersion >= 68 ? this.rivalFinishChance(jin, target) * space : 0;
-            return support * benefit - risk;
+            return support * benefit - risk + (bonus ?? this.refillBonusValue(jin));
         }
 
         refillInterferenceValue(actor, sender, perfumeGain, tr, impact) {
@@ -4250,10 +4256,11 @@
                 const chance = beliefs[sender.i][role];
                 if (!chance) continue;
                 const jin = this.assumedPlayer(sender, role);
+                const bonus = this.refillBonusValue(jin, tr, handSize);
                 let best = -Infinity, pick = 0, gain = 0;
                 for (const [i, q] of candidates.entries()) {
                     const benefit = this.refillBenefit(jin, q, spaces[i], tr, handSize);
-                    const score = this.refillTargetScore(jin, q, spaces[i], benefit);
+                    const score = this.refillTargetScore(jin, q, spaces[i], benefit, bonus);
                     if (score > best) {
                         best = score;
                         pick = i;
@@ -4263,7 +4270,8 @@
                 const target = candidates[pick];
                 const support = target.i === actor.i ? 1 : target.i === sender.i ? utility(role) :
                     this.factions.reduce((sum, r) => sum + beliefs[target.i][r] * utility(r), 0);
-                value += chance * support * gain;
+                // Jin keeps the bonus even when he guesses the recipient's faction wrong.
+                value += chance * (support * gain + (target.i === sender.i ? 0 : utility(role) * bonus));
             }
             if (this.rulesVersion >= 68 && value > 0) {
                 // A cheap intervention can deliberately enable an allied Jin. Don't
@@ -4278,14 +4286,15 @@
             const sender = this.players[tr.sender];
             if (this.rulesVersion < 16 || (this.rulesVersion < 35 && sender.i === actor.i)) return 0;
             const available = this.drawStock + Number(action === '調包' || action === '退回');
-            const gain = this.hasSkill(actor, '攻守兼備') ? Math.min(this.perfumeDrawCount, this.handSpace(actor) + 1, available) : 0;
+            const perfume = this.hasSkill(actor, '攻守兼備') ? this.perfumeDrawCount(actor) : 0;
+            const gain = perfume ? Math.min(perfume, this.handSpace(actor) + 1, available) : 0;
             const helpsSender = sender.i !== actor.i && this.canRefillOnInterference(sender);
             let value = 3 * gain;
             if (this.rulesVersion >= 68) {
                 // The first draw replaces the card spent. Only let the surplus
                 // discount a play that is useful even before 攻守兼備.
                 value = Math.min(3 * Math.max(0, gain - 1), Math.max(0, impact));
-            } else if (this.hasSkill(actor, '調香')) value += 1.5 * (Math.min(this.perfumeDrawCount, available) - gain);
+            } else if (this.hasSkill(actor, '調香')) value += 1.5 * (Math.min(perfume, available) - gain);
             const holder = this.players[tr.holder];
             let dest;
             if (this.rulesVersion >= 45) {
@@ -4721,6 +4730,7 @@
             if (interrogationTurn === this.turnNo && this.hasSkill(p, '拷問')) return '拷問';
             if (p.lastQuickTheftTurn === this.turnNo && this.hasSkill(p, '速譯')) return '速譯';
             if (p.lastQizuTurn === this.turnNo && this.hasSkill(p, '棄卒保帥')) return '棄卒保帥';
+            if (p.lastPerfumeTurn === this.turnNo && this.hasSkill(p, '攻守兼備')) return '攻守兼備';
         }
 
         canRefillOnInterference(sender) {
@@ -4737,16 +4747,20 @@
                     const options = this.alivePlayers().map(q => choice(q.i,
                         q.hero + '（手牌 ' + q.hand.length + '，可補 ' + this.handSpace(q) + ' 張）',
                         this.refillTargetScore(actor, q), { target: q.i }));
-                    const key = yield* this.ask(actor, '【棄卒保帥】選一名存活角色（可選自己），將其手牌補至八張。', options);
+                    const key = yield* this.ask(actor, '【棄卒保帥】選一名存活角色（可選自己），將其手牌補至八張。' +
+                        (this.rulesVersion >= 72 ? '指定他人時，你再摸兩張牌。' : ''), options);
                     if (key == null) return;
                     const target = this.players[Number(key)], count = this.handSpace(target);
+                    const bonus = this.rulesVersion >= 72 && target.i !== actor.i;
                     if (target.i !== actor.i && count > 0) {
                         if (actor.ai) this.observeSupport(actor, target, '棄卒保帥');
                         this.publicClues[actor.i].helpful[target.i] += 0.8 * count;
                     }
                     this.event('skill', actor, actor.hero + '發動【棄卒保帥】，指定' + target.hero + '將手牌補至八張' +
-                        (count ? '（補 ' + count + ' 張）' : '（手牌已滿）'), { skill: '棄卒保帥', target: target.i, targets: [target.i] });
+                        (count ? '（補 ' + count + ' 張）' : '（手牌已滿）') + (bonus ? '，自己再摸兩張牌' : ''),
+                        { skill: '棄卒保帥', target: target.i, targets: [target.i] });
                     yield* this.drawCards(target, count, { refill: true });
+                    if (bonus) yield* this.drawCards(actor, 2);
                     return;
                 }
                 this.announceSkill(actor, '棄卒保帥');
@@ -4813,10 +4827,17 @@
             }
         }
 
+        perfumeDrawCount(actor) {
+            if (this.rulesVersion >= 72) return this.players[actor.i].lastPerfumeTurn === this.turnNo ? 2 : 3;
+            return this.rulesVersion >= 12 && this.rulesVersion < 18 ? 3 : 2;
+        }
+
         *triggerPerfume(actor, actionName) {
             if (!actor.alive || !this.hasSkill(actor, '攻守兼備') || this.winner) return;
             if (this.rulesVersion >= 12) {
-                yield* this.drawForSkill(actor, '攻守兼備', this.perfumeDrawCount);
+                const count = this.perfumeDrawCount(actor);
+                if (this.rulesVersion >= 72) actor.lastPerfumeTurn = this.turnNo;
+                yield* this.drawForSkill(actor, '攻守兼備', count);
                 if (this.rulesVersion < 16) yield* this.giveHandCards(actor, '攻守兼備', 1);
                 return;
             }
@@ -5347,8 +5368,10 @@
                 const targets = this.alivePlayers().filter(q => openingBotKill ? q.ai && q !== actor : kill || rose || q !== actor);
                 if (!targets.length) return;
                 const reserve = this.rulesVersion >= 69 && rose ? this.limitedSkillReserve(actor, skill) : 0;
+                // The bonus only adds a card if it leaves room for the two normal draws.
+                const drawValue = this.rulesVersion >= 72 && rose && this.handSpace(actor) > 2 ? 3 : 0;
                 const opts = targets.map(q => {
-                    let score = this.blackPlacementScore(actor, q, kill || rose) - reserve;
+                    let score = this.blackPlacementScore(actor, q, kill || rose) - reserve + drawValue;
                     if (this.rulesVersion >= 70 && rose && q.hero !== '偽造師' && this.intelCount(q, '黑') < 2) {
                         // An isolated mark takes two further hits. A self-burner
                         // may clear it before the next placement, especially with a pending burn.
@@ -5363,7 +5386,8 @@
                 const needsBurn = !kill && !rose && actor.alive && this.intelCount(actor, '黑') === 2 && this.canAutoBurnReceipt(actor);
                 const hold = this.rulesVersion >= 34 && !needsBurn && opts.every(o => o.score <= 0);
                 opts.push(choice('pass', '不置入黑情報', hold ? 1 : 0));
-                const prompt = rose ? '【血染玫瑰】選一名存活角色（可選自己），直接置入一張玫瑰黑情報（本局剩 ' + actor.roseUsesLeft + ' 次）。' :
+                const prompt = rose ? '【血染玫瑰】選一名存活角色（可選自己），直接置入一張玫瑰黑情報' +
+                    (this.rulesVersion >= 72 ? '，再摸一張牌' : '') + '（本局剩 ' + actor.roseUsesLeft + ' 次）。' :
                     kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色' + (openingBotKill ? '' : '（可選自己）') + '，置入一張只有【愛情】能燒毀的黑情報。' :
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
@@ -5386,6 +5410,7 @@
                 (rose ? '（本局剩 ' + actor.roseUsesLeft + ' 次）' : ''),
                 { skill, target: target.i, targets: [target.i], card: id, placing: true });
             if (this.heroicDrawCount && skill === '英雄本色' && actor.alive) yield* this.drawCards(actor, this.heroicDrawCount);
+            if (this.rulesVersion >= 72 && rose) yield* this.drawCards(actor, 1);
             yield* this.receiveIntel(target, id, actor, { randomTarget: blind });
             return true;
         }

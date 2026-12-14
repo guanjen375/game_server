@@ -489,6 +489,18 @@ async function checkPerfumeDraw(page) {
     await page.click(keep);
     await page.waitForFunction(() => game.view.phase === '佈局');
     assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [...old.slice(1), ...incoming]);
+    await page.evaluate(() => {
+        game.clearPlayback();
+        const g = game.match;
+        g.driver = g.afterInterference(g.players[0], { sender: 0 }, '調包');
+        g.resume();
+        game.refresh(g.view(0), true);
+    });
+    assert.match(await page.$eval('#decision', el => el.textContent), /調香.*至多 3 張/);
+    assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /攻守兼備後續 2 張/);
+    await page.click(keep);
+    await page.waitForFunction(() => !game.running);
+    assert.equal(await page.evaluate(() => game.view.players[0].hand.length), old.length - 1 + incoming.length + 3);
 }
 
 async function checkPrivateProbe(page) {
@@ -1265,15 +1277,15 @@ async function checkRoseUses(page) {
         game.clearPlayback();
         const g = game.match;
         g.players[0].hand = [0, 1];
-        g.pile = [11, 3, 2];
+        g.pile = [12, 11, 3, 2];
         game.refresh(g.view(0), true);
     });
     const action = '#actions [data-choice="skill/血染玫瑰"]';
     assert.match(await page.$eval('#self .skill-uses', el => el.textContent), /血染玫瑰剩 3 次/);
-    assert.match(await page.$eval('#decision', el => el.textContent), /血染玫瑰.*直接置入一張玫瑰黑情報/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /血染玫瑰.*直接置入一張玫瑰黑情報.*再摸一張牌/);
     await page.click('.seat.target[data-seat="1"]');
     await page.waitForFunction(() => !game.running && !game.items.length && game.view.phase === '佈局');
-    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 1, 2, 3]);
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [0, 1, 2, 3, 11]);
     assert.equal(await page.evaluate(() => game.match.cards[game.view.players[1].intel[0]].placedBy), '血染玫瑰');
     assert.equal(await page.$(action), null);
     assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /血染玫瑰剩 2 次/);
@@ -1338,11 +1350,12 @@ async function checkJinRefill(page) {
         const g = game.match, [jin, ally] = g.players;
         jin.hand = [3, 4, 5];
         ally.hand = [9];
+        g.pile = [25, 24, 23, 22, 21, 20, 19, 18, 17, 16];
         g.driver = g.afterInterference(ally, { sender: jin.i, holder: ally.i }, '截獲');
         g.resume();
         game.refresh(g.view(0), true);
     });
-    assert.match(await page.$eval('#decision', el => el.textContent), /選一名存活角色.*補至八張/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /選一名存活角色.*補至八張.*指定他人.*再摸兩張/);
     assert.equal(await page.$('#actions [data-choice^="discard/"]'), null);
     await page.click('#rivals .seat.target[data-seat="1"]');
     await page.waitForFunction(() => !game.running && !game.items.length);
@@ -1350,7 +1363,7 @@ async function checkJinRefill(page) {
         kept: game.match.players[0].hand, filled: game.match.players[1].hand.length,
         target: game.view.events.findLast(e => e.kind === 'skill' && e.skill === '棄卒保帥').target
     }));
-    assert.deepEqual(result, { kept: [3, 4, 5], filled: 8, target: 1 });
+    assert.deepEqual(result, { kept: [3, 4, 5, 23, 24], filled: 8, target: 1 });
 }
 
 async function checkJinGift(page) {
@@ -1888,6 +1901,9 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油試探另一名打醬油時，對方摸一張.*棄哪張由目標決定.*第一張結算的【試探】/);
         assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /【拷問】.*再摸兩張牌。每回合一次。/);
         assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】放黑後摸三張牌/);
+        assert.match(await b.$eval('#roseDrawRule:not([hidden])', el => el.textContent), /每次發動額外摸一張/);
+        assert.match(await b.$eval('#refillBonusRule:not([hidden])', el => el.textContent), /老金再摸兩張/);
+        assert.match(await b.$eval('#perfumeRules:not([hidden])', el => el.textContent), /每名玩家.*首次.*三張.*之後每次摸兩張/);
         assert.match(await b.$eval('#winRules', el => el.textContent), /自己面前紅、藍情報各 5 張.*黑情報少於 3 張.*牌局繼續.*只有紅、藍方能獲勝/);
         assert.ok(await b.$eval('#roundBurnRules', el => el.hidden));
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
@@ -1963,8 +1979,9 @@ async function checkCardFaces(frame, regularColumns) {
         await b.evaluate(() => game.start(1));
         for (const [hero, rule] of [
             ['小馬哥', /英雄本色.*放一張黑情報，再摸三張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次/],
-            ['黑玫瑰', /血染玫瑰.*回合開始.*每局三次/], ['怪盜九九', /傳出情報.*陽謀.*收到普通黑情報/],
-            ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張/],
+            ['黑玫瑰', /血染玫瑰.*回合開始.*再摸一張牌.*每局最多三次/], ['怪盜九九', /傳出情報.*陽謀.*收到普通黑情報/],
+            ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張.*指定他人.*再摸兩張牌/],
+            ['致命香水', /攻守兼備.*每名玩家的回合首次摸三張牌.*之後每次摸兩張牌.*調香/],
             ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌，再摸兩張牌。每回合一次/],
             ['職業殺手', /擊殺.*只有【愛情】能燒毀/],
             ['老槍', /隨機抽取另一人的兩張手牌/], ['大美女', /愛情.*燒毀.*摸兩張牌.*可選自己.*每回合一次/],

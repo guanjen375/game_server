@@ -11007,3 +11007,153 @@ test('v71 private roster weights reproduce the viewer’s odds without identifyi
     [rival.role, g.players[1].role] = [g.players[1].role, rival.role];
     assert.deepEqual(g.predictionFor(g.players[0], false).deals, hidden.roleDeals);
 });
+
+test('v72 攻守兼備 counts successful interference per player turn, including the sender’s own turn', () => {
+    for (const version of [71, 72]) {
+        const g = supportTable(version, '致命香水', '老鬼', '六姐');
+        const [perfume, next] = g.players;
+        perfume.hand = [0, 1, 2];
+        g.pile = D.cards.slice(10, 30).map(c => c.id);
+        const first = version === 72 ? 3 : 2;
+        const interfere = action => beginEffect(g, g.afterInterference(perfume, { sender: g.turn }, action));
+        const draws = () => g.events.filter(e => e.kind === 'draw' && e.seat === perfume.i).map(e => e.count);
+        beginEffect(g, g.canceledCardSkill(perfume, '調包'));
+        assert.equal(g.usedTurnSkill(perfume), undefined);
+        interfere('截獲');
+        assert.match(g.prompt.text, new RegExp('調香.*至多 ' + first + ' 張'));
+        choose(g, perfume, 'pass');
+        assert.equal(g.view(0).players[0].usedTurnSkill, version === 72 ? '攻守兼備' : undefined);
+        interfere('調虎離山');
+        assert.match(g.prompt.text, /調香.*至多 2 張/);
+        choose(g, perfume, 'pass');
+        assert.deepEqual(draws(), [first, 2]);
+        beginEffect(g, g.runTurn(next));
+        assert.equal(g.view(0).players[0].usedTurnSkill, undefined);
+        interfere('退回');
+        assert.match(g.prompt.text, new RegExp('調香.*至多 ' + first + ' 張'));
+        for (let i = 0; i < first; i++) choose(g, perfume, 'discard/' + i);
+        assert.deepEqual(draws(), [first, 2, first]);
+        interfere('調包');
+        assert.match(g.prompt.text, /調香.*至多 2 張/);
+        choose(g, perfume, 'pass');
+        assert.equal(perfume.hand.length, 8);
+    }
+});
+
+test('v72 a capped first 攻守兼備 still consumes the bonus, independently for each copy of the skill', () => {
+    const g = supportTable(72, '致命香水', '千面人', '老鬼');
+    const [p, copy, sender] = g.players;
+    g.setActiveHero(copy, p.hero);
+    p.hand = D.cards.slice(0, 8).map(c => c.id);
+    g.pile = [11, 10, 9, 8];
+    beginEffect(g, g.afterInterference(p, { sender: sender.i }, '調包'));
+    choose(g, p, 'pass');
+    assert.equal(g.events.at(-1).count, 0);
+    assert.equal(g.perfumeDrawCount(p), 2);
+    beginEffect(g, g.afterInterference(copy, { sender: sender.i }, '截獲'));
+    assert.deepEqual(copy.hand, [8, 9, 10]);
+});
+
+test('v72 棄卒保帥 pays Jin after another seat refills, once per turn and subject to his own limit', () => {
+    for (const [version, self, held, full, bonus] of [
+        [71, false, 3, false, 0], [72, false, 3, false, 2], [72, false, 7, false, 1],
+        [72, false, 8, false, 0], [72, false, 3, true, 2], [72, true, 3, false, 0]
+    ]) {
+        const g = jinTable(version, '老鬼');
+        const [jin, ally] = g.players;
+        jin.hand = D.cards.slice(0, held).map(c => c.id);
+        ally.hand = D.cards.slice(8, full ? 16 : 14).map(c => c.id);
+        const target = self ? jin : ally;
+        const deck = D.cards.slice(16, 30).map(c => c.id), start = jin.hand.slice();
+        g.pile = deck.slice().reverse();
+        const count = g.handSpace(target);
+        const trigger = () => beginEffect(g, g.afterInterference(ally, { sender: jin.i }, '截獲'));
+        trigger();
+        choose(g, jin, target.i);
+        assert.equal(target.hand.length, 8);
+        assert.deepEqual(jin.hand, start.concat(self ? deck.slice(0, count) : deck.slice(count, count + bonus)));
+        assert.deepEqual(g.pile, deck.slice(count + bonus).reverse());
+        trigger();
+        assert.equal(g.prompt, null);
+        assert.equal(g.events.filter(e => e.kind === 'skill' && e.skill === '棄卒保帥').length, 1);
+        if (self) assert.deepEqual(g.events.filter(e => e.kind === 'draw').map(e => e.count), [count]);
+    }
+});
+
+test('v72 調香 finishes before the bonus for 棄卒保帥 and does not consume 攻守兼備', () => {
+    const g = jinTable(72, '致命香水');
+    const [jin, perfume] = g.players;
+    perfume.hand = [10, 11, 12, 13, 14, 15, 16];
+    g.pile = [24, 23, 22, 21, 20];
+    beginEffect(g, g.triggerQizu(jin));
+    choose(g, jin, perfume.i);
+    assert.match(g.prompt.text, /調香.*至多 1 張/);
+    assert.equal(jin.hand.length, 6);
+    choose(g, perfume, 'discard/10');
+    assert.deepEqual(perfume.hand.slice(-2), [20, 21]);
+    assert.deepEqual(jin.hand.slice(-2), [22, 23]);
+    assert.equal(g.perfumeDrawCount(perfume), 3);
+});
+
+test('v72 血染玫瑰 grants one draw per placement, separate from normal draws, for three uses only', () => {
+    for (const version of [71, 72]) {
+        const g = supportTable(version, '黑玫瑰', '老鬼', '六姐', '大美女');
+        const [rose] = g.players;
+        g.pile = D.cards.slice(10, 30).map(c => c.id);
+        for (const [i, key] of ['pass', '1', '2', '3', null].entries()) {
+            const before = g.events.length;
+            rose.hand = [];
+            beginEffect(g, g.runTurn(rose));
+            if (key) choose(g, rose, key);
+            assert.equal(rose.roseUsesLeft, Math.max(0, 3 - i));
+            assert.equal(g.phase, '佈局');
+            const draws = g.events.slice(before).filter(e => e.kind === 'draw').map(e => e.count);
+            assert.deepEqual(draws, version === 72 && i > 0 && i < 4 ? [1, 2] : [2]);
+        }
+    }
+});
+
+test('v72 BOTs count usable bonus draws without rewarding pointless interference or overflow', () => {
+    const g = perfumeContest(72, '老鬼');
+    const [, perfume] = g.players;
+    const gain = impact => g.interferenceDrawValue(perfume, g.transit, '調包', impact);
+    assert.equal(gain(0), 0);
+    assert.equal(gain(20), 6);
+    assert.equal(g.usedTurnSkill(perfume), undefined, 'scoring must not spend the first activation');
+    perfume.lastPerfumeTurn = g.turnNo;
+    assert.equal(gain(20), 3);
+    const table = jinTable(72, '老鬼');
+    const [jin, ally] = table.players;
+    const score = () => table.refillTargetScore(jin, ally);
+    const before = score();
+    assert.ok(table.refillBonusValue(jin) > 0);
+    jin.hand.push(30, 31);
+    assert.equal(table.refillBonusValue(jin), 0);
+    assert.ok(score() < before);
+    const roseGame = supportTable(72, '黑玫瑰', '老鬼', '六姐');
+    const [rose] = roseGame.players;
+    const roseScore = () => roseGame.placeBlackIntel(rose, '血染玫瑰').next().value.options.find(o => o.target === 2).score;
+    const extra = roseScore();
+    rose.hand = [0, 1, 2, 3, 4, 5];
+    assert.equal(extra - roseScore(), 3);
+});
+
+test('v72 a recorded game with all three draw bonuses replays the same hands and reports', () => {
+    const opening = {
+        roles: D.roles.slice(),
+        heroes: ['黑玫瑰', '老金', '老鬼', '致命香水', '六姐', '大美女', '老槍', '情報處長'],
+        firstSeat: 0
+    };
+    const g = new Match(botSeats(8), 4, 72, opening);
+    while (g.prompt && !g.winner && g.actions.length < 2000) assert.ok(g.move(g.prompt.seat, g.bot()));
+    assert.ok(g.winner);
+    for (const skill of ['血染玫瑰', '攻守兼備', '棄卒保帥']) {
+        assert.ok(g.events.some(e => e.kind === 'skill' && e.skill === skill &&
+            (skill !== '棄卒保帥' || e.target !== e.seat)), skill);
+    }
+    const replay = Match.replay(g.record());
+    assert.deepEqual(replay.events, g.events);
+    assert.deepEqual(replay.players, g.players);
+    assert.deepEqual(replay.pile, g.pile);
+    assert.equal(replay.rng, g.rng);
+});
