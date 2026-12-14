@@ -465,7 +465,7 @@
             this.items = [];
             this.running = false;
             this.reviewing = false;
-            $('field').classList.remove('reviewing');
+            document.body.classList.remove('reviewing');
         }
 
         reset() {
@@ -911,10 +911,11 @@
             const v = this.view;
             const count = v.events.length, index = this.reportIndex;
             const paused = this.reviewing && !this.running;
-            $('field').classList.toggle('reviewing', this.reviewing);
+            document.body.classList.toggle('reviewing', this.reviewing);
             if ($('undoBtn')) $('undoBtn').disabled = this.reviewing || this.online || !this.undoStack?.length;
             $('stepBackBtn').disabled = this.pending || index < (this.showingEvent ? 1 : 0);
             $('pauseBtn').disabled = this.pending || index < 0;
+            $('pauseBtn').classList.toggle('paused', paused);
             $('pauseBtn').textContent = paused ? '繼續播放' : '暫停';
             if (!this.reviewing) return;
             $('stepForwardBtn').disabled = index >= count - 1;

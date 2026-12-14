@@ -27,15 +27,24 @@
                     <p id="statusLine" class="table-round">八人暗身分局</p>
                 </div>
             </div>
-            <nav class="table-tools" aria-label="牌桌工具">
-                <button id="undoBtn" class="table-tool" type="button" data-solo-only disabled>
-                    <i class="ui-icon i-arrow-counterclockwise" aria-hidden="true"></i>悔牌
+            <div class="table-tools playback-tools" role="group" aria-label="動作回看">
+                <label class="playback-position">
+                    <span id="reviewStep"></span>
+                    <input id="reviewSlider" type="range" min="1" max="1" value="1" aria-label="選擇回看動作" />
+                </label>
+                <button id="stepBackBtn" type="button" class="table-tool" title="回看上一個動作，保留已做的決定" disabled>
+                    <i class="ui-icon i-chevron-left" aria-hidden="true"></i>上一步
                 </button>
+                <button id="pauseBtn" type="button" class="table-tool" disabled>暫停</button>
+                <button id="stepForwardBtn" type="button" class="table-tool">下一步<i class="ui-icon i-chevron-left" aria-hidden="true"></i></button>
+                <button id="goLiveBtn" type="button" class="table-tool hint-tool">回到最新</button>
+            </div>
+            <nav class="table-tools" aria-label="牌桌工具">
                 <button id="rulesBtn" class="table-tool" type="button">
                     <i class="ui-icon i-journal-text" aria-hidden="true"></i>規則
                 </button>
-                <button id="predictionBtn" class="table-tool" type="button" aria-haspopup="dialog" aria-controls="predictionDialog" hidden>
-                    <i class="ui-icon i-people" aria-hidden="true"></i>當前預測身分
+                <button id="predictionBtn" class="table-tool" type="button" aria-label="當前預測身分" aria-haspopup="dialog" aria-controls="predictionDialog" hidden>
+                    <i class="ui-icon i-people" aria-hidden="true"></i><span><span class="prediction-prefix">當前預測</span>身分</span>
                 </button>
                 <details class="table-menu">
                     <summary class="table-tool" aria-label="牌桌選單">
@@ -44,6 +53,7 @@
                     <div class="menu-panel">
                         <button class="table-tool" type="button" data-choose-art aria-haspopup="dialog" aria-controls="artDialog">切換畫風</button>
                         <button id="logBtn" class="table-tool" type="button">電報戰報</button>
+                        <button id="undoBtn" class="table-tool" type="button" data-solo-only disabled>悔牌</button>
                         <button id="newBtn" class="table-tool" type="button">開新局</button>
                     </div>
                 </details>
@@ -143,18 +153,6 @@
                             <h2>我的手牌 <small id="handCount"></small></h2>
                             <span id="myRole"></span>
                             <button id="commandHelp" class="quiet" type="button" aria-haspopup="dialog">操作說明</button>
-                            <div class="playback-tools" role="group" aria-label="動作回看">
-                                <label class="playback-position">
-                                    <span id="reviewStep"></span>
-                                    <input id="reviewSlider" type="range" min="1" max="1" value="1" aria-label="選擇回看動作" />
-                                </label>
-                                <button id="stepBackBtn" type="button" class="quiet" title="回看上一個動作，保留已做的決定" disabled>
-                                    <i class="ui-icon i-chevron-left" aria-hidden="true"></i>上一步
-                                </button>
-                                <button id="stepForwardBtn" type="button" class="quiet">下一步<i class="ui-icon i-chevron-left" aria-hidden="true"></i></button>
-                                <button id="pauseBtn" type="button" class="quiet" disabled>暫停</button>
-                                <button id="goLiveBtn" type="button" class="gold">回到最新</button>
-                            </div>
                             <button id="inspectBtn" type="button" class="quiet" aria-haspopup="dialog">特工檔案</button>
                         </div>
                         <div id="hand" class="hand" aria-label="我的手牌"></div>
@@ -249,7 +247,7 @@
                 <div data-table-settings>
                     <h3>牌桌設定</h3>
                 </div>
-                <p>按手牌區的「暫停」停在目前動作，按「上一步」或「下一步」逐步回看，也可以拖曳進度。「繼續播放」從停下的地方接著播，「回到最新」直接返回牌桌。回看保留所有決定，多人房的其他玩家仍可繼續遊戲。</p>
+                <p>按右上角的「暫停」停在目前動作，按「上一步」或「下一步」逐步回看，也可以拖曳進度。「繼續播放」從停下的地方接著播，「回到最新」直接返回牌桌。回看保留所有決定，多人房的其他玩家仍可繼續遊戲。單人局要撤銷自己的決定，可回到最新進度後在右上角的「選單」按「悔牌」。</p>
                 <label class="setting">
                     關鍵動作顯示時間
                     <select id="majorActionSeconds">

@@ -223,12 +223,79 @@ button:disabled {
     border: 1px solid var(--emblem-border);
     box-shadow: 0 2px 6px #0004;
 }
-.table-header .table-tools { margin-inline-start: auto; }
+.table-header .table-identity { margin-inline-end: auto; }
 #openingMode { font: 650 12px/1.4 system-ui, sans-serif; color: var(--accent); white-space: nowrap; }
 #openingMode[data-status="missing"], #openingMode[data-status="stale"] { color: var(--negative); }
 .table-header .table-tool:disabled { background: var(--surface); color: var(--muted); border-style: dashed; opacity: 1; }
 .table-menu[open] {
     z-index: 12;
+}
+
+/* Keep playback next to the other table tools. On a narrow screen the
+   expanded controls get a row of their own, above the seats. */
+body:has(#battle[hidden]) .playback-tools,
+body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
+.playback-tools::before,
+.reviewing .field .player-zone { display: none; }
+.reviewing .table-identity { flex-shrink: 0; }
+.reviewing .playback-tools { flex-shrink: 1; min-width: 0; justify-content: flex-end; }
+.playback-tools .ui-icon { font-size: 13px; }
+#stepForwardBtn .ui-icon { transform: rotate(180deg); }
+#pauseBtn::before {
+    content: "";
+    width: 10px;
+    height: 13px;
+    border-inline: 3px solid currentColor;
+}
+#pauseBtn.paused::before {
+    width: 0;
+    height: 0;
+    border: 7px solid transparent;
+    border-left: 11px solid currentColor;
+    border-right: 0;
+}
+#pauseBtn:enabled { color: var(--accent); border-color: var(--accent); }
+.playback-position {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: clamp(220px, 23vw, 390px);
+    min-width: 0;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+#reviewSlider { flex: 1; min-width: 0; margin: 0; height: 30px; accent-color: var(--accent); cursor: pointer; }
+@media (max-width: 1199px) {
+    .reviewing .table-header { flex-wrap: wrap; row-gap: 3px; }
+    .reviewing .playback-tools { order: 1; flex-basis: 100%; }
+    .playback-position { flex: 1; max-width: 430px; }
+}
+@media (max-width: 670px) {
+    .table-header .table-tools::before, .prediction-prefix { display: none; }
+    .table-tools > .table-tool, .table-menu summary { padding-inline: 5px; gap: 3px; }
+    .reviewing .playback-tools button { flex-direction: row; min-height: 36px; font-size: 13px; }
+}
+@media (max-width: 510px) {
+    .table-tools > .table-tool, .table-menu summary {
+        flex-direction: column;
+        gap: 3px;
+        min-width: 40px;
+        min-height: 42px;
+        padding: 4px;
+        font-size: 11px;
+    }
+    body:not(.reviewing) #pauseBtn::before { margin-block: 1.5px; }
+    .reviewing .playback-tools button { padding-inline: 4px; }
+    .reviewing .playback-tools .ui-icon, .reviewing #pauseBtn::before { display: none; }
+    .playback-position { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; text-align: center; font-size: 12px; }
+    #reviewSlider { width: 100%; height: 22px; }
+}
+@media (max-width: 374px) {
+    body:has(#battle:not([hidden])):not(.reviewing) .table-round { display: none; }
+    body:has(#battle:not([hidden])):not(.reviewing) #openingMode { display: block; font-size: 11px; }
+    .table-tools > .table-tool, .table-menu summary { min-width: 37px; padding-inline: 2px; }
+    .reviewing .playback-tools button { font-size: 12px; }
 }
 
 /* Draft View */
@@ -1071,26 +1138,6 @@ button:disabled {
 .hand-heading h2 { margin: 0 auto 0 0; font: 750 18px var(--serif); }
 .hand-heading h2 small { padding-left: 4px; color: var(--muted); font: 500 14px system-ui, sans-serif; }
 #myRole { font-size: 13px; color: var(--muted); }
-.playback-tools, .playback-position, .playback-tools button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    white-space: nowrap;
-}
-.playback-tools button { padding: 2px 7px; font-size: 14px; }
-.playback-tools button:disabled { color: var(--muted); opacity: .6; }
-.playback-tools .ui-icon { font-size: 11px; }
-#stepForwardBtn .ui-icon { transform: rotate(180deg); }
-#stepBackBtn:enabled, #stepForwardBtn:enabled { color: var(--accent); border-color: var(--accent); }
-.field:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
-.field.reviewing .hand-heading > :not(.playback-tools), .field.reviewing .hand { display: none; }
-.field.reviewing .player-zone { display: block; }
-.field.reviewing .hand-heading { margin-block: 2px; padding: 5px; }
-.reviewing .playback-tools { width: 100%; max-width: 920px; margin: auto; }
-.reviewing .playback-tools button { min-height: 36px; padding: 4px 12px; }
-.playback-position { flex: 1; min-width: 0; gap: 10px; color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
-#reviewSlider { flex: 1; min-width: 0; margin: 0; height: 26px; accent-color: var(--accent); cursor: pointer; }
 .reviewing #phaseTag { background: var(--mark); color: var(--mark-ink); }
 .reviewing #decision { font-size: clamp(15px, 1.2vw, 19px); line-height: 1.55; }
 .reviewing .action-feed :is(.current-action, #currentUse) { display: none; }
@@ -1580,10 +1627,6 @@ button.prediction-status {
     .phase-strip > span { padding: 2px 4px; }
     .table-meta { column-gap: 4px; }
     #myRole { display: none; }
-    .hand-heading { column-gap: 5px; }
-    .reviewing .playback-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .playback-position { grid-column: 1 / -1; }
-    .reviewing .playback-tools button { padding-inline: 0; gap: 2px; }
 }
 @media (max-width: 670px) and (orientation: portrait) {
     .filters { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
@@ -1725,10 +1768,6 @@ button.prediction-status {
     .table-meta > :is(#round, #deck) { flex: none; white-space: nowrap; }
 }
 @media (max-width: 374px) {
-    .hand-heading :is(#stepBackBtn, #pauseBtn, #inspectBtn), .brief-commands #commandHelp { font-size: 12px; padding-inline: 4px; }
-    .brief-commands #handCount { display: none; }
-    .hand-heading #stepBackBtn .ui-icon, .hand-heading #stepForwardBtn .ui-icon { display: none; }
-    .reviewing .playback-tools button { font-size: 13px; }
     .field:has(.desk-zone[popover]) #deskSummary { padding-inline: 3px; font-size: 12px; line-height: 1.3; }
     .desk-more { position: absolute; clip-path: inset(50%); }
     #deskSummary::after { content: ' ›'; }
@@ -1787,13 +1826,6 @@ button.prediction-status {
 .compact-hand .hand .fs-card-body { padding-block: 3px; }
 @media (max-width: 670px) and (max-height: 420px) and (orientation: landscape) {
     .draft-shell { padding: 4px 8px; }
-    .compact-hand .hand-heading h2 { display: none; }
-    .compact-hand:not(.reviewing) .playback-tools { gap: 2px; }
-    .compact-hand:not(.reviewing) .playback-tools button { font-size: 12px; padding: 1px; flex: 1; }
-    .compact-hand .playback-tools .ui-icon { display: none; }
-    .field.reviewing .playback-tools { display: flex; }
-    .field.reviewing .playback-tools button { min-height: 30px; padding-inline: 6px; font-size: 12px; }
-    .field.reviewing .hand-heading { padding-block: 1px; }
     .reviewing #decision { font-size: 13px; }
     .draft-head { margin-bottom: 4px; }
     .draft-grid { gap: 4px; }

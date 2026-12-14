@@ -322,7 +322,7 @@ function soloDecision(page) {
 async function checkDecisionReview(page) {
     const before = await soloDecision(page);
     const latest = await page.evaluate(() => game.view.events.at(-1));
-    await checkViewport(page, ['#stepBackBtn', '#pauseBtn']);
+    await checkViewport(page, ['.table-header #stepBackBtn', '.table-header #pauseBtn', '#predictionBtn', '.table-menu summary']);
     await page.click('#stepBackBtn');
     // The decision has replaced the last action, so show that action first.
     assert.equal(await page.$eval('#decision', el => el.textContent), latest.text);
@@ -377,9 +377,10 @@ async function checkPauseAndStep(page) {
     assert.equal(await page.$eval('#transitPanel', el => el.hidden), true);
     assert.equal(await page.$('#center .lane-item'), null);
     const size = page.viewport();
-    for (const [width, height] of [[320, 568], [568, 320], [390, 844]]) {
+    for (const [width, height] of [[320, 568], [568, 320], [390, 844], [1280, 800]]) {
         await page.setViewport({ ...size, width, height });
-        await checkViewport(page, ['#reviewSlider', '#pauseBtn', '#stepBackBtn', '#stepForwardBtn', '#goLiveBtn']);
+        await checkViewport(page, ['.table-header #reviewSlider', '.table-header #pauseBtn', '.table-header #stepBackBtn',
+            '.table-header #stepForwardBtn', '.table-header #goLiveBtn', '.table-menu summary', '#predictionBtn']);
     }
     await page.setViewport(size);
     // Let the original animation and timer expire. Neither may advance the match.
@@ -397,6 +398,14 @@ async function checkPauseAndStep(page) {
     // Rejoin live play before the existing undo test.
     await page.click('#goLiveBtn');
     assert.equal(await page.$eval('#undoBtn', el => el.disabled), false);
+}
+
+async function undoFromMenu(page) {
+    assert.equal(await page.$eval('#undoBtn', el => el.checkVisibility()), false);
+    await page.click('.table-menu summary');
+    await checkViewport(page, ['.table-menu .menu-panel #undoBtn']);
+    await page.click('#undoBtn');
+    assert.equal(await page.$eval('.table-menu', el => el.open), false);
 }
 
 async function checkUndo(page) {
@@ -455,7 +464,7 @@ async function checkEndTurnDiscard(page) {
     await page.click(confirm);
     await page.waitForFunction(() => !game.running && game.view.phase === '棄牌');
     assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), hand.slice(1));
-    await page.click('#undoBtn');
+    await undoFromMenu(page);
     assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), hand);
     await page.click('#actions [data-choice="pass"]');
     assert.equal(await page.evaluate(() => game.match.turnNo), 2);
@@ -934,7 +943,7 @@ async function checkSpentSkill(page) {
     await page.click('#inspectBtn');
     assert.match(await page.$eval('#detail .skill-list', (e) => e.textContent), /鬼手（已使用）.*城府.*摸兩張牌/);
     await page.click('#detailDialog [data-close]');
-    await page.click('#undoBtn');
+    await undoFromMenu(page);
     await page.waitForSelector('#actions [data-choice="skill/鬼手"]');
     assert.equal(await page.$('#self .skill-spent'), null);
     await page.setViewport(previous);
@@ -1865,6 +1874,7 @@ async function checkCardFaces(frame, regularColumns) {
 
         // 2. Solo eight-seat mode + mobile layout + hidden identities + direct card-play flow
         await b.goto(base + '/fengsheng?solo=1');
+        assert.equal(await b.$eval('.playback-tools', el => el.getClientRects().length), 0);
         await checkArtStyles(b);
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
@@ -2138,6 +2148,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.ok(await guest.evaluate(() => !game.view.showAllFactions));
         assert.equal(await guest.evaluate(() => document.documentElement.dataset.fengshengArt), 'return');
         await host.click('.table-menu summary');
+        assert.equal(await host.$eval('#undoBtn', el => el.getClientRects().length), 0);
         await host.click('.menu-panel [data-choose-art]');
         await host.click('#artDialog [value="blacklist"]');
         await host.click('#artDialog [data-close]');
