@@ -312,6 +312,93 @@ async function checkCampMarks(page) {
     assert.deepEqual(await raw(), before);
 }
 
+function soloDecision(page) {
+    return page.evaluate(() => ({
+        record: game.match.record(), rng: game.match.rng, prompt: game.match.prompt,
+        selection: game.selected, undo: game.undoStack, marks: [...game.campMarks]
+    }));
+}
+
+async function checkDecisionReview(page) {
+    const before = await soloDecision(page);
+    const latest = await page.evaluate(() => game.view.events.at(-1));
+    await checkViewport(page, ['#stepBackBtn', '#pauseBtn']);
+    await page.click('#stepBackBtn');
+    // The decision has replaced the last action, so show that action first.
+    assert.equal(await page.$eval('#decision', el => el.textContent), latest.text);
+    assert.equal(await page.$eval('#stepForwardBtn', el => el.disabled), true);
+    assert.equal(await page.$('#actions button, #hand [data-card], .seat.target'), null);
+    await page.click('#stepBackBtn');
+    assert.equal(await page.evaluate(() => game.presentedId), await page.evaluate(() => game.view.events.at(-2).id));
+    await page.click('#stepForwardBtn');
+    assert.equal(await page.evaluate(() => game.presentedId), latest.id);
+    await page.$eval('#reviewSlider', el => {
+        el.value = el.min;
+        el.dispatchEvent(new Event('input'));
+    });
+    assert.equal(await page.$eval('#stepBackBtn', el => el.disabled), true);
+    assert.equal(await page.evaluate(() => game.historyEvents().length), 1);
+    assert.match(await page.$eval('#self .seat-title', el => el.textContent), /手牌 3/);
+    await page.evaluate(() => {
+        game.choose({ key: game.view.options[0].key });
+        game.undo();
+    });
+    assert.deepEqual(await soloDecision(page), before);
+    await page.click('#goLiveBtn');
+    assert.deepEqual(await soloDecision(page), before);
+    assert.ok(await page.$('#actions [data-clear]'));
+    assert.equal(await page.$eval('#hand [aria-pressed=true]', el => Number(el.dataset.card)), before.selection);
+
+    // A report may finish while the prediction dialog is still open.
+    await page.click('#stepBackBtn');
+    await page.click('#stepBackBtn');
+    assert.equal(await page.evaluate(() => {
+        document.getElementById('pauseBtn').click();
+        document.getElementById('predictionBtn').click();
+        return game.reviewing && game.running && !document.querySelector('#predictionRows [data-mark-seat]');
+    }), true);
+    await page.waitForFunction(() => !game.reviewing && !game.running);
+    assert.ok(await page.$('#predictionRows [data-mark-seat]'));
+    await page.click('#predictionDialog [data-close]');
+    assert.deepEqual(await soloDecision(page), before);
+}
+
+async function checkPauseAndStep(page) {
+    const before = await soloDecision(page);
+    const [previous, sent] = await page.evaluate(() => game.view.events.slice(game.reportIndex - 1, game.reportIndex + 1));
+    assert.equal(sent.kind, 'transmit');
+    await page.click('#pauseBtn');
+    assert.equal(await page.$eval('#pauseBtn', el => el.textContent), '繼續播放');
+    assert.equal(await page.$eval('#undoBtn', el => el.disabled), true);
+    assert.equal(await page.$eval('#decision', el => el.textContent), sent.text);
+    assert.ok(await page.$('#center .lane-item'));
+    await page.click('#stepBackBtn');
+    assert.equal(await page.$eval('#decision', el => el.textContent), previous.text);
+    assert.equal(await page.$eval('#transitPanel', el => el.hidden), true);
+    assert.equal(await page.$('#center .lane-item'), null);
+    const size = page.viewport();
+    for (const [width, height] of [[320, 568], [568, 320], [390, 844]]) {
+        await page.setViewport({ ...size, width, height });
+        await checkViewport(page, ['#reviewSlider', '#pauseBtn', '#stepBackBtn', '#stepForwardBtn', '#goLiveBtn']);
+    }
+    await page.setViewport(size);
+    // Let the original animation and timer expire. Neither may advance the match.
+    await new Promise(resolve => setTimeout(resolve, 4200));
+    assert.deepEqual(await page.evaluate(() => [game.running, game.reviewing, game.presentedId]), [false, true, previous.id]);
+    assert.deepEqual(await soloDecision(page), before);
+    await page.click('#pauseBtn');
+    assert.deepEqual(await page.evaluate(() => [game.running, game.presentedId]), [true, sent.id]);
+    assert.equal(await page.$eval('#transitPanel', el => el.hidden), false);
+    await page.click('#pauseBtn');
+    assert.equal(await page.$eval('#decision', el => el.textContent), sent.text);
+    await page.click('#stepBackBtn');
+    await page.click('#pauseBtn');
+    assert.deepEqual(await soloDecision(page), before);
+    // Rejoin live play before the existing undo test.
+    await page.click('#goLiveBtn');
+    assert.equal(await page.$eval('#undoBtn', el => el.disabled), false);
+}
+
 async function checkUndo(page) {
     const result = await page.evaluate(() => {
         game.undo();
@@ -1461,6 +1548,29 @@ async function checkRoomPlayback(frame) {
         assert.ok(s.ms >= ms - 60 && s.ms < ms + 1200, 'expected ' + ms + ' ms, saw ' + s.ms);
     }
     assert.equal(await frame.$eval('#transitPanel', (box) => !box.hidden), true);
+    await frame.click('#pauseBtn');
+    await frame.click('#stepBackBtn');
+    await frame.click('#stepBackBtn');
+    const paused = await frame.evaluate(() => {
+        const at = game.historyEvents()[0];
+        const seat = at.target;
+        return [at.id, at.kind, document.querySelector('.seat[data-seat="' + seat + '"] .identity').textContent,
+            game.historyEvents().some(e => e.id > at.id), game.eventIntel().holder === seat];
+    });
+    assert.deepEqual(paused.slice(1), ['transmit', '偏藍 >99.99%', false, true]);
+    const newest = await frame.evaluate(() => {
+        const v = game.view;
+        const next = { ...v.events.at(-1), id: game.lastId + 1, kind: 'turn', seat: game.seat, text: '下一回合' };
+        game.syncRoom({ ...v, events: v.events.concat(next), turn: [game.seat] }, game.seat);
+        return next.id;
+    });
+    assert.equal(await frame.evaluate(() => game.presentedId), paused[0]);
+    assert.equal(await frame.$eval('#deck', el => el.textContent), '輪到你操作');
+    assert.equal(await frame.$('#actions button'), null);
+    await frame.click('#stepForwardBtn');
+    assert.equal(await frame.evaluate(() => game.historyEvents()[0].kind), 'reject');
+    await frame.click('#goLiveBtn');
+    assert.deepEqual(await frame.evaluate(() => [game.presentedId, game.reviewing, game.running]), [newest, false, false]);
     console.log('Room playback intervals in milliseconds:', samples.map((s) => Math.round(s.ms)).join(', '));
 }
 
@@ -1913,6 +2023,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.waitForSelector('#actions [data-clear]');
         assert.equal(await b.$eval('#inspectBtn', (el) => el.textContent), '選牌詳情');
         const selected = await b.$eval('#hand [aria-pressed=true]', (el) => el.dataset.card);
+        await checkDecisionReview(b);
         await b.click('#rivals [data-mark-seat="1"]');
         await b.click('#campDialog [data-mark="潛伏戰線"]');
         assert.equal(await b.$eval('#hand [aria-pressed=true]', el => el.dataset.card), selected);
@@ -1931,6 +2042,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.waitForFunction(() => game.view.events.some((e) =>
             e.kind === 'transmit' && game.presentedId === e.id && document.getElementById('decision').textContent === e.text
         ));
+        await checkPauseAndStep(b);
         await checkUndo(b);
         await checkSpentSkill(b);
         await checkLove(b);

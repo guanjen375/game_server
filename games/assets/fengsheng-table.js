@@ -13,6 +13,7 @@
     const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult', 'skillProgress']);
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
+    const useEvents = new Set(['card', 'response', 'transmit', 'swap']);
     const draftPacks = ['所有角色'];
     const predictionPercent = new Intl.NumberFormat('zh-TW', { style: 'percent', maximumFractionDigits: 2 });
     const immediateResults = { 截獲: 'intercept', 調虎離山: 'lure', 退回: 'redirect', 破譯: 'decrypt' };
@@ -399,7 +400,8 @@
             '"></span></span>' +
             '<span class="seat-main">' +
             '<span class="seat-top">' +
-            (canMarkCamp(p, v, me) ? campButton(p, prediction, mark) : roleBadge(p.role, prediction?.label)) +
+            (canMarkCamp(p, v, me) && !v.reviewing ? campButton(p, prediction, mark) :
+                roleBadge(p.role, mark ? '標記・' + D.camps[mark] : prediction?.label)) +
             '<span class="stealth-pill' +
             (p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') +
@@ -462,6 +464,8 @@
             for (const animation of $('eventProgress').getAnimations()) animation.cancel();
             this.items = [];
             this.running = false;
+            this.reviewing = false;
+            $('field').classList.remove('reviewing');
         }
 
         reset() {
@@ -549,6 +553,7 @@
         refresh(v, rejoining = false) {
             this.cards = tableFaces(v);
             if (v.rulesVersion >= 7) v = { ...v, events: reportEvents(v, this.cards) };
+            if (this.reviewing && this.view?.decision !== v.decision) this.selected = null;
             this.view = v;
             $('predictionBtn').hidden = !v.rolePredictions;
             if (!v.rolePredictions && $('predictionDialog').open) $('predictionDialog').close();
@@ -659,7 +664,7 @@
                     (version >= 35 ? '抽完即換上一副洗好的 ' + deck.length + ' 張新牌，棄牌留在棄牌堆。' : '');
             }
             this.pending = false;
-            this.selected = null;
+            if (!this.reviewing) this.selected = null;
             if (v.phase === '選將') {
                 this.renderDraft();
                 if ($('predictionDialog').open) this.renderPredictions();
@@ -670,22 +675,16 @@
             $('battle').hidden = false;
             const freshEvents = v.events.filter((e) => e.id > this.lastId);
             this.lastId = v.events.at(-1)?.id || 0;
+            if (this.reviewing) {
+                // A room keeps advancing. A paused reader stays on the same report.
+                if (this.running) this.items.push(...freshEvents);
+                this.renderPlaybackTools();
+                return;
+            }
             if (rejoining) {
                 this.items = [];
-                const recent = [];
-                for (let i = v.events.length - 1; i >= 0 && recent.length < 4; i--) {
-                    const ev = v.events[i];
-                    if (ev.kind === 'turn') break;
-                    if (laneEvents.has(ev.kind)) recent.unshift(ev);
-                }
-                this.lane = recent;
-                this.renderLane();
-                const latest = v.events.at(-1);
-                this.presentedId = latest?.id || 0;
-                this.renderNotice(latest);
-            } else {
-                this.items.push(...freshEvents);
-            }
+                this.restoreReport(v.events.length - 1);
+            } else this.items.push(...freshEvents);
             if ($('predictionDialog').open) this.renderPredictions();
             this.renderBoard();
             if (!this.running) this.drain();
@@ -694,7 +693,7 @@
         choose(move) {
             if (
                 this.pending ||
-                this.running ||
+                this.showingEvent ||
                 !this.view ||
                 this.view.over ||
                 !this.view.turn.includes(this.seat)
@@ -731,7 +730,7 @@
         async chooseCardTarget(cardKey, targetKey) {
             if (
                 this.pending ||
-                this.running ||
+                this.showingEvent ||
                 !this.view ||
                 this.view.over ||
                 !this.view.turn.includes(this.seat)
@@ -768,7 +767,7 @@
         }
 
         async switchHandCard(id) {
-            if (this.pending || this.running || !this.view) return;
+            if (this.pending || this.showingEvent || !this.view) return;
             if (this.online) {
                 this.pending = true;
                 try {
@@ -789,7 +788,7 @@
         }
 
         undo() {
-            if (this.online || !this.match || !this.undoStack?.length) return;
+            if (this.reviewing || this.online || !this.match || !this.undoStack?.length) return;
             const wasOver = this.scored || !!this.match.winner;
             const targetLen = this.undoStack.pop();
             this.clearPlayback();
@@ -817,7 +816,7 @@
             clearTimeout(this.botTimer);
             if (
                 this.online ||
-                this.running ||
+                this.showingEvent ||
                 document.querySelector('dialog[open]:not([data-live-report])') ||
                 !this.match?.prompt ||
                 this.match.winner ||
@@ -826,7 +825,7 @@
                 return;
             const g = this.match;
             this.botTimer = setTimeout(() => {
-                if (this.match !== g || !g.prompt || g.prompt.seat === 0) return;
+                if (this.match !== g || this.showingEvent || !g.prompt || g.prompt.seat === 0) return;
                 g.move(g.prompt.seat, g.bot());
                 this.refresh(g.view(0));
             }, 0);
@@ -868,7 +867,7 @@
                     )
                     .finished.catch(() => {});
                 banner.remove();
-            } else if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response' || e.kind === 'swap') {
+            } else if (useEvents.has(e.kind)) {
                 const fromEl = seatEl(e.seat);
                 const desk = $('deskZone');
                 const deskTarget = desk.getClientRects().length ? desk : $('deskSummary');
@@ -898,6 +897,77 @@
             }
         }
 
+        get showingEvent() {
+            return this.reviewing || this.running || this.items.length > 0;
+        }
+
+        // Resolved cards can merge several events. Step through the same rows
+        // that the player saw in the log, never through Match.actions.
+        get reportIndex() {
+            return this.view.events.findLastIndex(e => e.id <= this.presentedId);
+        }
+
+        renderPlaybackTools() {
+            const v = this.view;
+            const count = v.events.length, index = this.reportIndex;
+            const paused = this.reviewing && !this.running;
+            $('field').classList.toggle('reviewing', this.reviewing);
+            if ($('undoBtn')) $('undoBtn').disabled = this.reviewing || this.online || !this.undoStack?.length;
+            $('stepBackBtn').disabled = this.pending || index < (this.showingEvent ? 1 : 0);
+            $('pauseBtn').disabled = this.pending || index < 0;
+            $('pauseBtn').textContent = paused ? '繼續播放' : '暫停';
+            if (!this.reviewing) return;
+            $('stepForwardBtn').disabled = index >= count - 1;
+            $('reviewStep').textContent = '回看 ' + (index + 1) + ' / ' + count;
+            $('reviewSlider').max = count;
+            $('reviewSlider').value = index + 1;
+            $('reviewSlider').setAttribute('aria-valuetext', '第 ' + (index + 1) + ' 步，共 ' + count + ' 步');
+            $('phaseTag').textContent = paused ? '已暫停' : '回看中';
+            $('deck').textContent = this.online && v.turn.includes(this.seat) ? '輪到你操作' : '回看模式';
+        }
+
+        restoreReport(index) {
+            const events = this.view.events, event = events[index];
+            this.presentedId = event?.id || 0;
+            this.lane = [];
+            let use;
+            for (let i = index; i >= 0 && events[i].kind !== 'turn'; i--) {
+                const e = events[i];
+                if (!use && useEvents.has(e.kind)) use = e;
+                if (laneEvents.has(e.kind) && this.lane.length < 4) this.lane.unshift(e);
+                if (use && this.lane.length === 4) break;
+            }
+            this.renderLane();
+            this.renderNotice(event);
+            $('currentUse').hidden = !use;
+            $('useText').textContent = use?.text || '';
+            this.renderInterval(event);
+        }
+
+        seekReport(index) {
+            if (this.pending || !this.boardReady || !this.view.events[index]) return;
+            // Invalidate any waiting animation and prevent its finally block
+            // from starting another BOT turn. The actual match stays intact.
+            if (!this.reviewing || this.running) this.clearPlayback();
+            this.reviewing = true;
+            this.lastShownAt = null;
+            this.restoreReport(index);
+            this.renderBoard();
+        }
+
+        continueReports(toLatest = false) {
+            if (!this.reviewing) return;
+            const events = this.view.events;
+            if (toLatest) {
+                this.clearPlayback();
+                this.restoreReport(events.length - 1);
+            } else {
+                this.items = events.slice(this.reportIndex + 1);
+            }
+            this.lastShownAt = null;
+            this.drain();
+        }
+
         async drain() {
             const token = this.epoch;
             this.running = true;
@@ -919,7 +989,9 @@
             } finally {
                 if (this.epoch === token) {
                     this.running = false;
+                    this.reviewing = false;
                     this.renderBoard();
+                    if ($('predictionDialog').open) this.renderPredictions();
                     if (this.view.over && !this.scored) {
                         this.scored = true;
                         if (!this.online) window.GameRecorder?.end();
@@ -932,30 +1004,23 @@
 
         present(e) {
             const now = performance.now();
-            if (this.lastShownAt != null) {
-                const seconds = (now - this.lastShownAt) / 1000;
-                this.intervals.set(e.id, seconds);
-                $('actionInterval').textContent = '間隔 ' + seconds.toFixed(1) + ' 秒';
-                $('actionInterval').hidden = false;
-            }
+            if (this.lastShownAt != null && (!this.reviewing || !this.intervals.has(e.id)))
+                this.intervals.set(e.id, (now - this.lastShownAt) / 1000);
             this.lastShownAt = now;
             this.presentedId = e.id;
+            this.renderInterval(e);
+            this.renderPlaybackTools();
             if ($('predictionDialog').open) this.renderPredictions();
             if (this.rulesVersion >= 7) {
                 this.renderTransit();
                 this.renderSeats();
             }
-            renderResponseOrder(e.responseOrder);
-            if (e.phase) renderPhases(e.phase, e.responsePhase, this.rulesVersion);
+            this.renderEventCaption(e);
             this.renderNotice(e);
-            $('decision').textContent = e.text;
-            if (e.kind === 'card' || e.kind === 'transmit' || e.kind === 'response' || e.kind === 'swap') {
+            if (useEvents.has(e.kind)) {
                 $('currentUse').hidden = false;
                 $('useText').textContent = e.text;
             }
-            $('round').textContent = turnLabel(e);
-            if (e.kind === 'turn') $('statusLine').textContent = this.tableTitle + ' · ' + this.view.players[e.seat].hero + '回合';
-            if (e.kind === 'deal') $('statusLine').textContent = this.tableTitle;
             if ($('logDialog').open) {
                 const history = $('history');
                 history.querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -963,6 +1028,22 @@
                 history.prepend(this.historyRow(e));
                 $('copyHistory').disabled = false;
             }
+        }
+
+        renderInterval(e) {
+            const seconds = this.intervals.get(e?.id);
+            $('actionInterval').hidden = seconds == null;
+            $('actionInterval').textContent = seconds == null ? '' : '間隔 ' + seconds.toFixed(1) + ' 秒';
+        }
+
+        renderEventCaption(e) {
+            renderResponseOrder(e.responseOrder);
+            if (e.phase) renderPhases(e.phase, e.responsePhase, this.rulesVersion);
+            $('decision').textContent = e.text;
+            $('round').textContent = turnLabel(e);
+            if (this.reviewing) $('statusLine').textContent = this.tableTitle + ' · 回看中';
+            else if (e.kind === 'turn') $('statusLine').textContent = this.tableTitle + ' · ' + this.view.players[e.seat].hero + '回合';
+            else if (e.kind === 'deal') $('statusLine').textContent = this.tableTitle;
         }
 
         renderNotice(event) {
@@ -985,7 +1066,7 @@
 
         renderLane() {
             const el = $('center');
-            const ps = this.view?.players || [];
+            const ps = this.reviewing ? this.view.players.map(p => this.seatAtEvent(p)) : this.view?.players || [];
             const nodes = this.lane.slice().reverse().map((e, idx) => {
                 const wrap = document.createElement('div');
                 wrap.className = 'lane-item' + (idx ? ' is-past' : '');
@@ -1163,13 +1244,16 @@
             if (!state) return { ...p, probeResult };
             const hero = state.hero ?? p.originalHero ?? p.hero;
             const role = p.i === this.seat || this.view.showAllFactions ? p.role : state.role;
+            // The deal notice precedes the silent three-card draw.
+            const first = this.view.events[0];
+            const handCount = first?.kind === 'deal' && first.id === this.presentedId ? 3 : state.handCount;
             const counts = { 紅: 0, 藍: 0, 黑: 0 };
             for (const id of state.intel) counts[this.cards[id].color]++;
             if (hero === '偽造師') {
                 counts.己色 = counts.黑;
                 counts.黑 = 0;
             }
-            return { ...p, ...state, hero, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
+            return { ...p, ...state, hero, handCount, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
                 sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, usedTurnSkill: state.usedTurnSkill,
                 roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
                 usedDisguise: state.usedDisguise, roseBurnPending: state.roseBurnPending,
@@ -1179,17 +1263,19 @@
         renderSeats() {
             let v = this.view;
             if (!this.boardReady || !v) return;
-            const playing = this.running || this.items.length > 0;
+            const playing = this.showingEvent;
             if (playing && v.publicSeatHistory) {
                 const players = v.players.map((p) => this.seatAtEvent(p));
                 const tr = this.eventIntel();
                 const turn = v.events.findLast((e) => e.kind === 'turn' && e.id <= this.presentedId);
-                v = { ...v, players, transit: tr?.received ? null : tr, turn: [], active: turn?.seat,
+                const lockedSeats = v.events.filter(e => e.id >= (turn?.id || 0) && e.id <= this.presentedId &&
+                    (e.kind === 'lock' || (e.kind === 'transmit' && e.locked && !e.interceptOnly))).map(e => e.target);
+                v = { ...v, players, lockedSeats, reviewing: this.reviewing, transit: tr?.received ? null : tr, turn: [], active: turn?.seat,
                     over: !!v.events.find((e) => e.kind === 'victory' && e.id <= this.presentedId),
                     luredSeats: players.filter((p) => p.lured).map((p) => p.i) };
             }
             const ps = v.players;
-            if (this.campMarks.size) {
+            if (this.campMarks.size && !this.reviewing) {
                 // New hard evidence (such as a probe or a death) takes priority.
                 // Keep independent marks when one is contradicted.
                 const priorSize = this.campMarks.size;
@@ -1279,7 +1365,7 @@
         renderTransit() {
             const v = this.view;
             const box = $('transitPanel');
-            const playing = this.running || this.items.length > 0;
+            const playing = this.showingEvent;
             const modern = this.rulesVersion >= 7;
             const frame = modern && this.eventIntel();
             const choices = !playing && this.selected != null ? v.options.filter((o) => o.card === this.selected && o.preview) : [];
@@ -1294,8 +1380,9 @@
             }
             box.hidden = false;
             const color = this.cards[tr.cardId]?.color || tr.publicColor;
+            const recipient = v.players[tr.holder];
             $('deskStatus').textContent = (option ? '預覽 · ' : '') + (tr.received ? '已收件 ' : '收件人 ') +
-                v.players[tr.holder].hero + ' · ' + (D.colorLabel(color) || D.unknownColor);
+                (playing ? this.seatAtEvent(recipient) : recipient).hero + ' · ' + (D.colorLabel(color) || D.unknownColor);
             const cEl = cardNode(this.cards[tr.cardId], { compact: true, inspect: true, delivery: tr.delivery });
             if (modern) {
                 box.replaceChildren(this.intelDetails(tr, option), cEl);
@@ -1353,7 +1440,7 @@
         }
 
         intelDetails(tr, preview) {
-            const ps = this.view.players;
+            const ps = this.showingEvent ? this.view.players.map(p => this.seatAtEvent(p)) : this.view.players;
             const holder = ps[tr.holder];
             const name = (i) => i === this.seat ? '你（' + ps[i].hero + '）' : ps[i].hero;
             const color = this.cards[tr.cardId]?.color || tr.publicColor;
@@ -1387,8 +1474,7 @@
             const intel = field('情報', (before ? before + ' → ' : '') + D.intelNature(color), 'intel');
             if (color) intel.dataset.intelColor = color;
             if (color && tr.count) {
-                const subject = this.running || this.items.length ? this.seatAtEvent(holder) : holder;
-                const projected = markedReceipt(subject, tr.count, this.campMarks.get(holder.i));
+                const projected = markedReceipt(holder, tr.count, this.campMarks.get(holder.i));
                 const count = field(tr.received ? '收下時的張數' : '收下後的張數',
                     D.intelCountChange(holder.i === this.seat ? '你' : holder.hero, projected), 'count');
                 if (projected.before === 2) count.classList.add('third-intel');
@@ -1440,10 +1526,19 @@
         renderBoard() {
             const v = this.view;
             if (!v || v.phase === '選將') return;
-            if ($('undoBtn')) $('undoBtn').disabled = this.online || !this.undoStack?.length;
+            this.renderPlaybackTools();
             const me = v.players[this.seat];
             this.renderSeats();
             this.renderTransit();
+            if (this.reviewing) {
+                // The public history records hand sizes, not the private faces
+                // or pile counts at intermediate points in a room update.
+                $('hand').replaceChildren();
+                this.renderActions();
+                this.renderEventCaption(v.events[this.reportIndex]);
+                this.fitDesk();
+                return;
+            }
             if (!this.running && !this.items.length) {
                 $('statusLine').textContent = v.winner
                     ? this.tableTitle + ' · ' + v.winner + '獲勝'
@@ -1485,6 +1580,11 @@
         renderActions() {
             const v = this.view;
             if (!v || v.phase === '選將') return;
+            if (this.reviewing) {
+                $('actions').replaceChildren();
+                this.commandPages.show(0);
+                return;
+            }
             const me = v.players[this.seat],
                 actor = v.players[v.turn[0]];
             const directOpt = this.directSelectedOption();
@@ -1563,7 +1663,7 @@
 
         detail(i) {
             let p = this.view?.players[i];
-            if (p && (this.running || this.items.length)) p = this.seatAtEvent(p);
+            if (p && this.showingEvent) p = this.seatAtEvent(p);
             const h = this.heroes[p?.hero];
             if (!p || !h) return;
             this.detailSeat = i;
@@ -1587,7 +1687,7 @@
                 (p.concealed ? '潛伏蓋伏中' : '已亮出') +
                 '</small><h3>' +
                 esc(heroCaption(p)) +
-                '</h3>' + (canMarkCamp(p, this.view, this.seat) ?
+                '</h3>' + (!this.reviewing && canMarkCamp(p, this.view, this.seat) ?
                     campButton(p, { label: '標記陣營' }, mark) : '') +
                 '<span class="intel-meters">' + intelMeters(p, this.rulesVersion, this.cards, mark) + '</span><span>手牌 ' +
                 p.handCount +
@@ -1691,7 +1791,7 @@
                 '和目前播到的公開戰報推算。' + (v.showAllFactions ? (v.phase === '選將' && this.rulesVersion >= 64 ?
                     '選角完成後顯示 BOT 陣營。' : '各席同時標示實際陣營，百分比為推算結果。') :
                     this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '') +
-                (this.rulesVersion >= 71 && !v.showAllFactions ? '點身分標籤可標記陣營，標記視為 100% 確定。' : '');
+                (this.rulesVersion >= 71 && !v.showAllFactions && !this.reviewing ? '點身分標籤可標記陣營，標記視為 100% 確定。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
@@ -1702,11 +1802,12 @@
                 const mark = !publicRole && !probe?.role && this.campMarks.get(p.i);
                 const status = publicRole ? (v.showAllFactions ? '實際陣營・' : '已公開・') + D.camps[publicRole] :
                     mark ? '標記・' + D.camps[mark] : rolePrediction(row, probe).status;
-                const editable = this.boardReady && canMarkCamp(caughtUp ? p : this.seatAtEvent(p), v, this.seat);
+                const shown = caughtUp ? p : this.seatAtEvent(p);
+                const editable = this.boardReady && !this.reviewing && canMarkCamp(shown, v, this.seat);
                 const label = editable ? '<button type="button" class="prediction-status" data-mark-seat="' + p.i +
                     '" aria-haspopup="dialog" aria-controls="campDialog" aria-label="標記 ' + (p.i + 1) + ' 號陣營 · ' + status + '">' + status + '</button>' :
                     '<span class="prediction-status">' + status + '</span>';
-                return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(p.hero || p.name) + '</span>' + label + '</th>' +
+                return '<tr><th scope="row"><span class="prediction-seat">' + (p.i + 1) + ' 號 · ' + esc(shown.hero || p.name) + '</span>' + label + '</th>' +
                     roles.map((role) => '<td>' + format(row[role], roles.reduce((s, r) => s + (r === role ? 0 : row[r]), 0)) + '</td>').join('') + '</tr>';
             }).join('');
         }
@@ -1763,7 +1864,7 @@
             $('detailTitle').textContent = F.cardSummary(id, this.cards);
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery card-inspection';
-            const playing = this.running || this.items.length > 0;
+            const playing = this.showingEvent;
             const uses = playing ? [] : this.view.options.filter((o) => o.card === id);
             gallery.append(cardNode(this.cards[id], { effect: this.cardEffect(id, uses) }));
             $('detail').replaceChildren(gallery);
@@ -1841,6 +1942,17 @@
                 this.open('predictionDialog');
             };
             $('rawPredictions').onchange = () => this.renderPredictions();
+            $('stepBackBtn').onclick = () => {
+                // A decision prompt has already replaced the last action's caption.
+                this.seekReport(this.reportIndex - Number(this.showingEvent));
+            };
+            $('stepForwardBtn').onclick = () => this.seekReport(this.reportIndex + 1);
+            $('pauseBtn').onclick = () => {
+                if (this.reviewing && !this.running) this.continueReports();
+                else this.seekReport(this.reportIndex);
+            };
+            $('reviewSlider').oninput = e => this.seekReport(e.target.valueAsNumber - 1);
+            $('goLiveBtn').onclick = () => this.continueReports(true);
             if ($('undoBtn')) $('undoBtn').onclick = () => this.undo();
             if ($('undoScoreBtn')) $('undoScoreBtn').onclick = () => this.undo();
             $('newBtn').onclick = () => this.open('newDialog');
@@ -1871,7 +1983,7 @@
                 const b = e.target.closest('[data-card]');
                 if (!b || !this.view) return;
                 const id = Number(b.dataset.card);
-                if (this.running || this.pending) return this.inspectCard(id);
+                if (this.showingEvent || this.pending) return this.inspectCard(id);
                 const uses = this.view.options.filter((o) => o.card === id);
                 if (uses.length) {
                     if (this.selected === id) {
@@ -1896,7 +2008,7 @@
             const openCampPicker = (button) => {
                 this.markSeat = Number(button.dataset.markSeat);
                 const p = this.view.players[this.markSeat];
-                this.updateCampPicker(this.running || this.items.length ? this.seatAtEvent(p) : p, this.view);
+                this.updateCampPicker(this.showingEvent ? this.seatAtEvent(p) : p, this.view);
             };
             $('campDialog').onclick = (e) => {
                 const button = e.target.closest('[data-mark]');
@@ -1913,9 +2025,9 @@
                 if (!b || !this.view) return;
                 const seatIdx = Number(b.dataset.seat);
                 const key = b.dataset.seat;
-                if (!this.running && this.view.options.some((o) => o.key === key && o.target === seatIdx)) {
+                if (!this.showingEvent && this.view.options.some((o) => o.key === key && o.target === seatIdx)) {
                     this.choose({ key });
-                } else if (!this.running && this.directSelectedOption()?.directTargets?.includes(seatIdx)) {
+                } else if (!this.showingEvent && this.directSelectedOption()?.directTargets?.includes(seatIdx)) {
                     this.chooseCardTarget(this.directSelectedOption().key, key);
                 } else {
                     this.detail(seatIdx);

@@ -143,6 +143,18 @@
                             <h2>我的手牌 <small id="handCount"></small></h2>
                             <span id="myRole"></span>
                             <button id="commandHelp" class="quiet" type="button" aria-haspopup="dialog">操作說明</button>
+                            <div class="playback-tools" role="group" aria-label="動作回看">
+                                <label class="playback-position">
+                                    <span id="reviewStep"></span>
+                                    <input id="reviewSlider" type="range" min="1" max="1" value="1" aria-label="選擇回看動作" />
+                                </label>
+                                <button id="stepBackBtn" type="button" class="quiet" title="回看上一個動作，保留已做的決定" disabled>
+                                    <i class="ui-icon i-chevron-left" aria-hidden="true"></i>上一步
+                                </button>
+                                <button id="stepForwardBtn" type="button" class="quiet">下一步<i class="ui-icon i-chevron-left" aria-hidden="true"></i></button>
+                                <button id="pauseBtn" type="button" class="quiet" disabled>暫停</button>
+                                <button id="goLiveBtn" type="button" class="gold">回到最新</button>
+                            </div>
                             <button id="inspectBtn" type="button" class="quiet" aria-haspopup="dialog">特工檔案</button>
                         </div>
                         <div id="hand" class="hand" aria-label="我的手牌"></div>
@@ -237,6 +249,7 @@
                 <div data-table-settings>
                     <h3>牌桌設定</h3>
                 </div>
+                <p>按手牌區的「暫停」停在目前動作，按「上一步」或「下一步」逐步回看，也可以拖曳進度。「繼續播放」從停下的地方接著播，「回到最新」直接返回牌桌。回看保留所有決定，多人房的其他玩家仍可繼續遊戲。</p>
                 <label class="setting">
                     關鍵動作顯示時間
                     <select id="majorActionSeconds">
