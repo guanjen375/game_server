@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -416,6 +416,9 @@
         placedBy: '血染玫瑰', deliveryShort: '血染玫瑰 · 置入', protectedIntel: true, removableBy: '愛情',
         shortRule: roseRemovalRule + '置入與因此陣亡時均略過收黑技能。'
     });
+    const v77Faces = v59Faces.map(c => c.protectedIntel ? { ...c,
+        shortRule: (c.placedBy === '血染玫瑰' ? roseRemovalRule : killRemovalRule) +
+            '置入時略過狙擊和收黑技能。若有人因此陣亡，仍會觸發【悼亡】。' } : c);
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -827,9 +830,15 @@
         ...v73Skills,
         合謀: '自己回合的任意階段可發動一次。選一名其他存活角色，隨機抽取他的兩張手牌。張數以對方手牌和你的手牌空位為限。'
     };
-    const skills = {
+    const v75Skills = {
         ...v74Skills,
         偷天: '自己摸牌前，可拿走另一人面前的一張真情報，再隨機抽他一張手牌。若可拿的真情報只有一種顏色，也可保留所有情報，改從任一名其他存活角色手中隨機抽一張牌。'
+    };
+    const skills = {
+        ...v75Skills,
+        鬼手: v75Skills.鬼手 + '閃靈仍可在結算時發動【狙擊】。',
+        英雄: '收到普通黑情報時，可摸三張牌。' + autoBurn,
+        悼亡: '每當有人陣亡（包括你自己），指定一名存活角色將手牌補至八張。你仍存活時可選自己。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -890,7 +899,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -915,7 +924,7 @@
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
-            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills : version < 75 ? v74Skills : skills,
+            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills : version < 75 ? v74Skills : version < 77 ? v75Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

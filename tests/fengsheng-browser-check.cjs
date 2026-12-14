@@ -1425,6 +1425,48 @@ async function checkSniperUses(page) {
     await page.click('#detailDialog [data-close]');
 }
 
+async function checkMourningRefill(page) {
+    await page.evaluate(() => {
+        window.startSoloFixture();
+        game.choose({ hero: '禮服蒙面人' });
+        game.clearPlayback();
+        const g = game.match, [mask, victim] = g.players;
+        mask.hand = [0, 1, 2];
+        victim.intel = [6, 7];
+        g.driver = g.receiveIntel(victim, FengshengData.killMarkers[1][0], g.players[2]);
+        g.resume();
+        game.refresh(g.view(0), true);
+    });
+    assert.match(await page.$eval('#decision', el => el.textContent), /悼亡.*可選自己/);
+    await page.click('#self .seat.target');
+    await page.waitForFunction(() => !game.running && !game.items.length);
+    assert.equal(await page.evaluate(() => game.view.players[0].handCount), 8);
+
+    await page.evaluate(() => {
+        window.startSoloFixture();
+        game.choose({ hero: '禮服蒙面人' });
+        game.clearPlayback();
+        const g = game.match, [mask, heir, full] = g.players;
+        mask.intel = [6, 7];
+        heir.hand = [];
+        full.hand = [0, 1, 2, 3, 4, 5, 9, 10];
+        g.pile = [12, 13, 14, 15, 16, 17, 18, 19];
+        g.driver = g.receiveIntel(mask, FengshengData.roseMarkers[0][0], full);
+        g.resume();
+        game.refresh(g.view(0), true);
+    });
+    assert.equal(await page.evaluate(() => game.view.players[0].alive), false);
+    assert.match(await page.$eval('#decision', el => el.textContent), /悼亡.*已陣亡.*補至八張/);
+    assert.equal(await page.$('#rivals .seat.target[data-seat="2"]'), null);
+    await page.click('#rivals .seat.target[data-seat="1"]');
+    await page.waitForFunction(() => !game.running && !game.items.length);
+    const result = await page.evaluate(() => ({
+        filled: game.view.players[1].handCount,
+        target: game.view.events.findLast(e => e.kind === 'skill' && e.skill === '悼亡').target
+    }));
+    assert.deepEqual(result, { filled: 8, target: 1 });
+}
+
 async function checkJinRefill(page) {
     await page.evaluate(() => {
         window.startSoloFixture();
@@ -1997,6 +2039,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#winRules', el => el.textContent), /自己面前紅、藍情報各 5 張.*黑情報少於 3 張.*牌局繼續.*只有紅、藍方能獲勝/);
         assert.ok(await b.$eval('#roundBurnRules', el => el.hidden));
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
+        assert.match(await b.$eval('#mourningRule', el => el.textContent), /有人陣亡.*禮服蒙面人自己.*悼亡.*補至八張.*可選自己/);
         assert.match(await b.$eval('#roseBurnRules', el => el.textContent), /每滿兩次/);
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前/);
         assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。閃靈、貝雷帽、黑玫瑰、致命香水限紅、藍陣營選用。');
@@ -2076,7 +2119,9 @@ async function checkCardFaces(frame, regularColumns) {
         for (const [hero, rule] of [
             ['小馬哥', /英雄本色.*放一張黑情報，再摸三張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次/],
             ['黑玫瑰', /血染玫瑰.*回合開始.*再摸一張牌.*每局最多三次/], ['怪盜九九', /傳出情報.*陽謀.*收到普通黑情報/],
-            ['禮服蒙面人', /悼亡.*陣亡.*補至八張/], ['老金', /棄卒保帥.*補至八張.*指定他人.*再摸兩張牌/],
+            ['老鬼', /鬼手.*結算時發動【狙擊】/],
+            ['禮服蒙面人', /英雄.*普通黑情報.*摸三張牌.*悼亡.*有人陣亡.*包括你自己.*補至八張.*可選自己/],
+            ['老金', /棄卒保帥.*補至八張.*指定他人.*再摸兩張牌/],
             ['致命香水', /攻守兼備.*每名玩家的回合首次摸三張牌.*之後每次摸兩張牌.*調香/],
             ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌，再摸兩張牌。每回合一次/],
             ['職業殺手', /擊殺.*只有【愛情】能燒毀/],
@@ -2183,6 +2228,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkAutomaticTranslation(b);
         await checkRoseUses(b);
         await checkSniperUses(b);
+        await checkMourningRefill(b);
         await checkJinRefill(b);
         await checkJinGift(b);
         await checkEndTurnDiscard(b);

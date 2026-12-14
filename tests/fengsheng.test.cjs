@@ -11674,3 +11674,239 @@ test('v75 replays pending, cancelled and completed hand-only 偷天 with a blue 
     assert.equal(ally.hand.length, 4);
     assert.equal(rival.hand.length, 2);
 });
+
+function ghostSniperTable(version = 77, friendly = false) {
+    const g = supportTable(version, '老鬼', '六姐', friendly ? '情報處長' : '閃靈', '老槍',
+        '大美女', friendly ? '閃靈' : '情報處長', '老金', '禮服蒙面人');
+    const [ghost, ally, , rival] = g.players;
+    const flash = g.players.find(p => p.hero === '閃靈');
+    const play = () => {
+        g.prompt = { seat: ghost.i, options: g.buildPlayOptions(ghost) };
+        return g.bot().key;
+    };
+    ghost.hand = [2, 4];
+    return { g, ghost, ally, rival, flash, play };
+}
+
+test('v77 鬼手 waits on a hostile 狙擊 for self or an ally, unless the sniper is out of play', () => {
+    for (const self of [true, false]) {
+        for (const shots of [1, 2]) {
+            const { ghost, ally, flash, play } = ghostSniperTable();
+            (self ? ghost : ally).intel = [0, 1];
+            flash.sniperUsesLeft = shots;
+            assert.notEqual(play(), 'skill/鬼手');
+            flash.sniperUsesLeft = 0;
+            assert.equal(play(), 'skill/鬼手');
+            flash.sniperUsesLeft = shots;
+            flash.alive = false;
+            assert.equal(play(), 'skill/鬼手');
+        }
+    }
+    for (const [version, friendly] of [[76, false], [77, true]]) {
+        const { ghost, play } = ghostSniperTable(version, friendly);
+        ghost.intel = [0, 1];
+        assert.equal(play(), 'skill/鬼手');
+    }
+});
+
+test('v77 鬼手 uses the ghost’s evidence about 閃靈 without reading hidden roles', () => {
+    const { g, ghost, flash } = ghostSniperTable();
+    const other = g.players[5];
+    ghost.intel = [0, 1];
+    g.publicClues[flash.i].confirmed = g.publicClues[other.i].confirmed = null;
+    const value = () => g.ghostCardValue(ghost, ghost, 2);
+    const uncertain = value();
+    [flash.role, other.role] = [other.role, flash.role];
+    g.policyRevision++;
+    assert.equal(value(), uncertain);
+    ghost.probeResults.set(flash.i, { role: ghost.role });
+    assert.ok(value() > uncertain);
+    ghost.probeResults.set(flash.i, { role: other.role });
+    assert.ok(value() < uncertain);
+});
+
+test('v77 鬼手 accounts for 狙擊 rescuing a two-black target including 閃靈 herself', () => {
+    for (const selfSave of [false, true]) {
+        const { ghost, flash, rival, play } = ghostSniperTable();
+        (selfSave ? flash : rival).intel = [7, 8];
+        ghost.hand = [6, 4];
+        assert.notEqual(play(), 'skill/鬼手');
+        flash.sniperUsesLeft = 0;
+        assert.equal(play(), 'skill/鬼手');
+    }
+    const { ghost, rival, play } = ghostSniperTable(77, true);
+    ghost.hand = [6, 4];
+    rival.intel = [7, 8];
+    assert.equal(play(), 'skill/鬼手');
+});
+
+test('v77 鬼手 can draw the final shot while keeping a winning direct for the same turn', () => {
+    const { g, ghost, ally, flash, play } = ghostSniperTable();
+    ally.intel = [0, 1];
+    ghost.hand = [2, 12]; // One red direct, one red text.
+    assert.notEqual(play(), 'skill/鬼手');
+    flash.sniperUsesLeft = 1;
+    assert.equal(play(), 'skill/鬼手');
+    beginEffect(g, g.playGhostHand(ghost));
+    assert.equal(g.bot().key, String(ally.i));
+    choose(g, ghost, g.bot().key);
+    assert.equal(g.bot().key, '12');
+    choose(g, ghost, g.bot().key);
+    assert.equal(g.bot().key, 'skill/狙擊');
+    for (let step = 0; step < 3; step++) choose(g, flash, g.bot().key);
+    assert.equal(flash.sniperUsesLeft, 0);
+    assert.equal(g.intelCount(ally, '紅'), 2);
+    assert.deepEqual(ghost.hand, [2]);
+    assert.equal(play(), 'send/2');
+});
+
+function heroDeathTable(version = 77, ally = '老鬼') {
+    const g = supportTable(version, '禮服蒙面人', ally, '黑玫瑰', '六姐', '老槍', '大美女', '老金', '刀鋒');
+    const [mask, heir, source] = g.players;
+    mask.intel = [6, 7];
+    g.pile = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+    g.turn = source.i;
+    return { g, mask, heir, source };
+}
+
+test('v77 a living 禮服蒙面人 can choose self or a teammate on each death, including when already full', () => {
+    const { g, mask, heir, source } = heroDeathTable();
+    const other = g.players[3];
+    g.pile = D.cards.slice(0, 22).map(c => c.id);
+    mask.hand = [22, 23];
+    beginEffect(g, g.handleDeath(source));
+    assert.match(g.prompt.text, /悼亡.*陣亡.*可選自己/);
+    assert.ok(g.prompt.options.some(o => o.target === heir.i));
+    assert.equal(g.move(mask.i, { key: 'pass' }), false);
+    choose(g, mask, mask.i);
+    assert.equal(mask.hand.length, 8);
+    assert.equal(heir.hand.length, 0);
+    beginEffect(g, g.handleDeath(other));
+    assert.equal(g.prompt.seat, mask.i);
+    assert.equal(g.move(mask.i, { key: String(mask.i) }), false);
+    choose(g, mask, heir.i);
+    assert.equal(heir.hand.length, 8);
+    assert.deepEqual(g.events.filter(e => e.skill === '悼亡').map(e => e.target), [mask.i, heir.i]);
+    assert.equal(g.winner, null);
+});
+
+test('v77 each copy of 悼亡 reacts once, and an earlier casualty never acts again', () => {
+    const { g, mask, heir: copy, source } = heroDeathTable(77, '千面人');
+    g.turn = copy.i;
+    beginEffect(g, g.playSpecialSkill(copy, '易容'));
+    choose(g, copy, mask.i);
+    g.pile = D.cards.slice(0, 25).map(c => c.id);
+    beginEffect(g, g.handleDeath(mask));
+    choose(g, mask, copy.i);
+    assert.equal(copy.hand.length, 8);
+    assert.equal(g.move(copy.i, { key: String(copy.i) }), false);
+    choose(g, copy, source.i);
+    beginEffect(g, g.handleDeath(source));
+    assert.equal(g.prompt.seat, copy.i);
+    choose(g, copy, 5);
+    assert.deepEqual(g.events.filter(e => e.skill === '悼亡').map(e => e.seat), [mask.i, copy.i, copy.i]);
+});
+
+test('v77 悼亡 offers exactly one refill only after death, even from 擊殺 or 血染玫瑰', () => {
+    for (const [id, held] of [[8, 0], [D.blackMarkers[0][0], 2], [D.killMarkers[0][0], 4], [D.roseMarkers[0][0], 7]]) {
+        const { g, mask, heir, source } = heroDeathTable();
+        const [, , , full, dead] = g.players;
+        full.hand = [0, 1, 2, 3, 4, 5, 9, 10];
+        dead.alive = false;
+        heir.hand = [22, 23, 24, 25, 26, 27, 28].slice(0, held);
+        beginEffect(g, g.receiveIntel(mask, id, source));
+        assert.equal(mask.alive, false);
+        assert.equal(g.prompt.seat, mask.i);
+        assert.match(g.prompt.text, /悼亡.*已陣亡.*補至八張/);
+        assert.ok(g.prompt.options.some(o => o.target === heir.i && o.label.includes('可補 ' + (8 - held) + ' 張')));
+        for (const p of [mask, full, dead]) assert.equal(g.move(mask.i, { key: String(p.i) }), false);
+        assert.equal(g.move(source.i, { key: String(heir.i) }), false);
+        choose(g, mask, heir.i);
+        assert.equal(heir.hand.length, 8);
+        assert.equal(g.pile.length, 10 - (8 - held));
+        assert.equal(mask.hand.length, 0);
+        const gifts = g.events.filter(e => e.skill === '悼亡');
+        assert.ok(!g.events.some(e => e.skill === '英雄'));
+        assert.equal(gifts.length, 1);
+        assert.ok(g.events.findIndex(e => e.kind === 'death') < g.events.indexOf(gifts[0]));
+        assert.equal(gifts[0].target, heir.i);
+        assert.match(gifts[0].text, /補至八張/);
+        assert.equal(g.pendingDeathSkills, 0);
+    }
+});
+
+test('v77 a 狙擊 rescue keeps the ordinary three-card 英雄 draw and never offers the death refill', () => {
+    const { g, mask, heir: flash, source } = heroDeathTable(77, '閃靈');
+    beginEffect(g, g.receiveIntel(mask, 8, source));
+    assert.equal(g.prompt.seat, flash.i);
+    assert.ok(mask.alive);
+    assert.equal(g.bot().key, 'skill/狙擊');
+    for (let step = 0; step < 3; step++) choose(g, flash, g.bot().key);
+    if (g.prompt?.seat === flash.i) choose(g, flash, 'pass');
+    assert.ok(mask.alive);
+    assert.match(g.prompt.text, /英雄.*摸 3 張/);
+    choose(g, mask, 'yes');
+    assert.equal(mask.hand.length, 3);
+    assert.equal(flash.hand.length, 0);
+    assert.ok(!g.events.some(e => e.kind === 'death' || e.skill === '悼亡'));
+});
+
+test('v77 protected black needs a death for 悼亡 and a full table has no refill', () => {
+    for (const id of [D.killMarkers[0][0], D.roseMarkers[0][0]]) {
+        const { g, mask, source } = heroDeathTable();
+        mask.intel = [6];
+        beginEffect(g, g.receiveIntel(mask, id, source));
+        assert.ok(mask.alive && !g.prompt);
+        assert.equal(mask.hand.length, 0);
+    }
+    {
+        const { g, mask, source } = heroDeathTable();
+        for (const p of g.players.slice(1)) p.hand = [0, 1, 2, 3, 4, 5, 9, 10];
+        beginEffect(g, g.receiveIntel(mask, 8, source));
+        assert.ok(!g.prompt && !mask.alive);
+        assert.equal(g.pile.length, 10);
+        assert.ok(!g.events.some(e => e.skill === '英雄' || e.skill === '悼亡'));
+    }
+});
+
+test('v77 悼亡 fills the remaining space after 調香, with no extra draw for the deceased', () => {
+    const { g, mask, heir, source } = heroDeathTable(77, '致命香水');
+    heir.hand = [0, 1, 2, 3, 4, 5, 9];
+    beginEffect(g, g.receiveIntel(mask, D.roseMarkers[0][0], source));
+    choose(g, mask, heir.i);
+    choose(g, heir, 'discard/0');
+    assert.deepEqual(heir.hand, [1, 2, 3, 4, 5, 9, 21, 20]);
+    assert.equal(mask.hand.length, 0);
+});
+
+test('v77 the 悼亡 BOT values actual hand space and resolves the gift before the last survivor wins', () => {
+    const { g, mask, heir, source } = heroDeathTable();
+    for (const p of g.players.slice(1)) if (p !== heir) p.hand = [0, 1, 2, 3, 4, 5, 9];
+    const benefit = lethal => g.blackSkillBenefit(source, mask, mask.role, lethal);
+    assert.equal(benefit(true), 32);
+    assert.equal(benefit(false), 12);
+    beginEffect(g, g.receiveIntel(mask, 8, source));
+    assert.equal(g.bot().key, String(heir.i));
+    choose(g, mask, g.bot().key);
+    assert.equal(heir.hand.length, 8);
+    const last = heroDeathTable();
+    for (const p of last.g.players.slice(1)) if (p.role === last.mask.role) p.alive = false;
+    beginEffect(last.g, last.g.receiveIntel(last.mask, D.killMarkers[0][0], last.source));
+    assert.equal(last.g.winner, null);
+    choose(last.g, last.mask, last.source.i);
+    assert.equal(last.source.hand.length, 8);
+    assert.equal(last.g.winner, last.source.role);
+});
+
+test('v76 英雄 retains the three-card death gift and both protected exclusions', () => {
+    assert.match(D.skillsForVersion(76).英雄, /陣亡.*摸三張/);
+    assert.doesNotMatch(D.skillsForVersion(77).英雄, /陣亡|補至/);
+    assert.match(D.skillsForVersion(77).悼亡, /陣亡.*補至八張.*可選自己/);
+    for (const id of [8, D.killMarkers[0][0], D.roseMarkers[0][0]]) {
+        const { g, mask, heir, source } = heroDeathTable(76);
+        beginEffect(g, g.receiveIntel(mask, id, source));
+        if (id === 8) choose(g, mask, heir.i);
+        assert.ok(!g.prompt && !mask.alive);
+        assert.equal(heir.hand.length, id === 8 ? 3 : 0);
+    }
+});

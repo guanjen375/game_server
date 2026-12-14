@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 76;
+    const currentRulesVersion = 77;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1567,7 +1567,7 @@
                 if (!lethal) return 4 * this.drawableCount(player, 3);
                 const odds = this.roleProbs(viewer);
                 return Math.max(0, ...this.alivePlayers().filter(q => q.i !== player.i)
-                    .map(q => (2 * odds[q.i][role] - 1) * 4 * this.drawableCount(q, 3)));
+                    .map(q => (2 * odds[q.i][role] - 1) * 4 * (this.rulesVersion >= 77 ? this.handSpace(q) : this.drawableCount(q, 3))));
             }
             const shoot = this.canUseReceiptSkill(player, '英雄本色');
             if (!shoot && !(this.canUseReceiptSkill(player, '陽謀') && this.handSpace(player))) return 0;
@@ -1689,7 +1689,8 @@
             let value = this.rulesVersion >= 47 && this.rulesVersion < 54 && !givenRole && roles.打醬油 && !protectedIntel ?
                 roles.打醬油 * this.independentBlackSkillValue(viewer, q) : 0;
             const fromOther = sender && sender.i !== q.i;
-            const rewarded = !protectedIntel && (this.canUseReceiptSkill(q, '英雄') ||
+            const deathRefill = this.rulesVersion >= 77 && before >= 2 && this.hasSkill(q, '悼亡');
+            const rewarded = deathRefill || !protectedIntel && (this.canUseReceiptSkill(q, '英雄') ||
                 ((this.rulesVersion >= 16 || fromOther) && this.canUseReceiptSkill(q, '陽謀')) ||
                 (projectHeroic && (fromOther || (sender && this.rulesVersion >= 13) || this.rulesVersion >= 20) && this.canUseReceiptSkill(q, '英雄本色')));
             const tr = this.transit;
@@ -4299,9 +4300,12 @@
         drawForecast(actor, target, handSize) {
             // Compare the marginal cards with doing nothing. Project only public
             // hand sizes, normal draws and the chances to spend a response first.
-            const seats = this.orderFrom(actor.i);
-            const self = target.i === actor.i;
-            const wait = (self ? seats.length : seats.findIndex(q => q.i === target.i)) - 1;
+            // A death can happen on anyone's turn. Count turns after the current
+            // one, even when the active player has just left the table.
+            const onDeath = this.rulesVersion >= 77 && this.pendingDeathSkills > 0;
+            const seats = this.orderFrom(onDeath ? this.turn + 1 : actor.i);
+            const wait = onDeath ? seats.indexOf(target) :
+                (target.i === actor.i ? seats.length : seats.findIndex(q => q.i === target.i)) - 1;
             const income = this.nextTurnIncome(target, seats, handSize);
             const retained = (1 - this.contestCardRate) ** wait;
             return { seats, wait, income, retained };
@@ -4374,7 +4378,7 @@
         }
 
         refillBonusValue(jin, tr, handSize) {
-            if (this.rulesVersion < 72) return 0;
+            if (this.rulesVersion < 72 || (this.rulesVersion >= 77 && !this.hasSkill(jin, '棄卒保帥'))) return 0;
             const space = this.handSpace(jin);
             return this.refillBenefit(jin, jin, space, tr, handSize, Math.min(2, space));
         }
@@ -4885,15 +4889,19 @@
                 (sender.alive && this.turn === sender.i && sender.lastQizuTurn !== this.turnNo));
         }
 
+        refillOptions(actor, targets) {
+            return targets.map(q => choice(q.i,
+                q.hero + '（手牌 ' + q.hand.length + '，可補 ' + this.handSpace(q) + ' 張）',
+                this.refillTargetScore(actor, q), { target: q.i }));
+        }
+
         *triggerQizu(actor, reason) {
             if (this.rulesVersion >= 46) {
                 if (!this.canRefillOnInterference(actor)) return;
                 actor.lastQizuTurn = this.turnNo;
                 if (this.rulesVersion >= 49) {
                     this.revealHero(actor, '棄卒保帥');
-                    const options = this.alivePlayers().map(q => choice(q.i,
-                        q.hero + '（手牌 ' + q.hand.length + '，可補 ' + this.handSpace(q) + ' 張）',
-                        this.refillTargetScore(actor, q), { target: q.i }));
+                    const options = this.refillOptions(actor, this.alivePlayers());
                     const key = yield* this.ask(actor, '【棄卒保帥】選一名存活角色（可選自己），將其手牌補至八張。' +
                         (this.rulesVersion >= 72 ? '指定他人時，你再摸兩張牌。' : ''), options);
                     if (key == null) return;
@@ -5027,6 +5035,21 @@
             this.publicClues[actor.i].helpful[dest.i] += 0.8 * count;
             this.event('skill', actor, actor.hero + '以【' + skill + '】將 ' + count + ' 張手牌交給' + dest.hero,
                 { skill, target: dest.i, targets: [dest.i] });
+        }
+
+        *mourn(actor, victim) {
+            const targets = this.alivePlayers().filter(p => this.handSpace(p));
+            if (!targets.length) return;
+            const options = this.refillOptions(actor, targets);
+            const reason = actor === victim ? '你已陣亡' : victim.hero + '陣亡';
+            const self = actor.alive && this.handSpace(actor) ? '（可選自己）' : '';
+            const key = yield* this.ask(actor, '【悼亡】' + reason + '，指定一名存活角色' + self + '，將其手牌補至八張。',
+                options, { onDeath: actor === victim });
+            if (key == null) return;
+            const target = this.players[Number(key)], count = this.handSpace(target);
+            this.event('skill', actor, actor.hero + '發動【悼亡】，指定' + (actor === target ? '自己' : target.hero) +
+                '將手牌補至八張（補 ' + count + ' 張）', { skill: '悼亡', target: target.i, targets: [target.i] });
+            yield* this.drawCards(target, count, { refill: true });
         }
 
         *grantDraw(actor, skill, onDeath = false) {
@@ -5787,14 +5810,18 @@
                 // Draws and a second death can check victory while the first receipt still has triggers.
                 this.pendingDeathSkills++;
                 try {
+                    const skills = this.heroes[victim.hero].skills;
                     for (const mourner of this.players) {
-                        if (this.rulesVersion < 26 || !this.hasSkill(mourner, '悼亡') || !this.handSpace(mourner)) continue;
+                        // Only this death's victim may act after leaving play.
+                        const ownDeath = this.rulesVersion >= 77 && mourner === victim && skills.includes('悼亡');
+                        if (this.rulesVersion < 26 || (!ownDeath && !this.hasSkill(mourner, '悼亡'))) continue;
+                        if (this.rulesVersion < 77 && !this.handSpace(mourner)) continue;
                         // The fallen seat's discarded hand is available if the refill exhausts the pile.
                         this.discard.push(...victim.hand.splice(0));
-                        yield* this.drawForSkill(mourner, '悼亡', this.handSpace(mourner));
+                        if (this.rulesVersion >= 77) yield* this.mourn(mourner, victim);
+                        else yield* this.drawForSkill(mourner, '悼亡', this.handSpace(mourner));
                     }
-                    const skills = this.heroes[victim.hero].skills;
-                    if (!protectedIntel && skills.includes('英雄')) yield* this.grantDraw(victim, '英雄', true);
+                    if (this.rulesVersion < 77 && !protectedIntel && skills.includes('英雄')) yield* this.grantDraw(victim, '英雄', true);
                     if (heroicBlack) yield* this.placeBlackIntel(victim, '英雄本色');
                     if (receivedBlackSend && killer !== victim) {
                         if (this.rulesVersion >= 14 && this.rulesVersion < 26 && this.hasSkill(killer, '陰謀')) yield* this.stealRandomHand(killer, '陰謀');
@@ -6196,11 +6223,58 @@
             return choice('skill/狙擊', label, score, { skill: '狙擊' });
         }
 
+        ghostSniperValue(actor, target, id, value) {
+            // 鬼手 skips the contest, but the receipt still gives 狙擊 a response.
+            const color = this.cards[id].color;
+            const win = actor.role !== soyRole && this.oneFromWin(target, actor.role, color);
+            const lethal = color === '黑' && this.intelCount(target, '黑') === 2;
+            if (!win && !lethal && (color !== '黑' || actor.role === soyRole)) return value;
+            const snipers = this.players.filter(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft > 0);
+            if (!snipers.length) return value;
+            if (!win && !lethal) {
+                // Don't replace a blocked finish with a routine first or second black.
+                const risk = Math.max(...snipers.map(p => 1 - this.allyProb(actor, p)));
+                return value - risk * this.limitedSkillReserve(actor, '鬼手');
+            }
+
+            // Condition on a correct target. The collector and the sniper may
+            // even be the same seat. Never read either player's private role.
+            let hits = 0, blocked = 0, lastShot = 0;
+            for (const { roles, weight } of this.inferRoles(actor).weighted) {
+                const role = roles[target.i];
+                if (win ? role !== actor.role : role === actor.role || role === soyRole) continue;
+                hits += weight;
+                let shots = 0;
+                for (const p of snipers) {
+                    if (win ? roles[p.i] !== role : roles[p.i] === role) shots += p.sniperUsesLeft;
+                }
+                if (shots) blocked += weight;
+                if (shots === 1) lastShot += weight;
+            }
+            if (!blocked) return value;
+
+            // Trading for the last shot can open a winning direct this turn.
+            // Keep the actual follow-up card in hand when choosing the placement.
+            let trade = 0;
+            if (lastShot && actor.role !== soyRole) {
+                const followUp = actor.hand.some(cid => cid !== id && this.winningDirect(actor, this.cards[cid]));
+                const danger = this.intelCount(actor, '黑') >= 2 || this.alivePlayers().some(q => this.rivalFinishChance(actor, q) >= 0.65);
+                if (followUp || danger) trade = lastShot;
+            }
+            // The normal 鬼手 reserve is 24. Discount waiting for another turn
+            // when the ghost is in danger or an opponent could end the game.
+            const future = this.limitedSkillReserve(actor, '鬼手') / 24;
+            const lostChance = (blocked - trade) * value * future / 2;
+            const exchange = trade * 2 * campProgressValue(true, 2);
+            return ((hits - blocked) * value - lostChance + exchange) / hits;
+        }
+
         ghostCardValue(actor, target, id) {
             const color = this.cards[id].color;
             let value = this.settledIntelValue(actor, target, color);
+            if (this.rulesVersion >= 77 && value > 0) value = this.ghostSniperValue(actor, target, id, value);
             if (this.rulesVersion >= 23 && (this.rulesVersion >= 54 ? this.oneFromWin(target, actor.role, color) : color === campColors[actor.role] && this.intelCount(target, color) === 2)) {
-                // A mistaken third spends the only uncontestable placement without winning.
+                // A mistaken third spends the only placement without winning.
                 value -= (1 - this.allyProb(actor, target)) * factionWinValue / 2;
             }
             return value - this.handKeepValue(actor, id, true) * 0.4;
@@ -7395,7 +7469,7 @@
             if (this.canUseLimited(p, '鬼手') && p.hand.length && (this.rulesVersion >= 16 || others.length)) {
                 const targets = this.rulesVersion >= 16 ? [p, ...others] : others;
                 const best = Math.max(...targets.flatMap((q) => p.hand.map((id) => this.ghostCardValue(p, q, id))));
-                // A faction can save this uncontestable placement for its third intel or a decisive black.
+                // Save the placement for a third intel or a decisive black.
                 let score = best - 3;
                 if (this.rulesVersion >= 23 && !this.isBlocker(p)) {
                     const reserve = this.rulesVersion >= 69 ? this.limitedSkillReserve(p, '鬼手') : 24;

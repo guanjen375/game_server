@@ -1,6 +1,6 @@
 'use strict';
 
-// node tests/fengsheng-skill-audit.cjs [pool version | random] [rounds] [first seed] [versions | discard | beret] [workers]
+// node tests/fengsheng-skill-audit.cjs [pool version | random] [rounds] [first seed] [versions | discard | beret | ghost] [workers]
 const { Worker, isMainThread, workerData, parentPort } = require('node:worker_threads');
 const { availableParallelism, cpus } = require('node:os');
 const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
@@ -47,6 +47,36 @@ class BeretAudit extends RecordedDeal {
             if (ownOnly) add(this.counts, 'beret.ownOnly.removedAllyColor');
         }
     }
+}
+
+function rivalSniper({ heroes, roles }) {
+    const ghost = roles[heroes.indexOf('老鬼')], flash = roles[heroes.indexOf('閃靈')];
+    return campColors[ghost] && campColors[flash] && ghost !== flash;
+}
+
+class GhostAudit extends RecordedDeal {
+    *playGhostHand(actor) {
+        const start = this.events.length;
+        const sniper = this.players.find(p => p.hero === '閃靈');
+        const shots = sniper.alive ? sniper.sniperUsesLeft : 0;
+        yield* super.playGhostHand(actor);
+        const events = this.events.slice(start);
+        const placement = events.find(e => e.placing && e.skill === '鬼手');
+        if (!placement) return;
+        add(this.counts, 'ghost.used');
+        if (this.winner === actor.role) add(this.counts, 'ghost.immediateWin');
+        if (!shots) return;
+        add(this.counts, 'ghost.sniperReady');
+        if (events.some(e => e.kind === 'burn' && e.seat === sniper.i && e.target === placement.target)) {
+            add(this.counts, 'ghost.blocked');
+            add(this.counts, shots === 1 ? 'ghost.lastShot' : 'ghost.firstShot');
+        }
+    }
+}
+
+// Keep the same 悼亡 rules on both sides of the comparison.
+class PreviousGhost extends GhostAudit {
+    ghostSniperValue(actor, target, id, value) { return value; }
 }
 
 class Audit extends RecordedDeal {
@@ -247,8 +277,9 @@ function compareChoice(m, opening, seed, key, { index, seat, role, alternative }
     if (win !== passWin) add(m.counts, key + (win ? '.only' : '.alternativeOnly'));
 }
 
-function run({ pool, rounds, first, versions, workers, index, discard, beret }) {
-    const rows = pool === 'random' ? [null] : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings;
+function run({ pool, rounds, first, versions, workers, index, discard, beret, ghost }) {
+    const openings = pool === 'random' ? [null] : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings;
+    const rows = ghost && pool !== 'random' ? openings.filter(rivalSniper) : openings;
     const totals = versions.map(() => ({}));
     const pairs = versions.slice(1).map(() => ({}));
     for (let i = index; i < rounds * rows.length; i += workers) {
@@ -262,8 +293,10 @@ function run({ pool, rounds, first, versions, workers, index, discard, beret }) 
         const opening = row && { roles: row.roles, heroes: row.heroes, firstSeat: row.firstSeat };
         const Scenario = beret ? BeretAudit : Audit;
         const matches = discard ? [PreviousDiscard, DiscardAudit].map(Game => new Game(seats, seed, 73, opening)) :
+            ghost ? [PreviousGhost, GhostAudit].map(Game => new Game(seats, seed, 77, opening)) :
             versions.map(v => new Scenario(seats, seed, v, opening));
         if (new Set(matches.map(g => g.deal)).size > 1) throw Error('Different deals for seed ' + seed);
+        if (ghost && !row && !rivalSniper({ heroes: matches[0].players.map(p => p.hero), roles: matches[0].players.map(p => p.role) })) continue;
         if (beret && !matches[0].players.some(p => p.hero === '貝雷帽')) continue;
         for (const match of matches) play(match, beret ? 10000 : 2000);
         if (matches.some(m => !m.winner)) continue;
@@ -291,17 +324,18 @@ async function main() {
     const rounds = Number(roundsArg), first = Number(firstArg), workers = Number(threads);
     const discard = list === 'discard';
     const beret = list === 'beret';
-    const versions = discard ? [73, 73] : beret ? [74, 75] : [...new Set(list.split(',').map(Number))];
+    const ghost = list === 'ghost';
+    const versions = discard ? [73, 73] : beret ? [74, 75] : ghost ? [77, 77] : [...new Set(list.split(',').map(Number))];
     if (![rounds, first, workers, ...versions].every(Number.isSafeInteger) || rounds < 1 || first < 0 ||
         workers < 1 || versions.some(v => v < 67 || v > currentRulesVersion) ||
         !(pool === 'random' || (/^\d+$/.test(pool) && Number(pool) >= 64 && Number(pool) <= currentRulesVersion)))
-        throw Error('Expected a pool version or random, rounds, first seed, comma-separated BOT versions, discard or beret, and workers');
+        throw Error('Expected a pool version or random, rounds, first seed, comma-separated BOT versions, discard, beret or ghost, and workers');
     if (versions.some(v => cardsForVersion(v) !== cardsForVersion(versions[0])))
         throw Error('Decks differ. Use discard or beret to compare the corresponding versions with identical deals.');
     const result = Array.from({ length: 2 * versions.length - 1 }, () => ({}));
     const size = pool === 'random' ? 1 : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings.length;
     await Promise.all(Array.from({ length: Math.min(workers, rounds * size) }, (_, index) => new Promise((resolve, reject) => {
-        const worker = new Worker(__filename, { workerData: { pool, rounds, first, versions, workers, index, discard, beret } });
+        const worker = new Worker(__filename, { workerData: { pool, rounds, first, versions, workers, index, discard, beret, ghost } });
         worker.once('error', reject);
         worker.once('message', rows => {
             rows.forEach((row, i) => Object.entries(row).forEach(([key, n]) => add(result[i], key, n)));
@@ -310,6 +344,7 @@ async function main() {
     })));
     const keys = [...new Set(result.flatMap(row => Object.keys(row)))].sort();
     const labels = discard ? ['v73-oldDiscard', 'v73', 'old→new'] :
+        ghost ? ['v77-oldGhost', 'v77', 'old→new'] :
         [...versions.map(v => 'v' + v), ...versions.slice(1).map(v => versions[0] + '→' + v)];
     console.log(['metric', ...labels].join('\t'));
     for (const k of keys) console.log([k, ...result.map(row => row[k] || 0)].join('\t'));
