@@ -519,6 +519,40 @@ async function checkCollusion(page) {
     assert.ok(await page.$('#actions [data-choice="pass"]'));
 }
 
+async function checkBeret(page) {
+    // Ordinary deal after the pool has been unloaded. The only true intel is
+    // blue, on a teammate. Seat 2 has hand cards but no intel.
+    await page.evaluate(() => {
+        game.start(182);
+        const g = game.match;
+        g.move(0, { hero: '貝雷帽' });
+        while (g.prompt && g.turnNo <= 2 && !g.prompt.options.some(o => o.key === 'hand')) {
+            if (!g.move(g.prompt.seat, g.bot())) throw Error('Could not reach 偷天');
+        }
+        game.refresh(g.view(0), true);
+    });
+    const mode = '#actions [data-choice="hand"]';
+    const ally = '#rivals .seat.target[data-seat="7"]';
+    const rival = '#rivals .seat.target[data-seat="2"]';
+    await checkViewport(page, [mode, '#actions [data-choice="pass"]']);
+    assert.match(await page.$eval(ally, el => el.textContent), /取情報＋抽牌/);
+    assert.equal(await page.$(rival), null);
+    await page.click(mode);
+    assert.match(await page.$eval(rival, el => el.textContent), /只抽 1 張/);
+    await page.click('#actions [data-choice="cancel"]');
+    await page.click(mode);
+    await page.click(rival);
+    await page.waitForFunction(() => !game.running && game.view.phase === '佈局');
+    const counts = () => page.evaluate(() => {
+        const [beret, , rival, , , , , ally] = game.view.players;
+        return [beret.handCount, rival.handCount, ally.handCount, ally.intel];
+    });
+    assert.deepEqual(await counts(), [6, 2, 4, [52]]);
+    await undoFromMenu(page);
+    await page.waitForSelector(mode);
+    assert.deepEqual(await counts(), [3, 3, 4, [52]]);
+}
+
 async function checkPerfumeDraw(page) {
     const { old, incoming } = await page.evaluate(() => {
         window.startSoloFixture();
@@ -2047,6 +2081,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌，再摸兩張牌。每回合一次/],
             ['職業殺手', /擊殺.*只有【愛情】能燒毀/],
             ['老槍', /自己回合的任意階段可發動一次.*隨機抽取他的兩張手牌/], ['大美女', /愛情.*燒毀.*摸兩張牌.*可選自己.*每回合一次/],
+            ['貝雷帽', /偷天.*只有一種顏色.*保留所有情報.*手中隨機抽一張牌/],
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
@@ -2148,6 +2183,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkJinGift(b);
         await checkEndTurnDiscard(b);
         await checkCollusion(b);
+        await checkBeret(b);
         await checkPerfumeDraw(b);
         await checkDirectSendAndSwap(b);
         await checkBladeSeal(b);

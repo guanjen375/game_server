@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -822,9 +822,13 @@
         ...v72Skills,
         陰謀: '傳出情報時，可隨機抽取另一人的一張手牌。'
     };
-    const skills = {
+    const v74Skills = {
         ...v73Skills,
         合謀: '自己回合的任意階段可發動一次。選一名其他存活角色，隨機抽取他的兩張手牌。張數以對方手牌和你的手牌空位為限。'
+    };
+    const skills = {
+        ...v74Skills,
+        偷天: '自己摸牌前，可拿走另一人面前的一張真情報，再隨機抽他一張手牌。若可拿的真情報只有一種顏色，也可保留所有情報，改從任一名其他存活角色手中隨機抽一張牌。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -910,7 +914,7 @@
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
-            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills : skills,
+            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills : version < 75 ? v74Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

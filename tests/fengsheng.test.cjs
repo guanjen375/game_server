@@ -11522,3 +11522,154 @@ test('v74 replay resumes a cancelled or pending 合謀 and preserves the v73 aut
         assert.equal(gun.hand.length, 7);
     }
 });
+
+function beretTable(version = 75) {
+    const g = supportTable(version, '貝雷帽', '老鬼', '老金', '大美女', '怪盜九九', '黑玫瑰', '六姐', '譯電員');
+    const [beret, ally, rival] = g.players;
+    ally.intel = [0, 1];
+    ally.hand = [12, 13];
+    rival.hand = [14, 15];
+    g.pile = [16, 17, 18];
+    g.phase = '摸牌';
+    return { g, beret, ally, rival };
+}
+
+test('v75 偷天 leaves allied intel in play and can target someone with no intel for exactly one hand card', () => {
+    const { g, beret, ally, rival } = beretTable();
+    const dead = g.players[3];
+    dead.alive = false;
+    dead.intel = [4];
+    dead.hand = [19];
+    beret.intel = [3];
+    beginEffect(g, g.runTurn(beret));
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['1', 'hand', 'pass']);
+    assert.equal(g.bot().key, 'hand');
+    assert.equal(g.move(0, { key: '2' }), false);
+    const rng = g.rng;
+    choose(g, beret, 'hand');
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['1', '2', 'cancel']);
+    assert.equal(g.move(0, { key: '0' }), false);
+    assert.equal(g.move(0, { key: '3' }), false);
+    assert.equal(g.move(0, { key: '4' }), false);
+    assert.equal(g.bot().key, '2');
+    choose(g, beret, 'cancel');
+    assert.equal(g.rng, rng);
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['1', 'hand', 'pass']);
+    choose(g, beret, 'hand');
+    g.random = () => 0.75;
+    choose(g, beret, rival.i);
+    assert.deepEqual(ally.intel, [0, 1]);
+    assert.deepEqual(ally.hand, [12, 13]);
+    assert.deepEqual(beret.intel, [3]);
+    assert.deepEqual(rival.hand, [14]);
+    assert.deepEqual(beret.hand, [15, 18, 17]);
+    assert.equal(g.phase, '佈局');
+    const view = g.view(ally.i);
+    const events = view.events.filter(e => e.skill === '偷天');
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0].targets, [rival.i]);
+    assert.equal(events[0].card, undefined);
+    assert.equal(view.players[0].hand, undefined);
+    assert.equal(g.move(0, { key: 'hand' }), false);
+});
+
+test('v75 hand-only 偷天 depends on public eligible colors, never the acting faction or hidden cards', () => {
+    for (const [intel, enabled] of [[[0], true], [[3, 4], true], [[0, 3], false], [[6], false], [[], false]]) {
+        const { g, beret, ally, rival } = beretTable();
+        ally.intel = intel;
+        rival.intel = [7];
+        beginEffect(g, g.takeTableIntel(beret));
+        assert.equal(!!g.prompt?.options.some(o => o.key === 'hand'), enabled, String(intel));
+        if (!intel.length || intel[0] === 6) assert.equal(g.prompt, null);
+    }
+    const { g, beret, ally, rival } = beretTable();
+    rival.intel = [3];
+    beginEffect(g, g.takeTableIntel(beret));
+    assert.equal(g.prompt.options.some(o => o.key === 'hand'), false);
+    rival.intel = [2];
+    beginEffect(g, g.takeTableIntel(beret));
+    const original = g.prompt.options;
+    assert.ok(original.some(o => o.key === 'hand'));
+    ally.hand = [21, 22];
+    rival.hand = [23, 24];
+    beginEffect(g, g.takeTableIntel(beret));
+    assert.deepEqual(g.prompt.options, original);
+    ally.hand = rival.hand = [];
+    beginEffect(g, g.takeTableIntel(beret));
+    assert.equal(g.prompt.options.some(o => o.key === 'hand'), false);
+});
+
+test('v75 keeps the original same-seat pair, including the choice between multiple intel cards', () => {
+    for (const version of [74, 75]) {
+        const { g, beret, ally, rival } = beretTable(version);
+        ally.intel = [];
+        rival.intel = [3, 4];
+        beginEffect(g, g.takeTableIntel(beret));
+        assert.equal(g.prompt.options.some(o => o.key === 'hand'), version === 75);
+        assert.equal(g.bot().key, String(rival.i));
+        choose(g, beret, rival.i);
+        assert.deepEqual(g.prompt.options.map(o => o.key), ['3', '4', 'pass']);
+        choose(g, beret, 4);
+        assert.deepEqual(rival.intel, [3]);
+        assert.equal(rival.hand.length, 1);
+        assert.deepEqual(ally.hand, [12, 13]);
+        assert.equal(beret.hand[0], 4);
+        assert.equal(beret.hand.length, 2);
+        assert.equal(g.prompt, null);
+    }
+    assert.doesNotMatch(D.skillsForVersion(74).偷天, /只有一種顏色/);
+    assert.match(D.skillsForVersion(75).偷天, /只有一種顏色/);
+});
+
+test('v75 偷天 uses the last slot for one card, can decline, and never exceeds the hand limit', () => {
+    for (const key of ['hand', '1', 'pass', null]) {
+        const { g, beret, ally, rival } = beretTable();
+        ally.intel = [0];
+        beret.hand = [20, 21, 22, 23, 24, 25, 26];
+        if (!key) beret.hand.push(27);
+        beginEffect(g, g.takeTableIntel(beret));
+        if (key) choose(g, beret, key);
+        if (key === 'hand') choose(g, beret, rival.i);
+        assert.equal(g.prompt, null);
+        assert.equal(beret.hand.length, key === 'pass' ? 7 : 8);
+        assert.deepEqual(ally.intel, key === '1' ? [] : [0]);
+        assert.deepEqual(ally.hand, [12, 13]);
+        assert.equal(rival.hand.length, key === 'hand' ? 1 : 2);
+    }
+});
+
+test('v75 discard risk follows the hand-only option even without intel in front of the victim', () => {
+    for (const version of [74, 75]) {
+        const { g, p, ally, foe } = swapTable(version, '貝雷帽');
+        const risk = () => g.swapTheftRisk(p, foe.role, g.roleProbs(p), null, p.hand.length);
+        foe.hand = [6, 7, 8, 9, 10, 11, 12];
+        assert.equal(risk(), 0);
+        ally.intel = [1];
+        assert.equal(risk() > 0, version === 75);
+        ally.intel.push(14);
+        assert.equal(risk(), 0);
+    }
+});
+
+test('v75 replays pending, cancelled and completed hand-only 偷天 with a blue ally holding the sole blue intel', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 182, 75, null);
+    assert.ok(g.move(0, { hero: '貝雷帽' }));
+    while (g.prompt && g.turnNo <= 2 && !g.prompt.options.some(o => o.key === 'hand'))
+        assert.ok(g.move(g.prompt.seat, g.bot()));
+    const [beret, , rival, , , , , ally] = g.players;
+    assert.equal(beret.role, '軍情處');
+    assert.equal(ally.role, beret.role);
+    assert.deepEqual(ally.intel, [52]);
+    for (const key of ['hand', 'cancel', 'hand', '2']) {
+        choose(g, beret, key);
+        const copy = Match.replay(JSON.parse(JSON.stringify(g.record())));
+        assert.deepEqual(copy.view(0), g.view(0));
+        assert.deepEqual(copy.players, g.players);
+        assert.equal(copy.rng, g.rng);
+    }
+    assert.deepEqual(ally.intel, [52]);
+    assert.equal(ally.hand.length, 4);
+    assert.equal(rival.hand.length, 2);
+});

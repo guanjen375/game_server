@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 74;
+    const currentRulesVersion = 75;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1285,9 +1285,9 @@
                     const afterDraw = futureTurn ? Math.max(0, room - 2) : room;
                     const canSend = futureTurn || this.phase === '佈局';
                     take = Math.min(2, afterDraw + Number(this.rulesVersion >= 74 && canSend));
-                } else if (futureTurn && this.hasSkill(q, '偷天') && room >= 2 && this.transferableTrueIntel(p, q).length) {
-                    take = 1;
-                    needsIntel = true;
+                } else if (futureTurn && this.hasSkill(q, '偷天') && room) {
+                    needsIntel = !this.canStealHandInstead(q);
+                    if (!needsIntel || (room >= 2 && this.transferableTrueIntel(p, q).length)) take = 1;
                 } else if (futureTurn && this.hasSkill(q, '拷問')) {
                     const hand = Math.min(this.handLimit, q.hand.length + 2);
                     const rate = this.probeRate + (this.canExchangeProbe(q) ? this.returnRate : 0);
@@ -3829,6 +3829,14 @@
             return p.intel.filter(id => !this.cards[id].marker && this.canRemoveIntel(id) && (p.hero === '偽造師' || this.cards[id].color !== '黑'));
         }
 
+        canStealHandInstead(actor) {
+            // Use the public colors of eligible intel. Tying this option to the
+            // actor's own color would reveal their faction when they use it.
+            if (this.rulesVersion < 75) return false;
+            const intel = this.players.flatMap(q => this.transferableTrueIntel(q, actor));
+            return intel.length > 0 && intel.every(id => this.cards[id].color === this.cards[intel[0]].color);
+        }
+
         blackBurnTargets(skill) {
             return this.alivePlayers().filter(q => this.burnableIntel(q, '黑', skill).length);
         }
@@ -5625,13 +5633,34 @@
                     owner.alive ? -0.55 * this.recipientOutcomeValue(actor, owner, color) : 0;
                 return choice(id, this.cardSummary(id), bestGain + removal, { card: id });
             }));
-            const sources = this.players.filter((p) => cardsBySeat[p.i].length).map((p) =>
-                choice(p.i, p.hero, this.likelyIndependent(actor, p) ? -Infinity :
-                    Math.max(...cardsBySeat[p.i].map((o) => o.score)), { target: p.i }));
+            const sources = this.players.filter(p => cardsBySeat[p.i].length).map(p => {
+                const score = this.likelyIndependent(actor, p) ? -Infinity : Math.max(...cardsBySeat[p.i].map(o => o.score));
+                const option = choice(p.i, p.hero, score, { target: p.i });
+                if (this.rulesVersion >= 75)
+                    option.targetHint = p.hand.length && this.handSpace(actor) >= 2 ? '取情報＋抽牌' : '只取情報';
+                return option;
+            });
             if (!sources.length) return;
+            const handTargets = this.canStealHandInstead(actor) ? this.handTheftOptions(actor, 1) : [];
+            if (handTargets.length) {
+                // This option gains at most one card beyond the normal draw.
+                const score = Math.min(1, bestGain) + Math.max(...handTargets.map(o => o.score));
+                sources.push(choice('hand', '只抽手牌，另選對象', score, { skill: '偷天' }));
+                for (const option of handTargets) option.targetHint = '只抽 1 張';
+                handTargets.push(choice('cancel', '返回', -Infinity));
+            }
             sources.push(choice('pass', '略過【偷天】', this.rulesVersion >= 21 ? 3.5 : 1));
-            const prompt = forSelf ? '【偷天】選一人，取走他面前的一張真情報，再隨機抽取他的一張手牌。' : '【偷天】要取走誰面前的真情報？';
-            const pick = yield* this.ask(actor, prompt, sources);
+            const prompt = handTargets.length ? '【偷天】點選座位取真情報，能抽牌時再抽同一人一張手牌。選「只抽手牌」可保留所有情報。' :
+                forSelf ? '【偷天】選一人，取走他面前的一張真情報，再隨機抽取他的一張手牌。' : '【偷天】要取走誰面前的真情報？';
+            let pick;
+            while (true) {
+                pick = yield* this.ask(actor, prompt, sources);
+                if (pick !== 'hand') break;
+                const target = yield* this.ask(actor, '【偷天】選一名其他角色，隨機抽他一張手牌，不取情報。', handTargets);
+                if (target === 'cancel') continue;
+                if (target != null) this.stealHandCards(actor, this.players[Number(target)], '偷天', 1);
+                return;
+            }
             if (!pick || pick === 'pass') return;
             const source = this.players[Number(pick)];
             const cards = cardsBySeat[source.i];

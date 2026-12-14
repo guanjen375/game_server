@@ -1,10 +1,10 @@
 'use strict';
 
-// node tests/fengsheng-skill-audit.cjs [pool version | random] [rounds] [first seed] [versions | discard] [workers]
+// node tests/fengsheng-skill-audit.cjs [pool version | random] [rounds] [first seed] [versions | discard | beret] [workers]
 const { Worker, isMainThread, workerData, parentPort } = require('node:worker_threads');
 const { availableParallelism, cpus } = require('node:os');
 const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
-const { roles, campColors } = require('../games/assets/fengsheng-data.js');
+const { roles, campColors, cardsForVersion } = require('../games/assets/fengsheng-data.js');
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
 
 function add(row, key, n = 1) {
@@ -18,14 +18,38 @@ class Deal extends Match {
     factionBotRoster(shuffled) { return shuffled; }
 }
 
-class Audit extends Deal {
+class RecordedDeal extends Deal {
     *run() {
         this.deal = JSON.stringify([this.turn, this.players.map(p => [p.role, p.hero, p.hand]), this.pile, this.rng]);
         this.counts = {};
         this.decisions = {};
         yield* super.run();
     }
+}
 
+class BeretAudit extends RecordedDeal {
+    *takeTableIntel(actor) {
+        const intel = this.players.flatMap(p => this.transferableTrueIntel(p, actor));
+        const start = this.events.length, space = this.handSpace(actor);
+        yield* super.takeTableIntel(actor);
+        if (!space || !intel.length) return;
+        const ownOnly = intel.every(id => this.cards[id].color === campColors[actor.role]);
+        const use = this.events.slice(start).find(e => e.skill === '偷天');
+        add(this.counts, 'beret.available');
+        if (ownOnly) add(this.counts, 'beret.ownOnly');
+        if (!use) return;
+        const target = this.players[use.target];
+        const mode = use.card == null ? 'hand' : 'intel';
+        add(this.counts, 'beret.' + mode);
+        if (ownOnly) add(this.counts, 'beret.ownOnly.' + mode);
+        if (target.role === actor.role && this.cards[use.card]?.color === campColors[actor.role]) {
+            add(this.counts, 'beret.removedAllyColor');
+            if (ownOnly) add(this.counts, 'beret.ownOnly.removedAllyColor');
+        }
+    }
+}
+
+class Audit extends RecordedDeal {
     bot() {
         const move = super.bot(), t = this.transit;
         if (!t) return move;
@@ -202,8 +226,8 @@ class PreviousDiscard extends DiscardAudit {
     }
 }
 
-function play(m) {
-    while (m.prompt && !m.winner && m.actions.length < 2000)
+function play(m, limit = 2000) {
+    while (m.prompt && !m.winner && m.actions.length < limit)
         if (!m.move(m.prompt.seat, m.bot())) throw Error('Invalid action for seed ' + m.seed);
 }
 
@@ -223,17 +247,19 @@ function compareChoice(m, opening, seed, key, { index, seat, role, alternative }
     if (win !== passWin) add(m.counts, key + (win ? '.only' : '.alternativeOnly'));
 }
 
-function run({ pool, rounds, first, versions, workers, index, discard }) {
+function run({ pool, rounds, first, versions, workers, index, discard, beret }) {
     const rows = pool === 'random' ? [null] : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings;
     const totals = versions.map(() => ({}));
     const pairs = versions.slice(1).map(() => ({}));
     for (let i = index; i < rounds * rows.length; i += workers) {
         const row = rows[i % rows.length], seed = first + i;
         const opening = row && { roles: row.roles, heroes: row.heroes, firstSeat: row.firstSeat };
+        const Scenario = beret ? BeretAudit : Audit;
         const matches = discard ? [PreviousDiscard, DiscardAudit].map(Game => new Game(seats, seed, 73, opening)) :
-            versions.map(v => new Audit(seats, seed, v, opening));
+            versions.map(v => new Scenario(seats, seed, v, opening));
         if (new Set(matches.map(g => g.deal)).size > 1) throw Error('Different deals for seed ' + seed);
-        matches.forEach(play);
+        if (beret && !matches[0].players.some(p => p.hero === '貝雷帽')) continue;
+        for (const match of matches) play(match, beret ? 10000 : 2000);
         if (matches.some(m => !m.winner)) continue;
         for (const [j, m] of matches.entries()) {
             if (!discard) for (const [key, decision] of Object.entries(m.decisions)) compareChoice(m, opening, seed, key, decision);
@@ -258,17 +284,18 @@ async function main() {
         threads = availableParallelism?.() ?? cpus().length] = process.argv.slice(2);
     const rounds = Number(roundsArg), first = Number(firstArg), workers = Number(threads);
     const discard = list === 'discard';
-    const versions = discard ? [73, 73] : [...new Set(list.split(',').map(Number))];
+    const beret = list === 'beret';
+    const versions = discard ? [73, 73] : beret ? [74, 75] : [...new Set(list.split(',').map(Number))];
     if (![rounds, first, workers, ...versions].every(Number.isSafeInteger) || rounds < 1 || first < 0 ||
         workers < 1 || versions.some(v => v < 67 || v > currentRulesVersion) ||
         !(pool === 'random' || (/^\d+$/.test(pool) && Number(pool) >= 64 && Number(pool) <= currentRulesVersion)))
-        throw Error('Expected a pool version or random, rounds, first seed, comma-separated BOT versions or discard, and workers');
-    if (versions.some(v => v >= 73) && versions.some(v => v < 73))
-        throw Error('v73 changed the deck. Use discard to compare discard policies with identical deals.');
+        throw Error('Expected a pool version or random, rounds, first seed, comma-separated BOT versions, discard or beret, and workers');
+    if (versions.some(v => cardsForVersion(v) !== cardsForVersion(versions[0])))
+        throw Error('Decks differ. Use discard or beret to compare the corresponding versions with identical deals.');
     const result = Array.from({ length: 2 * versions.length - 1 }, () => ({}));
     const size = pool === 'random' ? 1 : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings.length;
     await Promise.all(Array.from({ length: Math.min(workers, rounds * size) }, (_, index) => new Promise((resolve, reject) => {
-        const worker = new Worker(__filename, { workerData: { pool, rounds, first, versions, workers, index, discard } });
+        const worker = new Worker(__filename, { workerData: { pool, rounds, first, versions, workers, index, discard, beret } });
         worker.once('error', reject);
         worker.once('message', rows => {
             rows.forEach((row, i) => Object.entries(row).forEach(([key, n]) => add(result[i], key, n)));
