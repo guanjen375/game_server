@@ -75,6 +75,8 @@
     function reportEvents(view, cards) {
         const rows = [];
         for (const e of view.events) {
+            // A fresh deck is bookkeeping. Older games actually reshuffled the discards.
+            if (e.kind === 'shuffle' && view.rulesVersion >= 35) continue;
             const play = rows.at(-1);
             // 攻守兼備 can defer this automatic notice until the next room update.
             // The resolved card keeps the same report row and playback ID across both updates.
@@ -661,9 +663,11 @@
                 const deck = D.cardsForVersion(version);
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
-                const colors = ['紅', '藍', '黑'].map((c) => c + ' ' + count('color', c)).join('、');
-                $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors +
+                const colors = cards => ['紅', '藍', '黑'].map(color => color + ' ' + cards.filter(c => c.color === color).length).join('、');
+                const swaps = deck.filter(c => c.name === '調包');
+                $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors(deck) +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
+                    (version >= 73 ? '【調包】共 ' + swaps.length + ' 張（' + colors(swaps) + '）。' : '') +
                     (version >= 35 ? '抽完即換上一副洗好的 ' + deck.length + ' 張新牌，棄牌留在棄牌堆。' : '');
             }
             this.pending = false;

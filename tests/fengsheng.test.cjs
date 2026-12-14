@@ -682,7 +682,7 @@ test('v43 deals and replenishes the same 63 faces, leaving the six printed burns
     }
     const seats = botSeats(8);
     seats[0].ai = false;
-    const g = new Match(seats, 132);
+    const g = new Match(seats, 132, 43);
     const ids = current.map(c => c.id);
     assert.deepEqual(g.pile.slice().sort((a, b) => a - b), ids);
     g.discard.push(...g.pile.splice(0));
@@ -1806,7 +1806,7 @@ test('v35 真偽莫辨 deals to all eight seats across an empty discard and the 
     const g = skillTable(35, '老槍', '老鬼', '六姐', '閃靈', '刀鋒', '大美女', '情報處長', '老金');
     const last = D.cards.find(c => c.name === '直達情報').id;
     g.pile = [last];
-    const used = D.cards.find(c => c.name === '真偽莫辨').id;
+    const used = D.cardsForVersion(35).find(c => c.name === '真偽莫辨').id;
     beginEffect(g, g.resolveZhenwei(g.players[0], used));
     assert.ok(g.players.every(p => p.intel.length === 1));
     const dealt = g.players.map(p => p.intel[0]);
@@ -4512,7 +4512,7 @@ test('v22 removes only the six printed 破譯 cards and keeps earlier decks and 
     assert.deepEqual(D.heroesForVersion(6).職業殺手.skills, ['預謀', '連擊']);
     assert.ok(Object.values(D.skillsForVersion(37)).every(text => !text.includes('鎖定')));
     assert.ok(Object.values(D.skills).every(text => !text.includes('【鎖定】')));
-    assert.equal(D.cards.filter((c) => c.name === '調包').length, 14);
+    assert.equal(D.cardsForVersion(22).filter((c) => c.name === '調包').length, 14);
     assert.deepEqual(D.cardsForVersion(3).filter((c) => !c.probe), D.legacy.cards.filter((c) => !c.probe));
     for (const color of ['紅', '藍', '黑']) {
         const printed = D.cardsForVersion(22).filter((c) => c.color === color && c.probe).map((c) => c.probe).sort();
@@ -8551,7 +8551,7 @@ test('v51 each 真偽莫辨 offers 陰謀 once across all recipients, even when 
     const g = factionTable(51, '怪盜九九', '老金', '刀鋒'), [thief, donor] = g.players;
     g.pile = D.cards.filter(c => c.color === '紅').map(c => c.id);
     donor.hand = [3, 4, 5];
-    const cards = D.cards.filter(c => c.name === '真偽莫辨' && c.color !== '紅');
+    const cards = D.cardsForVersion(51).filter(c => c.name === '真偽莫辨' && c.color !== '紅');
     for (const [i, key] of ['pass', donor.i].entries()) {
         beginEffect(g, g.resolveZhenwei(thief, cards[i].id));
         assert.match(g.prompt.text, /陰謀/);
@@ -10367,7 +10367,7 @@ function perfumeContest(version, senderHero, options = {}) {
         q.hand = D.cards.filter(c => c.name === '直達情報').slice(0, 8).map(c => c.id);
     sender.hand = [text, ...sender.hand.slice(0, 7)];
     if (options.used) sender.lastQizuTurn = g.turnNo;
-    responder.hand = options.hand ?? D.cards.filter(c => c.name === '調包' && c.color === '藍').map(c => c.id);
+    responder.hand = options.hand ?? D.cardsForVersion(version).filter(c => c.name === '調包' && c.color === '藍').map(c => c.id);
     if (options.winning) {
         responder.intel = D.cards.filter(c => c.delivery === '密電' && c.color === '紅').slice(0, 2).map(c => c.id);
         responder.hand = [threatCard('調包', '紅')];
@@ -11156,4 +11156,160 @@ test('v72 a recorded game with all three draw bonuses replays the same hands and
     assert.deepEqual(replay.players, g.players);
     assert.deepEqual(replay.pile, g.pile);
     assert.equal(replay.rng, g.rng);
+});
+
+test('v73 removes 真偽莫辨 and keeps three red, three blue and four black swaps across fresh decks', () => {
+    const old = D.cardsForVersion(72);
+    assert.equal(old.filter(c => c.name === '真偽莫辨').length, 3);
+    const swaps = deck => ['紅', '藍', '黑'].map(color => deck.filter(c => c.name === '調包' && c.color === color).length);
+    assert.deepEqual(swaps(old), [5, 5, 4]);
+    assert.deepEqual(swaps(D.cardsForVersion(73)), [3, 3, 4]);
+    assert.deepEqual(D.cardsForVersion(73), old.filter(c => c.name !== '真偽莫辨' && ![49, 50, 54, 55].includes(c.id)));
+    assert.deepEqual(D.cards, D.cardsForVersion(73));
+    assert.deepEqual(['紅', '藍', '黑'].map(color => D.cards.filter(c => c.color === color).length), [16, 16, 24]);
+    assert.match(D.skillsForVersion(72).陰謀, /真偽莫辨/);
+    assert.doesNotMatch(D.skillsForVersion(73).陰謀, /真偽莫辨/);
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 132, 73);
+    const ids = D.cards.map(c => c.id);
+    assert.equal(g.massDealRate, 0);
+    assert.equal(g.swapRate, 10 / 56);
+    assert.deepEqual(g.swapColorRates, [0.3, 0.3, 0.4]);
+    assert.deepEqual(g.pile.slice().sort((a, b) => a - b), ids);
+    g.discard.push(...g.pile.splice(0));
+    const fresh = [g.takeFromPile(), ...g.pile];
+    assert.deepEqual(fresh.map(id => g.cards[id].originalFace).sort((a, b) => a - b), ids);
+    assert.equal(g.discard.length, 56);
+});
+
+test('v73 can replay a v72 真偽莫辨 with retired swaps and an ordinary v73 deal', () => {
+    for (const version of [72, 73]) {
+        const g = new Match(botSeats(8), 1, version, poolRow);
+        assert.equal(g.players.some(p => p.hand.includes(49)), version === 72);
+        while (g.prompt && !g.winner && g.actions.length < 100) assert.ok(g.move(g.prompt.seat, g.bot()));
+        assert.equal(g.events.some(e => e.kind === 'zhenwei'), version === 72);
+        const replay = Match.replay(g.record());
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.deepEqual(replay.players, g.players);
+        assert.deepEqual(replay.pile, g.pile);
+        assert.equal(replay.rng, g.rng);
+    }
+});
+
+function swapTable(version = 73, thief = '老槍', holder = '黑玫瑰') {
+    const g = supportTable(version, holder, '小馬哥', thief, '閃靈', '大美女', '禮服蒙面人', '老鬼', '情報處長');
+    const [p, ally, foe] = g.players;
+    p.hand = [51, 3, 4, 5, 0];
+    return { g, p, ally, foe };
+}
+
+test('v73 discards the rival swap before 拷問 samples the two remaining cards, only if it can still fire', () => {
+    for (const [version, status, drop] of [[72, 'ready', 6], [73, 'ready', 51], [73, 'spent', 6], [73, 'full', 6]]) {
+        const { g, p, foe } = swapTable(version, '六姐');
+        p.hand = [51, 3, 6];
+        g.turn = foe.i;
+        g.pile = [21, 22];
+        if (status === 'spent') foe.lastInterrogationTurn = g.turnNo;
+        if (status === 'full') foe.hand = [0, 1, 2, 7, 8, 9, 10, 11];
+        beginEffect(g, g.resolveProbe(foe, 63, p));
+        assert.equal(g.bot().key, String(drop), version + ' ' + status);
+        choose(g, p, drop);
+        if (status === 'ready') {
+            assert.match(g.prompt.text, /拷問/);
+            choose(g, foe, 'yes');
+            assert.equal(foe.hand.includes(51), version === 72);
+        }
+    }
+});
+
+test('v73 voluntary discard weighs upcoming 合謀, room after drawing, competing victims and danger to allies', () => {
+    function decision(change, version = 73) {
+        const table = swapTable(version);
+        change?.(table);
+        const { g, p } = table;
+        beginEffect(g, g.endTurnDiscard(p, 2));
+        return g.bot().key;
+    }
+    assert.equal(decision(null, 72), 'pass');
+    assert.equal(decision(), 'discard/51');
+    assert.equal(decision(({ foe }) => { foe.hand = [6, 7, 8, 9, 10, 11]; }), 'pass');
+    assert.equal(decision(({ foe }) => { foe.alive = false; }), 'pass');
+    assert.equal(decision(({ g }) => { g.players[4].hand = [6, 7, 8]; }), 'pass');
+    // 小馬哥 can clear an ordinary black on his turn, but cannot wait after a third.
+    assert.equal(decision(({ ally }) => { ally.intel = D.blackMarkers[ally.i].slice(0, 1); }), 'discard/51');
+    assert.equal(decision(({ ally }) => { ally.intel = D.blackMarkers[ally.i].slice(0, 2); }), 'pass');
+    assert.equal(decision(({ g, ally }) => {
+        g.setActiveHero(ally, '偽造師');
+        ally.intel = D.blackMarkers[ally.i].slice(0, 2);
+    }), 'discard/51');
+});
+
+test('v73 調香 protects a two-black ally and 偷天 requires transferable intel and two free slots', () => {
+    for (const danger of [false, true]) {
+        const { g, p, ally } = swapTable(73, '老槍', '致命香水');
+        p.hand = [51, 3];
+        if (danger) ally.intel = D.blackMarkers[ally.i].slice(0, 2);
+        beginEffect(g, g.drawCards(p, 1));
+        assert.equal(g.bot().key, danger ? 'pass' : 'discard/51');
+    }
+    const { g, p, foe } = swapTable(73, '貝雷帽');
+    p.hand = [51, 3];
+    const decision = () => {
+        beginEffect(g, g.endTurnDiscard(p, 2));
+        return g.bot().key;
+    };
+    assert.equal(decision(), 'pass');
+    p.intel = [1];
+    assert.equal(decision(), 'discard/51');
+    foe.hand = [4, 5, 6, 7, 8, 9, 10];
+    assert.equal(decision(), 'pass');
+});
+
+test('v73 only uses visible hand sizes and the holder’s own camp clues to price possible theft', () => {
+    function reserve(hiddenAlly, known) {
+        const { g, p, ally, foe } = swapTable();
+        g.publicClues[foe.i].confirmed = g.publicClues[ally.i].confirmed = null;
+        if (hiddenAlly) {
+            [ally.role, foe.role] = [foe.role, ally.role];
+            for (const q of [ally, foe]) q.camp = D.camps[q.role];
+        }
+        foe.hand = hiddenAlly ? [6, 7] : [46, 47];
+        if (known) p.probeResults.set(foe.i, { role: foe.role });
+        return g.discardKeepValue(p, 51);
+    }
+    const unknown = reserve(true, false);
+    assert.equal(unknown, reserve(false, false));
+    assert.ok(reserve(true, true) > unknown);
+    assert.ok(reserve(false, true) < unknown);
+});
+
+test('v73 values backup answers, rival match point and a friendly 線報員 without devaluing other cards', () => {
+    const { g, p, ally, foe } = swapTable();
+    const keep = () => g.discardKeepValue(p, 51);
+    const base = keep();
+    foe.intel = [21, 22];
+    assert.ok(keep() < base);
+    foe.intel = [];
+    g.setActiveHero(ally, '線報員');
+    ally.intel = [1, 2];
+    assert.ok(keep() > base);
+    ally.intel = [];
+    p.hand.push(56);
+    const blackBackup = keep();
+    p.hand[p.hand.length - 1] = 46;
+    assert.ok(keep() < blackBackup);
+    for (const [q, id] of [[p, 46], [p, 56], [p, 6], [ally, 51], [g.players[4], 51]]) {
+        q.hand = [id];
+        assert.equal(g.discardKeepValue(q, id, 2.5), g.handKeepValue(q, id, true) + 2.5);
+    }
+});
+
+test('v73 a blue BOT facing a red 六姐 drops the red swap even with camps still hidden', () => {
+    const g = supportTable(73, '六姐', '小馬哥', '黑玫瑰', '閃靈', '大美女', '禮服蒙面人', '老鬼', '情報處長');
+    const [six, , blue] = g.players;
+    for (const clue of g.publicClues) clue.confirmed = null;
+    blue.hand = [46, 0, 6];
+    beginEffect(g, g.resolveProbe(six, 63, blue));
+    assert.equal(g.bot().key, '46');
 });

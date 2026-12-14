@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 72;
+    const currentRulesVersion = 73;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1254,6 +1254,103 @@
                 }
             }
             return keep;
+        }
+
+        // Estimate whether a rival can take this particular card before our next turn.
+        // The victim sees skills and hand sizes, not the thief's cards or choice of target.
+        swapTheftRisk(p, rival, odds, probe, size) {
+            const seats = this.orderFrom(this.turn);
+            const until = p.i === this.turn ? seats.length : seats.indexOf(p);
+            let safe = 1;
+            for (const [i, q] of seats.entries()) {
+                if (q === p) continue;
+                const room = this.handSpace(q);
+                let enemy = odds[q.i][rival];
+                if (q === probe) {
+                    // Having to discard already rules out our camp, even before probeEvent.
+                    const otherCamps = enemy + odds[q.i][soyRole];
+                    if (otherCamps) enemy /= otherCamps;
+                    if (this.canInterrogate(q, p)) {
+                        safe *= 1 - enemy * Math.min(2, room, size) / size;
+                        continue;
+                    }
+                }
+                if (!enemy) continue;
+                const futureTurn = i > 0 && i < until;
+                let take = 0, triggerChance = 1;
+                let needsIntel = false;
+                if (futureTurn && this.hasSkill(q, '合謀')) {
+                    // 老槍 draws first. 貝雷帽 must fit the intel before taking a hand card.
+                    take = Math.min(2, Math.max(0, room - 2));
+                } else if (futureTurn && this.hasSkill(q, '偷天') && room >= 2 && this.transferableTrueIntel(p, q).length) {
+                    take = 1;
+                    needsIntel = true;
+                } else if (futureTurn && this.hasSkill(q, '拷問')) {
+                    const hand = Math.min(this.handLimit, q.hand.length + 2);
+                    const rate = this.probeRate + (this.canExchangeProbe(q) ? this.returnRate : 0);
+                    take = Math.min(2, this.handLimit - hand + 1);
+                    triggerChance = 1 - (1 - rate) ** hand;
+                } else if ((futureTurn || q === probe) && this.hasSkill(q, '陰謀')) {
+                    take = 1;
+                }
+                // 速譯 and 陽謀 can also trigger out of turn. Allow one recipient per send.
+                let exposure = triggerChance * Math.min(size, take) * (1 - this.contestCardRate) ** Math.max(0, i - 1);
+                if (room && (this.hasSkill(q, '速譯') || this.hasSkill(q, '陽謀'))) {
+                    const turns = until - Number(p.i === this.turn || q.lastQuickTheftTurn === this.turnNo);
+                    const trigger = this.hasSkill(q, '速譯') ? 1 : this.blackRate;
+                    exposure += 1 - (1 - trigger / seats.length) ** Math.max(0, turns);
+                }
+                if (!exposure) continue;
+                // Competing victims dilute the risk. A two-card theft and a player
+                // close to victory both attract more attention.
+                const weight = (target, n) => Math.min(n, take || 1) *
+                    (1 + Number(this.atMatchPoint(target, p.role)));
+                const ours = weight(p, size);
+                let total = ours;
+                for (const other of seats) {
+                    if (other === q || other === p || !other.hand.length ||
+                        (needsIntel && !this.transferableTrueIntel(other, q).length)) continue;
+                    total += (1 - odds[other.i][rival]) * weight(other, other.hand.length);
+                }
+                safe *= 1 - enemy * (ours / total) * Math.min(1, exposure / size);
+            }
+            return 1 - safe;
+        }
+
+        discardKeepValue(p, id, reserve = 0, { probe, draws = 0 } = {}) {
+            const card = this.cards[id];
+            if (this.rulesVersion < 73 || card.name !== '調包' || card.color === '黑' || p.role === soyRole ||
+                this.advancesFaction(p, p.role, card.color)) return this.handKeepValue(p, id, true) + reserve;
+
+            const rival = campRoles.find(role => role !== p.role);
+            const odds = this.roleProbs(p);
+            // If we keep it, 拷問 samples after the forced discard and 調香 refills the hand.
+            const size = Math.max(1, Math.min(this.handLimit, p.hand.length - (probe ? 1 : 0) + draws));
+            const risk = this.swapTheftRisk(p, rival, odds, probe, size);
+            let worst = 0, total = 0, finish = 0, friendlyFinish = 0;
+            for (const q of this.alivePlayers()) {
+                const black = this.intelCount(q, '黑');
+                const ally = q === probe ? 0 : odds[q.i][p.role];
+                const harm = this.blackIntelHarm(black, this.winningProgress(q, p.role));
+                const danger = ally * harm * (1 - this.blackSupportCapacity(q, black));
+                total += danger;
+                worst = Math.max(worst, danger);
+                if (this.oneFromWin(q, rival, card.color)) finish = Math.max(finish, odds[q.i][rival]);
+                if (this.oneFromWin(q, p.role, card.color)) friendlyFinish = Math.max(friendlyFinish, ally);
+            }
+            // True swaps can all replace a black. Moving the recipient is a partial
+            // substitute, but another black swap cannot save a two-black ally.
+            let answers = 0;
+            for (const other of p.hand) {
+                if (other === id) continue;
+                const c = this.cards[other];
+                if (c.name === '調包' && c.color !== '黑') answers++;
+                if (changesRecipient(c.name)) answers += 0.35;
+            }
+            // One swap can save one player. Give most weight to the most exposed ally.
+            const defense = (1 + 0.12 * worst + 0.04 * total + (this.hasSkill(p, '攻守兼備') ? 2 : 0)) / (1 + answers);
+            const gift = campProgressValue(true, 0) + finish * (campProgressValue(true, 2) - campProgressValue(true, 0));
+            return (1 - risk) * (defense + friendlyFinish * campProgressValue(true, 2)) - risk * gift;
         }
 
         bystanderWouldWinWith(q, color) {
@@ -3861,8 +3958,8 @@
                         const card = this.cards[id];
                         const finisher = this.oneFromWin(p, p.role, card.color) || this.winningDirect(p, card);
                         const defense = this.rulesVersion >= 70 && this.lastDefense(p, id);
-                        const score = (needsRoom ? 4 : refill ? 2 : -1) - this.handKeepValue(p, id, true) -
-                            (finisher ? 6 : 0) - (defense ? 4 : 0);
+                        const keep = this.discardKeepValue(p, id, defense ? 4 : 0, { draws: refill ? this.handLimit : count });
+                        const score = (needsRoom ? 4 : refill ? 2 : -1) - keep - (finisher ? 6 : 0);
                         return choice('discard/' + id, '棄置 ' + this.cardSummary(id), score, { card: id, mode: 'discard' });
                     });
                     options.push(choice('pass', '保留其餘手牌，開始摸牌', 0));
@@ -6257,7 +6354,7 @@
                     const limit = Math.min(count, target.hand.length);
                     for (let i = 0; i < limit; i++) {
                         const dOpts = target.hand.map(id => choice(id, '棄置 · ' + this.cardSummary(id),
-                            5 - this.handKeepValue(target, id, true) + (this.cards[id].color === '黑' ? 1.5 : 0), { card: id }));
+                            5 - this.discardKeepValue(target, id, 0, { probe: actor }) + (this.cards[id].color === '黑' ? 1.5 : 0), { card: id }));
                         const prompt = count === 2 ? '六姐【拷問】請為【試探】棄置手牌（第 ' + (i + 1) + ' / ' + limit + ' 張）' :
                             privateProbe ? '請為【試探】棄置一張手牌' : '你身為' + target.role + '，須依試探棄置 1 張手牌';
                         const dropId = yield* this.ask(target, prompt, dOpts);
@@ -7375,7 +7472,7 @@
                     const card = this.cards[id];
                     const lastDefense = this.lastDefense(p, id);
                     const wanted = this.rulesVersion >= 54 && p.role === soyRole ? card.color !== '黑' && this.soyIntelGain(p, card.color) > 0 : card.color === this.ownColor(p);
-                    const keep = this.handKeepValue(p, id, true) + Number(wanted) + (lastDefense ? 2.5 : 0);
+                    const keep = this.discardKeepValue(p, id, Number(wanted) + (lastDefense ? 2.5 : 0));
                     const finisher = this.rulesVersion >= 69 && (this.oneFromWin(p, p.role, card.color) || this.winningDirect(p, card));
                     return choice('discard/' + id, '棄置 ' + this.cardSummary(id), (needsRoom ? roomValue : -1) -
                         keep - (finisher ? 6 : 0), { card: id, mode: 'discard' });
