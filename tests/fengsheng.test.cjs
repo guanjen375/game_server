@@ -7812,7 +7812,8 @@ test('v45 shares the 20/15/15 draft pools across humans, neutral BOTs and factio
 
 for (const { version, restricted, seed, previousSoy } of [
     { version: 55, restricted: ['閃靈', '貝雷帽'], seed: 94, previousSoy: ['閃靈', '貝雷帽'] },
-    { version: 63, restricted: ['閃靈', '貝雷帽', '黑玫瑰'], seed: 4, previousSoy: ['黑玫瑰', '譯電員'] }
+    { version: 63, restricted: ['閃靈', '貝雷帽', '黑玫瑰'], seed: 4, previousSoy: ['黑玫瑰', '譯電員'] },
+    { version: 76, restricted: ['閃靈', '貝雷帽', '黑玫瑰', '致命香水'], seed: 9, previousSoy: ['致命香水', '禮服蒙面人'] }
 ]) test('v' + version + ' reserves ' + restricted.join('、') + ' for red and blue in drafts and predictions', () => {
     const seats = botSeats(8);
     for (const seat of seats.slice(0, restricted.length)) seat.ai = false;
@@ -7826,7 +7827,7 @@ for (const { version, restricted, seed, previousSoy } of [
 
     const appearances = { 潛伏戰線: new Set(), 軍情處: new Set() };
     for (let seed = 1; seed <= 32; seed++) {
-        const g = new OpeningDeal(botSeats(8), seed, version);
+        const g = new OpeningDeal(botSeats(8), seed, version, null);
         assert.equal(new Set(g.players.map(p => p.hero)).size, 8);
         const odds = g.roleProbs(null);
         for (const p of g.players.filter(p => restricted.includes(p.hero))) {

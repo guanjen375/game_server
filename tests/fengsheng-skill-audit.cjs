@@ -4,7 +4,7 @@
 const { Worker, isMainThread, workerData, parentPort } = require('node:worker_threads');
 const { availableParallelism, cpus } = require('node:os');
 const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
-const { roles, campColors, cardsForVersion } = require('../games/assets/fengsheng-data.js');
+const { roles, campColors, cardsForVersion, canDraftHero, heroesForVersion } = require('../games/assets/fengsheng-data.js');
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
 
 function add(row, key, n = 1) {
@@ -253,6 +253,12 @@ function run({ pool, rounds, first, versions, workers, index, discard, beret }) 
     const pairs = versions.slice(1).map(() => ({}));
     for (let i = index; i < rounds * rows.length; i += workers) {
         const row = rows[i % rows.length], seed = first + i;
+        // Keep the same seeds in every group, even when a newer rule excludes a pool row.
+        if (row && versions.some(v => row.heroes.some((name, seat) =>
+            !canDraftHero(heroesForVersion(v)[name], { ai: true, role: row.roles[seat] }, v)))) {
+            for (const s of totals) add(s, 'incompatible');
+            continue;
+        }
         const opening = row && { roles: row.roles, heroes: row.heroes, firstSeat: row.firstSeat };
         const Scenario = beret ? BeretAudit : Audit;
         const matches = discard ? [PreviousDiscard, DiscardAudit].map(Game => new Game(seats, seed, 73, opening)) :

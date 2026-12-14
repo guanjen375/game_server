@@ -4,7 +4,7 @@
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const os = require('node:os');
 const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
-const { roles, campColors } = require('../games/assets/fengsheng-data.js');
+const { roles, campColors, canDraftHero, heroesForVersion } = require('../games/assets/fengsheng-data.js');
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
 const interferes = key => /^(?:swap|intercept|lure|tuihui)\//.test(key);
 
@@ -378,10 +378,16 @@ function compareOrders(m) {
 
 function simulate({ games, first, version, pool, workers, index, orders }) {
     const total = {};
+    const heroes = heroesForVersion(version);
     for (let i = index; i < games; i += workers) {
         const seed = first + i;
         const { opening } = new Opening(seats, seed, pool);
         if (!opening) throw Error('Missing opening for v' + pool);
+        // A historical pool can contain a soy hero excluded by the simulated version.
+        if (opening.heroes.some((name, i) => !canDraftHero(heroes[name], { ai: true, role: opening.roles[i] }, version))) {
+            total.incompatible = (total.incompatible || 0) + 1;
+            continue;
+        }
         const m = new Observed(seats, seed, version, opening);
         while (!m.winner && m.prompt && m.actions.length < 2000)
             if (!m.move(m.prompt.seat, m.bot())) throw Error('Invalid BOT move at seed ' + seed);
@@ -406,7 +412,7 @@ function simulate({ games, first, version, pool, workers, index, orders }) {
 
 async function main() {
     const orders = process.argv[2] === '--orders';
-    const [games = 2000, first = 10001, version = currentRulesVersion, pool = 65, threads = os.availableParallelism?.() ?? os.cpus().length] =
+    const [games = 2000, first = 10001, version = currentRulesVersion, pool = version >= 76 ? version : 65, threads = os.availableParallelism?.() ?? os.cpus().length] =
         process.argv.slice(orders ? 3 : 2).map(Number);
     if (![games, first, version, pool, threads].every(Number.isSafeInteger) || first < 0 || games < 1 ||
         version < 65 || pool < 65 || Math.max(version, pool) > currentRulesVersion || threads < 1)
@@ -420,6 +426,7 @@ async function main() {
     const report = (label, a, b) => console.log(label, (totals[a] || 0) + '/' + (totals[b] || 0),
         totals[b] ? (100 * (totals[a] || 0) / totals[b]).toFixed(2) + '%' : '無樣本');
     console.log('v' + version + '，開局 v' + pool + '，seed ' + first + '，完賽 ' + (totals.finished || 0) + '/' + games);
+    if (totals.incompatible) console.log('因陣營選角限制略過', totals.incompatible, '局');
     console.log('首次聽牌後平均存活回合', totals.ready ? (totals.turns / totals.ready).toFixed(2) : '無樣本');
     report('聽牌後陣亡', 'dead', 'ready');
     report('敵方黑直達瞄準兩黑聽牌者', 'campHit', 'camp');

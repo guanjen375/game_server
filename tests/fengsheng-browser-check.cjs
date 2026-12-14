@@ -1999,7 +1999,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
         assert.match(await b.$eval('#roseBurnRules', el => el.textContent), /每滿兩次/);
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前/);
-        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。閃靈、貝雷帽、黑玫瑰限紅、藍陣營選用。');
+        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '職業殺手與四名特殊角色僅供真人選用。閃靈、貝雷帽、黑玫瑰、致命香水限紅、藍陣營選用。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -2125,17 +2125,21 @@ async function checkCardFaces(frame, regularColumns) {
         await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        // Three of the five remaining red/blue seats oppose us. Only five seats can hold the two soy BOTs.
+        // Three of the five remaining red/blue seats oppose us. Four seats can hold the two soy BOTs.
         const openingBadges = await b.$$eval('#rivals .seat', seats => seats.map(el => ({
             hero: game.view.players[Number(el.dataset.seat)].hero, badge: el.querySelector('.identity').textContent
         })));
         assert.equal(openingBadges.length, 7);
         const opposing = myDealtRole === '潛伏戰線' ? '偏藍 ' : '偏紅 ';
-        const factionOnly = openingBadges.filter(p => ['閃靈', '貝雷帽', '黑玫瑰'].includes(p.hero));
-        assert.deepEqual(factionOnly.map(p => p.hero).sort(), ['貝雷帽', '黑玫瑰'].sort());
+        const factionOnly = openingBadges.filter(p => ['閃靈', '貝雷帽', '黑玫瑰', '致命香水'].includes(p.hero));
+        assert.deepEqual(factionOnly.map(p => p.hero).sort(), ['閃靈', '黑玫瑰', '致命香水'].sort());
         for (const p of openingBadges) {
-            assert.equal(p.badge, factionOnly.includes(p) ? opposing + '60%' : '偏打醬油 40%');
+            assert.equal(p.badge, factionOnly.includes(p) ? opposing + '60%' : '偏打醬油 50%');
         }
+        const perfume = await b.evaluate(() => game.view.players.find(p => p.hero === '致命香水').i);
+        await b.click('#rivals [data-mark-seat="' + perfume + '"]');
+        assert.equal(await b.$eval('#campDialog [data-mark="打醬油"]', el => el.disabled), true);
+        await b.click('#campDialog [data-close]');
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
         await checkRivals(b, 2);
