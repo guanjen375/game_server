@@ -9,6 +9,28 @@ const { currentRulesVersion } = require('../games/assets/fengsheng.js');
 const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
 const root = path.resolve(__dirname, '..');
 
+async function expandDraftSkills(page, hero) {
+    const { names, rows } = await page.$eval('#heroDetail', (el, hero) => {
+        const names = FengshengData.heroes[hero].skills;
+        const rows = Array.from(el.querySelectorAll('[data-skill-key]'), button => {
+            const name = button.dataset.skillKey;
+            const text = () => button.querySelector('span').textContent;
+            const brief = text(), collapsed = button.getAttribute('aria-expanded');
+            button.click();
+            return { name, brief, collapsed, full: text(), expanded: button.getAttribute('aria-expanded'),
+                rule: FengshengData.skills[name] };
+        });
+        return { names, rows };
+    }, hero);
+    assert.deepEqual(rows.map(row => row.name), names, hero);
+    for (const row of rows) {
+        assert.equal(row.collapsed, 'false', row.name);
+        assert.ok(row.brief && row.brief.length < row.rule.length, row.name);
+        assert.equal(row.expanded, 'true', row.name);
+        assert.equal(row.full, row.rule, row.name);
+    }
+}
+
 async function checkViewport(frame, selectors) {
     await frame.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const problems = await frame.evaluate((selectors) => {
@@ -591,6 +613,14 @@ async function checkPerfumeDraw(page) {
     assert.match(await page.$eval(badge, el => el.textContent), /補牌剩 1 次.*下次摸 3 張/);
     await page.click('#self .seat-title');
     assert.match(await page.$eval('#detail .skill-list', el => el.textContent), /本輪干擾摸牌剩 1 次.*下次摸牌階段摸 3 張/);
+    const skill = '#detail [data-skill-key="攻守兼備"]';
+    const brief = await page.$eval(skill, el => el.textContent);
+    assert.match(brief, /首次干擾成功摸 3 張.*第二次摸 2 張.*自己回合開始時重置/);
+    await page.click(skill);
+    await page.evaluate(() => game.detail(game.seat));
+    assert.match(await page.$eval(skill, el => el.textContent), /本輪干擾摸牌剩 1 次.*第三次起.*不摸牌/);
+    await page.click(skill);
+    assert.equal(await page.$eval(skill, el => el.textContent), brief);
     await page.click('#detailDialog [data-close]');
     await page.click(keep);
     await page.waitForFunction(() => !game.running);
@@ -2127,6 +2157,7 @@ async function checkCardFaces(frame, regularColumns) {
         for (const [hero, skill] of [['攝影師', '復寫'], ['偽造師', '以假亂真'], ['線報員', '捷報'], ['千面人', '易容']]) {
             await b.click('#generals [data-hero="' + hero + '"]');
             assert.match(await b.$eval('#heroDetail', el => el.textContent), new RegExp(skill));
+            await expandDraftSkills(b, hero);
             if (hero === '線報員') assert.match(await b.$eval('#roleGoal', el => el.textContent), /三張真情報/);
             assert.match(await b.$eval('#draftPortrait', el => getComputedStyle(el).backgroundImage), /fengsheng-role-back.webp/);
         }
@@ -2157,6 +2188,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
+            await expandDraftSkills(b, hero);
             const detail = await b.$eval('#heroDetail', el => el.textContent);
             assert.match(detail, rule);
             assert.doesNotMatch(detail, /真偽莫辨/);
@@ -2167,6 +2199,7 @@ async function checkCardFaces(frame, regularColumns) {
         }
         await revealPage(b, '[data-hero="譯電員"]');
         await b.click('[data-hero="譯電員"]');
+        await expandDraftSkills(b, '譯電員');
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /私下查看.*每回合首次查看時.*抽取另一人的一張手牌/);
         await draft(b, '黑玫瑰');
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '平衡開局');

@@ -222,12 +222,53 @@
         return p.usedOnce?.[name] ? '已使用' : '';
     }
 
-    function skillList(names, descriptions, mission = '', highlightMission = false, player = {}, version) {
+    // Only use a summary while the corresponding full rule still matches v78.
+    const skillSummaries = {
+        鬼手: '佈局時，可將一張手牌放入任一人的情報區。每局一次。',
+        城府: '被【試探】時，先摸兩張牌。',
+        合謀: '自己回合任意階段，可隨機抽他人至多兩張手牌。每回合一次。',
+        狙擊: '自己佈局、爭奪或有人收情報時，可燒一張情報。每局兩次。',
+        血染玫瑰: '自己回合開始可放一張玫瑰黑情報，再摸一張。每局三次。',
+        英雄: '收到普通黑情報可摸三張。摸牌前自動燒一張普通黑情報。',
+        悼亡: '有人陣亡（含自己）時，指定一名存活者補至八張手牌。',
+        精明: '摸牌階段摸三張。',
+        愛情: '佈局限一次，替一人燒一張黑情報或讓他摸兩張。可選自己。',
+        英雄本色: '收到普通黑情報，可在他人面前放黑並摸三張。摸牌前自動燒一張普通黑情報。',
+        亮劍: '紅藍方可用【試探】或【退回】當己色直達，免疫【調包】。',
+        密令: '直達可指定必收，僅能以【截獲】接手。',
+        擊殺: '自己回合開始可放一張黑情報，僅【愛情】可燒。',
+        陰謀: '發報時可隨機抽他人一張手牌。',
+        陽謀: '收到普通黑情報可隨機抽他人一張手牌。摸牌前自動燒一張普通黑情報。',
+        偷天: '摸牌前可拿他人一張真情報，再隨機抽他一張手牌。僅一色可拿時，也可任選他人只抽一張手牌。',
+        隔牆有耳: '每回合首次【試探】結算後摸一張。',
+        調度: '佈局限一次，給他人一張手牌再摸一張。',
+        速譯: '私下查看傳來或在面前被【調包】的情報。每回合首次查看時隨機抽他人一張手牌。',
+        探底: '【退回】與【試探】可互換。',
+        拷問: '你的【試探】後可隨機抽對方兩張手牌，再摸兩張。每回合一次。',
+        攻守兼備: '每輪首次干擾成功摸 ' + D.perfumeDraws.interference[0] + ' 張，第二次摸 ' +
+            D.perfumeDraws.interference[1] + ' 張。自己回合開始時重置。',
+        調香: '摸牌階段摸 ' + D.perfumeDraws.normal + ' 張，上輪未成功干擾則摸 ' + D.perfumeDraws.quiet +
+            ' 張。每次摸牌前可先棄牌，上限為本次摸牌數。',
+        棄卒保帥: '自己回合發報首次受他人干擾時，指定一人補至八張手牌。選他人時你再摸兩張。',
+        復寫: '自己回合可將全部情報換成他人情報的副本。每局一次。',
+        以假亂真: '黑情報算己色，三黑不死。',
+        捷報: '集齊三張真情報即勝，紅藍可混。',
+        易容: '自己回合可化身為另一名存活角色。每輪一次。'
+    };
+
+    function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
-                const status = skillStatus(player, k, version);
-                return '<p><b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>' + esc(descriptions[k] || '') + '</p>';
+                const status = skillStatus(player, k, rulesVersion);
+                const label = '<b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>';
+                const full = skillDescriptions[k];
+                if (rulesVersion < 78 || !skillSummaries[k] || full !== D.skillsForVersion(78)[k])
+                    return '<p>' + label + esc(full) + '</p>';
+                const expanded = expandedSkills.has(k);
+                return '<p><button type="button" class="skill-text" data-skill-key="' + esc(k) +
+                    '" aria-expanded="' + expanded + '">' + label + '<span>' + esc(expanded ? full : skillSummaries[k]) +
+                    '</span></button></p>';
             }).join('') +
             (mission
                 ? '<p class="secret-mission' +
@@ -461,6 +502,7 @@
             this.pack = '所有角色';
             this.pending = false;
             this.detailSeat = null;
+            this.expandedSkills = new Set();
             this.online = !!window.RoomTable;
             try {
                 const seconds = Number(localStorage.getItem('fengsheng-major-action-seconds'));
@@ -506,6 +548,7 @@
             this.scored = false;
             this.selected = null;
             this.detailSeat = null;
+            this.expandedSkills.clear();
             this.pending = false;
             this.campMarks = new Map();
             this.markStorage = null;
@@ -1224,7 +1267,7 @@
                     ? (this.rulesVersion >= 12 ? '開局蓋伏，首次發動角色技能時亮出' : '開局蓋伏潛伏，發動潛伏技時翻開亮出')
                     : '開局公開亮出，技能隨時生效'
                 : '';
-            $('heroDetail').innerHTML = h ? skillList(h.skills, this.skillDescriptions, this.legacy && D.legacy.secretMissions[h.name], me.role === '打醬油') : '';
+            $('heroDetail').innerHTML = h ? skillList(h.skills, this, this.legacy && D.legacy.secretMissions[h.name], me.role === '打醬油') : '';
             $('confirmDraft').disabled = !mine || !h || this.pending;
         }
 
@@ -1700,6 +1743,7 @@
             if (p && this.showingEvent) p = this.seatAtEvent(p);
             const h = this.heroes[p?.hero];
             if (!p || !h) return;
+            if (!$('detailDialog').open || this.detailSeat !== i) this.expandedSkills.clear();
             this.detailSeat = i;
             const mark = this.campMarks.get(i);
             const roleText = p.role ? p.role + '（' + p.camp + '）' : mark ? '標記・' + D.camps[mark] + ' 100%' :
@@ -1727,7 +1771,7 @@
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(p.skills || h.skills, this.skillDescriptions, p.secretMission, p.i === this.seat && p.role === '打醬油', p, this.rulesVersion) +
+                skillList(p.skills || h.skills, this, p.secretMission, p.i === this.seat && p.role === '打醬油', p) +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +
@@ -1998,9 +2042,22 @@
             $('nextBtn').onclick = () => (this.online ? window.RoomTable.next() : startSolo());
             $('confirmDraft').onclick = () => this.choose({ hero: this.hero });
             $('showAllFactions').onchange = (e) => this.choose({ showAllFactions: e.target.checked });
+            const toggleSkill = e => {
+                const button = e.target.closest('[data-skill-key]');
+                if (!button) return;
+                const k = button.dataset.skillKey;
+                const expand = !this.expandedSkills.has(k);
+                if (expand) this.expandedSkills.add(k);
+                else this.expandedSkills.delete(k);
+                button.setAttribute('aria-expanded', String(expand));
+                button.querySelector('span').textContent = expand ? this.skillDescriptions[k] : skillSummaries[k];
+            };
+            $('heroDetail').addEventListener('click', toggleSkill);
+            $('detail').addEventListener('click', toggleSkill);
             $('generals').onclick = (e) => {
                 const b = e.target.closest('[data-hero]');
                 if (!b || b.disabled) return;
+                if (this.hero !== b.dataset.hero) this.expandedSkills.clear();
                 this.hero = b.dataset.hero;
                 this.draftPages.show(0);
                 this.renderDraft();

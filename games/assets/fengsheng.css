@@ -632,6 +632,28 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
     font-family: var(--serif);
     margin-right: 0.4em;
 }
+.skill-text {
+    display: block;
+    width: 100%;
+    padding: 2px 0 2px 1em;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    text-indent: -1em;
+}
+.skill-text::before {
+    content: '';
+    display: inline-block;
+    width: .45em;
+    height: .45em;
+    margin: 0 .55em .15em 0;
+    border: solid var(--brand);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+}
+.skill-text[aria-expanded="true"]::before { transform: rotate(45deg); }
+.skill-text:hover b { text-decoration: underline; }
 .gold {
     border: 1px solid var(--brand);
     border-radius: 5px;
