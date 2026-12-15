@@ -548,9 +548,12 @@ async function checkBeret(page) {
         game.start(182);
         const g = game.match;
         g.move(0, { hero: '貝雷帽' });
-        while (g.prompt && g.turnNo <= 2 && !g.prompt.options.some(o => o.key === 'hand')) {
-            if (!g.move(g.prompt.seat, g.bot())) throw Error('Could not reach 偷天');
-        }
+        // Return seat 7's blue direct unchanged, independent of BOT card reserves.
+        const play = key => {
+            if (!g.move(g.prompt.seat, { key })) throw Error('Could not set up 偷天: ' + key);
+        };
+        for (const key of ['send/52', '6', 'reject']) play(key);
+        while (g.prompt && g.turnNo === 1) play('pass');
         game.refresh(g.view(0), true);
     });
     const mode = '#actions [data-choice="hand"]';

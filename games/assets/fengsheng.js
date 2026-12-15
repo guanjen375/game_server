@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 78;
+    const currentRulesVersion = 79;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -1198,6 +1198,8 @@
             const c = this.cards[cardId];
             let keep = 0;
             if (this.rulesVersion >= 37 && changesRecipient(c.name)) keep += this.contestCardReserve(p);
+            if (this.rulesVersion >= 79 && !forAction && (changesRecipient(c.name) || c.name === '調包'))
+                keep += this.defenseReserve(p, c.name, cardId);
             if (this.rulesVersion < 15 && p.role === '打醬油') {
                 if (p.hero === '怪盜九九' && forAction) {
                     keep += p.hand.length >= 5 ? 3.6 : 1.8;
@@ -2497,7 +2499,10 @@
                 const gains = this.transitActionChanges(model, model, action, known);
                 const margins = known ? gains : [this.blindTransitActionValue(model, action, gains)];
                 const reserve = this.rulesVersion >= 37 && changesRecipient(action) ? this.contestCardReserve(model) : 0;
-                return margins.map(m => this.scoredPlayChance(action, m + this.interferenceDrawValue(model, tr, action, m) - reserve));
+                return margins.map((m, i) => {
+                    const extra = this.rulesVersion >= 79 ? this.contestPremium(model, tr, action, m, known ? colors[i] : null) : 0;
+                    return this.scoredPlayChance(action, m + this.interferenceDrawValue(model, tr, action, m) - reserve - extra);
+                });
             });
             if (this.rulesVersion >= 47) seen.collecting = action === '截獲';
             this.observeColorDecision(tr, actor, seen, known);
@@ -3585,6 +3590,8 @@
                 expected -= this.blindEliminationCost(viewer, prior, [{ player: holder, chance: [1, 1, 1] }], factionWinValue, true);
             }
             if (this.rulesVersion < 37 || !tr.intercepted || !changesRecipient(action) || (tr.blade && tr.swappedBy == null)) return expected;
+            // The interceptor chose the original, not a later face-down replacement.
+            if (this.rulesVersion >= 79 && tr.previousColor != null) return expected;
             // A previous intercept commits its owner even if the table's color read is wrong.
             // Only take that commitment away if the move also pays at the printed color mix.
             const printed = tr.swappedBy != null ? this.swapColorRates : this.colorRates[tr.delivery];
@@ -4436,6 +4443,14 @@
             return 3 * value;
         }
 
+        interferenceRecipient(actor, tr, action) {
+            if (action === '截獲') return actor;
+            const holder = this.players[tr.holder], sender = this.players[tr.sender];
+            if (!holder || action === '調包') return holder;
+            if (action === '退回') return this.routeAfter(sender, holder, tr.delivery, -tr.dir)[0];
+            if (action === '調虎離山') return this.routeAfter(sender, holder, tr.delivery, tr.dir, tr.visited)[0];
+        }
+
         interferenceDrawValue(actor, tr, action, impact = Infinity) {
             const sender = this.players[tr.sender];
             if (this.rulesVersion < 16 || (this.rulesVersion < 35 && sender.i === actor.i)) return 0;
@@ -4449,14 +4464,7 @@
                 // discount a play that is useful even before 攻守兼備.
                 value = Math.min(3 * Math.max(0, gain - 1), Math.max(0, impact));
             } else if (this.hasSkill(actor, '調香')) value += 1.5 * (Math.min(perfume, available) - gain);
-            const holder = this.players[tr.holder];
-            let dest;
-            if (this.rulesVersion >= 45) {
-                if (action === '截獲') dest = actor;
-                if (action === '調包') dest = holder;
-                if (holder && (action === '調虎離山' || action === '退回')) dest = action === '退回' ?
-                    this.routeAfter(sender, holder, tr.delivery, -tr.dir)[0] : this.routeAfter(sender, holder, tr.delivery, tr.dir, tr.visited)[0];
-            }
+            const dest = this.rulesVersion >= 45 ? this.interferenceRecipient(actor, tr, action) : null;
             if (helpsSender && this.rulesVersion >= 49) {
                 const after = action === '調包' ? { ...tr, swappedBy: actor.i } : { ...tr, holder: dest?.i };
                 value += this.refillInterferenceValue(actor, sender, gain, after, impact);
@@ -4611,6 +4619,73 @@
                 !p.hand.some(other => other !== id && this.cards[other].name === name);
         }
 
+        // An intercept commits its owner. Don't reopen a teammate's claim for a
+        // speculative personal third. A swap at this seat invalidates that claim.
+        alliedInterceptCost(p, tr, action, impact, color) {
+            if (!tr.intercepted || tr.previousColor != null || !changesRecipient(action)) return 0;
+            const holder = this.players[tr.holder];
+            const ally = this.allyProb(p, holder);
+            if (!ally || this.rivalFinishChance(p, holder, color) > ally) return 0;
+            if (color && p.role !== soyRole && !this.oneFromWin(holder, p.role, color)) {
+                const dest = this.interferenceRecipient(p, tr, action);
+                if (this.credibleWinningAlly(p, dest) && (this.oneFromWin(dest, p.role, color) ||
+                    (color === '黑' && this.heroicFinishChance(p, dest, p.role) > 0.5))) return 0;
+            }
+            return Math.min(1, 2 * ally) * (Math.max(0, impact) + campProgressValue(true, 2));
+        }
+
+        defenseReserve(p, action, id) {
+            const odds = this.roleProbs(p);
+            let threat = 0, seal = 0;
+            for (const q of this.players) {
+                if (!q.alive) continue;
+                threat = Math.max(threat, this.rivalFinishChance(p, q));
+                if (q.hero !== '偽造師' && this.intelCount(q, '黑') === 2)
+                    threat = Math.max(threat, odds[q.i][p.role]);
+                if (action === '截獲' && this.hasSkill(q, '密令')) seal = Math.max(seal, 1 - odds[q.i][p.role]);
+            }
+            // A sealed delivery only allows intercepts. Count other defenses as
+            // partial substitutes when deciding whether to keep the last one.
+            const rate = this.contestCardRate - this.lureRate + (1 - seal) * (this.lureRate + this.swapRate);
+            // Observers see only the hand size before the play.
+            let backups = p.hand ? 0 : Math.max(0, p.publicHandSize - 1) * rate;
+            for (const other of p.hand || []) {
+                if (other === id) continue;
+                const name = this.cards[other].name;
+                if (name === '截獲') backups++;
+                if (name === '調虎離山' || name === '調包') backups += 1 - seal;
+            }
+            if (this.transit && this.hasSkill(p, '攻守兼備')) backups += rate * this.perfumeDrawCount(p);
+            return campProgressValue(true, 0) * (0.5 + threat + seal) / (1 + backups);
+        }
+
+        contestPremium(p, tr, action, impact, color, id) {
+            const holder = this.players[tr.holder], sender = this.players[tr.sender];
+            // Release the reserve for a likely lethal black or a visible rival finish.
+            if (impact > 0 && holder.hero !== '偽造師' && this.intelCount(holder, '黑') >= 2) {
+                const locked = tr.lockedAtSend ? this.players[tr.intended] : null;
+                const black = color ? Number(color === '黑') :
+                    this.hiddenColorWeights(p, sender, tr.delivery, locked, this.players[tr.directTarget])[2];
+                if (black > 0.5) return 0;
+            }
+            const claim = this.alliedInterceptCost(p, tr, action, impact, color);
+            if (impact > 0 && color && this.rivalFinishChance(p, holder, color) >= 0.5) return claim;
+            const reserve = action === '退回' ? 2 : this.defenseReserve(p, action, id);
+            const spent = (tr.interferenceSeats || []).reduce((sum, seat) => sum + this.allyProb(p, this.players[seat]), 0);
+            if (!spent) return claim + reserve;
+
+            // After committing a card, a second play has to justify reopening
+            // the contest. Estimate legal follow-ups from public hand sizes.
+            const dest = this.interferenceRecipient(p, tr, action);
+            const after = { ...tr, holder: dest.i, swappedBy: action === '調包' ? p.i : tr.swappedBy };
+            const locked = this.lockedSeats.has(dest.i);
+            const counter = this.hostileContestChance(p, sender, true, q =>
+                (D.contestRestriction('截獲', after, q.i) ? 0 : this.contestCardRate - this.lureRate) +
+                (D.contestRestriction('調虎離山', after, q.i, locked) ? 0 : this.lureRate) +
+                (D.contestRestriction('調包', after, q.i) ? 0 : this.swapRate));
+            return claim + reserve + Math.min(2, spent) * campProgressValue(true, 0) * (1 + counter);
+        }
+
         interferenceCardCost(p, id, impact) {
             let cost = this.handKeepValue(p, id, true);
             if (this.rulesVersion >= 70 && impact > 0 && this.handSpace(p) < 3) {
@@ -4627,6 +4702,11 @@
                     const pressure = Math.max(0, 1 - pocket / (frequent ? 3 : 2));
                     cost -= pressure * Math.min(impact, (frequent ? 4 : 2) + 0.5 * cost);
                 }
+            }
+            if (this.rulesVersion >= 79 && this.transit) {
+                const name = this.cards[id].name;
+                cost += this.contestPremium(p, this.transit, name === '試探' ? '退回' : name,
+                    impact, this.transitColor(this.transit, p.i), id);
             }
             if (this.rulesVersion < 68 || impact >= campProgressValue(true, 2)) return cost;
             const sender = this.players[this.transit?.sender];
@@ -4870,6 +4950,7 @@
         }
 
         *afterInterference(actor, tr, action) {
+            if (this.rulesVersion >= 79) (tr.interferenceSeats ||= []).push(actor.i);
             const sender = this.players[tr.sender];
             if (this.rulesVersion >= 35 || (this.rulesVersion >= 16 ? actor !== sender : action === '調虎離山')) {
                 yield* this.triggerPerfume(actor, action);

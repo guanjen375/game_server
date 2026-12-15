@@ -12058,3 +12058,205 @@ test('v78 changes only the two perfume descriptions and preserves v77 per-turn d
         assert.equal(replay.rng, g.rng);
     }
 });
+
+// Seats 0 and 1 are confirmed red, the sender and original recipient are blue.
+// A direct is hidden from both responders. A text follows the same seats openly.
+function contestedReceipt(version, id, { claim = false, ready = false, danger = false, enemyReady = false,
+    hand = [28], senderCards = [], targetCards = [] } = {}) {
+    const g = supportTable(version, '老鬼', '大美女', '情報處長', '老槍', '譯電員', '六姐', '禮服蒙面人', '老金');
+    const [ally, actor, sender, target] = g.players;
+    g.turn = sender.i;
+    if (ready) actor.intel = [1, 2];
+    if (danger) ally.intel = [7, 8];
+    if (enemyReady) target.intel = [3, 4];
+    ally.hand = claim ? [29] : [];
+    actor.hand = hand;
+    sender.hand = [id, ...senderCards];
+    target.hand = targetCards;
+    beginEffect(g, g.transmitIntel(sender, id, g.cards[id].delivery === '直達' ? target.i : null));
+    choose(g, target, 'accept');
+    if (claim) choose(g, ally, 'intercept/29');
+    assert.equal(g.prompt.seat, actor.i);
+    return g;
+}
+
+test('v79 leaves an ally’s blind intercept alone even at match point, without removing the human option', () => {
+    const opts = { claim: true, ready: true };
+    const old = contestedReceipt(78, 0, opts);
+    assert.equal(old.bot().key, 'intercept/28');
+    assert.equal(old.transit.interferenceSeats, undefined);
+    let scores;
+    for (const id of [0, 5, 6]) {
+        const g = contestedReceipt(79, id, opts);
+        const [ally, actor] = g.players;
+        assert.equal(g.transitColor(g.transit, actor.i), null);
+        assert.equal(g.allyProb(actor, ally), 1);
+        assert.deepEqual(g.transit.interferenceSeats, [ally.i]);
+        const view = g.view(actor.i);
+        assert.ok(view.options.some(o => o.key === 'intercept/28'));
+        assert.ok(!('interferenceSeats' in view.transit));
+        const values = g.prompt.options.map(o => o.score);
+        if (scores) assert.deepEqual(values, scores);
+        scores = values;
+        assert.equal(g.bot().key, 'pass');
+        if (id === 0) {
+            choose(g, actor, 'intercept/28');
+            assert.equal(g.winner, actor.role);
+        } else {
+            choose(g, actor, 'pass');
+            assert.deepEqual(actor.hand, [28]);
+            assert.ok(ally.intel.includes(id));
+        }
+    }
+});
+
+test('v79 can take over a teammate’s intercept for a visible win or a lethal black', () => {
+    for (const id of [12, 16]) {
+        const g = contestedReceipt(79, id, { claim: true, ready: id === 12, danger: id === 16 });
+        const [ally, actor] = g.players;
+        assert.equal(g.bot().key, 'intercept/28');
+        choose(g, actor, g.bot().key);
+        assert.ok(ally.alive);
+        assert.ok(actor.intel.includes(id));
+        assert.equal(g.winner, id === 12 ? actor.role : null);
+    }
+});
+
+test('v79 can lure an intercepted 亮劍 back to a winning sender', () => {
+    const g = supportTable(79, '老鬼', '大美女', '情報處長', '老槍', '譯電員', '刀鋒', '禮服蒙面人', '老金');
+    const [ally, actor, , target, , sender] = g.players;
+    g.turn = sender.i;
+    sender.intel = [0, 1];
+    sender.hand = [63];
+    ally.hand = [29];
+    actor.hand = [13];
+    beginEffect(g, g.transmitIntel(sender, 63, target.i, '亮劍'));
+    choose(g, sender, 'unlocked');
+    choose(g, target, 'accept');
+    choose(g, ally, 'intercept/29');
+    assert.equal(g.transit.publicColor, '紅');
+    assert.equal(g.bot().key, 'lure/13/0');
+    choose(g, actor, g.bot().key);
+    assert.equal(g.winner, actor.role);
+});
+
+test('v79 does not spend a second allied intercept for a soy milestone', () => {
+    for (const version of [78, 79]) {
+        const g = supportTable(version, '老鬼', '大美女', '情報處長', '老槍', '六姐', '譯電員', '禮服蒙面人', '老金');
+        const [, , sender, target, ally, , , actor] = g.players;
+        g.turn = sender.i;
+        actor.intel = [0, 1];
+        ally.hand = [29];
+        actor.hand = [28];
+        sender.hand = [12];
+        beginEffect(g, g.transmitIntel(sender, 12));
+        choose(g, target, 'accept');
+        choose(g, ally, 'intercept/29');
+        assert.equal(g.prompt.seat, actor.i);
+        assert.equal(g.bot().key, version === 78 ? 'intercept/28' : 'pass');
+    }
+});
+
+test('v79 reassesses a likely lethal replacement after an ally intercepted the original', () => {
+    const g = contestedReceipt(79, 12, { claim: true, danger: true, senderCards: [56] });
+    const [ally, actor, sender] = g.players;
+    assert.equal(g.bot().key, 'pass');
+    choose(g, actor, 'pass');
+    choose(g, sender, 'swap/56');
+    assert.deepEqual(g.transit.interferenceSeats, [ally.i, sender.i]);
+    assert.equal(g.transitColor(g.transit, actor.i), null);
+    assert.ok(g.hiddenColorWeights(actor, sender, '文本', null, null)[2] > 0.9);
+    assert.equal(g.bot().key, 'intercept/28');
+    choose(g, actor, g.bot().key);
+    assert.ok(ally.alive);
+    assert.equal(g.intelCount(ally, '黑'), 2);
+    assert.ok(actor.intel.includes(56));
+});
+
+test('v79 contests a rival reclaiming the winning third after a teammate already paid', () => {
+    const g = contestedReceipt(79, 14, { claim: true, enemyReady: true, targetCards: [30] });
+    const [ally, actor, , rival] = g.players;
+    assert.equal(g.bot().key, 'pass');
+    choose(g, actor, 'pass');
+    choose(g, rival, 'intercept/30');
+    assert.deepEqual(g.transit.interferenceSeats, [ally.i, rival.i]);
+    assert.equal(g.bot().key, 'intercept/28');
+    choose(g, actor, g.bot().key);
+    assert.ok(actor.intel.includes(14));
+    assert.equal(g.winner, null);
+});
+
+test('v79 conserves ordinary responses but commits even the last legal answer against a win', () => {
+    assert.match(contestedReceipt(78, 12, { hand: [28, 30] }).bot().key, /^intercept\//);
+    assert.equal(contestedReceipt(79, 12, { hand: [28, 30] }).bot().key, 'pass');
+    for (const [card, key] of [[28, 'intercept/28'], [13, 'lure/13/3'], [46, 'swap/46']]) {
+        const g = contestedReceipt(79, 14, { enemyReady: true, hand: [card] });
+        assert.equal(g.bot().key, key);
+    }
+});
+
+test('v79 prices the last defense by visible threats, substitutes, and a hostile 密令', () => {
+    const g = contestedReceipt(79, 12);
+    const [, actor, , rival] = g.players;
+    const cost = () => g.interferenceCardCost(actor, 28, 10);
+    const quiet = cost();
+    rival.intel = [3, 4];
+    const urgent = cost();
+    assert.ok(urgent > quiet);
+    actor.hand.push(46);
+    assert.ok(cost() < urgent);
+    const ordinary = g.handKeepValue(actor, 28);
+    g.setActiveHero(rival, '刀鋒');
+    const sealed = cost();
+    assert.ok(sealed > urgent);
+    assert.ok(g.handKeepValue(actor, 28) > ordinary, 'avoid spending the sole intercept as a send');
+    actor.hand.push(51);
+    assert.equal(cost(), sealed, 'a second swap cannot answer a seal');
+    actor.hand.push(30);
+    assert.ok(cost() < sealed);
+});
+
+test('v79 charges for prior friendly plays and the risk of another response, using only public hand sizes', () => {
+    const g = contestedReceipt(79, 12, { hand: [28, 13, 46] });
+    const [ally, actor, sender, holder, , , rival] = g.players;
+    const tr = g.transit;
+    for (const id of actor.hand) {
+        const cost = () => g.interferenceCardCost(actor, id, 15);
+        tr.interferenceSeats = [];
+        rival.hand = [];
+        const base = cost();
+        tr.interferenceSeats = [sender.i];
+        assert.equal(cost(), base);
+        tr.interferenceSeats.push(ally.i);
+        const once = cost();
+        assert.ok(once > base);
+        if (g.cards[id].name === '調包') {
+            holder.hand = [51, 56];
+            assert.equal(cost(), once, 'the holder cannot move their own card or swap a second time');
+            holder.hand = [];
+        }
+        rival.hand = [9, 10];
+        const risk = cost();
+        assert.ok(risk > once);
+        rival.hand = [51, 56];
+        assert.equal(cost(), risk);
+        tr.interferenceSeats.push(actor.i);
+        assert.ok(cost() > risk);
+    }
+});
+
+test('v79 recreates pending contest spending and BOT scores on replay, then clears the history on the next send', () => {
+    const opening = require('../games/assets/fengsheng-openings-v78.js').openings[0];
+    const g = new Match(botSeats(8), 891000, 79, opening);
+    while (g.prompt && g.actions.length < 2000 && !(g.transit?.interferenceSeats?.length >= 2 &&
+        g.prompt.options.some(o => /^(intercept|lure|swap)\//.test(o.key)))) assert.ok(g.move(g.prompt.seat, g.bot()));
+    const tr = g.transit;
+    assert.ok(tr?.interferenceSeats?.length >= 2);
+    const replay = Match.replay(JSON.parse(JSON.stringify(g.record())));
+    assert.deepEqual(replay.transit.interferenceSeats, tr.interferenceSeats);
+    assert.deepEqual(replay.prompt.options, g.prompt.options);
+    assert.deepEqual(replay.bot(), g.bot());
+    while (g.prompt && g.actions.length < 2000 && (!g.transit || g.transit === tr)) assert.ok(g.move(g.prompt.seat, g.bot()));
+    assert.ok(g.transit && g.transit !== tr);
+    assert.equal(g.transit.interferenceSeats, undefined);
+});
