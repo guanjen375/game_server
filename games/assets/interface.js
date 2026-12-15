@@ -148,7 +148,9 @@
                         (neighbor?.querySelector('.favorite-toggle') || document.querySelector('[data-filter="all"]')).focus();
                     }
                     entry.remove();
-                    document.getElementById('game-count').textContent = grid.childElementCount + ' 款遊戲';
+                    const tools = grid.querySelectorAll('.game-card[data-category="工具"]').length;
+                    document.getElementById('game-count').textContent = (grid.childElementCount - tools) + ' 款遊戲'
+                        + (tools ? ' · ' + tools + ' 項工具' : '');
                     empty.hidden = grid.childElementCount > 0;
                 }
             } catch {

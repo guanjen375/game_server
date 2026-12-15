@@ -21,6 +21,8 @@ train_out/<遊戲>/model.pt（train_gpu.py 練出來的模型）放著就能用�
 （正常、較弱兩種），選了之後電腦每一手都照模型出牌。模型檔換了不用重開伺服器；--model-dir 可以改放模型的資料夾。
 用 status 可以看現在哪些遊戲有模型可以選。
 
+LOCAL LLM（/local-llm）啟動時在背景用一句短對話預熱預設模型。LOCAL_LLM_WARMUP=off 可改為收到訊息才載入。
+
 這個程式不會設定開機自動啟動；重新開機後要再執行一次。
 """
 
@@ -51,6 +53,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+import llm_history
+import local_llm
 import rooms
 
 try:
@@ -148,8 +152,13 @@ CATALOG = {
         "desc": "湊出撲克牌型，組合小丑效果，挑戰八幕盲注。",
         "aliases": ["小丑牌", "午夜劇場"],
     },
+    "local-llm": {
+        "name": "LOCAL LLM", "category": "工具", "icon": "聊",
+        "desc": "在主機上執行語言模型，進行多輪對話、分析文字與撰寫程式。",
+        "aliases": ["llm", "本機對話"],
+    },
 }
-CATEGORY_ORDER = ["棋類", "麻將", "撲克", "卡牌", "其他"]
+CATEGORY_ORDER = ["棋類", "麻將", "撲克", "卡牌", "其他", "工具"]
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 ASSETS_DIR = GAMES_DIR / "assets"
@@ -497,8 +506,8 @@ def read_title(path):
     return html.unescape(match.group(1)).split(" - ")[0].strip() or None
 
 
-def find_games():
-    """games/ 裡的遊戲，依分類與 CATALOG 的順序排列。"""
+def find_games(include_tools=True):
+    """大廳入口依分類與 CATALOG 排列。遊戲服務只查詢遊戲。"""
     games = []
     for path in GAMES_DIR.glob("*.html"):
         slug = path.stem.lower()
@@ -509,7 +518,8 @@ def find_games():
             name = read_title(path) or path.stem
             info = {"name": name, "category": "其他", "icon": name[:1],
                     "desc": path.name, "aliases": []}
-        games.append({"slug": slug, "path": path, **info})
+        if include_tools or info["category"] != "工具":
+            games.append({"slug": slug, "path": path, **info})
 
     known = list(CATALOG)
 
@@ -522,10 +532,10 @@ def find_games():
     return sorted(games, key=order)
 
 
-def find_game(name):
+def find_game(name, include_tools=True):
     """網址路徑（去掉斜線）對應的遊戲，例如 "mahjong" 或 "麻將"。"""
     name = name.lower()
-    for game in find_games():
+    for game in find_games(include_tools):
         if name == game["slug"] or name in game["aliases"]:
             return game
     return None
@@ -602,11 +612,13 @@ def game_card(game, modelled=False, favorite=False, favorites_only=False):
 </a>{solo}{star}<p class="favorite-error" role="status"></p></div>"""
 
 
-def lobby_page(address, bots=None, favorites=(), favorites_only=False):
-    games = find_games()
+def lobby_page(address, bots=None, favorites=(), favorites_only=False, include_tools=True):
+    games = find_games(include_tools)
     if favorites_only:
         games = [game for game in games if favorites and game["slug"] in favorites]
-    cards = "".join(game_card(game, bool(bots and bots.info(game["slug"])["model"]),
+    tools = sum(game["category"] == "工具" for game in games)
+    count = f"{len(games) - tools} 款遊戲" + (f" · {tools} 項工具" if tools else "")
+    cards = "".join(game_card(game, bool(bots and game["category"] != "工具" and bots.info(game["slug"])["model"]),
                               None if favorites is None else game["slug"] in favorites, favorites_only)
                     for game in games)
     current = ' aria-current="page"'
@@ -621,7 +633,7 @@ def lobby_page(address, bots=None, favorites=(), favorites_only=False):
     body = f"""<main class="shell lobby-main" id="main">
 <section class="library" id="library" aria-labelledby="library-title">
   <div class="library-head">
-    <div class="library-title"><h1 id="library-title">遊戲收藏</h1><span id="game-count" aria-live="polite">{len(games)} 款遊戲</span></div>
+    <div class="library-title"><h1 id="library-title">遊戲收藏</h1><span id="game-count" aria-live="polite">{count}</span></div>
     <form class="join-by-code" action="/room"><label>加入房間
       <input name="code" placeholder="六碼房號" maxlength="6" minlength="6" required autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
       <button>加入</button></form>
@@ -724,7 +736,7 @@ def fengsheng_source_hash():
 def add_lobby_links(page, game, table_config="", room_table=False):
     """組裝伺服器提供的外觀與功能。對局版本始終取自原始遊戲 HTML。"""
     services = ""
-    if not room_table:
+    if not room_table and game["category"] != "工具":
         services = (RECORDER.replace("__GAME__", game["slug"]).replace("__BUILD__", page_version(page))
                     + BOT.replace("__GAME__", game["slug"]))
         if game["slug"] == "fengsheng":
@@ -735,6 +747,8 @@ def add_lobby_links(page, game, table_config="", room_table=False):
         # 原始檔與 assets 同層；伺服器上的別名與帶尾斜線的網址一律從 /assets 載入。
         page = page.replace(b'href="assets/', b'href="/assets/').replace(b'src="assets/', b'src="/assets/')
     page = insert_before(page, b"</head>", head.encode(), last=False)
+    if game["category"] == "工具":
+        return page
     return insert_before(page, b"</body>", HOME_BUTTON.encode(), last=True)
 
 
@@ -813,6 +827,8 @@ class GameHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = unquote(urlsplit(self.path).path)
+        if path in ("/api/local-llm/chat", "/api/local-llm/warmup", "/api/local-llm/history"):
+            return self.llm_chat(path.rsplit("/", 1)[-1])
         if path == "/api/rooms" or path.startswith("/api/rooms/"):
             return self.room_request(path, write=True)
         if path == "/api/favorites":
@@ -822,6 +838,43 @@ class GameHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/bot/"):
             return self.bot_play(path[len("/api/bot/"):])
         self.send_text(HTTPStatus.NOT_FOUND, "not found")
+
+    def llm_chat(self, action):
+        body = self.read_body()
+        if body is None:
+            return
+        try:
+            data = json.loads(body, parse_constant=reject_constant)
+        except (ValueError, RecursionError):
+            return self.send_json(HTTPStatus.BAD_REQUEST, {"error": "無法讀取對話內容。"})
+
+        # 首筆資料以前仍可回傳 HTTP 錯誤。開始串流後，每行是一個完整的 JSON 事件。
+        started = False
+        try:
+            if not isinstance(data, dict):
+                raise local_llm.ChatError(400, "無法讀取對話內容。")
+            if action == "warmup":
+                self.server.llm.warmup(data.get("model"))
+                return self.send_json(HTTPStatus.OK, {"done": True})
+            if self.server.llm.mode not in ("auto", "cpu"):
+                raise local_llm.ChatError(503, "這台主機已停用 LOCAL LLM。")
+            if action == "history":
+                return self.send_json(HTTPStatus.OK, self.server.history.manage(data))
+            with closing(self.server.llm_events(data)) as events:
+                for event in events:
+                    if not started:
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.close_connection = started = True
+                    self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode())
+        except local_llm.ChatError as error:
+            if not started:
+                return self.send_json(error.status, {"error": str(error)})
+            self.wfile.write((json.dumps({"error": str(error)}) + "\n").encode())
 
     def room_request(self, path, write=False, send_body=True):
         parts = path.strip("/").split("/")[2:]
@@ -838,7 +891,7 @@ class GameHandler(BaseHTTPRequestHandler):
                 rooms.require(rooms.TOKEN_RE.fullmatch(token), 403, "缺少座位憑證，請重新加入。")
             if write and not parts:
                 slug = data.get("game")
-                game = find_game(slug) if isinstance(slug, str) else None
+                game = find_game(slug, include_tools=False) if isinstance(slug, str) else None
                 rooms.require(game is not None, 404, "找不到這款遊戲。")
                 folder, address, agent = self.server.data_dir, self.client_address[0], self.headers.get("User-Agent", "")
                 build = page_version(game["path"].read_bytes())
@@ -916,7 +969,7 @@ class GameHandler(BaseHTTPRequestHandler):
         body = self.read_body()
         if body is None:
             return
-        game = find_game(name)
+        game = find_game(name, include_tools=False)
         if game is None:
             return self.send_text(HTTPStatus.NOT_FOUND, "unknown game")
         try:
@@ -933,7 +986,7 @@ class GameHandler(BaseHTTPRequestHandler):
     def bot_info(self, name, send_body=True):
         """這個遊戲現在有沒有模型可以用（GET /api/bot/<遊戲>）：{"model": 沒指定時用的模型的說明或 null,
         "why": 不能用的原因, "models": 每個能用的模型的說明}（見 model_bot.Bots.info）。"""
-        game = find_game(name)
+        game = find_game(name, include_tools=False)
         if game is None:
             return self.send_json(HTTPStatus.NOT_FOUND, {"error": "unknown game"}, send_body)
         bots = self.server.bots
@@ -946,7 +999,7 @@ class GameHandler(BaseHTTPRequestHandler):
         body = self.read_body()
         if body is None:
             return
-        game, bots = find_game(name), self.server.bots
+        game, bots = find_game(name, include_tools=False), self.server.bots
         if game is None:
             return self.send_json(HTTPStatus.NOT_FOUND, {"error": "unknown game"})
         if not bots:
@@ -1113,6 +1166,8 @@ class GameHandler(BaseHTTPRequestHandler):
     def respond(self, send_body):
         path = unquote(urlsplit(self.path).path)
         query = parse_qs(urlsplit(self.path).query)
+        if path == "/api/local-llm/models":
+            return self.send_json(HTTPStatus.OK, self.server.llm.info(), send_body)
         if path.startswith("/api/rooms/"):
             return self.room_request(path, send_body=send_body)
         if path == "/room" or path.startswith("/room/"):
@@ -1140,7 +1195,8 @@ class GameHandler(BaseHTTPRequestHandler):
                 favorites = game_favorites(self.server.data_dir, self.client_address[0])
             except (OSError, sqlite3.Error):
                 favorites = None
-            page = lobby_page(self.headers.get("Host", ""), self.server.bots, favorites, favorites_only)
+            page = lobby_page(self.headers.get("Host", ""), self.server.bots, favorites, favorites_only,
+                              include_tools=self.server.llm.visible)
             return self.send_page(HTTPStatus.OK, page, send_body, cache_control="private, no-store")
         if path.startswith("/api/bot/"):
             return self.bot_info(path[len("/api/bot/"):], send_body)
@@ -1207,11 +1263,43 @@ class GameServer(ThreadingHTTPServer):
 
     def __init__(self, *args, **kwargs):
         self.next_reap = time.monotonic() + 60
+        self.llm = local_llm.LocalLLM()
+        self.history = llm_history.ChatHistory(Path(os.environ.get("LOCAL_LLM_DATA") or BASE_DIR / "llm_data").expanduser())
         self.opening_worker = None
         self.opening_files = None
         super().__init__(*args, **kwargs)
         host, port = self.server_address[:2]
         self.rooms = rooms.Rooms(f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{port}")
+
+    def llm_events(self, data):
+        """只有完整的問答會接到該帳號的對話，預熱不經過這裡。"""
+        previous_query = self.history.check_and_get_query(data)
+        parts, sources, query = [], [], ""
+        with closing(self.llm.chat(data, previous_query=previous_query)) as events:
+            for event in events:
+                if event.get("reset"):
+                    parts.clear()
+                if "text" in event:
+                    parts.append(event["text"])
+                if "sources" in event:
+                    sources = event["sources"]
+                if "web_query" in event:
+                    query = event["web_query"]
+                if event.get("done") and "".join(parts).strip():
+                    turn = {"question": data["messages"][-1]["content"], "answer": "".join(parts),
+                            "model": data["model"], "web_query": query if sources else "",
+                            "sources": sources, "stats": dict(event)}
+                    event["conversation"] = self.history.append(data, turn)
+                yield event
+
+    def warm_llm(self):
+        """伺服器啟動時執行一次，預熱失敗仍可進大廳或稍後重新提問。"""
+        try:
+            elapsed = self.llm.warmup()
+            if elapsed is not None:
+                print(f"[{now()}] LOCAL LLM 預熱完成，含載入的首字時間 {elapsed:.2f} 秒", flush=True)
+        except local_llm.ChatError as error:
+            print(f"[{now()}] LOCAL LLM 預熱失敗，{error}", flush=True)
 
     def check_opening_pool(self):
         """Only the production server starts the offline simulator, never a player request."""
@@ -1239,11 +1327,13 @@ class GameServer(ThreadingHTTPServer):
     def service_actions(self):
         if time.monotonic() >= self.next_reap:
             self.rooms.reap()
+            self.llm.reap()
             if self.opening_files is not None:
                 self.check_opening_pool()
             self.next_reap = time.monotonic() + 60
 
     def server_close(self):
+        self.llm.close()
         if self.opening_worker and self.opening_worker.poll() is None:
             self.opening_worker.terminate()
             self.opening_worker.wait()
@@ -1274,10 +1364,16 @@ def read_pid_file():
     return (pid, host, port) if is_server(pid) else None
 
 
-def print_urls(host, port):
+def print_urls(host, port, include_tools=None):
     base = f"http://{host}:{port}"
+    if include_tools is None:
+        try:
+            with urllib.request.urlopen(base + "/api/local-llm/models", timeout=3) as response:
+                include_tools = not json.load(response)["error"]
+        except (OSError, ValueError, KeyError):
+            include_tools = False
     print(f"遊戲大廳：{base}/", flush=True)
-    for game in find_games():
+    for game in find_games(include_tools):
         print(f"  {base}/{game['slug']:<12}{game['name']}", flush=True)
 
 
@@ -1318,7 +1414,7 @@ def print_models(infos, folder=None):
 def ask_models(host, port):
     """問執行中的伺服器它現在用哪些模型（它自己最清楚用的是哪個資料夾）；問不到（例如還是舊版）回傳 None。"""
     infos = {}
-    for game in find_games():
+    for game in find_games(include_tools=False):
         try:
             with urllib.request.urlopen(f"http://{host}:{port}/api/bot/{quote(game['slug'])}", timeout=3) as response:
                 infos[game["name"]] = json.load(response)
@@ -1367,11 +1463,19 @@ def run(host, port, data_dir=DATA_DIR, model_dir=None):
     PID_FILE.write_text(f"{os.getpid()} {host} {port}\n")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"[{now()}] 遊戲伺服器已啟動", flush=True)
-    print_urls(host, port)
+    print_urls(host, port, server.llm.visible)
     print(f"對局紀錄存放在：{data_dir}", flush=True)
     if server.bots:
-        print_models({game["name"]: server.bots.info(game["slug"]) for game in find_games()}, server.bots.folder)
+        print_models({game["name"]: server.bots.info(game["slug"]) for game in find_games(include_tools=False)},
+                     server.bots.folder)
     try:
+        if server.llm.visible:
+            try:
+                server.history.prepare()
+            except OSError:
+                print(f"[{now()}] 無法建立 llm_data，請檢查目錄權限。", flush=True)
+        if server.llm.visible and server.llm.preheat:
+            threading.Thread(target=server.warm_llm, name="llm-warmup", daemon=True).start()
         server.check_opening_pool()
         server.serve_forever()
     except KeyboardInterrupt:

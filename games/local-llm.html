@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-Hant" class="lobby" data-game="local-llm">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <title>LOCAL LLM · 棋聚桌遊室</title>
+    <link rel="stylesheet" href="assets/palette.css">
+    <link rel="stylesheet" href="assets/lobby.css">
+    <link rel="stylesheet" href="assets/game-backgrounds.css">
+    <link rel="stylesheet" href="assets/local-llm.css">
+    <script src="assets/interface.js"></script>
+    <script defer src="assets/local-llm.js"></script>
+</head>
+<body>
+<header class="masthead">
+    <div class="shell mast-inner">
+        <button id="toggle-list" type="button" aria-controls="sidebar" aria-label="顯示或隱藏對話紀錄" title="對話紀錄">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+        </button>
+        <a class="wordmark" href="/" title="回遊戲大廳" aria-label="回遊戲大廳">
+            <span class="club-mark" aria-hidden="true">⚄</span><span>棋聚桌遊室</span>
+        </a>
+        <h1>LOCAL LLM</h1>
+        <label class="appearance" data-theme-picker hidden>
+            <i class="ui-icon i-palette" aria-hidden="true"></i>
+            <select aria-label="介面主題"></select>
+            <i class="ui-icon i-chevron-down" aria-hidden="true"></i>
+        </label>
+        <button id="account" type="button" aria-haspopup="dialog" title="切換帳號">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+            <span>帳號</span>
+        </button>
+        <button id="reset" type="button" aria-label="新對話" title="新對話"><span aria-hidden="true">＋</span><b>新對話</b></button>
+    </div>
+</header>
+<div class="workspace">
+<button type="button" id="veil" aria-label="關閉對話紀錄" hidden></button>
+<aside id="sidebar" aria-label="對話紀錄" hidden>
+    <div class="list-header">
+        <h2>對話紀錄</h2>
+        <button type="button" id="refresh" aria-label="更新對話清單" title="更新對話清單"><i class="ui-icon i-arrow-repeat" aria-hidden="true"></i></button>
+    </div>
+    <nav id="conversations" aria-label="已儲存的對話"></nav>
+</aside>
+<main>
+    <div id="welcome">
+        <div class="banner">
+            <p><i class="ui-icon i-hdd-network" aria-hidden="true"></i>本機推論 · llama.cpp</p>
+            <h2>開始新對話</h2>
+        </div>
+        <div id="ideas" aria-label="常用提示詞">
+            <button data-prompt="請用繁體中文整理以下內容，列出結論、依據與待確認事項。"><i class="ui-icon i-journal-text" aria-hidden="true"></i>整理摘要</button>
+            <button data-prompt="請將以下文字翻譯成自然、專業的英文，保留原文的專有名詞與段落格式。"><i class="ui-icon i-arrow-repeat" aria-hidden="true"></i>翻譯成英文</button>
+            <button data-prompt="請檢查以下程式碼的邏輯與邊界條件，依影響程度列出問題並建議修正方式。"><i class="ui-icon i-lightbulb" aria-hidden="true"></i>檢查程式碼</button>
+        </div>
+    </div>
+    <section id="thread" aria-label="對話內容" tabindex="0" hidden></section>
+    <div id="dock">
+        <p id="notice" role="alert" hidden></p>
+        <form id="composer" autocomplete="off">
+            <textarea id="prompt" aria-label="訊息" placeholder="輸入訊息…" rows="1" maxlength="12000" required></textarea>
+            <label id="query-row" hidden>
+                <span>搜尋關鍵字</span>
+                <input id="query" type="text" autocomplete="off" maxlength="200" placeholder="留空時搜尋本次問題（最多 200 字）">
+            </label>
+            <div class="toolbar">
+                <label class="model-picker">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/>
+                        <path d="M9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>
+                    </svg>
+                    <select id="model" aria-label="本機模型" disabled><option value="">正在尋找模型…</option></select>
+                    <i class="ui-icon i-chevron-down" aria-hidden="true"></i>
+                </label>
+                <label id="network" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>
+                    </svg>
+                    <select id="web" aria-label="網路搜尋模式">
+                        <option value="auto">自動上網</option>
+                        <option value="manual">指定搜尋</option>
+                        <option value="off">僅限本機</option>
+                    </select>
+                    <i class="ui-icon i-chevron-down" aria-hidden="true"></i>
+                </label>
+                <button type="button" id="settings" aria-haspopup="dialog" aria-label="推論設定" title="推論設定">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>
+                    </svg><span>推論設定</span>
+                </button>
+                <button id="send" aria-label="傳送訊息" title="傳送訊息" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                </button>
+                <button type="button" id="stop" aria-label="停止生成" title="停止生成" hidden></button>
+            </div>
+        </form>
+        <p class="hint"><span id="save-hint">由本機伺服器運算</span><span>Enter 傳送 · Shift + Enter 換行</span></p>
+        <noscript>請開啟 JavaScript 以使用本機模型。</noscript>
+    </div>
+</main>
+</div>
+<dialog id="identity" aria-labelledby="identity-title">
+    <form id="choose-account" autocomplete="off">
+        <h2 id="identity-title">輸入帳號</h2>
+        <p>輸入 001 至 005，查看或接續你的對話。</p>
+        <label>帳號
+            <input id="number" type="text" inputmode="numeric" maxlength="3" pattern="00[1-5]" placeholder="001" required autofocus>
+        </label>
+        <p>帳號只用於分類，知道編號的人都能查看及編輯紀錄。</p>
+        <div class="actions">
+            <a id="leave" href="/">返回大廳</a>
+            <button type="button" id="cancel-account" hidden>取消</button>
+            <button type="submit">繼續</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="edit" aria-labelledby="edit-title">
+    <form id="edit-conversation" autocomplete="off">
+        <h2 id="edit-title">編輯對話</h2>
+        <label>名稱<input id="title" maxlength="80" required></label>
+        <div class="actions">
+            <button type="button" id="delete">刪除</button>
+            <button type="button" id="cancel-edit">取消</button>
+            <button type="submit">儲存</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="options" aria-labelledby="settings-title">
+    <form id="preferences" method="dialog" autocomplete="off">
+        <h2 id="settings-title">推論設定</h2>
+        <p id="hardware"></p>
+        <p>設定只在本分頁有效。重新整理會還原預設值。</p>
+        <label>系統提示詞
+            <textarea name="system" rows="5" maxlength="4000" placeholder="指定回答語言、角色或輸出格式（選填）"></textarea>
+        </label>
+        <div class="parameters">
+            <label>溫度
+                <input type="number" name="temperature" min="0" max="2" step="0.01" value="0.7" required>
+                <small>0–2，越低越穩定</small>
+            </label>
+            <label>回覆上限
+                <input type="number" name="max_tokens" min="1" max="4096" value="4096" required>
+                <small>1–4,096 tokens</small>
+            </label>
+        </div>
+        <div class="actions">
+            <button type="reset">還原預設</button>
+            <button type="button" id="cancel">取消</button>
+            <button type="submit">套用</button>
+        </div>
+    </form>
+</dialog>
+<template id="reply">
+    <article>
+        <h3><i class="ui-icon i-stars" aria-hidden="true"></i><span></span></h3>
+        <div class="answer" dir="auto"></div>
+        <div class="details">
+            <span role="status"></span>
+            <button class="copy" hidden>複製</button>
+            <button class="retry" hidden><i class="ui-icon i-arrow-repeat" aria-hidden="true"></i>重試</button>
+            <button class="offline" hidden>只用本機回答</button>
+        </div>
+    </article>
+</template>
+</body>
+</html>

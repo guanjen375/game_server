@@ -250,7 +250,7 @@ async function exerciseRoom(base, pages, slug, seats) {
 async function checkSeatLayouts(base, browser) {
     const lobby = await browser.newPage();
     await lobby.goto(base);
-    const catalog = await lobby.$$eval('.game-card', list => list.map(a => new URL(a.href).pathname));
+    const catalog = await lobby.$$eval('.game-card:not([data-category="工具"])', list => list.map(a => a.pathname));
     await lobby.close();
     const errors = [];
     let checked = 0;

@@ -8,6 +8,7 @@
 [data-game="bigtwo"]         { --game-art: url("bigtwo.webp");         --game-tone: 20 36 58; }
 [data-game="paipaizhan"]     { --game-art: url("paipaizhan.webp");     --game-tone: 26 37 21; --game-focus: 70%; }
 [data-game="balatro"]        { --game-art: url("balatro.webp");        --game-tone: 9 34 36; --game-focus: 73%; }
+[data-game="local-llm"]      { --game-art: url("local-llm.webp");      --game-tone: 5 37 33; }
 [data-game="splendor"]       { --game-art: url("splendor.webp");       --game-tone: 12 41 43; }
 [data-game="criminal-dance"] { --game-art: url("criminal-dance.webp"); --game-tone: 13 30 50; }
 [data-game="sanguosha"]      { --game-art: url("sanguosha.webp");      --game-tone: 35 34 24; }

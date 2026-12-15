@@ -1,5 +1,8 @@
 棋聚桌遊室的封面由內建 ImageGen 生成。
 
+local-llm.webp
+Use case: product-mockup. A wide 16:9 macro editorial photograph for LOCAL LLM, a professional on-premise AI inference tool. A single prominent physical square processor with a satin charcoal metallic lid and soft chamfered edges, inlaid with one warm luminous amber outline of a speech bubble with three dots, seated on a dark petrol-green printed circuit board. The glowing chat glyph is the only marking. Fine intricate parallel copper-gold traces and miniature surface-mount components fan out from the chip into a beautifully detailed deep green board across the whole frame. Photographed at a slight three-quarter angle from above, cinematic side light, precise engineering details, subtle depth of field, rich contrast. Keep the chip large and centered, clear at thumbnail scale with a safe margin for a 2:1 crop. No words, numbers, additional glyphs, logos, games, people, border or watermark.
+
 criminal-dance.webp
 Use case: illustration-story. Wide landscape original cover for a Taiwanese mystery deduction card table, printed like a mid-century noir book jacket. An agile suspect in a burnt vermilion trench coat dance-steps away with an envelope; a teal-clad sleuth and a small scent hound track the suspect on a moonlit city street. Strong readable silhouettes, elegant limited ink palette of deep midnight blue, teal, paper cream and vermilion, fine screen-print grain. Compose for a wide 16:9 crop. No text, letters, symbols used as lettering, border, logos, or watermarks.
 
