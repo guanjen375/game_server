@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -834,11 +834,25 @@
         ...v74Skills,
         偷天: '自己摸牌前，可拿走另一人面前的一張真情報，再隨機抽他一張手牌。若可拿的真情報只有一種顏色，也可保留所有情報，改從任一名其他存活角色手中隨機抽一張牌。'
     };
-    const skills = {
+    const v77Skills = {
         ...v75Skills,
         鬼手: v75Skills.鬼手 + '閃靈仍可在結算時發動【狙擊】。',
         英雄: '收到普通黑情報時，可摸三張牌。' + autoBurn,
         悼亡: '每當有人陣亡（包括你自己），指定一名存活角色將手牌補至八張。你仍存活時可選自己。'
+    };
+    const perfumeDraws = Object.freeze({
+        interference: Object.freeze([3, 2]),
+        normal: 3,
+        quiet: 4
+    });
+    const perfumeTurnDraw = count => count ? perfumeDraws.normal : perfumeDraws.quiet;
+    const skills = {
+        ...v77Skills,
+        攻守兼備: '用【截獲】、【調虎離山】、【調包】或【退回】成功干擾情報時，本輪第一次摸 ' +
+            perfumeDraws.interference[0] + ' 張牌，第二次摸 ' + perfumeDraws.interference[1] +
+            ' 張牌，第三次起仍可干擾但不摸牌。自己的情報也算，手牌已滿照樣計次。每次你的回合開始時重置，開局至首次回合前也算一輪。',
+        調香: '摸牌階段改摸 ' + perfumeDraws.normal + ' 張牌。若上一輪沒有成功干擾，改摸 ' + perfumeDraws.quiet +
+            ' 張牌。每次摸牌前，可先棄牌，張數不得超過本次摸牌數。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -883,7 +897,7 @@
     const exported = {
         draftBalanceForVersion, maRoseTeam, hasMaRosePair,
         soyTeamRule: '兩名打醬油 BOT 同隊，開局各自只知道自己的身分。每人以自己面前紅、藍情報各 5 張且黑情報少於 3 張為目標。達標後牌局繼續，只有紅、藍方能獲勝。',
-        handLimit, handLimitForVersion, handLimitLabel,
+        handLimit, handLimitForVersion, handLimitLabel, perfumeDraws, perfumeTurnDraw,
         blackReceiptBurnHint, roseTurnBurnRule,
         unknownColor,
         bladeOrderLabels,
@@ -924,7 +938,8 @@
             version < 41 ? v40Skills : version < 42 ? v41Skills : version < 43 ? v42Skills : version < 45 ? v43Skills :
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
-            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills : version < 75 ? v74Skills : version < 77 ? v75Skills : skills,
+            version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills :
+            version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

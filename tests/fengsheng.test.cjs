@@ -11910,3 +11910,151 @@ test('v76 英雄 retains the three-card death gift and both protected exclusions
         assert.equal(heir.hand.length, id === 8 ? 3 : 0);
     }
 });
+
+function perfumeRoundTable(version = 78) {
+    const g = supportTable(version, '致命香水', '老鬼', '六姐', '大美女', '老金', '貝雷帽', '老槍', '情報處長');
+    g.pile = D.cards.slice(10, 40).map(c => c.id);
+    return g;
+}
+
+test('v78 攻守兼備 counts successes across seats, including her own send, without rewarding the third', () => {
+    const g = perfumeRoundTable(), [p, other, holder] = g.players;
+    const tr = { sender: other.i, holder: holder.i, delivery: '直達', dir: 1 };
+    const interfere = (action, sender = other) => beginEffect(g, g.afterInterference(p, { sender: sender.i }, action));
+    const forecast = (cards, income, value) => {
+        assert.equal(g.perfumeDrawCount(p), cards);
+        assert.equal(g.nextTurnIncome(p, g.alivePlayers()), income);
+        for (const action of ['截獲', '調虎離山', '調包', '退回'])
+            assert.equal(g.interferenceDrawValue(p, tr, action, 20), value, action);
+    };
+    beginEffect(g, g.canceledCardSkill(p, '截獲'));
+    beginEffect(g, g.triggerPerfume(p, '鎖定'));
+    assert.equal(p.perfumeInterferences, 0);
+    forecast(3, 4, 6);
+    interfere('調包', p);
+    assert.equal(p.hand.length, 3);
+    assert.equal(g.view(0).players[0].perfumeInterferences, 1);
+    assert.equal(g.view(0).players[0].usedTurnSkill, undefined);
+    beginEffect(g, g.runTurn(other));
+    forecast(2, 3, 3);
+    interfere('截獲');
+    assert.match(g.prompt.text, /調香.*至多 2 張/);
+    choose(g, p, 'pass');
+    assert.equal(p.hand.length, 5);
+    beginEffect(g, g.runTurn(holder));
+    forecast(0, 3, 0);
+    const events = g.events.length, pile = g.pile.slice();
+    interfere('退回');
+    interfere('調虎離山');
+    assert.equal(p.perfumeInterferences, 4);
+    assert.equal(g.events.length, events);
+    assert.deepEqual(g.pile, pile);
+    assert.equal(g.prompt, null);
+    const triggers = g.events.filter(e => e.skill === '攻守兼備');
+    const history = g.view(0).publicSeatHistory[0];
+    assert.deepEqual(triggers.map(e => history.findLast(s => s.id <= e.id).perfumeInterferences), [1, 2]);
+    beginEffect(g, g.runTurn(p));
+    assert.match(g.prompt.text, /調香.*至多 3 張/);
+    assert.equal(g.view(0).publicSeatHistory[0].at(-1).perfumeInterferences, 0);
+    forecast(3, 4, 6);
+    choose(g, p, 'pass');
+    assert.equal(p.hand.length, 8);
+    assert.ok(!g.events.some(e => e.skill === '精明'));
+});
+
+test('v78 a third interference still resolves the winning swap without a skill event or draw', () => {
+    const g = perfumeContest(78, '老鬼', { winning: true });
+    const p = g.players[1];
+    p.perfumeInterferences = 2;
+    const id = p.hand[0], stock = g.pile.slice();
+    choose(g, p, 'swap/' + id);
+    assert.equal(p.perfumeInterferences, 3);
+    assert.ok(p.intel.includes(id));
+    assert.equal(g.winner, p.role);
+    assert.deepEqual(g.pile, stock);
+    assert.ok(!g.events.some(e => e.skill === '攻守兼備' || e.skill === '調香'));
+});
+
+test('v78 調香 reads the opening interval and prior round before reset even if no cards fit', () => {
+    for (const opening of [false, true]) {
+        const g = perfumeRoundTable(), [p, other, , beauty] = g.players;
+        p.hand = D.cards.slice(0, 8).map(c => c.id);
+        const capped = () => {
+            beginEffect(g, g.afterInterference(p, { sender: other.i }, '退回'));
+            choose(g, p, 'pass');
+            assert.equal(g.events.at(-1).count, 0);
+            assert.equal(g.perfumeDrawCount(p), 2);
+        };
+        if (opening) capped();
+        for (const [turn, n] of [opening ? 3 : 4, 4, 3].entries()) {
+            const old = p.hand.slice(), next = g.pile.slice(-n).reverse();
+            beginEffect(g, g.runTurn(p));
+            assert.equal(p.perfumeInterferences, 0);
+            assert.match(g.prompt.text, new RegExp('調香.*至多 ' + n + ' 張'));
+            for (const id of old.slice(0, n)) choose(g, p, 'discard/' + id);
+            assert.equal(g.phase, '佈局');
+            assert.deepEqual(p.hand, old.slice(n).concat(next));
+            if (turn === 1) capped();
+        }
+        assert.ok(!g.events.some(e => e.skill === '精明'));
+        assert.equal(g.nextTurnIncome(beauty, g.alivePlayers()), 3);
+        beginEffect(g, g.runTurn(beauty));
+        assert.equal(beauty.hand.length, 3);
+        assert.equal(g.events.filter(e => e.skill === '精明').length, 1);
+    }
+});
+
+test('v78 copies have independent rounds and an exhausted interference can still trigger 棄卒保帥', () => {
+    const g = perfumeRoundTable(), [p, copy, , , jin] = g.players;
+    g.setActiveHero(copy, '千面人');
+    g.setActiveHero(copy, '致命香水');
+    for (const actor of [p, p, copy]) {
+        beginEffect(g, g.afterInterference(actor, { sender: actor.i }, '調包'));
+        if (g.prompt) choose(g, actor, 'pass');
+    }
+    assert.equal(g.perfumeDrawCount(copy), 2);
+    assert.equal(g.perfumeDrawCount(p), 0);
+    g.turn = jin.i;
+    beginEffect(g, g.afterInterference(p, { sender: jin.i }, '截獲'));
+    assert.equal(g.prompt.seat, jin.i);
+    assert.match(g.prompt.text, /棄卒保帥/);
+    assert.equal(p.perfumeInterferences, 3);
+    beginEffect(g, g.runTurn(p));
+    assert.equal(g.perfumeDrawCount(p), 3);
+    assert.equal(g.perfumeDrawCount(copy), 2);
+});
+
+test('v78 changes only the two perfume descriptions and preserves v77 per-turn draws and replays', () => {
+    const old = D.skillsForVersion(77), current = D.skillsForVersion(78);
+    assert.deepEqual(Object.keys(current).filter(k => current[k] !== old[k]), ['攻守兼備', '調香']);
+    assert.match(old.攻守兼備, /每名玩家的回合首次摸三張/);
+    assert.match(current.攻守兼備, /第一次摸 3 張.*第二次摸 2 張.*第三次.*不摸牌/);
+    assert.match(current.調香, /摸 3 張.*沒有成功干擾.*摸 4 張/);
+    const prior = perfumeRoundTable(77), [p, other] = prior.players;
+    assert.equal(prior.nextTurnIncome(p, prior.players), 2);
+    beginEffect(prior, prior.afterInterference(p, { sender: other.i }, '截獲'));
+    assert.equal(prior.perfumeDrawCount(p), 2);
+    assert.equal(prior.view(0).players[0].usedTurnSkill, '攻守兼備');
+    assert.ok(!('perfumeInterferences' in prior.view(0).players[0]));
+    beginEffect(prior, prior.runTurn(other));
+    assert.equal(prior.perfumeDrawCount(p), 3);
+    for (const version of [77, 78]) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, 13, version, null);
+        assert.ok(g.move(0, { hero: '致命香水' }));
+        let most = 0;
+        while (g.prompt && !g.winner && g.actions.length < 2000) {
+            assert.ok(g.move(g.prompt.seat, g.bot()));
+            most = Math.max(most, g.players[0].perfumeInterferences || 0);
+        }
+        assert.ok(g.winner);
+        if (version === 78) assert.ok(most >= 3);
+        assert.ok(g.events.some(e => e.skill === '攻守兼備'));
+        const replay = Match.replay(g.record());
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.deepEqual(replay.players, g.players);
+        assert.deepEqual(replay.pile, g.pile);
+        assert.equal(replay.rng, g.rng);
+    }
+});

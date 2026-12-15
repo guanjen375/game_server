@@ -865,6 +865,12 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
 .stealth-pill.is-open {
     color: var(--muted);
 }
+.perfume-status {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0 6px;
+    font-variant-numeric: tabular-nums;
+}
 .flag-pill {
     font-style: normal;
     font-weight: 700;
@@ -1679,6 +1685,8 @@ button.prediction-status {
     .seat-grid { gap: 3px; padding: 3px; }
     .seat { grid-template-columns: minmax(0,1fr); }
     .seat-avatar, .stealth-pill:not(.skill-spent):not(.skill-uses), .intel-pill span { display: none; }
+    .perfume-status { gap: 0 3px; font-size: 10px; }
+    .perfume-status > span > span:first-child { display: none; }
     .seat-main { gap: 1px; padding: 2px 3px; }
     .seat-title { gap: 1px 3px; }
     .seat-title strong { font-size: 14px; }
@@ -1836,6 +1844,7 @@ button.prediction-status {
     .phase-strip > span:not(.is-phase-active) { display: none; }
     .table-meta > :is(#deck, #round) { white-space: nowrap; }
     .eight-seats .seat-main { grid-template: 'name name' auto 'role intel' auto / minmax(0, 1fr) auto; }
+    .perfume-status > span > span { display: none; }
     .eight-seats .seat-title { flex-direction: row; flex-wrap: nowrap; justify-content: space-between; align-items: baseline; }
     .eight-seats .seat-title strong { font-size: 13px; }
     .eight-seats .seat-title small { white-space: nowrap; }

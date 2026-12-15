@@ -201,12 +201,18 @@
         );
     }
 
+    const perfumeDrawsLeft = p => Math.max(0, D.perfumeDraws.interference.length - p.perfumeInterferences);
+
     function skillStatus(p, name, version) {
         if (name === '易容' && p.usedDisguise) return '本輪已使用';
         if (p.roseBurnPending && ['英雄', '英雄本色', '陽謀'].includes(name)) return '玫瑰黑 1/2';
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
         if (version === 60 && p.usedTurnSkill === name && name === '拷問') return '本回合補牌已用';
+        if (p.perfumeInterferences != null) {
+            if (name === '攻守兼備') return '本輪干擾摸牌剩 ' + perfumeDrawsLeft(p) + ' 次';
+            if (name === '調香') return '下次摸牌階段摸 ' + D.perfumeTurnDraw(p.perfumeInterferences) + ' 張';
+        }
         if (name === '攻守兼備' && p.usedTurnSkill === name) return '本回合後續每次摸 2 張';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
@@ -355,19 +361,33 @@
             '" aria-label="' + esc(title) + '">' + esc(label) + '</button>';
     }
 
+    function seatSkillBadge(p, version) {
+        if (p.perfumeInterferences != null) {
+            const left = perfumeDrawsLeft(p);
+            const label = skillStatus(p, '攻守兼備', version) + '，' + skillStatus(p, '調香', version);
+            return '<span class="stealth-pill is-open perfume-status ' + (left ? 'skill-uses' : 'skill-spent') +
+                '" title="' + esc(label) + '" aria-label="' + esc(label) + '">' +
+                '<span>補<span>牌剩</span> ' + left + '<span> 次</span></span><span><span>下次</span>摸 ' +
+                D.perfumeTurnDraw(p.perfumeInterferences) + '<span> 張</span></span></span>';
+        }
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
+            (p.usedDisguise && '易容') ||
+            version >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
+        const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn, version) :
+            p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
+            trackedSkill === '攻守兼備' ? '攻守兼備後續 2 張' :
+            trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, version) : p.concealed ? '潛伏' : '亮出';
+        const available = p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose);
+        return '<span class="stealth-pill' + (available ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
+            (p.concealed ? '' : ' is-open') + '">' + esc(badge) + '</span>';
+    }
+
     function seatHtml(p, v, me, targetHint, prediction, cards, mark) {
         const h = D.heroes[p.hero];
         const isActive = v.active === p.i && p.alive && !v.over;
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
-        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
-            (p.usedDisguise && '易容') ||
-            v.rulesVersion >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
-        const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn, v.rulesVersion) :
-            p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
-            trackedSkill === '攻守兼備' ? '攻守兼備後續 2 張' :
-            trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, v.rulesVersion) : p.concealed ? '潛伏' : '亮出';
         const statusText = !p.alive || v.over
             ? ''
             : targetHint
@@ -406,12 +426,7 @@
             '<span class="seat-top">' +
             (canMarkCamp(p, v, me) && !v.reviewing ? campButton(p, prediction, mark) :
                 roleBadge(p.role, mark ? '標記・' + D.camps[mark] : prediction?.label)) +
-            '<span class="stealth-pill' +
-            (p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
-            (p.concealed ? '' : ' is-open') +
-            '">' +
-            esc(badge) +
-            '</span>' +
+            seatSkillBadge(p, v.rulesVersion) +
             '</span>' +
             '<button type="button" class="seat-title" aria-label="' +
             esc((targetHint ? '指定' : '查看') + ' ' + heroCaption(p) + ' · ' + (targetHint || '特工檔案')) + '"><strong>' +
@@ -600,6 +615,9 @@
                 $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
                 $('roseDrawRule').hidden = $('refillBonusRule').hidden = $('perfumeRules').hidden = version < 72;
+                $('perfumeRules').textContent = version >= 78 ?
+                    '致命香水【攻守兼備】' + this.skillDescriptions.攻守兼備 + '【調香】' + this.skillDescriptions.調香 :
+                    '每名玩家的回合內，致命香水首次發動【攻守兼備】摸三張牌，之後每次摸兩張。只有成功干擾情報才算發動。每次摸牌前都可以先用【調香】騰出空位。';
                 $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 if (version >= 55) $('humanOnlyHeroes').textContent += D.factionOnlyBotHeroes(version).join('、') + '限紅、藍陣營選用。';
@@ -1266,6 +1284,7 @@
             }
             return { ...p, ...state, hero, handCount, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
                 sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, usedTurnSkill: state.usedTurnSkill,
+                perfumeInterferences: state.perfumeInterferences,
                 roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
                 usedDisguise: state.usedDisguise, roseBurnPending: state.roseBurnPending,
                 usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };

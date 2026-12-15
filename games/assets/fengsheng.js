@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 77;
+    const currentRulesVersion = 78;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -299,6 +299,7 @@
             p.concealed = !!h.stealth;
             if (this.rulesVersion >= 18 && hero === '閃靈') p.sniperUsesLeft = this.rulesVersion >= 42 ? 2 : 3;
             if (this.rulesVersion >= 45 && hero === '黑玫瑰') p.roseUsesLeft = this.rulesVersion >= 59 ? 3 : 2;
+            if (this.rulesVersion >= 78 && hero === '致命香水') p.perfumeInterferences = 0;
         }
 
         factionBotRoster(shuffled, vacancies) {
@@ -587,6 +588,7 @@
                     if (prior && prior.alive === p.alive && prior.role === role && prior.lured === lured &&
                         (!p.originalHero || (prior.hero === p.hero && prior.usedDisguise === usedDisguise)) &&
                         prior.usedLove === usedLove && prior.usedTurnSkill === usedTurnSkill &&
+                        prior.perfumeInterferences === p.perfumeInterferences &&
                         prior.usedRoundSkill === p.usedRoundSkill && prior.usedRoundBurn === p.usedRoundBurn && prior.roseBurnPending === p.roseBurnPending &&
                         (!usedOnce || Object.keys(prior.usedOnce).length === usedOnce.length) &&
                         prior.sniperUsesLeft === p.sniperUsesLeft && prior.roseUsesLeft === p.roseUsesLeft && prior.usedRose === usedRose &&
@@ -597,6 +599,7 @@
                         ...(p.originalHero ? { hero: p.hero, female: p.female, skills: this.playerSkills(p), usedDisguise } : {}),
                         ...(usedLove ? { usedLove } : {}),
                         ...(usedTurnSkill ? { usedTurnSkill } : {}),
+                        ...(p.perfumeInterferences != null ? { perfumeInterferences: p.perfumeInterferences } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
                         ...(p.usedRoundBurn ? { usedRoundBurn: p.usedRoundBurn } : {}),
                         ...(p.roseBurnPending ? { roseBurnPending: true } : {}),
@@ -3927,6 +3930,7 @@
                 p.usedQizu = false;
                 delete p.sniperUsesLeft;
                 delete p.roseUsesLeft;
+                delete p.perfumeInterferences;
                 delete p.usedRoundSkill;
                 delete p.usedRoundBurn;
                 delete p.roseBurnPending;
@@ -4287,7 +4291,7 @@
 
         nextTurnIncome(target, seats, handSize = q => q.hand.length) {
             // Only count thefts that have a public source. 合謀 takes both cards from one seat.
-            let income = this.hasSkill(target, '精明') ? 3 : 2;
+            let income = this.drawPhaseCount(target);
             if (this.hasSkill(target, '合謀'))
                 income += Math.min(2, Math.max(0, ...seats.filter(q => q.i !== target.i).map(handSize)));
             if (this.hasSkill(target, '偷天')) {
@@ -4982,16 +4986,27 @@
             }
         }
 
+        drawPhaseCount(p) {
+            if (this.rulesVersion >= 78 && this.hasSkill(p, '調香'))
+                return D.perfumeTurnDraw(this.players[p.i].perfumeInterferences);
+            return this.hasSkill(p, '精明') ? 3 : 2;
+        }
+
         perfumeDrawCount(actor) {
+            if (this.rulesVersion >= 78) return D.perfumeDraws.interference[this.players[actor.i].perfumeInterferences] ?? 0;
             if (this.rulesVersion >= 72) return this.players[actor.i].lastPerfumeTurn === this.turnNo ? 2 : 3;
             return this.rulesVersion >= 12 && this.rulesVersion < 18 ? 3 : 2;
         }
 
         *triggerPerfume(actor, actionName) {
             if (!actor.alive || !this.hasSkill(actor, '攻守兼備') || this.winner) return;
+            if (this.rulesVersion >= 78 && !changesRecipient(actionName) && actionName !== '調包' && actionName !== '退回') return;
             if (this.rulesVersion >= 12) {
                 const count = this.perfumeDrawCount(actor);
-                if (this.rulesVersion >= 72) actor.lastPerfumeTurn = this.turnNo;
+                if (this.rulesVersion >= 78) {
+                    actor.perfumeInterferences++;
+                    if (!count) return;
+                } else if (this.rulesVersion >= 72) actor.lastPerfumeTurn = this.turnNo;
                 yield* this.drawForSkill(actor, '攻守兼備', count);
                 if (this.rulesVersion < 16) yield* this.giveHandCards(actor, '攻守兼備', 1);
                 return;
@@ -7661,6 +7676,9 @@
 
             // 1. 摸牌階段
             this.phase = '摸牌';
+            // Her round runs between her own turns, independently of the table's first seat.
+            const perfumeDraw = p.perfumeInterferences != null ? this.drawPhaseCount(p) : null;
+            if (perfumeDraw != null) p.perfumeInterferences = 0;
             this.event('turn', p, p.hero + '的回合開始');
             while (this.canDisguise(p)) {
                 const key = yield* this.ask(p, '回合開始，可以先易容，再結算新角色的回合開始技能。',
@@ -7676,9 +7694,10 @@
                 if (this.hasSkill(p, '偷天')) yield* this.takeTableIntel(p);
                 if (!p.alive || this.winner) return;
             }
-            const drawCount = this.hasSkill(p, '精明') ? 3 : 2;
+            // 易容 can acquire or replace 調香 during the start-of-turn window.
+            const drawCount = perfumeDraw != null && this.hasSkill(p, '調香') ? perfumeDraw : this.drawPhaseCount(p);
             if (this.rulesVersion >= 74) yield* this.offerCollusion(p, '先摸牌');
-            if (drawCount === 3) {
+            if (this.hasSkill(p, '精明')) {
                 this.event('skill', p, p.hero + '發動【精明】' + (this.rulesVersion < 5 ? '摸 3 張牌' : ''), { skill: '精明' });
             }
             yield* this.drawCards(p, drawCount);
@@ -8115,6 +8134,7 @@
                         ...(this.rulesVersion < 3 ? { secretMission: showHero && p.hero ? secretMissions[p.hero] : null } : {}),
                         usedOnce: { ...p.usedOnce },
                         ...(usedTurnSkill ? { usedTurnSkill } : {}),
+                        ...(showHero && p.perfumeInterferences != null ? { perfumeInterferences: p.perfumeInterferences } : {}),
                         ...(seat === this.turn && p.lastInterrogatedTurn === this.turnNo ? { interrogated: true } : {}),
                         ...(this.turn === p.i && p.usedTurn.愛情 ? { usedLove: true } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
