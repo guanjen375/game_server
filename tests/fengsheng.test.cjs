@@ -9826,7 +9826,7 @@ test('v61 六姐 probes normally with either card, then may take two from that t
     assert.equal(g.view(six.i).players[ally.i].probeResult.role, ally.role);
     assert.equal(g.view(other.i).players[ally.i].probeResult, undefined);
     assert.equal(g.view(other.i).events.find(e => e.as === '試探').card, undefined);
-    assert.equal(g.view(six.i).events.find(e => e.as === '試探').effect, D.actionDescriptions.試探);
+    assert.equal(g.view(six.i).events.find(e => e.as === '試探').effect, D.actionDescriptionsForVersion(61).試探);
     choose(g, six, 'pass');
     assert.deepEqual(chief.hand, [2]);
     choose(g, six, 'use/試探/63');
@@ -11317,7 +11317,7 @@ test('v73 a blue BOT facing a red 六姐 drops the red swap even with camps stil
 
 test('v74 restores one red and blue swap and deals four of each color on every refill', () => {
     const deck = D.cardsForVersion(74);
-    assert.deepEqual(D.cards, deck);
+    assert.deepEqual(D.cardsForVersion(79), deck);
     assert.equal(deck.length, 58);
     assert.deepEqual(deck.filter(c => !D.cardsForVersion(73).includes(c)).map(c => c.id), [49, 54]);
     assert.deepEqual(deck.filter(c => c.id !== 49 && c.id !== 54), D.cardsForVersion(73));
@@ -12259,4 +12259,322 @@ test('v79 recreates pending contest spending and BOT scores on replay, then clea
     while (g.prompt && g.actions.length < 2000 && (!g.transit || g.transit === tr)) assert.ok(g.move(g.prompt.seat, g.bot()));
     assert.ok(g.transit && g.transit !== tr);
     assert.equal(g.transit.interferenceSeats, undefined);
+});
+
+function probeTable80(hero = '小馬哥') {
+    const seats = botSeats(8);
+    for (const i of [0, 1, 3]) seats[i].ai = false;
+    const g = new Match(seats, 219, 80, null);
+    const roles = ['潛伏戰線', '軍情處', '打醬油', '潛伏戰線', '軍情處', '軍情處', '潛伏戰線', '打醬油'];
+    const lineup = [hero, '大美女', '刀鋒', '老金', '禮服蒙面人', '黑玫瑰', '老鬼', '情報處長'];
+    for (const p of g.players) {
+        p.role = roles[p.i];
+        p.camp = D.camps[p.role];
+        p.showAllFactions = false;
+        g.setActiveHero(p, lineup[p.i]);
+    }
+    g.turn = 0;
+    g.turnNo = 1;
+    g.phase = '佈局';
+    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.event('turn', g.players[0], '開始佈局');
+    return g;
+}
+
+function playProbe80(g, id, target) {
+    const actor = g.players[0];
+    actor.hand.push(id);
+    beginEffect(g, g.useFunctionCard(actor, id, g.resolveProbe(actor, id, target)));
+}
+
+test('v80 restores one probe of each kind per color, including fresh decks and transformed cards', () => {
+    assert.equal(D.cards.length, 58);
+    assert.deepEqual(D.cards.map(c => c.id), D.cardsForVersion(79).map(c => c.id));
+    const g = probeTable80();
+    g.openFreshDeck();
+    for (const deck of [D.cards, g.pile.map(id => g.cards[id])]) {
+        for (const color of ['紅', '藍', '黑']) {
+            const probes = deck.filter(c => c.name === '試探' && c.color === color);
+            assert.deepEqual(probes.map(c => c.probe).sort(), Object.keys(D.probeKinds).sort());
+            for (const c of probes) {
+                const spec = D.probeKinds[c.probe];
+                assert.equal(c.probeTitle, spec.title);
+                assert.ok(c.shortRule.includes(spec.targetRole));
+                assert.match(c.shortRule, spec.effect === 'draw' ? /摸一張牌/ : /自選棄一張手牌/);
+                assert.equal(g.cards[c.id].probe, c.probe);
+                assert.equal(D.facesForVersion(79)[c.originalFace ?? c.id].probe, null);
+                if (color === '黑') assert.equal(g.cards[c.roseId].printedId, c.id);
+            }
+        }
+    }
+    assert.match(D.skillsForVersion(79).隔牆有耳, /第一次/);
+    assert.match(D.skillsForVersion(80).隔牆有耳, /每當/);
+});
+
+test('v80 only the actor receives the condition. The discard choice and the visible result never include the played ID', () => {
+    for (const [id, seat, result] of [[63, 3, 'draw'], [64, 3, 'discard'], [65, 1, 'draw'], [66, 1, 'discard']]) {
+        const g = probeTable80(), [actor, , , , bot] = g.players;
+        const target = g.players[seat];
+        target.hand = [9, 10];
+        playProbe80(g, id, target);
+        if (result === 'discard') {
+            assert.equal(g.prompt.seat, seat);
+            assert.deepEqual(g.view(seat).options.map(o => o.card), [9, 10]);
+            assert.doesNotMatch(g.view(seat).prompt, /補給|盤查|潛伏|軍情/);
+            assert.equal(g.view(0).players[seat].probeResult, undefined);
+            choose(g, target, 10);
+            assert.deepEqual(target.hand, [9]);
+        } else assert.equal(target.hand.length, 3);
+        assert.equal(g.discard.at(-1), id);
+        const [play, effect] = g.events.filter(e => e.as === '試探' || e.kind === 'probe');
+        assert.equal(play.text, actor.hero + '對' + target.hero + '使用【試探】');
+        assert.equal(effect.text, target.hero + (result === 'draw' ? '摸了一張牌' : '棄了一張手牌'));
+        assert.equal(effect.outcome, result);
+        assert.equal(g.view(0).events.find(e => e.id === play.id).card, id);
+        assert.ok(g.view(0).events.find(e => e.id === effect.id).text.includes('是【' + target.role + '】'));
+        assert.equal(g.view(0).roleProbs[seat][target.role], 1);
+        for (const i of [seat, bot.i, -1]) {
+            const view = g.view(i);
+            assert.deepEqual(view.events, g.events);
+            assert.doesNotMatch(JSON.stringify(view.events), /補給|盤查|僅你可見|"card"\s*:|"effect"\s*:/);
+            assert.ok(view.players.every(p => !p.probeResult));
+        }
+        assert.equal(target.probeResults.has(0), false);
+        assert.equal(g.receivedProbes[seat].size, 0);
+    }
+});
+
+test('v80 no reaction is identical for a miss and blocked hit, down to the other seats’ prediction histories and BOT decisions', () => {
+    function blocked(id, full) {
+        const g = probeTable80(), target = g.players[4];
+        target.hand = full ? [0, 1, 2, 3, 4, 5, 6, 7] : [];
+        playProbe80(g, id, target);
+        assert.equal(g.events.find(e => e.kind === 'probe').text, target.hero + '沒有反應');
+        assert.equal(g.observedProbes[0].has(4), false);
+        assert.equal(g.players[7].hand.length, 1);
+        return g;
+    }
+    for (const full of [true, false]) {
+        const hit = blocked(full ? 65 : 66, full), miss = blocked(full ? 63 : 64, full);
+        for (const i of [1, 3, 4, -1]) assert.deepEqual(hit.view(i), miss.view(i));
+        const scores = g => {
+            const bot = g.players[2];
+            bot.hand = [64, 66, 19];
+            return [g.roleProbs(bot), g.buildPlayOptions(bot)];
+        };
+        assert.deepEqual(scores(hit), scores(miss));
+        assert.equal(hit.view(0).roleProbs[4].軍情處, 1);
+        const odds = miss.view(0).roleProbs[4];
+        assert.equal(odds.潛伏戰線, 0);
+        assert.ok(odds.軍情處 > 0 && odds.打醬油 > 0);
+        assert.match(miss.view(0).events.find(e => e.kind === 'probe').text, /不是【潛伏戰線】/);
+        assert.deepEqual(miss.view(0).players[4].probeResult.excluded, ['潛伏戰線']);
+    }
+});
+
+test('v80 public draw and discard are soft clues about the pair. No reaction leaves all three camps possible', () => {
+    function observe(id) {
+        const g = probeTable80(), target = g.players[4];
+        target.hand = [2, 3];
+        const before = g.roleProbs(g.players[1])[4];
+        playProbe80(g, id, target);
+        if (g.prompt) choose(g, target, 2);
+        const after = g.view(1).roleProbs[4];
+        assert.deepEqual(after, g.roleProbs(g.players[1])[4]);
+        return { before, after, bot: g.roleProbs(g.players[2])[4] };
+    }
+    const draw = observe(65), discard = observe(66), none = observe(63);
+    for (const { after, bot } of [draw, discard]) {
+        for (const row of [after, bot]) {
+            assert.equal(row.打醬油, 0);
+            assert.ok(row.潛伏戰線 && row.軍情處);
+        }
+    }
+    assert.ok(none.after.打醬油 > none.before.打醬油);
+    assert.ok(none.after.潛伏戰線 && none.after.軍情處);
+    assert.notDeepEqual(draw.after, discard.after);
+});
+
+test('v80 personal misses update the prediction immediately and only two exclusions identify soy', () => {
+    const g = probeTable80(), [actor, , soy] = g.players;
+    for (const id of [63, 64, 65, 66]) {
+        playProbe80(g, id, soy);
+        const v = g.view(0), probe = v.players[2].probeResult, e = g.events.findLast(e => e.kind === 'probe');
+        assert.equal(e.outcome, 'none');
+        assert.equal(probe.id, e.id);
+        assert.equal(probe.role, id < 65 ? null : '打醬油');
+        assert.deepEqual(probe.excluded, id < 65 ? ['潛伏戰線'] : ['潛伏戰線', '軍情處']);
+        const row = v.roleProbs[2];
+        assert.equal(row.潛伏戰線, 0);
+        assert.equal(row.打醬油 === 1, id >= 65);
+        assert.deepEqual(g.roleProbs(actor)[2], row);
+        assert.deepEqual(v.rolePredictions.findLast(r => r.id <= e.id).probs[2], row);
+        assert.ok(g.view(1).roleProbs[2].軍情處 > 0);
+    }
+    assert.equal(g.players[7].hand.length, 4);
+    assert.equal(soy.hand.length, 0);
+});
+
+test('v80 recast is repeatable on the active layout, never a skill trigger, and cannot use a converted return', () => {
+    for (const hero of ['六姐', '致命香水']) {
+        const g = probeTable80(hero), [actor] = g.players;
+        actor.hand = [63, 66, 18];
+        g.pile = [2, 3, 4];
+        const options = g.buildPlayOptions(actor);
+        assert.deepEqual(options.filter(o => o.key.startsWith('recast/')).map(o => o.key), ['recast/63', 'recast/66']);
+        for (const [id, label] of [[63, /潛伏補給.*潛伏戰線.*摸/], [66, /盤查軍情.*軍情處.*自選棄/]]) {
+            const use = options.find(o => o.key === 'use/試探/' + id);
+            assert.match(use.label, label);
+            assert.deepEqual(use.directTargets, [1, 2, 3, 4, 5, 6, 7]);
+            assert.ok(!options.find(o => o.key === 'recast/' + id).directTargets);
+        }
+        g.phase = '爭奪';
+        assert.equal(g.recastProbe(actor, 63), false);
+        g.phase = '佈局';
+        g.turn = 2;
+        assert.equal(g.recastProbe(actor, 63), false);
+        g.turn = 0;
+        assert.equal(g.recastProbe(actor, 18), false);
+        assert.equal(g.recastProbe(actor, 64), false);
+        assert.equal(g.recastProbe(actor, 63), true);
+        assert.equal(g.recastProbe(actor, 66), true);
+        assert.deepEqual(actor.hand, [18, 4, 3]);
+        assert.deepEqual(g.discard, [63, 66]);
+        assert.deepEqual(g.view(1).events.slice(1).map(e => e.text), Array(2).fill(hero + '重鑄了一張【試探】'));
+        assert.ok(g.events.slice(1).every(e => e.kind === 'recast' && e.card == null && !e.as && !e.skill && e.target == null));
+        assert.deepEqual(actor.usedTurn, {});
+        assert.equal(g.players[7].hand.length, 0);
+        assert.equal(actor.probeResults.size + g.intelChoiceEvidence.size, 0);
+        assert.equal(g.prompt, null);
+    }
+});
+
+test('v80 六姐 can interrogate after a miss, 城府 and 隔牆有耳 fire on every probe, and 退回 inspects even soy', () => {
+    const g = probeTable80('六姐'), [six, , soy, , , , ghost, chief] = g.players;
+    playProbe80(g, 65, ghost);
+    assert.equal(ghost.hand.length, 2);
+    assert.match(g.prompt.text, /拷問/);
+    assert.equal(g.events.findLast(e => e.kind === 'probe').outcome, 'none');
+    choose(g, six, 'pass');
+    assert.equal(chief.hand.length, 1);
+    playProbe80(g, 63, ghost);
+    assert.equal(ghost.hand.length, 5);
+    choose(g, six, 'pass');
+    assert.equal(chief.hand.length, 2);
+    soy.hand = [0, 1, 2];
+    playProbe80(g, 18, soy);
+    assert.match(g.prompt.text, /拷問/);
+    assert.deepEqual(soy.hand, [0, 1, 2]);
+    const event = g.view(1).events.at(-1);
+    assert.equal(event.text, '六姐以【退回】查驗了刀鋒的陣營');
+    assert.equal(event.as, '試探');
+    assert.equal(event.skill, '探底');
+    assert.equal(g.view(0).roleProbs[2].打醬油, 1);
+    assert.ok(g.view(1).roleProbs[2].打醬油 < 1);
+    assert.equal(g.view(1).players[2].probeResult, undefined);
+    choose(g, six, 'yes');
+    assert.equal(six.hand.length, 4);
+    assert.equal(soy.hand.length, 1);
+    assert.equal(chief.hand.length, 3);
+    playProbe80(g, 19, ghost);
+    assert.equal(ghost.hand.length, 7);
+    assert.equal(chief.hand.length, 4);
+    assert.equal(six.usedTurn.試探, 4);
+    assert.equal(g.prompt, null);
+    assert.equal(g.events.filter(e => e.kind === 'probe').length, 2);
+});
+
+test('v80 BOT recasts harmful or unusable probes and helps a known ally or strips a known rival', () => {
+    for (const id of [63, 64, 65, 66]) {
+        const g = probeTable80(), [actor, rival, , ally] = g.players;
+        for (const p of g.players) g.publicClues[p.i].confirmed = p.role;
+        g.players[6].alive = false; // No 城府 bonus on this table.
+        actor.hand = [id, 2, 10, 17, 28];
+        rival.hand = [5];
+        const bot = () => {
+            g.prompt = { seat: 0, options: g.buildPlayOptions(actor) };
+            return g.bot().key;
+        };
+        if (id === 64 || id === 65) {
+            assert.equal(bot(), 'recast/' + id);
+        } else {
+            assert.equal(bot(), 'use/試探/' + id);
+            const spec = D.probeKinds[g.cards[id].probe];
+            assert.ok(g.probeTargetScore(actor, id === 63 ? ally : rival, spec) >
+                g.probeTargetScore(actor, id === 63 ? rival : ally, spec));
+            ally.hand = Array.from({ length: g.handLimit }, (_, i) => i);
+            rival.hand = [];
+            assert.equal(bot(), 'recast/' + id);
+        }
+    }
+});
+
+test('v80 recast and private misses round trip and undo cleanly alongside v79 unified recordings', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    for (const version of [79, 80]) {
+        const g = new Match(seats, 619, version, null);
+        assert.ok(g.move(0, { showAllFactions: false }));
+        assert.ok(g.move(0, { hero: '小馬哥' }));
+        const start = structuredClone(g.view(0)), len = g.actions.length;
+        const replay = (game, n) => {
+            const record = JSON.parse(JSON.stringify(game.record()));
+            if (n != null) record.actions.length = n;
+            return Match.replay(record);
+        };
+        if (version === 80) {
+            const recast = replay(g);
+            assert.ok(recast.move(0, { key: 'recast/69' }));
+            assert.deepEqual(replay(recast).view(0), recast.view(0));
+            assert.deepEqual(replay(recast, len).view(0), start);
+        } else assert.equal(g.move(0, { key: 'recast/69' }), false);
+        choose(g, g.players[0], 'use/試探/69');
+        choose(g, g.players[0], 1);
+        if (version === 79) choose(g, g.players[1], g.players[1].hand[0]);
+        const clue = g.view(0).players[1].probeResult;
+        assert.equal(clue.role, version === 79 ? '打醬油' : null);
+        if (version === 80) assert.deepEqual(clue.excluded, ['軍情處']);
+        for (const seat of [0, 1, 3]) assert.deepEqual(replay(g).view(seat), g.view(seat));
+        assert.deepEqual(replay(g, len).view(0), start);
+    }
+});
+
+test('v80 reversing intel with 探底 hides the probe ID and skips probe triggers', () => {
+    const g = factionTable(80, '大美女', '六姐', '情報處長');
+    const [sender, six, chief] = g.players;
+    sender.hand = [12];
+    six.hand = [18, 63];
+    beginEffect(g, g.transmitIntel(sender, 12));
+    const options = g.view(six.i).options;
+    const converted = options.find(o => o.key === 'tuihui/63');
+    assert.equal(converted.skill, '探底');
+    assert.deepEqual(converted.preview, options.find(o => o.key === 'tuihui/18').preview);
+    assert.ok(!options.some(o => o.key.startsWith('recast/')));
+    choose(g, six, converted.key);
+    assert.deepEqual(sender.intel, [12]);
+    assert.deepEqual(g.discard, [63]);
+    const event = g.view(0).events.find(e => e.as === '退回');
+    assert.match(event.text, /探底.*試探.*退回/);
+    assert.equal(event.card, undefined);
+    assert.equal(six.probeResults.size, 0);
+    assert.equal(chief.hand.length, 0);
+    assert.ok(!g.events.some(e => e.kind === 'probe' || e.skill === '拷問'));
+});
+
+test('v80 a full 調香 hand cannot expose a blocked supply and recasting different probes gives identical public views', () => {
+    const g = probeTable80();
+    const target = g.players[1];
+    g.setActiveHero(target, '致命香水');
+    target.hand = [1, 2, 3, 4, 5, 6, 7, 8];
+    playProbe80(g, 65, target);
+    assert.equal(g.prompt, null);
+    assert.equal(g.events.find(e => e.kind === 'probe').outcome, 'none');
+    assert.equal(g.view(0).roleProbs[1].軍情處, 1);
+    const recast = id => {
+        const game = probeTable80('六姐');
+        game.players[0].hand = [id];
+        assert.ok(game.recastProbe(game.players[0], id));
+        return [game.view(1), game.view(-1), game.roleProbs(game.players[2])];
+    };
+    for (const id of [64, 69, 74]) assert.deepEqual(recast(id), recast(63));
 });

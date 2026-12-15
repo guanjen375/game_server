@@ -1024,6 +1024,21 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
 }
 .fs-card-title { font: 800 22px/1.2 var(--serif); }
 .fs-card-timing { color: var(--fs-card-timing); font-size: 13px; }
+/* Keep the tested camp separate from the printed intel color, even when text is collapsed. */
+.fs-probe-hint {
+    display: inline-block;
+    white-space: nowrap;
+    color: var(--fs-card-timing);
+    font-size: 13px;
+    font-weight: 700;
+}
+.fs-card[data-probe] .fs-card-title { font-size: 19px; }
+@media (max-width: 1140px), (max-height: 540px) {
+    .hand .fs-card[data-probe] .fs-art { display: none; }
+    .hand .fs-card[data-probe] .fs-card-body { grid-column: 1 / -1; gap: 2px 4px; }
+    .hand .fs-card[data-probe] .fs-card-title { font-size: 14px; }
+    .hand .fs-probe-hint { font-size: 12px; }
+}
 .fs-card-sub { width: 100%; font-size: 15px; line-height: 1.5; }
 .fs-card-foot {
     padding: 4px 8px;
@@ -1287,6 +1302,10 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
     background: var(--tint);
     border-color: var(--accent);
     color: var(--accent);
+}
+.actions button.action-recast {
+    border-style: dashed;
+    border-color: var(--accent);
 }
 .actions button.confirm {
     background: var(--mark);
@@ -1817,6 +1836,9 @@ button.prediction-status {
     /* Keep both rows of target previews and a full hand clear of the action bar. */
     .tight-table .seat.target .seat-status { padding-inline: 1px; font-size: 12px; line-height: 1.2; }
     .compact-hand .hand .fs-card-foot { padding: 1px; line-height: 1.2; }
+    /* The probe hint takes the status row so paged actions still have a full line. */
+    .compact-hand .hand [data-probe] .fs-card-foot { display: none; }
+    .compact-hand .hand [data-probe] .fs-card-body { align-content: center; justify-content: center; }
     .actions button { padding: 3px 4px; font-size: 13px; line-height: 1.25; }
     .hand .fs-card-title { font-size: 14px; }
 }

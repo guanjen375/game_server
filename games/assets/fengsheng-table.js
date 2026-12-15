@@ -10,7 +10,7 @@
         );
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const majorActionSeconds = [4, 5];
-    const briefEvents = new Set(['turn', 'draw', 'discard', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult', 'skillProgress']);
+    const briefEvents = new Set(['turn', 'draw', 'discard', 'recast', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult', 'skillProgress']);
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const useEvents = new Set(['card', 'response', 'transmit', 'swap']);
@@ -222,7 +222,7 @@
         return p.usedOnce?.[name] ? '已使用' : '';
     }
 
-    // Only use a summary while the corresponding full rule still matches v78.
+    // Use the short text only when it matches the full rule for this version.
     const skillSummaries = {
         鬼手: '佈局時，可將一張手牌放入任一人的情報區。每局一次。',
         城府: '被【試探】時，先摸兩張牌。',
@@ -256,6 +256,14 @@
         易容: '自己回合可化身為另一名存活角色。每輪一次。'
     };
 
+    const probeSummaries = {
+        隔牆有耳: '每次【試探】結算後摸一張。',
+        探底: '【試探】可當【退回】，用【退回】試探可直接查明陣營。'
+    };
+    function skillSummary(name, version) {
+        return version >= 80 && probeSummaries[name] || skillSummaries[name];
+    }
+
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         return (
             names.map((name) => {
@@ -263,11 +271,12 @@
                 const status = skillStatus(player, k, rulesVersion);
                 const label = '<b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>';
                 const full = skillDescriptions[k];
-                if (rulesVersion < 78 || !skillSummaries[k] || full !== D.skillsForVersion(78)[k])
+                const brief = skillSummary(k, rulesVersion);
+                if (rulesVersion < 78 || !brief || full !== D.skillsForVersion(rulesVersion >= 80 ? 80 : 78)[k])
                     return '<p>' + label + esc(full) + '</p>';
                 const expanded = expandedSkills.has(k);
                 return '<p><button type="button" class="skill-text" data-skill-key="' + esc(k) +
-                    '" aria-expanded="' + expanded + '">' + label + '<span>' + esc(expanded ? full : skillSummaries[k]) +
+                    '" aria-expanded="' + expanded + '">' + label + '<span>' + esc(expanded ? full : brief) +
                     '</span></button></p>';
             }).join('') +
             (mission
@@ -306,7 +315,7 @@
         box.textContent = order?.length ? '結算順序（先 → 後）　' + order.join(' → ') : '';
     }
 
-    function cardNode(c, { delivery, compact = false, status = '', inspect = false, effect = c?.shortRule } = {}) {
+    function cardNode(c, { delivery, compact = false, status = '', inspect = false, effect = c?.shortRule, showProbe = false } = {}) {
         const id = c?.id;
         const interactive = c && (status || inspect);
         const el = document.createElement(interactive ? 'button' : 'span');
@@ -329,6 +338,10 @@
         }
         const color = D.colorLabel(c.color);
         const truth = c.color === '黑' ? '假情報' : '真情報';
+        const probe = showProbe && D.probeKinds[c.probe];
+        const title = probe ? probe.title.split(' · ')[1] : c.name;
+        const timing = probe ? '試探 · ' + (probe.effect === 'draw' ? '摸 1' : '棄 1') : c.timing;
+        if (probe) el.dataset.probe = probe.tone;
         el.innerHTML = `
             <span class="fs-card-head">
                 <span><strong class="fs-color-name">${esc(color)}</strong><small>${truth}</small></span>
@@ -336,8 +349,8 @@
             </span>
             <span class="fs-art" aria-hidden="true"></span>
             <span class="fs-card-body">
-                <strong class="fs-card-title">${esc(c.name)}</strong>
-                <small class="fs-card-timing">${esc(c.timing)}</small>
+                <strong class="fs-card-title">${esc(title)}</strong>
+                <small class="${probe ? 'fs-probe-hint' : 'fs-card-timing'}">${esc(timing)}</small>
                 <span class="fs-card-sub">${esc(effect)}</span>
             </span>`;
         if (status) {
@@ -346,7 +359,7 @@
             foot.textContent = status;
             el.append(foot);
         }
-        const summary = [color, c.delivery, c.deliveryShort, c.name, c.timing, effect, status].filter(Boolean).join('，');
+        const summary = [color, c.delivery, c.deliveryShort, probe ? probe.title : c.name, c.timing, effect, status].filter(Boolean).join('，');
         el.setAttribute('aria-label', summary);
         return el;
     }
@@ -701,15 +714,23 @@
                     : legacy
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
-                $('privateProbeRules').textContent = version >= 32
-                    ? '【試探】' + D.actionDescriptions.試探 + (version >= 54 ? '打醬油試探另一名打醬油時，對方摸一張。' : '任一方是打醬油時，目標也要棄牌。') +
+                $('privateProbeRules').textContent = version >= 80
+                    ? '【試探】共 12 張，紅、藍、黑各有以下四種。自己的佈局階段指定一名其他存活角色。' +
+                        '潛伏補給、盤查潛伏只對潛伏戰線生效。軍情補給、盤查軍情只對軍情處生效。補給讓他摸一張牌，盤查由他自選棄一張手牌。' +
+                        '只有你知道種類，陣營預測自動確認或排除該陣營。戰報只公開誰試探誰、摸一張、棄一張或沒有反應。' +
+                        '陣營不符、打醬油、手滿不能摸或無牌可棄都顯示沒有反應。' +
+                        '【城府】【拷問】【隔牆有耳】不論是否符合條件都照常結算。【隔牆有耳】每次結算都摸一張牌。' +
+                        '【重鑄】自己的佈局階段可直接棄掉一張【試探】並摸一張牌，不指定目標、不限次數。這不算使用牌，不觸發任何技能，不能用【退回】重鑄。'
+                    : version >= 32
+                    ? '【試探】' + D.actionDescriptionsForVersion(version).試探 + (version >= 54 ? '打醬油試探另一名打醬油時，對方摸一張。' : '任一方是打醬油時，目標也要棄牌。') +
                         '棄哪張由目標決定，無牌可棄時略過。手牌已滿' +
                         D.handLimitLabel(this.handLimit) + '時略過摸牌。' +
                         '其他人只看到試探已結算。每個回合僅第一張結算的【試探】會觸發【隔牆有耳】。'
                     : eight
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
                     : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
-                if (version >= 61) $('privateProbeRules').textContent += '六姐可用【探底】互換【試探】和【退回】。【拷問】' + this.skillDescriptions.拷問;
+                if (version >= 80) $('privateProbeRules').textContent += '六姐【探底】' + this.skillDescriptions.探底 + '【拷問】' + this.skillDescriptions.拷問;
+                else if (version >= 61) $('privateProbeRules').textContent += '六姐可用【探底】互換【試探】和【退回】。【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 59) $('privateProbeRules').textContent += '六姐【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
                 $('deathRules').textContent = version >= 43
@@ -1369,7 +1390,8 @@
             const targetChoice = (i) => v.options.find((o) => o.key === String(i) && o.target === i);
             const isTarget = (i) => !playing && (targetChoice(i) || directOpt?.directTargets?.includes(i));
             const probs = this.predictionsAtEvent();
-            const probing = directOpt?.key.startsWith('use/試探/') || v.prompt?.startsWith('【試探】');
+            const probing = directOpt?.key.startsWith('use/試探/') || v.prompt?.startsWith('【試探】') ||
+                (v.rulesVersion >= 80 && /^【(?:試探 · |探底】)/.test(v.prompt));
             const targetHint = (p) => {
                 if (!isTarget(p.i)) return '';
                 if (v.rulesVersion >= 74 && v.prompt?.startsWith('【合謀】'))
@@ -1587,6 +1609,10 @@
         cardEffect(id, uses) {
             const me = this.view.players[this.seat], card = this.cards[id];
             if (this.rulesVersion >= 61 && me.skills?.includes('探底') && me.hand?.includes(id)) {
+                if (this.rulesVersion >= 80) {
+                    if (card.name === '退回') return '讓密電或文本反向傳遞。【探底】佈局時可當【試探】私查陣營，不摸棄。';
+                    if (card.name === '試探') return card.shortRule + '【探底】也可當【退回】。';
+                }
                 if (card.name === '退回' && uses.some(o => o.skill === '探底')) return '讓密電或文本反向傳遞。佈局時也可用【探底】當【試探】。';
                 if (card.name === '試探') {
                     const reverse = uses.find(o => o.as === '退回');
@@ -1643,7 +1669,8 @@
                     if (canSend) status = this.cards[id].locksOnSend ? '鎖定直達 · 指定必收' : canAction ? '可發動功能／傳情報' : '可傳情報';
                     else if (canAction) status = '可發動功能';
                     else if (uses.some((o) => o.mode === 'discard')) status = '可棄置';
-                    const b = cardNode(this.cards[id], { status, effect: this.cardEffect(id, uses) });
+                    if (uses.some(o => o.key === 'recast/' + id)) status = '可重鑄';
+                    const b = cardNode(this.cards[id], { status, effect: this.cardEffect(id, uses), showProbe: this.rulesVersion >= 80 });
                     b.setAttribute('aria-pressed', String(this.selected === id));
                     if (!uses.length) b.classList.add('inactive');
                     return b;
@@ -1721,10 +1748,20 @@
                 b.dataset.choice = o.key;
                 const color = this.cards[o.card]?.color;
                 const distinguish = o.effect && opts.some((other) => other.label === o.label && this.cards[other.card]?.color !== color);
-                const label = this.rulesVersion >= 36 && o.key === 'use/試探/' + this.selected && !o.skill
+                const label = this.rulesVersion >= 36 && this.rulesVersion < 80 && o.key === 'use/試探/' + this.selected && !o.skill
                     ? '使用【試探】查驗陣營' : o.label;
                 b.textContent = (distinguish ? '用' + color + '牌 · ' : '') + label;
                 if (o.mode === 'action' || o.skill) b.className = 'action-play';
+                if (o.key.startsWith('recast/')) {
+                    b.className = 'action-recast';
+                    b.textContent = '重鑄 · 棄此牌摸一張';
+                    b.setAttribute('aria-label', o.label);
+                } else if (this.rulesVersion >= 80 && o.key.startsWith('use/試探/') && !o.skill) {
+                    const spec = D.probeKinds[this.cards[o.card].probe];
+                    b.textContent = spec.title.split(' · ')[1] + ' · ' + spec.targetRole +
+                        (spec.effect === 'draw' ? '摸一張' : '自選棄一張');
+                    b.setAttribute('aria-label', o.label);
+                }
                 if (o.mode === 'send' || o.key === 'accept' || o.key === 'yes') b.className = 'confirm';
                 frag.append(b);
             }
@@ -1861,7 +1898,8 @@
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
             const probs = this.predictionsAtEvent();
             if (!probs) return;
-            const privateClues = this.rulesVersion >= 27 && this.rulesVersion < 59 ? '、你用【試探】、【探底】或【速譯】取得的私人線索' :
+            const privateClues = this.rulesVersion >= 80 ? '、你的【試探】【探底】【速譯】結果' :
+                this.rulesVersion >= 27 && this.rulesVersion < 59 ? '、你用【試探】、【探底】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
@@ -1869,6 +1907,7 @@
                 '和目前播到的公開戰報推算。' + (v.showAllFactions ? (v.phase === '選將' && this.rulesVersion >= 64 ?
                     '選角完成後顯示 BOT 陣營。' : '各席同時標示實際陣營，百分比為推算結果。') :
                     this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '') +
+                (this.rulesVersion >= 80 ? '你試探過的陣營會自動確認或排除。別人的試探只看公開結果。' : '') +
                 (this.rulesVersion >= 71 && !v.showAllFactions && !this.reviewing ? '點身分標籤可標記陣營，標記視為 100% 確定。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
@@ -1944,7 +1983,7 @@
             gallery.className = 'intel-gallery card-inspection';
             const playing = this.showingEvent;
             const uses = playing ? [] : this.view.options.filter((o) => o.card === id);
-            gallery.append(cardNode(this.cards[id], { effect: this.cardEffect(id, uses) }));
+            gallery.append(cardNode(this.cards[id], { effect: this.cardEffect(id, uses), showProbe: this.rulesVersion >= 80 }));
             $('detail').replaceChildren(gallery);
             if (!playing && !uses.length && this.view.players[this.seat].hand?.includes(id)) {
                 const reason = document.createElement('p');
@@ -2050,7 +2089,7 @@
                 if (expand) this.expandedSkills.add(k);
                 else this.expandedSkills.delete(k);
                 button.setAttribute('aria-expanded', String(expand));
-                button.querySelector('span').textContent = expand ? this.skillDescriptions[k] : skillSummaries[k];
+                button.querySelector('span').textContent = expand ? this.skillDescriptions[k] : skillSummary(k, this.rulesVersion);
             };
             $('heroDetail').addEventListener('click', toggleSkill);
             $('detail').addEventListener('click', toggleSkill);

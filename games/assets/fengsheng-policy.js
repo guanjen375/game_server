@@ -73,6 +73,25 @@
         });
     }
 
+    // Receives only what is on the public log. The player who made the check
+    // uses their own exact clue instead of the social likelihood (see infer).
+    function observeProbe(game, actor, target, outcome) {
+        if (outcome !== 'none') {
+            // Only a visible effect or a direct inspection proves the actor knows the full role.
+            game.observedProbes[actor].set(target, true);
+            if (outcome === 'inspect') return;
+            game.publicClues[target].excluded.add(factions[2]);
+        }
+        // A draw suggests help, a discard hostility. Neither proves a team.
+        // With no reaction, a full or empty hand masks one of the two effects.
+        const size = game.players[target].hand.length;
+        const missed = size === 0 || size === game.handLimit ? 0.75 : 0.5;
+        const signal = (outcome === 'draw' ? 1 : -1) * Math.log(1.5);
+        const weights = factions.flatMap(a => factions.map(b => outcome === 'none' ?
+            (b === factions[2] ? 0 : Math.log(missed)) : (a === b ? signal : 0)));
+        game.addIntelChoiceEvidence({ actor, target }, weights);
+    }
+
     // Older probes could have tested only red, only blue, or both across several plays.
     function probeView(role, test) {
         if (test === 2 || role === test) return { role: factions[role] };
@@ -327,7 +346,7 @@
         }
         const { legal, prior } = facts.get(code);
         let probs = prior.map(row => ({ ...row })), base;
-        if (game.players.some(p => !p.ai)) {
+        if (game.players.some(p => !p.ai) || (game.rulesVersion >= 80 && game.intelChoiceEvidence.size)) {
             // Human actions retain their conservative social likelihood and upper bound.
             const pairs = game.relationshipEvidence(viewer, legal.map(item => item.roles));
             if (pairs.length || game.intelChoiceEvidence.size || selfSwap) {
@@ -379,7 +398,7 @@
         return result;
     }
 
-    const api = { handContext, handRates, scoreContext, probeHistory, measure, apply, announce, infer, evidenceScale };
+    const api = { handContext, handRates, scoreContext, probeHistory, observeProbe, measure, apply, announce, infer, evidenceScale };
     if (typeof module === 'object') module.exports = api;
     else window.FengshengPolicy = api;
 })();

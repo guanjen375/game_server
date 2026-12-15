@@ -697,9 +697,94 @@ async function checkPrivateProbe(page) {
     assert.deepEqual(result.observer.log, ['刀鋒對黑玫瑰使用【試探】', '對黑玫瑰的【試探】已結算']);
 }
 
+async function checkConditionalProbe(page) {
+    const ready = () => page.waitForFunction(() => !game.running && !game.items.length);
+    const start = await page.evaluate(() => {
+        window.startSoloFixture(80);
+        game.choose({ showAllFactions: false });
+        game.choose({ hero: '小馬哥' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+        return game.view.players[0].hand;
+    });
+    const face = '#hand [data-card="69"]';
+    assert.match(await page.$eval(face, b => b.getAttribute('aria-label')), /軍情補給.*軍情處.*摸一張/);
+    await checkViewport(page, [face + ' .fs-card-title', face + ' .fs-probe-hint']);
+    await page.click(face);
+    const recast = '#actions [data-choice="recast/69"]';
+    await checkViewport(page, [recast]);
+    assert.match(await page.$eval(recast, b => b.textContent), /重鑄.*棄.*摸一張/);
+    await page.click(recast);
+    await ready();
+    assert.equal(await page.evaluate(() => game.view.events.at(-1).text), '小馬哥重鑄了一張【試探】');
+    assert.equal(await page.evaluate(() => game.view.players[0].hand.length), start.length);
+    assert.equal(await page.$('.seat.target'), null);
+    await undoFromMenu(page);
+    await ready();
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), start);
+    await page.click('#rivals [data-mark-seat="1"]');
+    await page.click('#campDialog [data-mark="軍情處"]');
+    await page.click(face);
+    const use = '#actions [data-choice="use/試探/69"]';
+    assert.match(await page.$eval(use, b => b.textContent), /軍情補給.*軍情處.*摸一張/);
+    await page.click(use);
+    assert.match(await page.$eval('#decision', el => el.textContent), /軍情補給.*軍情處.*摸一張/);
+    await page.click('#rivals .seat.target[data-seat="1"]');
+    await ready();
+    assert.equal(await page.evaluate(() => game.campMarks.has(1)), false);
+    assert.equal(await page.evaluate(() => game.predictionsAtEvent()[1].軍情處), 0);
+    assert.match(await page.$eval('#rivals [data-seat="1"] .identity', e => e.textContent), /私查排除/);
+    await page.click('#predictionBtn');
+    assert.match(await page.$eval('#predictionRows tr:first-child', el => el.textContent), /私查排除/);
+    await page.click('#predictionDialog [data-close]');
+    const logs = await page.evaluate(() => {
+        const probeLog = () => game.historyEvents().filter(e => e.as === '試探' || e.kind === 'probe').reverse().map(e => e.text);
+        const mine = probeLog();
+        const end = game.presentedId;
+        game.presentedId = game.view.events.find(e => e.kind === 'probe').id - 1;
+        const before = game.predictionsAtEvent()[1].軍情處;
+        game.presentedId = end;
+        game.syncRoom({ ...game.match.view(2), round: 92 }, 2);
+        clearTimeout(game.botTimer);
+        return { mine, before, others: probeLog() };
+    });
+    assert.ok(logs.before > 0);
+    assert.match(logs.mine[0], /軍情補給/);
+    assert.match(logs.mine[1], /沒有反應.*不是【軍情處】/);
+    assert.deepEqual(logs.others, ['小馬哥對大美女使用【試探】', '大美女沒有反應']);
+
+    // Keep the kind and action visible even when the full description is collapsed.
+    const viewport = page.viewport();
+    await page.setViewport({ ...viewport, width: 320, height: 568 });
+    await page.evaluate(() => {
+        window.startSoloFixture(80);
+        game.choose({ showAllFactions: false });
+        game.choose({ hero: '六姐' });
+        game.clearPlayback();
+        const g = game.match, six = g.players[0];
+        six.hand = [63, 64, 65, 66, 18, 68, 71, 74];
+        g.prompt.options = g.buildPlayOptions(six);
+        game.refresh(g.view(0), true);
+    });
+    assert.deepEqual(await page.$$eval('#hand [data-probe] .fs-card-title', els => els.slice(0, 4).map(el => el.textContent)),
+        ['潛伏補給', '盤查潛伏', '軍情補給', '盤查軍情']);
+    await page.click('#hand [data-card="64"]');
+    await checkViewport(page, ['#hand .fs-probe-hint', '#actions [data-choice="use/試探/64"]', '#actions [data-choice="recast/64"]']);
+    await page.setViewport(viewport);
+    await page.click('#hand [data-card="18"]');
+    assert.equal(await page.$('#actions [data-choice="recast/18"]'), null);
+    assert.match(await page.$eval('#actions [data-choice="use/試探/18"]', b => b.textContent), /探底.*私查陣營.*不摸棄/);
+    await page.click('#actions [data-choice="use/試探/18"]');
+    await page.click('#rivals .seat.target[data-seat="1"]');
+    await ready();
+    assert.equal(await page.evaluate(() => game.predictionsAtEvent()[1].打醬油), 1);
+    assert.equal(await page.evaluate(() => game.view.players[1].handCount), 3);
+    assert.match(await page.$eval('#decision', e => e.textContent), /拷問/);
+}
+
 async function checkFactionProbe(page) {
     const { card, target, observer } = await page.evaluate(() => {
-        window.startSoloFixture();
+        window.startSoloFixture(79);
         game.choose({ showAllFactions: false });
         game.choose({ hero: '小馬哥' });
         game.clearPlayback();
@@ -1106,7 +1191,7 @@ async function checkSpentSkill(page) {
 
 async function checkInterrogation(page) {
     const { back, camp, ally, rival } = await page.evaluate(() => {
-        window.startSoloFixture();
+        window.startSoloFixture(79);
         game.choose({ showAllFactions: false });
         game.choose({ hero: '六姐' });
         game.clearPlayback();
@@ -1994,9 +2079,15 @@ async function checkCardFaces(frame, regularColumns) {
                     const c = cards[start + i];
                     const effect = face.querySelector('.fs-card-sub');
                     const box = bounds[i];
+                    const title = c.probeTitle?.split(' · ')[1] || c.name;
+                    if (c.probe) {
+                        const hint = face.querySelector('.fs-probe-hint');
+                        const action = FengshengData.probeKinds[c.probe].effect === 'draw' ? '摸 1' : '棄 1';
+                        if (!hint?.checkVisibility() || !hint.textContent.includes(action)) problems.push('missing probe hint ' + c.id);
+                    }
                     if (face.querySelector('.fs-color-name').textContent !== colorLabel(c.color) ||
                         face.querySelector('.fs-delivery-badge').textContent !== c.delivery ||
-                        face.querySelector('.fs-card-title').textContent !== c.name || effect.textContent !== c.shortRule ||
+                        face.querySelector('.fs-card-title').textContent !== title || effect.textContent !== c.shortRule ||
                         getComputedStyle(face.querySelector('.fs-art')).backgroundImage === 'none') problems.push('wrong face ' + c.id);
                     if (box.top < 0 || box.bottom > innerHeight + 1 || box.left < 0 || box.right > innerWidth || (i % columns && bounds[i - 1].right > box.left) ||
                         parseFloat(getComputedStyle(effect).fontSize) < 15 || effect.clientHeight < effect.scrollHeight ||
@@ -2062,7 +2153,16 @@ async function checkCardFaces(frame, regularColumns) {
                 const ctx = await browser.createBrowserContext(),
                     p = await ctx.newPage();
                 // Keep the human in the first seat with the current deck and ordinary dealer.
-                await p.evaluateOnNewDocument(() => { window.startSoloFixture = () => game.start(619); });
+                await p.evaluateOnNewDocument(() => {
+                    window.startSoloFixture = version => {
+                        if (!version) return game.start(619);
+                        game.reset();
+                        game.seat = 0;
+                        game.match = new Fengsheng.Match(FengshengData.roles.map((_, i) => ({ ai: i > 0, name: '玩家 ' + i })),
+                            619, version, null);
+                        game.refresh(game.match.view(0));
+                    };
+                });
                 await p.setViewport(
                     n ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1280, height: 800 }
                 );
@@ -2090,7 +2190,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#handLimitRule', el => el.textContent), /上限八張/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
-        assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /打醬油試探另一名打醬油時，對方摸一張.*棄哪張由目標決定.*第一張結算的【試探】/);
+        assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /潛伏補給、盤查潛伏.*軍情補給、盤查軍情.*自選棄一張.*沒有反應.*隔牆有耳.*每次.*重鑄.*不限次數.*不觸發任何技能/);
         assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /【拷問】.*再摸兩張牌。每回合一次。/);
         assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】放黑後摸三張牌/);
         assert.match(await b.$eval('#roseDrawRule:not([hidden])', el => el.textContent), /每次發動額外摸一張/);
@@ -2123,7 +2223,7 @@ async function checkCardFaces(frame, regularColumns) {
             game.inspectCard(id);
             const inspected = document.querySelector('#detailTitle').textContent;
             document.querySelector('#detailDialog').close();
-            return { displayed, name: g.cards[id].name, inspected, summary: g.cardSummary(id),
+            return { displayed, name: g.cards[id].probeTitle?.split(' · ')[1] || g.cards[id].name, inspected, summary: g.cardSummary(id),
                 replenished: g.events.some(e => e.kind === 'shuffle'),
                 shown: game.view.events.some(e => e.kind === 'shuffle'),
                 history: game.historyEvents().some(e => e.kind === 'shuffle'),
@@ -2184,11 +2284,11 @@ async function checkCardFaces(frame, regularColumns) {
             ['禮服蒙面人', /英雄.*普通黑情報.*摸三張牌.*悼亡.*有人陣亡.*包括你自己.*補至八張.*可選自己/],
             ['老金', /棄卒保帥.*補至八張.*指定他人.*再摸兩張牌/],
             ['致命香水', /攻守兼備.*第一次摸 3 張.*第二次摸 2 張.*第三次起.*調香.*摸 3 張.*摸 4 張/],
-            ['六姐', /探底.*退回.*試探.*互換.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌，再摸兩張牌。每回合一次/],
+            ['六姐', /探底.*試探.*退回.*私下查明.*沒有摸棄效果.*拷問.*試探.*結算後.*隨機抽取對方兩張手牌，再摸兩張牌。每回合一次/],
             ['職業殺手', /擊殺.*只有【愛情】能燒毀/],
             ['老槍', /自己回合的任意階段可發動一次.*隨機抽取他的兩張手牌/], ['大美女', /愛情.*燒毀.*摸兩張牌.*可選自己.*每回合一次/],
             ['貝雷帽', /偷天.*只有一種顏色.*保留所有情報.*手中隨機抽一張牌/],
-            ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每個回合第一次有【試探】結算後/]
+            ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每當場上有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
             await expandDraftSkills(b, hero);
@@ -2305,6 +2405,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkInterceptThenSwap(b);
         await checkPrivateProbe(b);
         await checkFactionProbe(b);
+        await checkConditionalProbe(b);
         await checkBurnRescue(b);
         await checkBurnRescue(b, true);
         await checkResponseOrder(b);
