@@ -39,9 +39,15 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 83;
+    const currentRulesVersion = 84;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
+    // For a three-card objective requiring both colors, a third copy cannot advance the mission.
+    const mixedIntelProgress = (red, blue) => Math.min(3, Math.min(red, 2) + Math.min(blue, 2));
+    const mixedIntelValue = (same, other) => {
+        if (same >= 2 || (same + other >= 3 && same)) return -3;
+        return same + other >= 2 ? 28 : 14 + 3 * (same + other) + (other ? 3 : 0);
+    };
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
     const blackReceiptSkills = new Set(['英雄本色', '陽謀', '英雄']);
     const quickDecryptLabel = (version) => version >= 22 ? '【速譯】查看這張情報' : '【速譯】破譯並摸一張牌';
@@ -1115,14 +1121,31 @@
             return danger;
         }
 
+        ghostHandProgress(p, spentColor) {
+            let red = 0, blue = 0;
+            for (const id of p.hand || []) {
+                const color = this.cards[id].color;
+                if (color === '紅') red++;
+                if (color === '藍') blue++;
+            }
+            // Deck rebuilds can put the same card ID in hand more than once.
+            if (spentColor === '紅') red--;
+            if (spentColor === '藍') blue--;
+            return this.rulesVersion >= 84 ? mixedIntelProgress(red, blue) : Math.min(3, red);
+        }
+
         bystanderIntelValue(p, color) {
             const r = this.intelCount(p, '紅'),
                 u = this.intelCount(p, '藍'),
                 b = this.intelCount(p, '黑'),
                 tot = p.intel.length;
             if (color === '黑' && b >= 2) {
-                if (p.hero === '老鬼' && p.hand?.filter((id) => this.cards[id].color === '紅').length >= 3) return 28;
+                if (p.hero === '老鬼' && this.ghostHandProgress(p) === 3) return 28;
                 return -42;
+            }
+            if (D.usesMixedIntelMission(p.hero, this.rulesVersion)) {
+                if (color === '黑') return -10;
+                return color === '紅' ? mixedIntelValue(r, u) : mixedIntelValue(u, r);
             }
             const nr = r + (color === '紅' ? 1 : 0),
                 nu = u + (color === '藍' ? 1 : 0),
@@ -1225,8 +1248,8 @@
                     if (rH <= 3) keep += 2.8;
                 }
             }
-            if (this.pursuingMission(p) && p.hero === '老鬼' && c.color === '紅' && this.intelCount(p, '黑') &&
-                p.hand.filter(id => this.cards[id].color === '紅').length <= 3) keep += 4;
+            if (this.pursuingMission(p) && p.hero === '老鬼' && c.color !== '黑' && this.intelCount(p, '黑') &&
+                this.ghostHandProgress(p, c.color) < this.ghostHandProgress(p)) keep += 4;
             if (c.name === '識破' || c.name === '調包') {
                 const cnt = p.hand.filter((id) => this.cards[id].name === c.name).length;
                 keep += cnt <= 1 ? 2.2 : 1.0;
@@ -1528,7 +1551,7 @@
             const black = this.intelCount(p, '黑');
             const pursuing = this.pursuingMission(p);
             if (color === '黑') {
-                if (pursuing && p.hero === '老鬼' && black >= 2 && p.hand.filter(id => this.cards[id].color === '紅').length >= 3)
+                if (pursuing && p.hero === '老鬼' && black >= 2 && this.ghostHandProgress(p) === 3)
                     return 40;
                 if (black >= 2) return -this.blackIntelHarm(black, 0);
                 if (pursuing && p.hero === '六姐') {
@@ -1552,6 +1575,7 @@
             // A projected independent may collect either color. Only the real seat picks a mission color.
             if (p !== this.players[p.i]) return 2;
             if (!pursuing) return -3;
+            if (D.usesMixedIntelMission(p.hero, this.rulesVersion)) return this.bystanderIntelValue(p, color);
             const same = this.intelCount(p, color), other = this.intelCount(p, color === '紅' ? '藍' : '紅');
             const total = same + other;
             switch (p.hero) {
@@ -1561,9 +1585,7 @@
                     if (same >= (p.usedQizu ? 1 : 2)) return -3;
                     if (p.usedQizu) return other ? 28 : 16;
                     return this.bystanderIntelValue(p, color) + (other && !same ? 4 : 0);
-                case '大美女':
-                    if (same >= 2 || (total >= 3 && same)) return -3;
-                    return total >= 2 ? 28 : 14 + 3 * total + (other ? 3 : 0);
+                case '大美女': return mixedIntelValue(same, other);
                 case '六姐':
                     // Reserve space for each missing color rather than pursuing five of a kind.
                     if (same && p.intel.length + Number(!other) + Number(!black) >= 5) return -3;
@@ -4302,11 +4324,11 @@
         bystanderMissionMet(b) {
             if (!b || b.role !== soyRole || (this.rulesVersion >= 15 && this.rulesVersion < 82)) return false;
             if (this.completedMissions?.has(b.i)) return true;
-            if (!b.alive) return this.rulesVersion >= 82 && b.hero === '老鬼' &&
-                b.hand.filter(id => this.cards[id].color === '紅').length >= 3;
+            if (!b.alive) return this.rulesVersion >= 82 && b.hero === '老鬼' && this.ghostHandProgress(b) === 3;
             const redI = this.intelCount(b, '紅'),
                 blueI = this.intelCount(b, '藍'),
                 blackI = this.intelCount(b, '黑');
+            if (D.usesMixedIntelMission(b.hero, this.rulesVersion)) return mixedIntelProgress(redI, blueI) === 3;
             const redDead = this.players.filter((q) => !q.alive && q.role === '潛伏戰線').length;
             const blueDead = this.players.filter((q) => !q.alive && q.role === '軍情處').length;
             const othersDead = this.players.filter((q) => !q.alive && q.i !== b.i).length;

@@ -12700,8 +12700,8 @@ function missionTable(hero, version = 82) {
     return g;
 }
 
-test('v82 and v83 keep the eleven eligible heroes and preserve historical mission descriptions', () => {
-    for (const version of [81, 82, 83]) {
+test('v82 through v84 keep the eleven eligible heroes and preserve historical mission descriptions', () => {
+    for (const version of [81, 82, 83, 84]) {
         const roster = Object.values(D.heroesForVersion(version)).filter(h =>
             D.canDraftHero(h, { ai: true, role: '打醬油' }, version)).map(h => h.name);
         assert.deepEqual(roster, independentHeroes);
@@ -12709,9 +12709,14 @@ test('v82 and v83 keep the eleven eligible heroes and preserve historical missio
     for (const hero of Object.keys(D.heroes)) {
         const mission = D.missionForHero(hero, 82);
         assert.equal(D.missionForHero(hero, 83), mission);
+        if (['老槍', '譯電員', '情報處長'].includes(hero))
+            assert.equal(D.missionForHero(hero, 84), '面前紅藍情報合計至少 3 張，兩色各至少 1 張。');
+        else if (hero === '老鬼') assert.match(D.missionForHero(hero, 84), /陣亡時手牌.*兩色各至少 1 張.*存活.*4 張/);
+        else assert.equal(D.missionForHero(hero, 84), mission);
         for (const role of new Set(D.roles)) for (const ai of [false, true]) {
             const seat = { role, ai };
             assert.equal(D.canDraftHero(D.heroes[hero], seat, 83), D.canDraftHero(D.heroes[hero], seat, 82));
+            assert.equal(D.canDraftHero(D.heroes[hero], seat, 84), D.canDraftHero(D.heroes[hero], seat, 83));
         }
         assert.equal(!!mission, independentHeroes.includes(hero));
         assert.equal(D.missionForHero(hero, 81), undefined);
@@ -12879,11 +12884,18 @@ test('v82 red and blue predictions, sends and contests can run without reading o
     }
 });
 
-test('v82 every completed independent still intercepts a winning third for either faction', () => {
-    for (const hero of independentHeroes) {
+test('independents intercept a winning third for either faction even when it cannot advance a mission', () => {
+    for (const [version, completed, heroes] of [
+        [82, true, independentHeroes], [84, true, independentHeroes], [84, false, ['老槍', '譯電員', '情報處長']]
+    ]) for (const hero of heroes) {
         for (const [seat, intel, cardId] of [[1, [0, 1], 2], [2, [3, 4], 5]]) {
-            const g = missionTable(hero), actor = g.players[4], holder = g.players[seat];
-            g.completedMissions.add(actor.i);
+            const g = missionTable(hero, version), actor = g.players[4], holder = g.players[seat];
+            if (completed) g.completedMissions.add(actor.i);
+            else {
+                actor.intel = intel.slice();
+                assert.ok(g.pursuingMission(actor));
+                assert.equal(g.valuesMissionColor(actor, g.cards[cardId].color), false);
+            }
             actor.hand = [g.cards.find(c => c.name === '截獲').id];
             holder.intel = intel;
             g.transit = { sender: 3, holder: seat, intended: seat, cardId, delivery: '直達',
@@ -12942,13 +12954,15 @@ test('v82 a known independent sender and recipient do not discourage a camp from
     }
 });
 
-test('v82 independent recipients choose mission colors and useful black skills on a visible direct', () => {
-    for (const [hero, colors] of [
+test('independent recipients choose mission colors and useful black skills on a visible direct', () => {
+    for (const [hero, colors, version = 82] of [
         ['老槍', '紅'], ['譯電員', '藍'], ['小馬哥', '黑'], ['大美女', '紅藍'],
-        ['怪盜九九', '紅藍黑'], ['六姐', '紅藍黑']
+        ['怪盜九九', '紅藍黑'], ['六姐', '紅藍黑'],
+        ['老槍', '紅', 83], ['譯電員', '藍', 83],
+        ['老槍', '紅藍', 84], ['譯電員', '紅藍', 84], ['情報處長', '紅藍', 84]
     ]) {
         for (const cardId of [0, 3, 6]) {
-            const g = missionTable(hero), color = g.cards[cardId].color;
+            const g = missionTable(hero, version), color = g.cards[cardId].color;
             g.turn = 7;
             g.phase = '傳遞';
             g.transit = { sender: 7, holder: 4, intended: 4, cardId, delivery: '直達',
@@ -13110,6 +13124,84 @@ test('v83 replays both sides of the deck change through reshuffles and both skil
         assert.deepEqual(replay.events, g.events);
         assert.deepEqual(replay.players, g.players);
         assert.deepEqual(replay.pile, g.pile);
+        assert.deepEqual(replay.view(0), g.view(0));
+    }
+});
+
+test('v84 老槍, 譯電員 and 情報處長 value either color, favor a missing color and finish only on mixed intel', () => {
+    for (const hero of ['老槍', '譯電員', '情報處長']) {
+        const g = missionTable(hero, 84), p = g.players[4];
+        const values = () => ['紅', '藍'].map(color => g.selfIntelValue(p, color));
+        const [red, blue] = values();
+        assert.ok(red === blue && red > 0);
+        for (const ids of [[0], [0, 1], [0, 1, 2], [0, 3], [0, 3, 6, 7]]) {
+            p.intel = ids;
+            const scores = values();
+            assert.equal(g.bystanderMissionMet(p), false);
+            if (ids.length === 1) assert.ok(scores[1] > scores[0] && scores[0] > 0);
+            if (ids.includes(1)) {
+                assert.ok(!g.valuesMissionColor(p, '紅') && g.valuesMissionColor(p, '藍'));
+                assert.ok(scores[0] <= 0 && scores[1] > 0);
+            }
+            if (ids.includes(3)) assert.ok(scores[0] === scores[1] && scores[0] > 0);
+            p.intel = ids.map(id => id < 3 ? id + 3 : id < 6 ? id - 3 : id);
+            assert.deepEqual(values(), scores.reverse());
+            assert.equal(g.bystanderMissionMet(p), false);
+        }
+        for (const ids of [[0, 1, 3], [0, 3, 4], [0, 1, 2, 3], [3, 4, 5, 0], [0, 1, 3, 6, 7]]) {
+            p.intel = ids;
+            assert.ok(g.bystanderMissionMet(p));
+        }
+        const before = structuredClone(g.view(0));
+        assert.equal(g.checkVictory(), false);
+        assert.deepEqual(g.view(0), before);
+        p.intel = [];
+        assert.ok(g.completedMissions.has(p.i));
+        assert.ok(values().every(v => v <= 0));
+    }
+});
+
+test('v84 老鬼 keeps only cards needed for a mixed hand and checks them before discarding on death', () => {
+    for (const [version, hand, completes, bonuses] of [
+        [83, [0, 1, 2], true, [4, 4, 4]], [83, [0, 1, 3], false, [4, 4, 0]],
+        [84, [0, 1, 2], false, [0, 0, 0]], [84, [3, 4, 5], false, [0, 0, 0]],
+        [84, [0, 3, 9], false, [4, 4, 0]], [84, [0, 1, 3], true, [4, 4, 4]],
+        [84, [3, 4, 0], true, [4, 4, 4]], [84, [0, 0, 0, 3], true, [0, 0, 0, 4]],
+        [84, [0, 1, 3, 4], true, [0, 0, 0, 0]]
+    ]) {
+        const g = missionTable('老鬼', version), p = g.players[4];
+        p.hand = hand.slice();
+        p.intel = [6, 7];
+        const keep = hand.map(id => g.handKeepValue(p, id));
+        g.completedMissions.add(p.i);
+        assert.deepEqual(hand.map((id, i) => keep[i] - g.handKeepValue(p, id)), bonuses);
+        g.completedMissions.delete(p.i);
+        assert.equal(g.selfIntelValue(p, '黑') > 0, completes);
+        beginEffect(g, g.receiveIntel(p, 8, g.players[0]));
+        assert.equal(p.alive, false);
+        assert.deepEqual(p.hand, []);
+        assert.equal(g.completedMissions.has(p.i), completes);
+        assert.equal(g.winner, null);
+    }
+    const g = missionTable('老鬼', 84), p = g.players[4];
+    p.intel = [0, 1, 3];
+    assert.equal(g.bystanderMissionMet(p), false);
+    p.intel.push(4);
+    assert.ok(g.bystanderMissionMet(p));
+});
+
+test('v83 and v84 replay the same initial 老槍 and 譯電員 seats under their original mission rules', () => {
+    for (const version of [83, 84]) {
+        const g = new Match(botSeats(8), 8400047, version, null);
+        assert.deepEqual(g.players.filter(p => p.role === '打醬油').map(p => p.hero), ['老槍', '譯電員']);
+        while (!g.winner && g.prompt && g.actions.length < 2000) assert.ok(g.move(g.prompt.seat, g.bot()));
+        assert.ok(D.campColors[g.winner]);
+        if (version === 83) assert.deepEqual([g.actions.length, g.rng], [264, 3446072606]);
+        assert.equal(g.completedMissions.size, version === 83 ? 1 : 2);
+        assert.ok(!g.events.slice(1).some(e => /任務/.test(e.text)));
+        const replay = Match.replay(JSON.parse(JSON.stringify(g.record())));
+        assert.deepEqual(replay.completedMissions, g.completedMissions);
+        assert.deepEqual(replay.events, g.events);
         assert.deepEqual(replay.view(0), g.view(0));
     }
 });

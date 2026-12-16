@@ -1190,7 +1190,7 @@ async function checkSpentSkill(page) {
     assert.equal(await page.$eval('#self .skill-spent', (e) => e.textContent), '鬼手已使用');
     await page.click('#inspectBtn');
     assert.match(await page.$eval('#detail .skill-list', (e) => e.textContent), /鬼手（已使用）.*城府.*摸兩張牌/);
-    assert.match(await page.$eval('#detail .secret-mission', el => el.textContent), /陣亡時手牌.*3 張以上紅情報牌/);
+    assert.match(await page.$eval('#detail .secret-mission', el => el.textContent), /陣亡時手牌.*紅藍情報合計至少 3 張.*兩色各至少 1 張/);
     await page.click('#detailDialog [data-close]');
     await undoFromMenu(page);
     await page.waitForSelector('#actions [data-choice="skill/鬼手"]');
@@ -2248,6 +2248,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#refillBonusRule:not([hidden])', el => el.textContent), /自己只補至八張.*老金再摸三張.*已滿/);
         assert.match(await b.$eval('#perfumeRules:not([hidden])', el => el.textContent), /攻守兼備.*第三次起.*不摸牌.*開局.*一輪.*調香.*摸 3 張.*摸 4 張/);
         assert.match(await b.$eval('#winRules', el => el.textContent), /打醬油 BOT 彼此不相認.*機密任務.*不公布.*牌局繼續.*阻止紅藍雙方.*只有紅、藍方能獲勝/);
+        assert.doesNotMatch(await b.$eval('#winRules', el => el.textContent), /選角/);
         assert.ok(await b.$eval('#roundBurnRules', el => el.hidden));
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.textContent), /自己回合摸牌前.*一張普通黑情報.*【擊殺】與【血染玫瑰】/);
         assert.match(await b.$eval('#mourningRule', el => el.textContent), /有人陣亡.*禮服蒙面人自己.*悼亡.*補至八張.*可選自己/);
@@ -2342,15 +2343,8 @@ async function checkCardFaces(frame, regularColumns) {
             ['刀鋒', /亮劍.*無法被【調包】/], ['情報處長', /每當場上有【試探】結算後/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
-            const mission = await b.$eval('#heroDetail', el => el.querySelector('.secret-mission')?.textContent || '');
-            if (['職業殺手', '閃靈', '黑玫瑰', '致命香水', '貝雷帽'].includes(hero)) assert.equal(mission, '');
-            else assert.match(mission, /機密任務.*打醬油專屬/);
-            if (hero === '怪盜九九') assert.match(mission, /紅藍情報合計至少 4 張/);
-            if (hero === '禮服蒙面人') assert.match(mission, /自己存活.*2 名以上其他角色陣亡/);
-            if (hero === '大美女') assert.match(mission, /紅藍情報合計至少 3 張.*兩色各至少 1 張.*黑情報不超過 1 張/);
-            if (hero === '老金') assert.match(mission, /棄卒保帥.*紅、藍情報各至少 1 張.*各 2 張/);
-            if (hero === '六姐') assert.match(mission, /至少 5 張情報.*紅、藍、黑各至少 1 張/);
             await expandDraftSkills(b, hero);
+            assert.doesNotMatch(await b.$eval('#draft', el => el.textContent), /打醬油|機密任務/, hero);
             const detail = await b.$eval('#heroDetail', el => el.textContent);
             assert.match(detail, rule);
             assert.doesNotMatch(detail, /真偽莫辨/);
@@ -2362,6 +2356,7 @@ async function checkCardFaces(frame, regularColumns) {
         await revealPage(b, '[data-hero="譯電員"]');
         await b.click('[data-hero="譯電員"]');
         await expandDraftSkills(b, '譯電員');
+        assert.doesNotMatch(await b.$eval('#draft', el => el.textContent), /打醬油|機密任務/);
         assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /私下查看.*每回合首次查看時.*抽取另一人的一張手牌/);
         await draft(b, '黑玫瑰');
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '平衡開局');
@@ -2382,7 +2377,9 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#showAllFactions');
         const myDealtRole = await b.$eval('#roles .identity', (el) => el.textContent);
         assert.ok(['潛伏戰線', '軍情處'].includes(myDealtRole));
-        assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /兩名打醬油 BOT 彼此不相認.*機密任務.*牌局繼續.*只有紅、藍方能獲勝/);
+        assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /請選擇你的特工/);
+        assert.equal(await b.$eval('#roleHeading', el => el.textContent), '你的陣營');
+        assert.equal(await b.$('#draft .secret-mission'), null);
         assert.equal(await b.$$eval('#draftSeats li', (els) => els.length), 8);
         await checkPredictions(b);
         const portrait = b.viewport();

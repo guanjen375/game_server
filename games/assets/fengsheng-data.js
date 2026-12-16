@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -546,10 +546,18 @@
         怪盜九九: '面前紅藍情報合計至少 4 張。'
     };
 
+    const usesMixedIntelMission = (hero, version) =>
+        version >= 84 && ['老槍', '譯電員', '情報處長'].includes(hero);
+
     // The description belongs to a possible role, never to the actual deal.
     function missionForHero(hero, version) {
         if (version < 3) return secretMissions[hero];
-        if (version >= 82 && canDraftHero(byName[hero], { ai: true, role: '打醬油' }, version)) return soloMissions[hero];
+        if (version >= 82 && canDraftHero(byName[hero], { ai: true, role: '打醬油' }, version)) {
+            if (usesMixedIntelMission(hero, version)) return '面前紅藍情報合計至少 3 張，兩色各至少 1 張。';
+            if (version >= 84 && hero === '老鬼')
+                return '陣亡時手牌中紅藍情報合計至少 3 張，兩色各至少 1 張，或存活且面前紅藍情報合計至少 4 張。';
+            return soloMissions[hero];
+        }
     }
 
     const previousAgents = agentRows.map(([name, pack, gender, stealth, skillNames], i) => ({
@@ -951,7 +959,7 @@
 
     const exported = {
         draftBalanceForVersion, maRoseTeam, hasMaRosePair,
-        missionForHero,
+        missionForHero, usesMixedIntelMission,
         soyMissionRule: '兩名打醬油 BOT 彼此不相認，各自執行角色的機密任務。達成後不公布，牌局繼續，改為阻止紅藍雙方集滿第三張情報。只有紅、藍方能獲勝。',
         soyTeamRule: '兩名打醬油 BOT 同隊，開局各自只知道自己的身分。每人以自己面前紅、藍情報各 5 張且黑情報少於 3 張為目標。達標後牌局繼續，只有紅、藍方能獲勝。',
         handLimit, handLimitForVersion, handLimitLabel, perfumeDraws, perfumeTurnDraw,

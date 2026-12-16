@@ -705,7 +705,7 @@
                 $('neutralPrediction').hidden = !eight;
                 this.tableTitle = (eight ? '八人' : legacy ? '五人' : '六人') + '暗身分局';
                 document.title = '風聲｜' + this.tableTitle;
-                $('roleHeading').textContent = (version >= 35 ? '你的陣營（' : '你的秘密身分（') +
+                $('roleHeading').textContent = version >= 84 ? '你的陣營' : (version >= 35 ? '你的陣營（' : '你的秘密身分（') +
                     (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
                 const firstTurnRule = version >= 65 ? '選角後優先抽取模擬過的平衡開局。多人房若無完全符合的陣容，可按真人選擇替換一角，標為「相近開局」。仍無法配對時使用一般配平。除非兩位真人自行選定，小馬哥與黑玫瑰不會同隊。從先手起依座號輪流。' :
                     version >= 64 ? '真人選角後，從符合各席陣營與角色的平衡開局中抽出 BOT 陣容與先手。沒有符合的開局時照常分配。從先手起依座號輪流。' :
@@ -718,7 +718,8 @@
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
                 this.soyRule = version >= 82 ? D.soyMissionRule : version >= 54 ? D.soyTeamRule : '';
                 $('winRules').textContent = version >= 54 ? this.soyRule +
-                    (version >= 82 ? '選角或查看特工檔案時，可讀到角色擔任打醬油的任務。' : '') +
+                    (version >= 84 ? '開局後可在特工檔案查看角色擔任打醬油時的任務。' :
+                        version >= 82 ? '選角或查看特工檔案時，可讀到角色擔任打醬油的任務。' : '') +
                     '打醬油收下任一色的第三張時，牌局也會繼續。紅、藍任一方有存活成員集滿三張己方情報，或對方全員陣亡，該陣營獲勝。' : eight
                     ? '紅、藍任一方有存活成員集滿 3 張己方情報，或對方全員陣亡，該陣營獲勝。打醬油沒有隊友、秘密任務或勝利條件。即使收滿 3 張紅或藍情報，對局仍繼續。他們照常使用角色技能、會因黑情報陣亡，存亡不影響勝負。' +
                         (version >= 45 ? '打醬油刀鋒可在傳出一般直達情報時下達【密令】。' : '打醬油不會分到刀鋒。')
@@ -1224,9 +1225,10 @@
                     );
                 })
                 .join('');
-            const draftNotice = this.rulesVersion >= 54 ? this.soyRule : this.rulesVersion >= 15 ? '兩名打醬油 BOT 不屬於任何陣營，不會獲勝，只會阻止紅、藍兩方集滿三張情報。' : '';
+            const draftNotice = this.rulesVersion >= 84 ? '' : this.rulesVersion >= 54 ? this.soyRule :
+                this.rulesVersion >= 15 ? '兩名打醬油 BOT 不屬於任何陣營，不會獲勝，只會阻止紅、藍兩方集滿三張情報。' : '';
             const draftPrompt = mine
-                ? (draftNotice ? '請選擇你的特工。' : '已暗發你的秘密身分，請自行選擇要扮演的特工角色（其他人的身分對彼此保密）。')
+                ? (this.rulesVersion >= 15 ? '請選擇你的特工。' : '已暗發你的秘密身分，請自行選擇要扮演的特工角色（其他人的身分對彼此保密）。')
                 : me.ready
                   ? '已選 ' + me.hero + '（秘密身分：' + me.role + '）。等候其他玩家選角（' + ready + '/' + humans + '）。'
                   : '等候' + (v.players[v.turn[0]]?.name || '其他玩家') + '先選擇特工角色。';
@@ -1300,7 +1302,8 @@
                     ? (this.rulesVersion >= 12 ? '開局蓋伏，首次發動角色技能時亮出' : '開局蓋伏潛伏，發動潛伏技時翻開亮出')
                     : '開局公開亮出，技能隨時生效'
                 : '';
-            $('heroDetail').innerHTML = h ? skillList(h.skills, this, D.missionForHero(h.name, this.rulesVersion), me.role === '打醬油') : '';
+            const mission = h && this.rulesVersion < 84 ? D.missionForHero(h.name, this.rulesVersion) : '';
+            $('heroDetail').innerHTML = h ? skillList(h.skills, this, mission, me.role === '打醬油') : '';
             $('confirmDraft').disabled = !mine || !h || this.pending;
         }
 
