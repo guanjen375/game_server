@@ -11751,6 +11751,233 @@ test('v77 鬼手 accounts for 狙擊 rescuing a two-black target including 閃�
     assert.equal(play(), 'skill/鬼手');
 });
 
+function skillTargetTable(version, hero) {
+    const rest = ['致命香水', '禮服蒙面人', '大美女', '六姐', '老槍', '刀鋒'].filter(h => h !== hero);
+    const g = supportTable(version, '情報處長', '老金', hero, ...rest);
+    const [human, rival, actor] = g.players;
+    g.turn = actor.i;
+    human.hand = [20, 21, 22];
+    rival.hand = [23, 24, 25];
+    human.intel = [7];
+    rival.intel = [8];
+    actor.hand = [6];
+    return { g, human, rival, actor };
+}
+
+test('v86 血染玫瑰 breaks a real tie away from the human but keeps a decisive third black', () => {
+    for (const version of [85, 86]) {
+        const { g, human, rival, actor } = skillTargetTable(version, '黑玫瑰');
+        beginEffect(g, g.placeBlackIntel(actor, '血染玫瑰'));
+        const [a, b] = g.prompt.options;
+        assert.ok(a.score > 0 && a.score === b.score);
+        const rng = g.rng, expected = version === 85 ? human : rival;
+        assert.equal(g.bot().key, String(expected.i));
+        assert.equal(g.rng, rng);
+        choose(g, actor, g.bot().key);
+        assert.equal(g.intelCount(expected, '黑'), 2);
+        assert.equal(g.intelCount(version === 85 ? rival : human, '黑'), 1);
+        assert.equal(actor.roseUsesLeft, 2);
+    }
+    const { g, human, actor } = skillTargetTable(86, '黑玫瑰');
+    human.intel.push(9);
+    beginEffect(g, g.placeBlackIntel(actor, '血染玫瑰'));
+    assert.equal(g.bot().key, String(human.i));
+    choose(g, actor, g.bot().key);
+    assert.equal(human.alive, false);
+});
+
+test('v86 compares the two skill scores by ratio and redirects only the selected BOT target', () => {
+    const { g, human, rival, actor } = skillTargetTable(86, '小馬哥');
+    beginEffect(g, g.placeBlackIntel(actor, '英雄本色'));
+    const [first, second, ally] = g.prompt.options;
+    const third = g.prompt.options.find(o => o.target === 5);
+    for (const [best, next, expected] of [[100, 95.01, human], [100, 99, rival], [100, 98, human],
+        [101.99, 100, rival], [102, 100, human], [204, 200, human], [96, 100, rival]]) {
+        first.score = best;
+        second.score = next;
+        assert.equal(g.bot().key, String(expected.i), best + '/' + next);
+    }
+    first.score = 100;
+    second.score = 99.1;
+    third.score = 99.5;
+    ally.score = 99.8;
+    assert.equal(g.bot().key, first.key, 'never divert to an ally or skip to a lower rank');
+    ally.score = 0;
+    assert.equal(g.bot().key, third.key);
+    g.players[third.target].ai = false;
+    assert.equal(g.bot().key, third.key, 'redirect only once in multiplayer');
+    human.ai = true;
+    assert.equal(g.bot().key, first.key);
+    human.ai = false;
+    actor.ai = false;
+    assert.equal(g.bot().key, first.key);
+    assert.ok(g.view(actor.i).options.every(o => !('score' in o) && !('harmfulTarget' in o)));
+    choose(g, actor, human.i);
+    assert.equal(g.intelCount(human, '黑'), 2);
+});
+
+test('v86 uses the acting BOT’s confidence in the runner-up, never its actual camp', () => {
+    const { g, human, rival, actor } = skillTargetTable(86, '黑玫瑰');
+    beginEffect(g, g.placeBlackIntel(actor, '血染玫瑰'));
+    const odds = g.roleProbs(actor).slice();
+    g.roleProbs = viewer => {
+        assert.equal(viewer, actor);
+        return odds;
+    };
+    for (const chance of [0.6499, 0.65]) {
+        odds[rival.i] = { 潛伏戰線: chance, 軍情處: 1 - chance, 打醬油: 0 };
+        for (const role of ['潛伏戰線', '軍情處']) {
+            rival.role = role;
+            assert.equal(g.bot().key, String(chance < 0.65 ? human.i : rival.i));
+        }
+    }
+});
+
+test('v86 keeps a potential winning stop across hostile skills, even when the scores tie', () => {
+    for (const [hero, action] of [
+        ['黑玫瑰', (g, p) => g.placeBlackIntel(p, '血染玫瑰')],
+        ['小馬哥', (g, p) => g.placeBlackIntel(p, '英雄本色')],
+        ['老槍', (g, p) => g.stealRandomHand(p, '合謀', { count: 2 })],
+        ['貝雷帽', (g, p) => g.takeTableIntel(p)],
+        ['譯電員', (g, p) => g.stealRandomHand(p, '速譯', { mandatory: true })]
+    ]) {
+        const { g, human, rival, actor } = skillTargetTable(86, hero);
+        human.intel = [0, 1];
+        rival.intel = [2];
+        beginEffect(g, action(g, actor));
+        for (const o of g.prompt.options) o.score = [human.i, rival.i].includes(o.target) ? 100 : 0;
+        assert.equal(g.bot().key, String(human.i), hero);
+    }
+});
+
+test('v86 uses visible victory progress, including mixed colors, and keeps a lethal placement', () => {
+    for (const [hero, intel, keep] of [
+        ['情報處長', [0, 3], false], ['情報處長', [3, 4], false], ['線報員', [0, 3], true],
+        ['偽造師', [0, 7], true], ['情報處長', [7, 9], true]
+    ]) {
+        const { g, human, rival, actor } = skillTargetTable(86, '黑玫瑰');
+        g.setActiveHero(human, hero);
+        human.intel = intel;
+        beginEffect(g, g.placeBlackIntel(actor, '血染玫瑰'));
+        g.prompt.options[0].score = 100;
+        g.prompt.options[1].score = 99.5;
+        assert.equal(g.bot().key, String(keep ? human.i : rival.i), hero + ' ' + intel);
+    }
+});
+
+test('v86 hand theft, including both 偷天 modes, uses only other selectable victims', () => {
+    for (const [hero, skill] of [['怪盜九九', '陰謀'], ['怪盜九九', '陽謀'], ['老槍', '合謀'], ['譯電員', '速譯']]) {
+        const { g, human, rival, actor } = skillTargetTable(86, hero);
+        const count = skill === '合謀' ? 2 : 1;
+        beginEffect(g, g.stealRandomHand(actor, skill, { count, mandatory: skill === '速譯' }));
+        assert.equal(g.bot().key, String(rival.i), skill);
+        choose(g, actor, g.bot().key);
+        assert.equal(human.hand.length, 3);
+        assert.equal(rival.hand.length, 3 - count);
+    }
+    for (const handOnly of [true, false]) {
+        const { g, human, rival, actor } = skillTargetTable(86, '貝雷帽');
+        human.intel = [0];
+        rival.intel = [1];
+        beginEffect(g, g.takeTableIntel(actor));
+        if (handOnly) choose(g, actor, 'hand');
+        assert.equal(g.bot().key, String(rival.i));
+        choose(g, actor, g.bot().key);
+        assert.equal(rival.intel.length, Number(handOnly));
+        assert.equal(rival.hand.length, 2);
+        assert.equal(human.hand.length, 3);
+    }
+    const { g, human, rival, actor } = skillTargetTable(86, '怪盜九九');
+    rival.hand = [];
+    beginEffect(g, g.stealRandomHand(actor, '陰謀'));
+    assert.equal(g.bot().key, String(human.i));
+    g.prompt.options[0].score = -1;
+    assert.equal(g.bot().key, 'pass');
+});
+
+test('v86 never divides by zero or rewards a worse negative score on compulsory 速譯', () => {
+    const { g, human, rival, actor } = skillTargetTable(86, '譯電員');
+    beginEffect(g, g.stealRandomHand(actor, '速譯', { mandatory: true }));
+    const [a, b] = g.prompt.options;
+    for (const [first, next, expected] of [[1, 0, human], [0, -1, human], [-2, -9, human], [0, 0, rival]]) {
+        a.score = first;
+        b.score = next;
+        assert.equal(g.bot().key, String(expected.i));
+    }
+});
+
+test('v86 鬼手 and 狙擊 redirect hostile placements and removals, preserving gifts and rescues', () => {
+    for (const hero of ['老鬼', '閃靈']) for (const harmful of [true, false]) {
+        const { g, human, rival, actor } = skillTargetTable(86, hero);
+        if (hero === '老鬼') {
+            if (!harmful) actor.hand = [3];
+            g.ghostCardValue = (p, q) => q === human ? 100 : q === rival ? 99 : 0;
+            beginEffect(g, g.playGhostHand(actor));
+        } else {
+            if (harmful) {
+                human.intel = [0];
+                rival.intel = [1];
+            }
+            g.sniperCardBurnScore = (p, q) => q === human ? 100 : 99;
+            beginEffect(g, g.playSniper(actor));
+        }
+        assert.equal(g.bot().key, String(harmful ? rival.i : human.i), hero);
+    }
+});
+
+test('v86 accounts for hostile 密令 and available 拷問 without changing normal transmissions or probes', () => {
+    for (const [hero, action] of [['刀鋒', 'send/6'], ['六姐', 'use/試探/18']]) {
+        const { g, rival, actor } = skillTargetTable(86, hero);
+        actor.hand.push(18);
+        beginEffect(g, g.runTurn(actor));
+        choose(g, actor, action);
+        assert.equal(g.bot().key, String(rival.i));
+        choose(g, actor, g.bot().key);
+        assert.equal(g.bot().key, hero === '刀鋒' ? 'seal' : 'yes');
+    }
+    for (const action of ['send/6', 'use/試探/66']) {
+        const { g, human, rival, actor } = skillTargetTable(86, '老鬼');
+        actor.hand.push(66);
+        beginEffect(g, g.runTurn(actor));
+        choose(g, actor, action);
+        for (const o of g.prompt.options) o.score = o.target === human.i ? 100 : o.target === rival.i ? 99 : 0;
+        assert.equal(g.bot().key, String(human.i));
+    }
+});
+
+test('v86 leaves 棄卒保帥 and a 偽造師 receiving scoring black intel alone', () => {
+    const { g, human, rival: jin, actor } = skillTargetTable(86, '黑玫瑰');
+    g.turn = jin.i;
+    g.turnNo = 1;
+    g.refillTargetScore = (p, q) => q === human ? 100 : 99;
+    beginEffect(g, g.triggerQizu(jin, '受到干擾'));
+    assert.equal(g.bot().key, String(human.i));
+    choose(g, jin, human.i);
+
+    g.turn = actor.i;
+    g.setActiveHero(human, '偽造師');
+    beginEffect(g, g.placeBlackIntel(actor, '血染玫瑰'));
+    g.prompt.options[0].score = 100;
+    g.prompt.options[1].score = 99;
+    assert.equal(g.bot().key, String(human.i));
+});
+
+test('v86 replay preserves the versioned 合謀 choice before and after a seven-way tie', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    for (const version of [85, 86]) {
+        const g = new Match(seats, 32, version, null);
+        assert.ok(g.move(0, { hero: '小馬哥' }));
+        const gun = g.players[6];
+        choose(g, gun, 'skill/合謀');
+        const pending = Match.replay(g.record());
+        assert.equal(g.bot().key, version === 85 ? '0' : '5');
+        assert.deepEqual(pending.bot(), g.bot());
+        choose(g, gun, g.bot().key);
+        assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    }
+});
+
 function ghostMaTable(version, shots, selfSave = false) {
     const g = supportTable(version, '老鬼', '小馬哥', '閃靈', '老槍', '大美女', '致命香水', '刀鋒', '六姐');
     const [ghost, ma, flash, rival] = g.players;

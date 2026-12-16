@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 85;
+    const currentRulesVersion = 86;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -523,7 +523,39 @@
                     }
                 }
             }
+            if (this.rulesVersion >= 86 && this.prompt.harmfulTarget) pick = this.skillTargetWithMargin(pick);
             return { key: pick.key };
+        }
+
+        skillTargetWithMargin(pick, maxRatio = 1.02) {
+            const { seat, options, harmfulTarget, blackAttack } = this.prompt;
+            const actor = this.players[seat], target = this.players[pick.target];
+            if (!actor.ai || !target?.alive || target.ai || !Number.isFinite(pick.score)) return pick;
+            // Keep a potential winning stop or a third black, even on a tie.
+            if (this.rivalFinishChance(actor, target) > 0 || (blackAttack && this.intelCount(target, '黑') >= 2)) return pick;
+
+            // Compare distinct seats using the skill's own scores, before tie noise.
+            // Break equal alternatives by the existing seed, never by seat order.
+            let second, tie = -Infinity;
+            for (const [i, option] of options.entries()) {
+                if (option.target === pick.target || option.target === seat || !this.players[option.target]?.alive ||
+                    !Number.isFinite(option.score)) continue;
+                if (!second || option.score > second.score || (option.score === second.score && this.tieHash(i) > tie)) {
+                    second = option;
+                    tie = this.tieHash(i);
+                }
+            }
+            if (!second) return pick;
+            // The tie-break can pick the slightly lower score. Always measure the
+            // lead relative to the runner-up. Only exact ties qualify at or below zero.
+            const high = Math.max(pick.score, second.score), low = Math.min(pick.score, second.score);
+            if (low !== high && (low <= 0 || high / low >= maxRatio)) return pick;
+            // Use the same confidence as 鬼手 for an opposing seat. Never look at hidden roles.
+            const alternative = this.players[second.target];
+            if (this.blackOpponentChance(actor.role, this.roleProbs(actor)[alternative.i]) < 0.65) return pick;
+            // Mixed-use skills must stay attacks on both seats, e.g. 狙擊 must not switch a rescue.
+            if (harmfulTarget !== true && (!harmfulTarget(target, pick.score) || !harmfulTarget(alternative, second.score))) return pick;
+            return second;
         }
 
         *ask(p, text, options, { onDeath = false, ...extra } = {}) {
@@ -5411,7 +5443,8 @@
             else if (!mandatory) opts.push(choice('pass', '不發動', 0.5));
             const prompt = mandatory || active ? '【' + skillName + '】選一名其他存活角色，隨機抽取他的' +
                 (count === 2 ? '兩張手牌。' : '一張手牌。') : '是否發動【' + skillName + '】抽取一名其他角色的一張手牌？';
-            const ans = mandatory && opts.length === 1 ? opts[0].key : yield* this.ask(actor, prompt + hint, opts);
+            const ans = mandatory && opts.length === 1 ? opts[0].key :
+                yield* this.ask(actor, prompt + hint, opts, { harmfulTarget: true });
             if (!ans || ans === 'pass' || ans === 'cancel') return;
             const victim = this.players[Number(ans)];
             if (!victim || !victim.hand.length) return;
@@ -5878,7 +5911,9 @@
                     this.rulesVersion >= 61 ? '【英雄本色】選一人放一張黑情報，再摸兩張牌。' :
                     this.rulesVersion >= 59 ? '【英雄本色】可在另一名存活角色面前放一張黑情報，並摸一張牌。' :
                     '【英雄本色】可直接將一張黑情報置入一名其他存活角色的情報區。';
-                const key = yield* this.ask(actor, prompt + hint, opts, { onDeath: !actor.alive });
+                const key = yield* this.ask(actor, prompt + hint, opts, {
+                    onDeath: !actor.alive, blackAttack: true, harmfulTarget: q => q.hero !== '偽造師'
+                });
                 if (!key || key === 'pass') return;
                 target = this.players[Number(key)];
             }
@@ -5977,9 +6012,10 @@
                 forSelf ? '【偷天】選一人，取走他面前的一張真情報，再隨機抽取他的一張手牌。' : '【偷天】要取走誰面前的真情報？';
             let pick;
             while (true) {
-                pick = yield* this.ask(actor, prompt, sources);
+                pick = yield* this.ask(actor, prompt, sources, { harmfulTarget: true });
                 if (pick !== 'hand') break;
-                const target = yield* this.ask(actor, '【偷天】選一名其他角色，隨機抽他一張手牌，不取情報。', handTargets);
+                const target = yield* this.ask(actor, '【偷天】選一名其他角色，隨機抽他一張手牌，不取情報。', handTargets,
+                    { harmfulTarget: true });
                 if (target === 'cancel') continue;
                 if (target != null) this.stealHandCards(actor, this.players[Number(target)], '偷天', 1);
                 return;
@@ -6605,7 +6641,11 @@
             const targets = this.alivePlayers().filter((q) => this.rulesVersion >= 16 || q !== actor);
             const prompt = this.rulesVersion >= 16 ? '【鬼手】選擇接收情報的存活角色（可選自己）。' : '【鬼手】請選擇接收情報的其他存活角色';
             const target = yield* this.chooseTargetFor(actor, prompt, targets,
-                (q) => Math.max(...actor.hand.map((id) => this.ghostCardValue(actor, q, id))));
+                (q) => Math.max(...actor.hand.map((id) => this.ghostCardValue(actor, q, id))), {
+                    blackAttack: true,
+                    harmfulTarget: (q, score) => q.hero !== '偽造師' && !this.ally(actor, q) &&
+                        actor.hand.some(id => this.cards[id].color === '黑' && this.ghostCardValue(actor, q, id) === score)
+                });
             if (!target) return;
             const opts = actor.hand.map((id) => choice(id, this.cardSummary(id), this.ghostCardValue(actor, target, id),
                 { card: id, placeAt: target.i }));
@@ -6641,7 +6681,10 @@
                         prompt = k ? '【狙擊】已燒毀' + target.hero + '的一張情報。第二張可換人，請點選有情報的角色。' :
                             '【狙擊】請點選第一張情報的持有人。兩張可以分開燒。';
                     }
-                    const pick = yield* this.ask(actor, prompt, tOpts);
+                    const pick = yield* this.ask(actor, prompt, tOpts, {
+                        harmfulTarget: (q, score) => q.intel.some(id => (this.cards[id].color !== '黑' || q.hero === '偽造師') &&
+                            this.sniperCardBurnScore(actor, q, id, undefined, receipt) === score)
+                    });
                     if (!pick || pick === 'cancel' || pick === 'done') return k > 0;
                     target = this.players[Number(pick)];
                     if (this.rulesVersion < 12) this.revealHero(actor, '狙擊');
@@ -7994,7 +8037,7 @@
             return opts;
         }
 
-        *chooseTargetFor(p, promptText, candidates, scorer, sendColor = null) {
+        *chooseTargetFor(p, promptText, candidates, scorer, { sendColor, ...targeting } = {}) {
             const opts = candidates.map((q) => {
                 const known = this.knownRoleOf(p, q);
                 const tag = known ? '（' + known + '）' : '';
@@ -8003,7 +8046,7 @@
             });
             // A compulsory send still needs an address when every target risks a loss.
             opts.push(choice('cancel', '取消選牌', this.rulesVersion >= 11 && sendColor ? -Infinity : -100));
-            const ans = yield* this.ask(p, promptText, opts);
+            const ans = yield* this.ask(p, promptText, opts, targeting);
             if (!ans || ans === 'cancel') return null;
             return this.players[Number(ans)] || null;
         }
@@ -8155,7 +8198,9 @@
                         '【' + spec.title + '】請點選試探目標（' + spec.summary + '）' +
                             (this.rulesVersion >= 9 ? '只有你看得到試探條件和結果。' : ''),
                         targets,
-                        (q) => this.probeTargetScore(p, q, spec)
+                        (q) => this.probeTargetScore(p, q, spec),
+                        { harmfulTarget: q => this.canInterrogate(p, q) && !this.ally(p, q) &&
+                            q.hand.length + (this.hasSkill(q, '城府') ? this.drawableCount(q, 2) : 0) > Number(spec?.effect === 'discard') }
                     );
                     if (target) yield* this.useFunctionCard(p, cid, this.resolveProbe(p, cid, target));
                     continue;
@@ -8376,7 +8421,12 @@
                                 (this.hasSkill(p, '密令') ? '選好收件人後，可決定是否下達【密令】。' : '對方可以收下，也可以拒收退回給你。') :
                                 locking ? '【鎖定直達】點選收件人。這張情報到他面前時必收。' : '【直達情報】請點選要將這份情報直達給哪位角色',
                             others,
-                            (q) => this.directSendTargetScore(p, q, cid, routes, skill), this.rulesVersion >= 7 ? color : null
+                            (q) => this.directSendTargetScore(p, q, cid, routes, skill), {
+                                sendColor: this.rulesVersion >= 7 ? color : null,
+                                blackAttack: color === '黑',
+                                harmfulTarget: color === '黑' && this.hasSkill(p, '密令') && ((q, score) =>
+                                    q.hero !== '偽造師' && !this.ally(p, q) && this.directSendScores(p, q, cid, routes, skill).sealed === score)
+                            }
                         );
                         if (!target) continue;
                         sentIntel = yield* this.transmitIntel(p, cid, target.i, skill);
