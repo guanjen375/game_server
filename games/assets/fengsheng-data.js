@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -210,10 +210,12 @@
         文本: { short: '明傳 · 逆時針', desc: '面朝上公開逆時針輪流傳遞' }
     };
 
-    const actionDescriptions = {
+    const v80Descriptions = {
         ...v32Descriptions,
         試探: '指定一名其他存活角色。符合牌面陣營時由他摸牌或自選棄牌，否則無效果。只有你知道試探條件和結論。也可重鑄，棄掉此牌並摸一張牌。'
     };
+    const probeDistribution = '共 20 張，全部為密電。四種類型各 5 張（紅 2、藍 2、黑 1）。';
+    const actionDescriptions = { ...v80Descriptions, 試探: probeDistribution + v80Descriptions.試探 };
     const probeKinds = {
         redDraw: {
             title: '試探 · 潛伏補給',
@@ -349,24 +351,25 @@
         if (version === 8) return publicProbeCards;
         if (version < 7) return lockedCards;
         return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards :
-            version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards : version < 80 ? v74Cards : cards;
+            version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards :
+            version < 80 ? v74Cards : version < 83 ? v80Cards : cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
     const intelFaces = v21Cards.slice();
     const bladeFaces = new Map();
-    function addBladeFaces(c) {
+    function addBladeFaces(faces, c) {
         const byColor = {};
         for (const color of ['紅', '藍']) {
-            const id = intelFaces.length;
+            const id = faces.length;
             byColor[color] = id;
-            intelFaces.push({ ...c, id, printedId: c.id, color, delivery: '直達', deliveryShort: '亮劍 · 己方情報',
+            faces.push({ ...c, id, printedId: c.id, color, delivery: '直達', deliveryShort: '亮劍 · 己方情報',
                 ...(c.probe ? { probe: null, probeTitle: null, probeBadge: null, probeTone: null } : {}),
                 timing: '亮劍直達', shortRule: '由【' + c.name + '】轉為刀鋒所屬陣營的情報。回到手牌或棄牌堆時恢復原牌。' });
         }
         bladeFaces.set(c.id, byColor);
     }
-    v21Cards.filter((c) => c.name === '退回').forEach(addBladeFaces);
+    v21Cards.filter((c) => c.name === '退回').forEach(c => addBladeFaces(intelFaces, c));
     // A seat can hold at most three black intel before death or rescue.
     function addBlackMarkers(skill, hero, faces = intelFaces, properties = {}) {
         return roles.map(() => Array.from({ length: 3 }, () => {
@@ -380,7 +383,7 @@
     const sixSeatFaces = intelFaces.slice(0, blackMarkers[sixSeatRoles.length][0]);
     const v13IntelFaces = v13Cards.concat(sixSeatFaces.slice(v21Cards.length));
     const v15IntelFaces = intelFaces.slice();
-    v21Cards.filter((c) => c.name === '試探').forEach(addBladeFaces);
+    v21Cards.filter((c) => c.name === '試探').forEach(c => addBladeFaces(intelFaces, c));
     const killMarkers = addBlackMarkers('擊殺', '職業殺手');
     const v27Faces = intelFaces.map(c => c.marker && c.name === '擊殺' ? {
         ...c, protectedIntel: true, shortRule: '這張黑情報無法移除。置入時略過收黑技能與求援。'
@@ -432,7 +435,16 @@
         return { ...c, probe, probeTitle: title, probeBadge: badge, probeTone: tone,
             shortRule: '若目標是' + targetRole + '，由他' + (effect === 'draw' ? '摸一張牌' : '自選棄一張手牌') + '。' };
     });
-    const cards = v74Cards.map(c => v80Faces[c.id]);
+    const v80Cards = v74Cards.map(c => v80Faces[c.id]);
+
+    // Append real printed cards after all historical faces. A fresh deck or a
+    // 復寫 copy must be able to restore each new probe from either 亮劍 color.
+    const v83Faces = v80Faces.slice();
+    const extraProbes = v80Cards.filter(c => c.probe && c.color !== '黑')
+        .map((c, i) => ({ ...c, id: v83Faces.length + i }));
+    v83Faces.push(...extraProbes);
+    for (const c of extraProbes) addBladeFaces(v83Faces, c);
+    const cards = v80Cards.concat(extraProbes);
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -888,9 +900,14 @@
         隔牆有耳: '每當場上有【試探】結算後，你摸一張牌。',
         探底: '可將【試探】當【退回】。將【退回】當【試探】時，私下查明目標的陣營，沒有摸棄效果，仍觸發試探相關技能。'
     };
-    const skills = {
+    const v81Skills = {
         ...v80Skills,
         拷問: '自己的回合內，你的【試探】結算後，可隨機抽取對方兩張手牌，再摸兩張牌。每回合對每人限一次。略過或沒抽到手牌不計次，也不補牌。'
+    };
+    const skills = {
+        ...v81Skills,
+        英雄本色: '每次收到普通黑情報，可在另一名存活角色面前放一張黑情報，再摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' + autoBurn,
+        棄卒保帥: '自己回合內，傳出的情報首次被他人干擾時，指定一名存活角色（可選自己），將其手牌補至八張。指定他人時，你再摸三張牌，即使對方手牌已滿也一樣。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -948,13 +965,14 @@
         sixSeatRoles,
         phases,
         actionDescriptions,
-        actionDescriptionsForVersion: version => version < 80 ? v32Descriptions : actionDescriptions,
+        actionDescriptionsForVersion: version => version < 80 ? v32Descriptions : version < 83 ? v80Descriptions : actionDescriptions,
+        probeDistribution,
         actionTimings,
         deliveryMeta,
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -980,7 +998,8 @@
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
             version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills :
-            version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills : version < 81 ? v80Skills : skills,
+            version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills :
+            version < 81 ? v80Skills : version < 83 ? v81Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

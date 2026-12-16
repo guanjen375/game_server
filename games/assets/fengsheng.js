@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 82;
+    const currentRulesVersion = 83;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     const changesRecipient = (action) => action === '截獲' || action === '調虎離山';
@@ -163,7 +163,8 @@
             if (rulesVersion >= 64) this.opening = opening;
             if (rulesVersion >= 65) this.openingStatus = openingStatus;
             this.handLimit = D.handLimitForVersion(rulesVersion);
-            this.heroicDrawCount = rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
+            this.heroicDrawCount = rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
+            this.refillBonusCount = rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
             this.interrogationDrawCount = rulesVersion >= 26 && rulesVersion < 46 ? 3 : 2;
             this.rng = this.seed || 1;
             let dealtRoles;
@@ -1538,7 +1539,11 @@
                 if (pursuing && p.hero === '大美女' && black) return -36;
                 // A safe black can trigger a placement, theft or refill before the next automatic burn.
                 if (!protectedIntel && !black && this.turnBurnSkill(p)) {
-                    if (p.hero === '小馬哥') return pursuing ? 16 : 6;
+                    if (p.hero === '小馬哥') {
+                        // Keep the mission premium separate from the cards Ma can actually draw.
+                        if (this.rulesVersion < 83) return pursuing ? 16 : 6;
+                        return (pursuing ? 10 : 0) + 2 * this.drawableCount(p, this.heroicDrawCount);
+                    }
                     if (p.hero === '怪盜九九') return this.handSpace(p) ? 5 : -2;
                     if (p.hero === '禮服蒙面人') return 2 * this.drawableCount(p, 3) - 2;
                 }
@@ -1591,7 +1596,9 @@
                     if (this.players.filter(p => !p.alive && p.role === role).length === this.roleCounts[role] - 1)
                         value -= chance(role) * factionWinValue;
                 }
-            } else if (!protectedIntel && this.canUseReceiptSkill(target, '英雄本色')) value -= 5;
+            } else if (!protectedIntel && this.canUseReceiptSkill(target, '英雄本色')) {
+                value -= this.rulesVersion >= 83 ? 2 + this.drawableCount(target, this.heroicDrawCount) : 5;
+            }
             return value * (1 - this.turnBurnDiscount(target, black, protectedIntel));
         }
 
@@ -4554,9 +4561,9 @@
         }
 
         refillBonusValue(jin, tr, handSize) {
-            if (this.rulesVersion < 72 || (this.rulesVersion >= 77 && !this.hasSkill(jin, '棄卒保帥'))) return 0;
+            if (!this.refillBonusCount || (this.rulesVersion >= 77 && !this.hasSkill(jin, '棄卒保帥'))) return 0;
             const space = this.handSpace(jin);
-            return this.refillBenefit(jin, jin, space, tr, handSize, Math.min(2, space));
+            return this.refillBenefit(jin, jin, space, tr, handSize, Math.min(this.refillBonusCount, space));
         }
 
         refillTargetScore(jin, target, space = this.handSpace(target), benefit = this.refillBenefit(jin, target, space),
@@ -5154,11 +5161,13 @@
                 if (this.rulesVersion >= 49) {
                     this.revealHero(actor, '棄卒保帥');
                     const options = this.refillOptions(actor, this.alivePlayers());
+                    const bonusText = this.refillBonusCount === 3 ? '再摸三張牌' : '再摸兩張牌';
                     const key = yield* this.ask(actor, '【棄卒保帥】選一名存活角色（可選自己），將其手牌補至八張。' +
-                        (this.rulesVersion >= 72 ? '指定他人時，你再摸兩張牌。' : ''), options);
+                        (this.refillBonusCount ? '指定他人時，你' + bonusText + '。' : '') +
+                        (this.rulesVersion >= 83 ? '即使對方手牌已滿也一樣。' : ''), options);
                     if (key == null) return;
                     const target = this.players[Number(key)], count = this.handSpace(target);
-                    const bonus = this.rulesVersion >= 72 && target.i !== actor.i;
+                    const bonus = target.i === actor.i ? 0 : this.refillBonusCount;
                     if (this.rulesVersion >= 82) {
                         actor.usedQizu = true;
                         this.noteMission(actor);
@@ -5168,10 +5177,10 @@
                         this.publicClues[actor.i].helpful[target.i] += 0.8 * count;
                     }
                     this.event('skill', actor, actor.hero + '發動【棄卒保帥】，指定' + target.hero + '將手牌補至八張' +
-                        (count ? '（補 ' + count + ' 張）' : '（手牌已滿）') + (bonus ? '，自己再摸兩張牌' : ''),
+                        (count ? '（補 ' + count + ' 張）' : '（手牌已滿）') + (bonus ? '，自己' + bonusText : ''),
                         { skill: '棄卒保帥', target: target.i, targets: [target.i] });
                     yield* this.drawCards(target, count, { refill: true });
-                    if (bonus) yield* this.drawCards(actor, 2);
+                    if (bonus) yield* this.drawCards(actor, bonus);
                     return;
                 }
                 this.announceSkill(actor, '棄卒保帥');
@@ -5842,6 +5851,7 @@
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
+                    this.rulesVersion >= 83 ? '【英雄本色】選另一名存活角色放一張黑情報，再摸一張牌。放黑不消耗手牌。' :
                     this.rulesVersion >= 63 ? '【英雄本色】選一人放一張黑情報，再摸三張牌。' :
                     this.rulesVersion >= 61 ? '【英雄本色】選一人放一張黑情報，再摸兩張牌。' :
                     this.rulesVersion >= 59 ? '【英雄本色】可在另一名存活角色面前放一張黑情報，並摸一張牌。' :

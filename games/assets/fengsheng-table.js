@@ -261,12 +261,14 @@
         探底: '【試探】可當【退回】，用【退回】試探可直接查明陣營。'
     };
     function skillSummary(name, version) {
+        if (version >= 83 && name === '英雄本色') return '收到普通黑情報，可在他人面前放黑再摸一張。陣亡仍可放黑，不摸牌。摸牌前自動燒一張普通黑情報。';
+        if (version >= 83 && name === '棄卒保帥') return '自己回合發報首次受他人干擾時，指定一人補至八張手牌。選他人時你再摸三張。';
         if (version >= 81 && name === '拷問') return '自己回合試探後可隨機抽對方兩張手牌，再摸兩張。每回合對每人限一次。';
         return version >= 80 && probeSummaries[name] || skillSummaries[name];
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion(rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
+        const summaryRules = D.skillsForVersion(rulesVersion >= 83 ? 83 : rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -666,13 +668,17 @@
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59;
-                $('heroicDrawRule').textContent = version >= 63 ? '小馬哥以【英雄本色】放黑後摸三張牌。若已陣亡，仍可放黑。' :
+                $('heroicDrawRule').textContent = version >= 83 ? '小馬哥以【英雄本色】放黑後摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' :
+                    version >= 63 ? '小馬哥以【英雄本色】放黑後摸三張牌。若已陣亡，仍可放黑。' :
                     version >= 61 ? '小馬哥以【英雄本色】放黑後摸兩張牌。若已陣亡，仍可放黑。' :
                     version >= 60 ? '小馬哥存活時，每次以【英雄本色】放黑就摸一張牌。一般發報傳黑不摸牌。' :
                     '小馬哥存活時，每次發報傳黑或以【英雄本色】放黑，都立即摸一張牌。';
                 $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
                 $('roseDrawRule').hidden = $('refillBonusRule').hidden = $('perfumeRules').hidden = version < 72;
+                $('refillBonusRule').textContent = version >= 83 ?
+                    '指定自己只補至八張。指定他人時，對方補牌後老金再摸三張牌，即使對方手牌已滿也一樣。' :
+                    '指定他人時，對方補牌後，老金再摸兩張牌。';
                 $('perfumeRules').textContent = version >= 78 ?
                     '致命香水【攻守兼備】' + this.skillDescriptions.攻守兼備 + '【調香】' + this.skillDescriptions.調香 :
                     '每名玩家的回合內，致命香水首次發動【攻守兼備】摸三張牌，之後每次摸兩張。只有成功干擾情報才算發動。每次摸牌前都可以先用【調香】騰出空位。';
@@ -720,7 +726,8 @@
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
                 $('privateProbeRules').textContent = version >= 80
-                    ? '【試探】共 12 張，紅、藍、黑各有以下四種。自己的佈局階段指定一名其他存活角色。' +
+                    ? '【試探】' + (version >= 83 ? D.probeDistribution : '共 12 張，紅、藍、黑各有以下四種。') +
+                        '自己的佈局階段指定一名其他存活角色。' +
                         '潛伏補給、盤查潛伏只對潛伏戰線生效。軍情補給、盤查軍情只對軍情處生效。補給讓他摸一張牌，盤查由他自選棄一張手牌。' +
                         '只有你知道種類，陣營預測自動確認或排除該陣營。戰報只公開誰試探誰、摸一張、棄一張或沒有反應。' +
                         '陣營不符、打醬油、手滿不能摸或無牌可棄都顯示沒有反應。' +
