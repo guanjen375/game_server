@@ -83,7 +83,7 @@ class LocalLLMTest(unittest.TestCase):
         ram = patch.object(local_llm, "available_ram", return_value=8 * local_llm.GIB)
         ram.start()
         self.addCleanup(ram.stop)
-        self.models = self.home / "Desktop/models"
+        self.models = self.home / "Desktop/models_web"
         (self.models / "sub").mkdir(parents=True)
         (self.models / CHAT["model"]).write_bytes(b"GGUF")
         self.binary = self.home / "Desktop/llama.cpp/build/bin/llama-server"
@@ -187,8 +187,14 @@ class LocalLLMTest(unittest.TestCase):
             self.assertEqual(self.chat()[0], 503)
             self.assertIsNone(self.server.llm.process)
 
+    def test_default_does_not_scan_old_models_directory(self):
+        self.models.rename(self.home / "models")
+        llm = local_llm.LocalLLM()
+        self.assertEqual(llm.root, self.home / "models_web")
+        self.assertEqual(llm.info()["models"], [])
+
     def test_home_symlink_versioned_build_and_explicit_paths(self):
-        (self.home / "models").symlink_to(self.models)
+        (self.home / "models_web").symlink_to(self.models)
         build = self.home / "llama.cpp"
         for i, folder in enumerate(["build", "build-v1.2.3"]):
             binary = build / folder / "bin/llama-server"
@@ -198,7 +204,7 @@ class LocalLLMTest(unittest.TestCase):
             os.utime(binary, (i + 1, i + 1))
         llm = local_llm.LocalLLM()
         self.assertEqual(llm.binary, binary)
-        self.assertEqual(llm.root, self.home / "models")
+        self.assertEqual(llm.root, self.home / "models_web")
         self.assertEqual(llm.info()["models"][0]["id"], CHAT["model"])
         with patch.dict(os.environ, LOCAL_LLM_SERVER=str(self.binary), LOCAL_LLM_MODELS=str(self.models)):
             explicit = local_llm.LocalLLM()

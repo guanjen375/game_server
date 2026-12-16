@@ -333,7 +333,8 @@ class LocalLLM:
         self.mode = os.environ.get("LOCAL_LLM", "auto").lower()
         home = Path.home()
         bases = [home, home / "Desktop", home / "桌面"]
-        self.root = next((base / "models" for base in bases if (base / "models").is_dir()), home / "models")
+        roots = [base / "models_web" for base in bases]
+        self.root = next((path for path in roots if path.is_dir()), roots[0])
         if os.environ.get("LOCAL_LLM_MODELS"):
             self.root = Path(os.environ["LOCAL_LLM_MODELS"]).expanduser().absolute()
         self.binary = find_server(bases)
@@ -360,7 +361,7 @@ class LocalLLM:
             return {"models": [], "error": "請先在 llama.cpp 編譯 build/bin/llama-server。"}
         models = discover(self.root)
         if not models:
-            return {"models": [], "error": "找不到對話模型，請檢查 models 裡的 GGUF 檔與分片是否齊全。"}
+            return {"models": [], "error": "找不到對話模型，請檢查模型目錄裡的 GGUF 檔與分片是否齊全。"}
         with self.lock:
             # 目前的模型在換模型前會釋放。使用載入前的快照，避免重複扣掉它所占的容量。
             if self.memory is None or (not self.process and time.monotonic() >= self.next_check):

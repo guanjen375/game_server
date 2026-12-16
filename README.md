@@ -59,10 +59,10 @@ python3 open_server.py status
 
 ```text
 ~/llama.cpp/build/bin/llama-server
-~/models/qwen3.5-9b/Qwen3.5-9B-Q6_K.gguf
+~/models_web/qwen3.5-9b/Qwen3.5-9B-Q6_K.gguf
 ```
 
-也可以把資料夾放在桌面，例如 `~/Desktop/models/` 和 `~/Desktop/llama.cpp/`。程式分別依序搜尋執行帳號的 `~/`、`~/Desktop/`、`~/桌面/`。同一份 llama.cpp 有多個建置時，從 `build/bin/` 和 `build-v版本號/bin/` 選擇修改時間最新的 `llama-server`。
+也可以把資料夾放在桌面，例如 `~/Desktop/models_web/` 和 `~/Desktop/llama.cpp/`。程式分別依序搜尋執行帳號的 `~/`、`~/Desktop/`、`~/桌面/`。同一份 llama.cpp 有多個建置時，從 `build/bin/` 和 `build-v版本號/bin/` 選擇修改時間最新的 `llama-server`。
 
 模型可放在子目錄。分片檔要放在同一目錄，例如三片模型需備齊 `-00001-of-00003.gguf` 到 `-00003-of-00003.gguf`。選單合計整組大小，略過常見的投影、向量和重排模型檔。
 
