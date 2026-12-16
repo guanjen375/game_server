@@ -17,9 +17,10 @@ function choice(group, action) {
     count(group, 'decisions');
     count(group, action);
 }
+const soyTeam = version >= 54 && version < 82;
 function relation(sender, recipient) {
     if (sender.i === recipient.i) return 'self';
-    if (version < 54 && (!campColors[sender.role] || !campColors[recipient.role])) return 'independent';
+    if (!soyTeam && (!campColors[sender.role] || !campColors[recipient.role])) return 'independent';
     return sender.role === recipient.role ? 'ally' : 'opponent';
 }
 const rewardsBlack = (p) => ['小馬哥', '禮服蒙面人', '怪盜九九'].includes(p.hero);
@@ -30,7 +31,7 @@ class ObservedMatch extends Match {
     routeOutcomes(viewer, sender, delivery, ...rest) {
         const result = super.routeOutcomes(viewer, sender, delivery, ...rest);
         if (!this.transit && viewer === sender && delivery === '密電') {
-            this.forecast = { self: 0, ally: 0, opponent: 0, ...(version >= 15 && version < 54 ? { independent: 0 } : {}) };
+            this.forecast = { self: 0, ally: 0, opponent: 0, ...(version >= 15 && !soyTeam ? { independent: 0 } : {}) };
             for (const { player, chance } of result) this.forecast[relation(sender, player)] += chance[2];
         }
         return result;
@@ -40,7 +41,7 @@ class ObservedMatch extends Match {
         const id = super.event(kind, actor, text, detail);
         const tr = this.transit;
         if (kind === 'card' && detail.as === '試探') count('probes', 'played');
-        if (kind === 'skill' && detail.skill === '鬼手' && detail.placing && (version >= 54 || campColors[actor.role])) {
+        if (kind === 'skill' && detail.skill === '鬼手' && detail.placing && (soyTeam || campColors[actor.role])) {
             const target = this.players[detail.target], color = this.cards[detail.card].color;
             count('factionGhost', 'uses');
             count('ghostTurn', this.turnNo);
@@ -236,6 +237,13 @@ class ObservedMatch extends Match {
         const p = this.players[this.prompt.seat], sender = this.players[tr.sender], holder = this.players[tr.holder];
         const color = this.cards[tr.cardId].color, own = campColors[p.role];
         const known = tr.faceUp || tr.publicColor || tr.knownTo.includes(p.i);
+        // Observe the decision after bot() committed. Count only prompts where at least one contest card was legal.
+        if (version >= 82 && own && !campColors[sender.role] &&
+            options.some(o => /^(intercept|swap|lure)\//.test(o.key))) {
+            const confidence = this.roleProbs(p)[sender.i].打醬油;
+            const action = /^(intercept|swap|lure)\//.exec(key)?.[1] || 'other';
+            choice(confidence >= 0.9 ? 'independentSenderAt90' : 'independentSenderBelow90', action);
+        }
         if (version >= 42 && own && !known && tr.swappedBy == null && tr.delivery === '直達') {
             if (options.some(o => o.key === 'reject') && this.allyProb(p, sender) < 0.4) {
                 const decision = key === 'accept' ? 'accepted' : 'didNotAcceptBlind';

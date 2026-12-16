@@ -261,10 +261,12 @@
         探底: '【試探】可當【退回】，用【退回】試探可直接查明陣營。'
     };
     function skillSummary(name, version) {
+        if (version >= 81 && name === '拷問') return '自己回合試探後可隨機抽對方兩張手牌，再摸兩張。每回合對每人限一次。';
         return version >= 80 && probeSummaries[name] || skillSummaries[name];
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
+        const summaryRules = D.skillsForVersion(rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -272,7 +274,7 @@
                 const label = '<b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>';
                 const full = skillDescriptions[k];
                 const brief = skillSummary(k, rulesVersion);
-                if (rulesVersion < 78 || !brief || full !== D.skillsForVersion(rulesVersion >= 80 ? 80 : 78)[k])
+                if (rulesVersion < 78 || !brief || full !== summaryRules[k])
                     return '<p>' + label + esc(full) + '</p>';
                 const expanded = expandedSkills.has(k);
                 return '<p><button type="button" class="skill-text" data-skill-key="' + esc(k) +
@@ -703,11 +705,14 @@
                     version >= 64 ? '真人選角後，從符合各席陣營與角色的平衡開局中抽出 BOT 陣容與先手。沒有符合的開局時照常分配。從先手起依座號輪流。' :
                     version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
                 $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，' + firstTurnRule +
-                    (version >= 54 ? '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名同隊的打醬油 BOT。' :
+                    (version >= 82 ? '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名各自行動的打醬油 BOT。' :
+                    version >= 54 ? '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名同隊的打醬油 BOT。' :
                     '暗發三名潛伏戰線（紅）、三名軍情處（藍）與兩名打醬油。打醬油只由 BOT 擔任，彼此不相認，各自阻止紅藍兩方集滿三張。') : legacy
                     ? '五人各自暗發身分，兩名潛伏戰線、兩名軍情處與一名打醬油。'
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
-                $('winRules').textContent = version >= 54 ? D.soyTeamRule +
+                this.soyRule = version >= 82 ? D.soyMissionRule : version >= 54 ? D.soyTeamRule : '';
+                $('winRules').textContent = version >= 54 ? this.soyRule +
+                    (version >= 82 ? '選角或查看特工檔案時，可讀到角色擔任打醬油的任務。' : '') +
                     '打醬油收下任一色的第三張時，牌局也會繼續。紅、藍任一方有存活成員集滿三張己方情報，或對方全員陣亡，該陣營獲勝。' : eight
                     ? '紅、藍任一方有存活成員集滿 3 張己方情報，或對方全員陣亡，該陣營獲勝。打醬油沒有隊友、秘密任務或勝利條件。即使收滿 3 張紅或藍情報，對局仍繼續。他們照常使用角色技能、會因黑情報陣亡，存亡不影響勝負。' +
                         (version >= 45 ? '打醬油刀鋒可在傳出一般直達情報時下達【密令】。' : '打醬油不會分到刀鋒。')
@@ -1212,7 +1217,7 @@
                     );
                 })
                 .join('');
-            const draftNotice = this.rulesVersion >= 54 ? D.soyTeamRule : this.rulesVersion >= 15 ? '兩名打醬油 BOT 不屬於任何陣營，不會獲勝，只會阻止紅、藍兩方集滿三張情報。' : '';
+            const draftNotice = this.rulesVersion >= 54 ? this.soyRule : this.rulesVersion >= 15 ? '兩名打醬油 BOT 不屬於任何陣營，不會獲勝，只會阻止紅、藍兩方集滿三張情報。' : '';
             const draftPrompt = mine
                 ? (draftNotice ? '請選擇你的特工。' : '已暗發你的秘密身分，請自行選擇要扮演的特工角色（其他人的身分對彼此保密）。')
                 : me.ready
@@ -1241,7 +1246,7 @@
                 roleBadge(me.role) +
                 '</div>';
             $('roleGoal').textContent = me.role === '打醬油'
-                ? (this.rulesVersion >= 54 ? D.soyTeamRule : this.legacy ? '達成所選特工的機密任務即可獨自獲勝。' : '留意各座位已收的紅、藍情報，優先攔阻差一張就集滿的座位。')
+                ? (this.rulesVersion >= 54 ? this.soyRule : this.legacy ? '達成所選特工的機密任務即可獨自獲勝。' : '留意各座位已收的紅、藍情報，優先攔阻差一張就集滿的座位。')
                 : '你是' + me.camp + '。任一存活隊員集齊 3 張' + D.campColors[me.role] + '情報，或敵對勢力全員陣亡，即可獲勝。';
             if (this.hero === '線報員') $('roleGoal').textContent = '你是' + me.camp + '。' + this.skillDescriptions.捷報;
             if (this.hero === '偽造師') $('roleGoal').textContent = '你是' + me.camp + '。你面前的黑情報與' +
@@ -1288,7 +1293,7 @@
                     ? (this.rulesVersion >= 12 ? '開局蓋伏，首次發動角色技能時亮出' : '開局蓋伏潛伏，發動潛伏技時翻開亮出')
                     : '開局公開亮出，技能隨時生效'
                 : '';
-            $('heroDetail').innerHTML = h ? skillList(h.skills, this, this.legacy && D.legacy.secretMissions[h.name], me.role === '打醬油') : '';
+            $('heroDetail').innerHTML = h ? skillList(h.skills, this, D.missionForHero(h.name, this.rulesVersion), me.role === '打醬油') : '';
             $('confirmDraft').disabled = !mine || !h || this.pending;
         }
 
@@ -1398,7 +1403,10 @@
                     return '可抽 ' + Math.min(2, p.handCount, this.handLimit - ps[this.seat].handCount) + ' 張';
                 const hint = targetChoice(p.i)?.targetHint;
                 if (hint) return hint;
-                if (probing && (v.rulesVersion >= 63 ? ps[this.seat].usedTurnSkill === '拷問' : p.interrogated)) return '已拷問，僅試探';
+                if (probing && ps[this.seat].skills.includes('拷問')) {
+                    if (v.rulesVersion >= 81) return p.interrogated ? '已拷問，僅試探' : '尚未拷問';
+                    if (v.rulesVersion >= 63 ? ps[this.seat].usedTurnSkill === '拷問' : p.interrogated) return '已拷問，僅試探';
+                }
                 const count = directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount;
                 return count ? D.intelCountChange('若收下', markedReceipt(p, count, this.campMarks.get(p.i))) : '點此指定';
             };
@@ -1650,11 +1658,12 @@
             }
             if (this.rulesVersion < 4 || (!this.running && !this.items.length)) renderPhases(v.over ? '' : v.phase, v.responsePhase, this.rulesVersion);
             $('deck').textContent = '牌庫 ' + v.deck + '　棄牌 ' + v.discard;
+            const mission = me.role === '打醬油' && D.missionForHero(me.hero, this.rulesVersion);
             $('myRole').textContent =
                 me.hero +
                 ' · 你的身分：' +
                 (me.role || '未知') +
-                (me.role === '打醬油' && me.secretMission ? '（任務：' + me.secretMission + '）' : '');
+                (mission ? '（任務：' + mission + '）' : '');
             $('handCount').textContent = me.handCount + (Number.isFinite(this.handLimit) ? ' / ' + this.handLimit + ' 張' : ' 張');
 
             const hand = $('hand');
@@ -1808,7 +1817,7 @@
                 p.handCount +
                 ' 張</span></div></div>' +
                 '<div class="skill-list">' +
-                skillList(p.skills || h.skills, this, p.secretMission, p.i === this.seat && p.role === '打醬油', p) +
+                skillList(p.skills || h.skills, this, D.missionForHero(p.hero, this.rulesVersion), p.i === this.seat && p.role === '打醬油', p) +
                 '</div>' +
                 '<h4>面前已收情報（' +
                 p.intel.length +
@@ -1903,7 +1912,7 @@
                 this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :
                 this.rulesVersion >= 9 ? '、你的私下試探' : '';
-            $('predictionPerspective').textContent = (this.rulesVersion >= 54 ? '依三紅、三藍、兩名打醬油同隊' : this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
+            $('predictionPerspective').textContent = (this.rulesVersion >= 54 && this.rulesVersion < 82 ? '依三紅、三藍、兩名打醬油同隊' : this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
                 '和目前播到的公開戰報推算。' + (v.showAllFactions ? (v.phase === '選將' && this.rulesVersion >= 64 ?
                     '選角完成後顯示 BOT 陣營。' : '各席同時標示實際陣營，百分比為推算結果。') :
                     this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '') +

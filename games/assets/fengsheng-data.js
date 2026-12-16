@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -525,6 +525,21 @@
         老金: '發動【棄卒保帥】後存活且面前紅藍情報達 2 張以上，或集齊紅、藍情報各 2 張。'
     };
 
+    const soloMissions = {
+        ...secretMissions,
+        禮服蒙面人: '自己存活，且場上累計有 2 名以上其他角色陣亡。',
+        大美女: '面前紅藍情報合計至少 3 張，兩色各至少 1 張，且黑情報不超過 1 張。',
+        老金: '發動【棄卒保帥】後存活且面前紅、藍情報各至少 1 張，或集齊紅、藍情報各 2 張。',
+        六姐: '面前至少 5 張情報，紅、藍、黑各至少 1 張，且黑情報未滿 3 張。',
+        怪盜九九: '面前紅藍情報合計至少 4 張。'
+    };
+
+    // The description belongs to a possible role, never to the actual deal.
+    function missionForHero(hero, version) {
+        if (version < 3) return secretMissions[hero];
+        if (version >= 82 && canDraftHero(byName[hero], { ai: true, role: '打醬油' }, version)) return soloMissions[hero];
+    }
+
     const previousAgents = agentRows.map(([name, pack, gender, stealth, skillNames], i) => ({
         name,
         pack,
@@ -868,10 +883,14 @@
         調香: '摸牌階段改摸 ' + perfumeDraws.normal + ' 張牌。若上一輪沒有成功干擾，改摸 ' + perfumeDraws.quiet +
             ' 張牌。每次摸牌前，可先棄牌，張數不得超過本次摸牌數。'
     };
-    const skills = {
+    const v80Skills = {
         ...v78Skills,
         隔牆有耳: '每當場上有【試探】結算後，你摸一張牌。',
         探底: '可將【試探】當【退回】。將【退回】當【試探】時，私下查明目標的陣營，沒有摸棄效果，仍觸發試探相關技能。'
+    };
+    const skills = {
+        ...v80Skills,
+        拷問: '自己的回合內，你的【試探】結算後，可隨機抽取對方兩張手牌，再摸兩張牌。每回合對每人限一次。略過或沒抽到手牌不計次，也不補牌。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -915,6 +934,8 @@
 
     const exported = {
         draftBalanceForVersion, maRoseTeam, hasMaRosePair,
+        missionForHero,
+        soyMissionRule: '兩名打醬油 BOT 彼此不相認，各自執行角色的機密任務。達成後不公布，牌局繼續，改為阻止紅藍雙方集滿第三張情報。只有紅、藍方能獲勝。',
         soyTeamRule: '兩名打醬油 BOT 同隊，開局各自只知道自己的身分。每人以自己面前紅、藍情報各 5 張且黑情報少於 3 張為目標。達標後牌局繼續，只有紅、藍方能獲勝。',
         handLimit, handLimitForVersion, handLimitLabel, perfumeDraws, perfumeTurnDraw,
         blackReceiptBurnHint, roseTurnBurnRule,
@@ -959,7 +980,7 @@
             version < 46 ? v45Skills : version < 49 ? v46Skills : version < 51 ? v49Skills : version < 53 ? v51Skills : version < 56 ? v55Skills :
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
             version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills :
-            version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills : skills,
+            version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills : version < 81 ? v80Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

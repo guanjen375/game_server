@@ -12578,3 +12578,367 @@ test('v80 a full 調香 hand cannot expose a blocked supply and recasting differ
     };
     for (const id of [64, 69, 74]) assert.deepEqual(recast(id), recast(63));
 });
+
+test('v81 六姐 can interrogate distinct targets on one turn, sharing each limit with 探底 across replay and undo', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    for (const version of [80, 81]) {
+        const g = new Match(seats, 98, version, null);
+        assert.ok(g.move(0, { showAllFactions: false }));
+        assert.ok(g.move(0, { hero: '六姐' }));
+        const [six, , first, second] = g.players;
+        const probe = (id, target) => {
+            choose(g, six, 'use/試探/' + id);
+            choose(g, six, target.i);
+        };
+        probe(66, first); // 盤查軍情 misses, but still allows 拷問.
+        choose(g, six, 'yes');
+        assert.equal(first.hand.length, 1);
+        assert.equal(six.hand.length, 8);
+        assert.equal(g.view(0).players[first.i].interrogated, true);
+        assert.equal(g.view(second.i).players[first.i].interrogated, undefined);
+        assert.equal(g.view(0).players[0].usedTurnSkill, version === 80 ? '拷問' : undefined);
+        probe(18, first);
+        assert.equal(g.view(0).players[first.i].probeResult.role, first.role);
+        assert.equal(first.hand.length, 1);
+        assert.doesNotMatch(g.prompt.text, /拷問/);
+
+        const before = structuredClone(g.view(0)), len = g.actions.length;
+        probe(19, second);
+        if (version === 81) {
+            assert.match(g.prompt.text, /拷問/);
+            choose(g, six, 'yes');
+            assert.equal(second.hand.length, 1);
+            assert.equal(six.hand.length, 8);
+        } else {
+            assert.doesNotMatch(g.prompt.text, /拷問/);
+            assert.equal(second.hand.length, 3);
+        }
+        const targets = version === 81 ? [first.i, second.i] : [first.i];
+        assert.deepEqual(g.events.filter(e => e.skill === '拷問').map(e => e.target), targets);
+        assert.deepEqual(g.view(0).players.filter(p => p.interrogated).map(p => p.i), targets);
+        const record = JSON.parse(JSON.stringify(g.record()));
+        assert.deepEqual(Match.replay(record).view(0), g.view(0));
+        record.actions.length = len;
+        assert.deepEqual(Match.replay(record).view(0), before);
+    }
+});
+
+test('v81 拷問 only spends successful thefts, gives each bonus and resets per target on the next turn', () => {
+    const g = factionTable(81, '六姐', '大美女', '刀鋒', '老金', '譯電員', '小馬哥', '禮服蒙面人', '黑玫瑰');
+    const [six, , first, second] = g.players;
+    six.hand = [18, 65, 19, 63];
+    second.hand = [10];
+    g.pile = [7, 6, 5, 4, 3, 2, 1, 0, 9];
+    const probe = (id, q) => {
+        choose(g, six, 'use/試探/' + id);
+        choose(g, six, q.i);
+    };
+    g.turn = second.i;
+    assert.equal(g.canInterrogate(six, first), false);
+    beginEffect(g, g.runTurn(six));
+    probe(18, first); // Empty hand.
+    assert.equal(g.canInterrogate(six, first), true);
+    probe(65, first); // 軍情補給 gives him a card.
+    choose(g, six, 'pass');
+    assert.equal(g.canInterrogate(six, first), true);
+    assert.deepEqual(six.hand, [19, 63, 9, 0]);
+    probe(19, first);
+    choose(g, six, 'yes');
+    assert.deepEqual(six.hand.slice(-3), [1, 2, 3]);
+    assert.equal(g.canInterrogate(six, first), false);
+    assert.equal(g.canInterrogate(six, second), true);
+    probe(63, second);
+    choose(g, six, 'yes');
+    assert.deepEqual(six.hand.slice(-3), [10, 4, 5]);
+    assert.equal(six.hand.length, 8);
+    assert.equal(g.canInterrogate(six, second), false);
+
+    beginEffect(g, g.runTurn(six));
+    for (const q of [first, second]) {
+        assert.equal(g.canInterrogate(six, q), true);
+        assert.equal(g.view(0).players[q.i].interrogated, undefined);
+    }
+});
+
+test('v81 BOT prefers an equally stocked enemy it can still interrogate', () => {
+    const g = factionTable(81, '六姐', '大美女', '刀鋒', '老金');
+    const [six, , first, second] = g.players;
+    six.hand = [18, 66];
+    first.hand = [10, 11, 12, 13, 14];
+    second.hand = [15, 16, 17];
+    g.pile = [0, 1, 2, 3, 4, 5];
+    beginEffect(g, g.runTurn(six));
+    choose(g, six, 'use/試探/18');
+    choose(g, six, first.i);
+    choose(g, six, 'yes');
+    assert.equal(first.hand.length, second.hand.length);
+    choose(g, six, 'use/試探/66');
+    assert.equal(g.bot().key, String(second.i));
+});
+
+const independentHeroes = ['老鬼', '老槍', '禮服蒙面人', '大美女', '小馬哥', '刀鋒', '怪盜九九', '情報處長', '譯電員', '六姐', '老金'];
+function missionTable(hero) {
+    const others = ['譯電員', '大美女', '刀鋒', '老槍', '老金', '六姐', '情報處長', '老鬼'].filter(h => h !== hero);
+    others.splice(4, 0, hero);
+    const g = factionTable(82, ...others.slice(0, 8));
+    g.turn = 4;
+    g.turnNo = 1;
+    g.pile = [12, 13, 14, 15, 16, 17, 18, 19];
+    return g;
+}
+
+test('v82 keeps the eleven eligible heroes and preserves historical mission descriptions', () => {
+    for (const version of [81, 82]) {
+        const roster = Object.values(D.heroesForVersion(version)).filter(h =>
+            D.canDraftHero(h, { ai: true, role: '打醬油' }, version)).map(h => h.name);
+        assert.deepEqual(roster, independentHeroes);
+    }
+    for (const hero of Object.keys(D.heroes)) {
+        const mission = D.missionForHero(hero, 82);
+        assert.equal(!!mission, independentHeroes.includes(hero));
+        assert.equal(D.missionForHero(hero, 81), undefined);
+        if (mission && !['大美女', '禮服蒙面人', '怪盜九九', '六姐', '老金'].includes(hero))
+            assert.equal(mission, D.legacy.secretMissions[hero]);
+    }
+    assert.match(D.missionForHero('怪盜九九', 2), /手牌數達到 8 張/);
+    assert.match(D.missionForHero('怪盜九九', 82), /紅藍情報合計至少 4 張/);
+});
+
+test('v82 private collection goals finish silently, persist through loss of intel and never count as camp wins', () => {
+    for (const [hero, ids] of [
+        ['老鬼', [0, 1, 3, 4]], ['老槍', [0, 1, 2]], ['譯電員', [3, 4, 5]],
+        ['怪盜九九', [0, 3, 4, 5]], ['大美女', [6, 0, 3, 4]], ['六姐', [0, 1, 3, 4, 6]],
+        ['情報處長', [3, 4, 5]], ['情報處長', [0, 1, 2, 3]], ['老金', [0, 1, 3, 4]]
+    ]) {
+        const g = missionTable(hero), p = g.players[4];
+        if (hero === '怪盜九九') p.hand = [12, 13, 14, 15, 16, 17, 18, 19];
+        p.intel = ids.slice(0, -1);
+        assert.equal(g.bystanderMissionMet(p), false, hero);
+        const col = g.cards[ids.at(-1)].color;
+        assert.ok(g.selfIntelValue(p, col) > 0, hero);
+        assert.equal(g.oneFromWin(p, p.role, col), false);
+        p.intel.push(ids.at(-1));
+        const before = structuredClone(g.view(0));
+        assert.equal(g.checkVictory(), false);
+        assert.deepEqual(g.view(0), before);
+        assert.equal(g.completedMissions.has(p.i), true, hero);
+        assert.equal(g.winner, null);
+        p.intel.length = 0;
+        assert.ok(g.bystanderMissionMet(p));
+        assert.ok(g.selfIntelValue(p, col) <= 0);
+        g.players[2].intel = [3, 4, 5];
+        assert.ok(g.checkVictory());
+        assert.equal(g.winner, '軍情處');
+    }
+});
+
+test('v82 skill and death objectives use actual play, including a fatal 老鬼 hand before it is discarded', () => {
+    {
+        const g = missionTable('老鬼'), p = g.players[4];
+        p.hand = [0, 1, 2];
+        p.intel = [6, 7];
+        assert.ok(g.selfIntelValue(p, '黑') > 0);
+        beginEffect(g, g.receiveIntel(p, 8, g.players[0]));
+        assert.equal(p.alive, false);
+        assert.deepEqual(p.hand, []);
+        assert.ok(g.bystanderMissionMet(p));
+        assert.equal(g.winner, null);
+    }
+    {
+        const g = missionTable('老金'), p = g.players[4];
+        p.intel = [0, 3];
+        assert.equal(g.bystanderMissionMet(p), false);
+        beginEffect(g, g.triggerQizu(p, '被干擾'));
+        choose(g, p, p.i);
+        assert.ok(g.completedMissions.has(p.i));
+        assert.equal(g.winner, null);
+    }
+    {
+        const g = missionTable('大美女'), p = g.players[4];
+        p.intel = [0, 3, 4, 6, 7];
+        assert.equal(g.bystanderMissionMet(p), false);
+        assert.ok(g.burnTargetScore(p, p, '愛情') > g.loveDrawScore(p, p));
+        beginEffect(g, g.playLove(p));
+        choose(g, p, p.i);
+        if (g.prompt) choose(g, p, 6);
+        assert.equal(g.intelCount(p, '黑'), 1);
+        assert.ok(g.completedMissions.has(p.i));
+    }
+    {
+        const g = missionTable('刀鋒'), p = g.players[4], victim = g.players[1];
+        victim.intel = [6, 7];
+        p.hand = [8];
+        assert.ok(g.directSendScores(p, victim, 8).sealed > g.directSendScores(p, g.players[0], 8).sealed);
+        beginEffect(g, g.transmitIntel(p, 8, victim.i));
+        assert.equal(g.bot().key, 'seal');
+        choose(g, p, 'seal');
+        while (g.prompt) choose(g, g.players[g.prompt.seat], g.bot().key);
+        assert.deepEqual(p.kills, [victim.i]);
+        assert.ok(g.completedMissions.has(p.i));
+    }
+});
+
+test('v82 death missions distinguish any two deaths from one of each camp and target the missing camp', () => {
+    for (const name of ['禮服蒙面人', '小馬哥', '刀鋒']) {
+        const g = missionTable(name), p = g.players[4];
+        g.players[0].alive = false;
+        assert.equal(g.bystanderMissionMet(p), false);
+        const red = g.players[1], blue = g.players[2];
+        if (name === '禮服蒙面人') {
+            red.intel = [6, 7];
+            assert.ok(g.attackTargetScore(p, red) > g.attackTargetScore(p, blue));
+        } else {
+            assert.ok(g.blackPlacementScore(p, blue) > g.blackPlacementScore(p, red));
+        }
+        red.alive = false;
+        assert.equal(g.bystanderMissionMet(p), name === '禮服蒙面人');
+        blue.alive = false;
+        assert.equal(g.checkVictory(), false);
+        assert.ok(g.bystanderMissionMet(p));
+    }
+});
+
+test('v82 mixed missions favor the missing color instead of more of the same', () => {
+    for (const [hero, ids, missing] of [
+        ['大美女', [0, 1, 2], '藍'], ['老金', [0, 1], '藍'],
+        ['六姐', [0, 1, 2, 3, 4], '黑'], ['六姐', [0, 1, 2, 6, 7], '藍']
+    ]) {
+        const g = missionTable(hero), p = g.players[4];
+        p.intel = ids;
+        if (hero === '老金') p.usedQizu = true;
+        assert.equal(g.bystanderMissionMet(p), false, hero);
+        assert.ok(g.selfIntelValue(p, '紅') <= 0, hero);
+        assert.ok(g.selfIntelValue(p, missing) > 0, hero);
+        p.intel.push(missing === '黑' ? 6 : 3);
+        assert.equal(g.bystanderMissionMet(p), true, hero);
+    }
+});
+
+test('v82 even a private probe of another independent never creates an ally or a scoring target', () => {
+    const g = missionTable('老槍'), p = g.players[4], q = g.players[7];
+    for (const player of g.players) {
+        player.showAllFactions = false;
+        g.publicClues[player.i].confirmed = null;
+    }
+    assert.equal(g.view(p.i).players[q.i].role, null);
+    assert.equal(g.knownRoleOf(p, q), null);
+    const chance = g.roleProbs(p)[q.i].打醬油;
+    assert.ok(chance > 0 && chance < 1);
+    p.probeResults.set(q.i, { role: '打醬油' });
+    assert.equal(g.knownRoleOf(p, q), '打醬油');
+    assert.equal(g.knownRoleOf(q, p), null);
+    q.intel = [0, 1, 3, 4];
+    assert.equal(g.allyProb(p, q), 0);
+    assert.equal(g.credibleWinningAlly(p, q), false);
+    assert.equal(g.atMatchPoint(q, q.role), false);
+    for (const color of ['紅', '藍']) {
+        assert.equal(g.oneFromWin(q, q.role, color), false);
+        assert.ok(g.blockerIntelValue(p, q, color) <= 0);
+        assert.ok(g.factionTrueIntelValue(g.players[0], q, color, 0, 1) === 0);
+    }
+});
+
+test('v82 red and blue predictions, sends and contests can run without reading other live roles or mission progress', () => {
+    for (const seat of [1, 2]) {
+        const g = missionTable('老槍'), actor = g.players[seat], holder = g.players[4];
+        g.turn = seat;
+        actor.hand = [0, 3, 6, 26, 46, 55];
+        holder.intel = [1, 2];
+        for (const p of g.players) {
+            g.publicClues[p.i].confirmed = null;
+            if (p === actor) continue;
+            for (const key of ['role', 'camp', 'probeResults'])
+                Object.defineProperty(p, key, { get() { assert.fail('read private ' + key + ' at seat ' + p.i); } });
+        }
+        g.completedMissions.has = () => assert.fail('read private mission progress');
+        g.bystanderMissionMet = () => assert.fail('evaluated another mission');
+        assert.ok(g.roleProbs(actor, false)[holder.i].打醬油 > 0);
+        assert.ok(g.buildPlayOptions(actor).some(o => o.key.startsWith('send/')));
+        g.phase = '爭奪';
+        g.transit = { sender: 7, holder: 4, intended: 4, cardId: 5, delivery: '直達',
+            directTarget: 4, knownTo: [7], faceUp: false, forced: true, visited: new Set() };
+        assert.ok(g.responseOptions(actor, [{ actor: holder, label: '收件' }], g.transit).length);
+    }
+});
+
+test('v82 every completed independent still intercepts a winning third for either faction', () => {
+    for (const hero of independentHeroes) {
+        for (const [seat, intel, cardId] of [[1, [0, 1], 2], [2, [3, 4], 5]]) {
+            const g = missionTable(hero), actor = g.players[4], holder = g.players[seat];
+            g.completedMissions.add(actor.i);
+            actor.hand = [g.cards.find(c => c.name === '截獲').id];
+            holder.intel = intel;
+            g.transit = { sender: 3, holder: seat, intended: seat, cardId, delivery: '直達',
+                directTarget: seat, knownTo: [3], forced: true, faceUp: true, visited: new Set() };
+            beginEffect(g, g.contestIntel(g.transit));
+            assert.equal(g.prompt.seat, actor.i);
+            assert.match(g.bot().key, /^intercept\//, hero + ' vs ' + holder.role);
+        }
+    }
+});
+
+test('v82 two BOTs can complete their missions, keep playing and rewind across completion', () => {
+    const g = new Match(botSeats(8), 8200000, 82, null);
+    const completed = new Map();
+    let first;
+    while (!g.winner && g.prompt && g.actions.length < 2000) {
+        const previous = g.actions.length;
+        assert.ok(g.move(g.prompt.seat, g.bot()));
+        for (const i of g.completedMissions) if (!completed.has(i)) {
+            first ??= previous;
+            completed.set(i, g.sequence);
+            assert.equal(g.winner, null);
+        }
+    }
+    assert.equal(completed.size, 2);
+    assert.ok(D.campColors[g.winner]);
+    assert.match(g.events[0].text, /各自執行角色的機密任務/);
+    assert.ok(!g.events.slice(1).some(e => /任務/.test(e.text)));
+    for (const [i, at] of completed) {
+        const later = g.events.filter(e => e.id > at && e.seat === i);
+        assert.ok(later.some(e => e.kind === 'transmit'));
+        assert.ok(later.some(e => e.kind === 'intel' && e.delivery));
+        assert.ok(later.some(e => ['intercept', 'swap', 'lure'].includes(e.kind)));
+    }
+    const record = g.record();
+    assert.equal('completedMissions' in record, false);
+    const rewind = Match.replay({ ...record, actions: record.actions.slice(0, first) });
+    assert.equal(rewind.completedMissions.size, 0);
+    assert.equal(rewind.winner, null);
+    const replay = Match.replay(record);
+    assert.deepEqual(replay.completedMissions, g.completedMissions);
+    assert.deepEqual(replay.view(1), g.view(1));
+});
+
+test('v82 a known independent sender and recipient do not discourage a camp from intercepting its third', () => {
+    for (const [seat, first] of [[1, 0], [2, 3]]) {
+        const g = missionTable('老槍'), p = g.players[seat];
+        g.turn = 7;
+        p.intel = [first, first + 1];
+        p.hand = [g.cards.find(c => c.name === '截獲').id];
+        g.transit = { sender: 7, holder: 4, intended: 4, cardId: first + 2, delivery: '直達',
+            directTarget: 4, knownTo: [7], forced: true, faceUp: true, visited: new Set() };
+        beginEffect(g, g.contestIntel(g.transit));
+        assert.equal(g.prompt.seat, p.i);
+        assert.match(g.bot().key, /^intercept\//);
+    }
+});
+
+test('v82 independent recipients choose mission colors and useful black skills on a visible direct', () => {
+    for (const [hero, colors] of [
+        ['老槍', '紅'], ['譯電員', '藍'], ['小馬哥', '黑'], ['大美女', '紅藍'],
+        ['怪盜九九', '紅藍黑'], ['六姐', '紅藍黑']
+    ]) {
+        for (const cardId of [0, 3, 6]) {
+            const g = missionTable(hero), color = g.cards[cardId].color;
+            g.turn = 7;
+            g.phase = '傳遞';
+            g.transit = { sender: 7, holder: 4, intended: 4, cardId, delivery: '直達',
+                directTarget: 4, knownTo: [7], forced: false, faceUp: true, visited: new Set() };
+            beginEffect(g, g.decideTransitStop(g.transit, g.players[7]));
+            assert.equal(g.prompt.seat, 4);
+            assert.equal(g.bot().key, colors.includes(color) ? 'accept' : 'reject', hero + ' ' + color);
+        }
+    }
+});

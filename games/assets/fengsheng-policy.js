@@ -19,14 +19,15 @@
 
     function handContext(game, actor, target, action, handSize, oldColor) {
         const side = factions.indexOf(actor.role);
-        const teamSoy = game.rulesVersion >= 54 && side === 2;
+        const teamSoy = game.soyTeam && side === 2;
         const balance = teamSoy ? game.soyIntelGain(target, '藍') - game.soyIntelGain(target, '紅') : 0;
         const anchor = teamSoy ? Number(balance > 0) : side === 2 ? Number(game.intelCount(target, '藍') > game.intelCount(target, '紅')) : side;
         const index = color => color === '黑' ? 2 : Number(color !== colors[anchor]);
         const odds = game.roleProbs(actor)[target.i];
         const likely = factions.findIndex(r => odds[r] >= 0.58);
         const relation = actor.i === target.i ? 'self' : likely < 0 ? '?' :
-            game.rulesVersion >= 54 ? (likely === side ? 'ally' : 'opp') : likely === 2 ? 'ind' : likely === anchor ? 'ally' : 'opp';
+            game.rulesVersion >= 82 && side === 2 ? (likely === 2 ? 'ind' : 'opp') :
+            game.soyTeam ? (likely === side ? 'ally' : 'opp') : likely === 2 ? 'ind' : likely === anchor ? 'ally' : 'opp';
         const origin = action + (side === 2 && !teamSoy ? '/I' : '/F');
         const keys = [origin, relation];
         if (action === 'swap') keys.push(oldColor ? String(index(oldColor)) : '?');
@@ -107,7 +108,7 @@
     function scenarios(game, actor, side, base) {
         const played = game.observedProbes[actor.i];
         // A direct reading takes precedence over a deduction from being probed.
-        const received = game.rulesVersion >= 54 || side < 2 ? game.receivedProbes?.[actor.i] : null;
+        const received = game.soyTeam || side < 2 ? game.receivedProbes?.[actor.i] : null;
         const knowledge = received?.size ? new Map([...received, ...played]) : played;
         const probes = [...knowledge].filter(([seat]) =>
             game.players[seat].alive && !game.publicClues[seat].confirmed && seat !== actor.i);
@@ -270,7 +271,7 @@
             const senders = [...game.directedIntel].map(([seat, targets]) => ({ seat, targets, odds: { ...probs[seat] } }));
             for (const { seat, targets, odds } of senders) {
                 if (seat === viewer?.i) continue;
-                const side = game.rulesVersion >= 54 && odds[factions[2]] >= 0.75 ? 2 : Number(odds[factions[1]] > odds[factions[0]]);
+                const side = game.soyTeam && odds[factions[2]] >= 0.75 ? 2 : Number(odds[factions[1]] > odds[factions[0]]);
                 const camp = factions[side], trust = odds[camp];
                 if (trust < 0.75) continue;
                 for (const [target, gifts] of targets) {
@@ -352,7 +353,7 @@
             if (pairs.length || game.intelChoiceEvidence.size || selfSwap) {
                 base = legal.map(({ roles, ranks }) => {
                     let social = 0;
-                    for (const { i, j, logOdds } of pairs) if (game.rulesVersion >= 54 || (ranks[i] !== 2 && ranks[j] !== 2))
+                    for (const { i, j, logOdds } of pairs) if (game.soyTeam || (ranks[i] !== 2 && ranks[j] !== 2))
                         social += (ranks[i] === ranks[j] ? 0.5 : -0.5) * logOdds;
                     let log = Math.max(-Math.LN2, Math.min(Math.LN2, social));
                     if (selfSwap) log += tr.choiceEvidence.byRole[4 * ranks[tr.swappedBy]][colors.indexOf(game.cards[tr.cardId].color)];
