@@ -234,6 +234,7 @@ button:disabled {
 /* Keep playback next to the other table tools. On a narrow screen the
    expanded controls get a row of their own, above the seats. */
 body:has(#battle[hidden]) .playback-tools,
+body:has(#battle[hidden]) #fastForwardBtn,
 body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
 .playback-tools::before,
 .reviewing .field .player-zone { display: none; }
@@ -255,6 +256,11 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
     border-right: 0;
 }
 #pauseBtn:enabled { color: var(--accent); border-color: var(--accent); }
+#fastForwardBtn[aria-pressed="true"] {
+    color: var(--mark-ink);
+    border-color: var(--mark);
+    background: var(--mark);
+}
 .playback-position {
     display: flex;
     align-items: center;
@@ -271,9 +277,15 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
     .reviewing .playback-tools { order: 1; flex-basis: 100%; }
     .playback-position { flex: 1; max-width: 430px; }
 }
-@media (max-width: 670px) {
+@media (max-width: 840px) {
     .table-header .table-tools::before, .prediction-prefix { display: none; }
+    .table-round { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .table-identity > div { min-width: 0; }
+}
+@media (max-width: 780px) {
     .table-tools > .table-tool, .table-menu summary { padding-inline: 5px; gap: 3px; }
+}
+@media (max-width: 670px) {
     .reviewing .playback-tools button { flex-direction: row; min-height: 36px; font-size: 13px; }
 }
 @media (max-width: 510px) {
@@ -291,9 +303,14 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
     .playback-position { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; text-align: center; font-size: 12px; }
     #reviewSlider { width: 100%; height: 22px; }
 }
-@media (max-width: 374px) {
+@media (max-width: 350px) {
+    body:has(#battle:not([hidden])):not(.reviewing) .table-emblem { display: none; }
+}
+@media (max-width: 402px) {
     body:has(#battle:not([hidden])):not(.reviewing) .table-round { display: none; }
     body:has(#battle:not([hidden])):not(.reviewing) #openingMode { display: block; font-size: 11px; }
+}
+@media (max-width: 374px) {
     .table-tools > .table-tool, .table-menu summary { min-width: 37px; padding-inline: 2px; }
     .reviewing .playback-tools button { font-size: 12px; }
 }
@@ -1661,8 +1678,6 @@ button.prediction-status {
 @media (max-width: 670px) {
     .table-header { min-height: 48px; flex-wrap: nowrap; gap: 4px; padding: 3px 6px; }
     .table-identity { gap: 4px; }
-    .table-round { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .table-identity > div { min-width: 0; }
     .table-header .table-tools { gap: 3px; }
     .draft-head h2 { font-size: 18px; }
     .draft-details .hero-panel { padding-top: 4px; }

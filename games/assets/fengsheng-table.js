@@ -8,7 +8,6 @@
             /[&<>"']/g,
             (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
         );
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const majorActionSeconds = [4, 5];
     const briefEvents = new Set(['turn', 'draw', 'discard', 'recast', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult', 'skillProgress']);
     const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
@@ -516,6 +515,7 @@
             this.epoch = 0;
             this.items = [];
             this.majorSeconds = 4;
+            this.fastForward = false;
             this.pack = '所有角色';
             this.pending = false;
             this.detailSeat = null;
@@ -535,11 +535,17 @@
             }
         }
 
+        finishEvent() {
+            this.finishWait?.();
+            for (const animation of $('fxLayer').getAnimations({ subtree: true })) animation.cancel();
+            $('fxLayer').replaceChildren();
+            for (const animation of $('eventProgress').getAnimations()) animation.cancel();
+        }
+
         clearPlayback() {
             this.epoch++;
             clearTimeout(this.botTimer);
-            $('fxLayer').replaceChildren();
-            for (const animation of $('eventProgress').getAnimations()) animation.cancel();
+            this.finishEvent();
             this.items = [];
             this.running = false;
             this.reviewing = false;
@@ -937,9 +943,21 @@
         }
 
         eventDurationMs(kind) {
+            if (this.fastForward) return 0;
             if (briefEvents.has(kind)) return 500;
             if (resultEvents.has(kind)) return 2000;
             return this.majorSeconds * 1000;
+        }
+
+        waitForEvent(ms) {
+            return new Promise(resolve => {
+                this.finishWait = () => {
+                    clearTimeout(timer);
+                    this.finishWait = null;
+                    resolve();
+                };
+                const timer = setTimeout(this.finishWait, ms);
+            });
         }
 
         async animateEvent(e) {
@@ -1089,8 +1107,9 @@
                         $('currentUse').hidden = true;
                     }
                     const duration = this.eventDurationMs(e.kind);
+                    if (!duration) continue;
                     $('eventProgress').animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], duration);
-                    await Promise.all([this.animateEvent(e), wait(duration)]);
+                    await Promise.all([this.animateEvent(e), this.waitForEvent(duration)]);
                 }
             } finally {
                 if (this.epoch === token) {
@@ -2086,6 +2105,13 @@
             $('pauseBtn').onclick = () => {
                 if (this.reviewing && !this.running) this.continueReports();
                 else this.seekReport(this.reportIndex);
+            };
+            $('fastForwardBtn').onclick = ({ currentTarget: button }) => {
+                this.fastForward = !this.fastForward;
+                button.setAttribute('aria-pressed', String(this.fastForward));
+                button.title = this.fastForward ? '關閉快進，恢復原本速度' : '快進，略過動作等待與動畫';
+                // Release the active report without discarding the queue or resuming a paused review.
+                if (this.fastForward) this.finishEvent();
             };
             $('reviewSlider').oninput = e => this.seekReport(e.target.valueAsNumber - 1);
             $('goLiveBtn').onclick = () => this.continueReports(true);

@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 84;
+    const currentRulesVersion = 85;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -6571,10 +6571,28 @@
             return ((hits - blocked) * value - lostChance + exchange) / hits;
         }
 
+        ghostPlacementValue(actor, target, id) {
+            const color = this.cards[id].color;
+            const value = this.settledIntelValue(actor, target, color);
+            return this.rulesVersion >= 77 && value > 0 ? this.ghostSniperValue(actor, target, id, value) : value;
+        }
+
         ghostCardValue(actor, target, id) {
             const color = this.cards[id].color;
-            let value = this.settledIntelValue(actor, target, color);
-            if (this.rulesVersion >= 77 && value > 0) value = this.ghostSniperValue(actor, target, id, value);
+            let value = this.ghostPlacementValue(actor, target, id);
+            if (this.rulesVersion >= 85 && color === '黑' && value > 0 && actor.role !== soyRole &&
+                this.canUseReceiptSkill(target, '英雄本色') && this.ally(actor, target)) {
+                // The same third black can be stopped by 狙擊 through either route.
+                // Prefer placing it directly over leaving an extra black on an ally for a draw.
+                const odds = this.roleProbs(actor);
+                const rivals = this.alivePlayers().filter(q => q !== target && q.hero !== '偽造師' &&
+                    this.intelCount(q, '黑') === 2 && this.blackOpponentChance(actor.role, odds[q.i]) >= 0.65);
+                if (rivals.length) {
+                    const direct = Math.max(0, ...rivals.map(q => this.ghostPlacementValue(actor, q, id)));
+                    const extraBlack = this.blackReceiptValue(actor, target, undefined, undefined, false, { projectHeroic: false });
+                    value = Math.min(value, direct + Math.min(0, extraBlack));
+                }
+            }
             if (this.rulesVersion >= 23 && (this.rulesVersion >= 54 ? this.oneFromWin(target, actor.role, color) : color === campColors[actor.role] && this.intelCount(target, color) === 2)) {
                 // A mistaken third spends the only placement without winning.
                 value -= (1 - this.allyProb(actor, target)) * factionWinValue / 2;

@@ -344,7 +344,7 @@ function soloDecision(page) {
 async function checkDecisionReview(page) {
     const before = await soloDecision(page);
     const latest = await page.evaluate(() => game.view.events.at(-1));
-    await checkViewport(page, ['.table-header #stepBackBtn', '.table-header #pauseBtn', '#predictionBtn', '.table-menu summary']);
+    await checkViewport(page, ['.table-header #stepBackBtn', '.table-header #pauseBtn', '#fastForwardBtn', '#predictionBtn', '.table-menu summary']);
     await page.click('#stepBackBtn');
     // The decision has replaced the last action, so show that action first.
     assert.equal(await page.$eval('#decision', el => el.textContent), latest.text);
@@ -402,7 +402,7 @@ async function checkPauseAndStep(page) {
     for (const [width, height] of [[320, 568], [568, 320], [390, 844], [1280, 800]]) {
         await page.setViewport({ ...size, width, height });
         await checkViewport(page, ['.table-header #reviewSlider', '.table-header #pauseBtn', '.table-header #stepBackBtn',
-            '.table-header #stepForwardBtn', '.table-header #goLiveBtn', '.table-menu summary', '#predictionBtn']);
+            '.table-header #stepForwardBtn', '.table-header #goLiveBtn', '#fastForwardBtn', '.table-menu summary', '#predictionBtn']);
     }
     await page.setViewport(size);
     // Let the original animation and timer expire. Neither may advance the match.
@@ -1809,8 +1809,56 @@ async function checkDurations(page, majorSeconds) {
         [majorSeconds * 1000, ['card', 'skill', 'reveal', 'conceal', 'transmit', 'intel', 'response', 'swap', 'burn', 'death', 'victory']]
     ]) {
         const durations = await page.evaluate((kinds) => kinds.map((kind) => game.eventDurationMs(kind)), kinds);
-        assert.deepEqual(durations, kinds.map(() => ms));
+        assert.deepEqual(durations, kinds.map(() => majorSeconds ? ms : 0));
     }
+}
+
+async function checkFastForward(page) {
+    // Interrupt an actual skill animation and its five-second timer with more reports queued.
+    const active = await page.evaluate(() => {
+        window.startSoloFixture(Fengsheng.currentRulesVersion);
+        const g = game.match;
+        g.move(0, { hero: '老鬼' });
+        game.refresh(g.view(0), true);
+        const id = g.players[0].hand.find(id => g.cards[id].color !== '黑');
+        for (const key of ['skill/鬼手', '0', String(id)]) game.choose({ key });
+        const playing = game.running && game.items.length > 0 && !!document.querySelector('#fxLayer > *');
+        document.getElementById('fastForwardBtn').click();
+        return playing;
+    });
+    assert.ok(active);
+    await page.waitForFunction(() => !game.showingEvent && game.presentedId === game.lastId, { timeout: 1200 });
+    assert.equal(await page.$eval('#fastForwardBtn', b => b.ariaPressed), 'true');
+    await checkDurations(page, 0);
+    assert.ok(await page.evaluate(() => game.match.prompt.seat === 0 && game.historyEvents().length === game.view.events.length &&
+        !document.querySelector('#fxLayer > *') && !document.getElementById('eventProgress').getAnimations().length));
+    const before = await soloDecision(page);
+    const size = page.viewport();
+    for (const [width, height] of [[320, 568], [375, 667], [671, 375], [1280, 800]]) {
+        await page.setViewport({ ...size, width, height });
+        await checkViewport(page, ['#stepBackBtn', '#pauseBtn', '#fastForwardBtn', '#rulesBtn', '#predictionBtn', '.table-menu summary']);
+        assert.ok(await page.evaluate(() => {
+            const pause = document.getElementById('pauseBtn').getBoundingClientRect();
+            const fast = document.getElementById('fastForwardBtn').getBoundingClientRect();
+            return fast.left >= pause.right && fast.top < pause.bottom;
+        }));
+    }
+    await page.setViewport(size);
+    await page.click('#pauseBtn');
+    await page.$eval('#reviewSlider', el => {
+        el.value = el.min;
+        el.dispatchEvent(new Event('input'));
+    });
+    await page.click('#fastForwardBtn');
+    await checkDurations(page, 5);
+    await page.click('#fastForwardBtn');
+    assert.ok(await page.evaluate(() => game.reviewing && !game.running && game.reportIndex === 0));
+    await page.click('#pauseBtn');
+    assert.ok(await page.evaluate(() => !game.showingEvent && game.presentedId === game.lastId));
+    assert.deepEqual(await soloDecision(page), before);
+    await page.click('#fastForwardBtn');
+    assert.equal(await page.$eval('#fastForwardBtn', b => b.ariaPressed), 'false');
+    await checkDurations(page, 5);
 }
 
 async function checkRoomPlayback(frame) {
@@ -2229,6 +2277,7 @@ async function checkCardFaces(frame, regularColumns) {
         // 2. Solo eight-seat mode + mobile layout + hidden identities + direct card-play flow
         await b.goto(base + '/fengsheng?solo=1');
         assert.equal(await b.$eval('.playback-tools', el => el.getClientRects().length), 0);
+        assert.equal(await b.$eval('#fastForwardBtn', el => el.getClientRects().length), 0);
         await checkArtStyles(b);
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
@@ -2262,6 +2311,9 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#rulesBtn');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '5');
         await checkDurations(b, 5);
+        await b.click('#rulesDialog [data-close]');
+        await checkFastForward(b);
+        await b.click('#rulesBtn');
         await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');
         const freshCard = await b.evaluate(() => {
@@ -2605,6 +2657,19 @@ async function checkCardFaces(frame, regularColumns) {
             return cleared;
         }), true);
         await checkRoomPlayback(guest);
+        await guest.click('#fastForwardBtn');
+        await checkDurations(guest, 0);
+        assert.equal(await host.$eval('#fastForwardBtn', b => b.ariaPressed), 'false');
+        assert.ok(await guest.evaluate(() => {
+            const v = game.view;
+            const events = ['draw', 'reject', 'skill'].map((kind, i) => ({ ...v.events.at(-1),
+                id: game.lastId + i + 1, kind, text: kind }));
+            game.syncRoom({ ...v, events: v.events.concat(events) }, game.seat);
+            return game.presentedId === events.at(-1).id && !game.showingEvent &&
+                game.historyEvents().length === game.view.events.length && !document.querySelector('#fxLayer > *');
+        }));
+        await guest.click('#fastForwardBtn');
+        await checkDurations(guest, 4);
         await guest.click('#rulesBtn');
         await guest.select('#majorActionSeconds', '5');
         await checkDurations(guest, 5);

@@ -11751,6 +11751,85 @@ test('v77 鬼手 accounts for 狙擊 rescuing a two-black target including 閃�
     assert.equal(play(), 'skill/鬼手');
 });
 
+function ghostMaTable(version, shots, selfSave = false) {
+    const g = supportTable(version, '老鬼', '小馬哥', '閃靈', '老槍', '大美女', '致命香水', '刀鋒', '六姐');
+    const [ghost, ma, flash, rival] = g.players;
+    const target = selfSave ? flash : rival;
+    ghost.hand = [6, 5];
+    ma.hand = [12];
+    flash.sniperUsesLeft = shots;
+    target.intel = [3, 4, 7, 8];
+    const play = () => {
+        g.prompt = { seat: ghost.i, options: g.buildPlayOptions(ghost) };
+        return g.bot().key;
+    };
+    return { g, ghost, ma, flash, target, play };
+}
+
+test('v85 鬼手 draws the final 狙擊 directly without placing black on allied 小馬哥', () => {
+    for (const selfSave of [true, false]) for (const version of [84, 85]) {
+        const { g, ghost, ma, flash, target, play } = ghostMaTable(version, 1, selfSave);
+        assert.equal(play(), 'skill/鬼手');
+        beginEffect(g, g.playGhostHand(ghost));
+        assert.equal(g.bot().key, String(version === 84 ? ma.i : target.i));
+        choose(g, ghost, g.bot().key);
+        assert.equal(g.bot().key, '6');
+        choose(g, ghost, g.bot().key);
+        while (g.prompt) choose(g, g.players[g.prompt.seat], g.bot().key);
+        assert.equal(flash.sniperUsesLeft, 0);
+        assert.ok(target.alive);
+        assert.equal(g.intelCount(target, '黑'), 2);
+        assert.equal(g.intelCount(ma, '黑'), version === 84 ? 1 : 0);
+        assert.equal(g.events.some(e => e.skill === '英雄本色' && e.placing), version === 84);
+    }
+});
+
+test('v85 鬼手 prefers an immediate third black to a draw and can still wait through two 狙擊 uses', () => {
+    for (const version of [84, 85]) {
+        const { g, ghost, ma, target, play } = ghostMaTable(version, 0);
+        target.intel = [7, 8];
+        assert.equal(play(), 'skill/鬼手');
+        beginEffect(g, g.playGhostHand(ghost));
+        assert.equal(g.bot().key, String(version === 84 ? ma.i : target.i));
+        if (version === 84) continue;
+        choose(g, ghost, g.bot().key);
+        choose(g, ghost, g.bot().key);
+        assert.equal(target.alive, false);
+        assert.equal(g.intelCount(ma, '黑'), 0);
+        assert.deepEqual(ma.hand, [12]);
+    }
+    const { play } = ghostMaTable(85, 2, true);
+    assert.notEqual(play(), 'skill/鬼手');
+});
+
+test('v85 鬼手 uses only the ghost’s evidence and leaves ordinary 英雄本色 support unchanged', () => {
+    const { g, ghost, ma, target } = ghostMaTable(85, 0);
+    const other = g.players[5];
+    g.publicClues[target.i].confirmed = g.publicClues[other.i].confirmed = null;
+    const scores = () => [ma, target].map(p => g.ghostCardValue(ghost, p, 6));
+    const uncertain = scores();
+    [target.role, other.role] = [other.role, target.role];
+    g.policyRevision++;
+    assert.deepEqual(scores(), uncertain);
+    ghost.probeResults.set(target.i, { role: '軍情處' });
+    const [viaMa, direct] = scores();
+    assert.ok(direct > viaMa);
+
+    for (const setup of ['oneBlack', 'independent', 'ally', 'forger']) {
+        const values = [84, 85].map(version => {
+            const { g, ghost, ma, target } = ghostMaTable(version, 0);
+            if (setup === 'oneBlack') target.intel = [7];
+            else if (setup === 'forger') g.setActiveHero(target, '偽造師');
+            else {
+                g.players[setup === 'independent' ? 4 : 5].intel = [7, 8];
+                target.intel = [];
+            }
+            return [g.ghostCardValue(ghost, ma, 6), g.blackReceiptValue(ghost, ma, ghost)];
+        });
+        assert.deepEqual(values[1], values[0], setup);
+    }
+});
+
 test('v77 鬼手 can draw the final shot while keeping a winning direct for the same turn', () => {
     const { g, ghost, ally, flash, play } = ghostSniperTable();
     ally.intel = [0, 1];
