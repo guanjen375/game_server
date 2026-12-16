@@ -64,7 +64,7 @@ python3 open_server.py status
 
 也可以把資料夾放在桌面，例如 `~/Desktop/models_web/` 和 `~/Desktop/llama.cpp/`。程式分別依序搜尋執行帳號的 `~/`、`~/Desktop/`、`~/桌面/`。同一份 llama.cpp 有多個建置時，從 `build/bin/` 和 `build-v版本號/bin/` 選擇修改時間最新的 `llama-server`。
 
-模型可放在子目錄。分片檔要放在同一目錄，例如三片模型需備齊 `-00001-of-00003.gguf` 到 `-00003-of-00003.gguf`。選單合計整組大小，略過常見的投影、向量和重排模型檔。
+模型可放在子目錄。分片檔要放在同一目錄，例如三片模型需備齊 `-00001-of-00003.gguf` 到 `-00003-of-00003.gguf`。選單合計整組大小，略過常見的投影、向量和重排模型檔。若有可按需讀取的查表，選單會同時列出估計常駐大小和檔案總大小。
 
 如果只有原始碼，請先備妥 CMake、C++ 編譯器及建置相依套件。以下以家目錄為例，放在桌面時請將第一行改成 `cd ~/Desktop/llama.cpp` 或 `cd ~/桌面/llama.cpp`。
 
@@ -75,7 +75,9 @@ cmake --build build --target llama-server -j 4
 ./build/bin/llama-server --list-devices
 ```
 
-上例可供只有 CPU 的主機使用。有 NVIDIA 顯卡、驅動程式和 CUDA Toolkit 時，把第二行改成 `cmake -S . -B build -DGGML_CUDA=ON` 後再編譯。請使用支援 Unix socket、`--offline`、`--no-mmproj` 和 `--reasoning off` 的版本。搬到新機器時，建議在目標主機重新編譯。
+上例可供只有 CPU 的主機使用。有 NVIDIA 顯卡、驅動程式和 CUDA Toolkit 時，把第二行改成 `cmake -S . -B build -DGGML_CUDA=ON` 後再編譯。搬到新機器時，建議在目標主機重新編譯。
+
+本機實測版本為 `llama-server 1.1.1-dev`（`1579b02`）。可用 `llama-server --help` 確認支援 Unix socket、`--offline`、`--no-mmproj`、`--reasoning auto` 和 `--reasoning-format deepseek`。使用按需讀取的查表時還需要 `--load-mode mmap --lazy-mode on`。
 
 ### 啟動與使用
 
@@ -86,6 +88,16 @@ cmake --build build --target llama-server -j 4
 3. 選擇模型，輸入文字，按 Enter 送出，Shift + Enter 換行。回覆會逐段顯示，可停止生成、複製回答或開新對話。新舊對話都會隱藏網路來源、引用編號及推論統計。
 4. 點左上角的側欄圖示查看或收合紀錄。點標題可接續對話，點旁邊的「⋯」可重新命名或刪除。重新整理同一分頁會嘗試回到原本的帳號和對話。在其他裝置輸入同一帳號即可從清單開啟紀錄。
 5. 「推論設定」顯示運算模式與載入前的記憶體估算，可調整系統提示詞、溫度和每次回覆上限。每次最多附上最近 16 輪完整對話，含系統提示詞、新問題與搜尋摘要合計最多 32,000 字。實際容量也受模型上下文限制，過長時請縮短輸入或開新對話。
+
+### 思考與回覆上限
+
+載入後會透過 `/props` 確認對話模板能力。支援思考的模型在正式回答時開啟 `chat_template_kwargs.enable_thinking`，若支援強度則優先使用 `reasoning_effort=low`。思考時畫面顯示「正在思考」，開始回答後切換為「生成中」。伺服器會丟棄分開傳回的思考內容，只有回答會送到瀏覽器及寫入對話紀錄。
+
+預熱（4 tokens）、產生和重寫搜尋關鍵字（90 tokens，JSON schema）都明確關閉思考。自動搜尋模式可直接回答或呼叫搜尋工具，取得搜尋摘要後的正式回答也可思考。沒有思考功能的模型沿用原本的回覆上限。
+
+每次回答最多另給 1,024 個思考 tokens。伺服器透過 `/v1/chat/completions/input_tokens` 計算完整提示詞，包含模板、歷史、時鐘、工具與搜尋摘要。先保留使用者設定的 1–4,096 個回答 tokens、8 個結束思考的緩衝 tokens 和上下文末端一格，再依剩餘空間縮小 `reasoning_budget_tokens`。空間不足或無法計數時，該輪直接回答。
+
+思考額度用完時，llama.cpp 會結束思考並繼續作答。若整次生成只有思考而沒有回答，伺服器會關閉思考再試一次。由於 llama.cpp 的 `max_tokens` 包含思考，伺服器會依串流的 token 計數和 `/tokenize` 另外限制可見回答，提早結束思考也不會增加回覆上限。
 
 ### 回覆語言
 
@@ -121,7 +133,13 @@ cmake --build build --target llama-server -j 4
 
 預設由 llama.cpp 依裝置與可用顯存分配模型。顯存足夠時可把所有模型層放到 GPU，較大模型可讓 CPU 和 GPU 分攤。只有 CPU 時建議先選小型量化模型。每台伺服器同時處理一則推論，切換模型前會釋放舊模型，閒置約 10 分鐘或關閉伺服器時會結束自動啟動的推論程序。
 
-選單依 GGUF 總大小粗估容量，載入前再檢查一次。估算時會從可用 RAM 扣除 1/8（至少 1 GiB），每張 CUDA 顯卡扣除 1 GiB 顯存。其他後端只以 RAM 估算。偵測到 CUDA 顯存時使用 16,384 tokens 的上下文，其他情況使用 8,192。**估算不能保證避免記憶體不足（OOM）**，上下文快取、運算暫存及其他程序也會占用記憶體。載入失敗時，請優先確認版本支援所選架構，再試較小的模型。
+選單與載入前檢查都會從可用 RAM 扣除 1/8（至少 1 GiB），每張 CUDA 顯卡各扣除 1 GiB 顯存，再把餘額相加。其他後端只計 RAM。偵測到 CUDA 顯存時使用 16,384 tokens 的上下文，其他情況使用 8,192。
+
+一般模型以整組 GGUF 的檔案大小估算。對本機 llama.cpp 支援按需讀取的架構（`deepseek41`、`qwen4exp`、`gemma4`、`hy_v4_flash`），程式會讀取各分片的 GGUF 標頭，依實際維度和量化格式扣除 `per_layer_token_embd.weight` 的大小。其他權重、對齊填充和標頭仍計入。無法確認架構、格式或查表範圍時，保守採用整組大小。
+
+例如本機 DeepSeek V4.1-Flash Q8_0 共 9 片，合計 514.52 GB，扣除 208.90 GB 的查表後估計常駐 305.62 GB（284.6 GiB）。這類模型啟動時明確指定 `--load-mode mmap --lazy-mode on`，只在用到某一列時從磁碟讀取，建議放在 SSD。純 CPU 模式若扣除查表後才符合預算，會加上 `--no-repack`，避免載入期間另建大份重排權重。
+
+**估算不能保證避免記憶體不足（OOM）**，上下文快取、權重重排、運算暫存及其他程序也會占用記憶體。載入失敗時，請優先確認版本支援所選架構，再試較小的模型。
 
 以下環境變數可搭配 `start`、`restart` 或 `run`。只寫在命令前的設定適用於該次啟動，要長期沿用可放進主機的啟動腳本。
 
@@ -350,7 +368,7 @@ python3 -m unittest discover -s tests -p 'test_rooms.py'
 python3 tests/test_local_llm.py
 ```
 
-LOCAL LLM 的測試使用暫存目錄、模擬的 Unix socket 服務及搜尋結果，無需連網、下載模型或安裝 GPU。實機可在 `/local-llm` 輸入帳號，送出「請記住代號青松」，重新整理後問「剛才的代號是什麼？」，確認能恢復及接續對話。
+LOCAL LLM 的測試使用暫存目錄、小型 GGUF 分片、模擬的 Unix socket 服務及搜尋結果，涵蓋查表容量、載入參數、思考開關、回覆上限和紀錄內容，無需連網、下載模型或安裝 GPU。實機可在 `/local-llm` 輸入帳號，送出「請記住代號青松」，重新整理後問「剛才的代號是什麼？」，確認能恢復及接續對話。
 
 要檢查手機牌面、點將與重連，可再執行以下瀏覽器測試。測試使用 Puppeteer 與 Chromium。若已安裝在其他位置，可分別用 `GAME_PUPPETEER` 指向模組、`GAME_CHROME` 指向瀏覽器執行檔。
 

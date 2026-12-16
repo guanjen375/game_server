@@ -15,6 +15,7 @@ from functools import cached_property
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import llm_gguf
 import llm_language
 import llm_search
 
@@ -24,6 +25,9 @@ AUXILIARY = re.compile(r"mmproj|projector|embed|rerank|(?:^|[-_.])(bge|clip|ocr|
 IDLE_SECONDS = 600
 LOAD_TIMEOUT = 600
 GIB = 1024 ** 3
+THINKING_BUDGET = 1024
+# llama.cpp 在額度用盡時會先補完 UTF-8 字元、插入思考結束標記，這些也算生成 token。
+THINKING_OVERHEAD = 8
 
 
 class ChatError(Exception):
@@ -114,11 +118,11 @@ def discover(root):
                 name = name[:match.start()]
                 parts = [path.with_name(f"{name}-{i:05}-of-{count:05}{path.suffix}") for i in range(1, count + 1)]
             try:
-                sizes = [p.stat().st_size if p.is_file() and os.access(p, os.R_OK) else 0 for p in parts]
+                size, resident = llm_gguf.model_sizes(parts)
             except OSError:
                 continue
-            if all(sizes):
-                models.append({"id": key, "name": name, "bytes": sum(sizes)})
+            if size:
+                models.append({"id": key, "name": name, "bytes": size, "memory_bytes": resident})
     # 預熱與網頁共用同一排序，未指定時先選較小的文字模型。
     preferred = os.environ.get("LOCAL_LLM_DEFAULT_MODEL")
     return sorted(models, key=lambda m: (m["id"] != preferred,
@@ -149,8 +153,11 @@ def validate(data):
         messages = [{"role": "system", "content": system}, *messages]
     if sum(len(m["content"]) for m in messages) > 32000:
         raise ChatError(413, "對話太長，請縮短訊息或開新對話。")
+    # 預熱和搜尋規劃沿用此設定，只有 answer() 可以開啟思考。
     return {"model": "local", "messages": messages, "stream": True, "temperature": temperature,
-            "stream_options": {"include_usage": True}, "max_tokens": limit}
+            "stream_options": {"include_usage": True}, "max_tokens": limit,
+            "chat_template_kwargs": {"enable_thinking": False}, "reasoning_effort": "off",
+            "reasoning_budget_tokens": 0}
 
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -238,19 +245,87 @@ def search_keywords(path, question, previous_query, *, retry=False):
     return tool_query("".join(event.get("text", "") for event in completion(path, request)))
 
 
-def answer(path, request, **options):
-    with closing(completion(path, contextualize(request, **options))) as events:
+def _llama_json(path, endpoint, payload=None):
+    """只供本機能力與 token 數查詢。舊版沒有對應端點時不擴大回覆額度。"""
+    try:
+        with closing(LlamaConnection(path, 10)) as conn:
+            if payload is None:
+                conn.request("GET", endpoint)
+            else:
+                conn.request("POST", endpoint, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                if response.status == 200:
+                    result = json.load(response)
+                    if isinstance(result, dict):
+                        return result
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    return {}
+
+
+def thinking_config(path, context):
+    """每次載入查一次實際模板。只有 enable_thinking 的模板不傳強度。"""
+    props = _llama_json(path, "/props")
+    caps = props.get("chat_template_caps") or {}
+    levels = caps.get("reasoning_effort_levels") or []
+    if not (caps.get("supports_reasoning_effort") or levels or caps.get("supports_thinking")
+            or "enable_thinking" in (props.get("chat_template") or "")):
+        return None
+    effort = next((level for level in ("low", "minimal", "medium", "high", "xhigh", "max")
+                   if level in levels), None)
+    if not levels and caps.get("supports_reasoning_effort") and "low" not in (caps.get("reasoning_effort_rejected") or []):
+        effort = "low"
+    actual = (props.get("default_generation_settings") or {}).get("n_ctx")
+    return (min(context, actual) if type(actual) is int else context, effort)
+
+
+def thinking_request(path, reply, config):
+    context, effort = config
+    candidate = dict(reply, chat_template_kwargs={"enable_thinking": True}, reasoning_budget_tokens=THINKING_BUDGET)
+    if effort:
+        candidate["reasoning_effort"] = effort
+    else:
+        candidate.pop("reasoning_effort", None)
+    # 連同模板、工具、系統時間、搜尋摘要一起計數。保留完整回覆上限及上下文末端一格。
+    count = _llama_json(path, "/v1/chat/completions/input_tokens", candidate).get("input_tokens")
+    if type(count) is not int or count < 0:
+        return None
+    budget = min(THINKING_BUDGET, context - count - reply["max_tokens"] - THINKING_OVERHEAD - 1)
+    if budget <= 0:
+        return None
+    candidate.update(reasoning_budget_tokens=budget, timings_per_token=True,
+                     max_tokens=reply["max_tokens"] + budget + THINKING_OVERHEAD)
+    return candidate
+
+
+def answer(path, request, *, thinking=None, **options):
+    reply = contextualize(request, **options)
+    candidate = thinking_request(path, reply, thinking) if thinking else None
+    if candidate:
+        answered = False
+        with closing(completion(path, candidate, reply_limit=reply["max_tokens"])) as events:
+            for event in llm_language.answer_events(events, request):
+                if event.get("text", "").strip() or "tool_query" in event:
+                    answered = True
+                if event.get("done") and not answered:
+                    break
+                yield event
+            else:
+                return
+        # 例外模板若只生成思考就結束，關閉思考重試一次。空白輸出也不要寫入紀錄。
+        yield {"state": "generating", "reset": True}
+    with closing(completion(path, reply)) as events:
         yield from llm_language.answer_events(events, request)
 
 
-def automatic_query(path, request, question, previous_query):
+def automatic_query(path, request, question, previous_query, thinking=None):
     """一般對話照常串流並回傳 None。需要搜尋時，只回傳通過檢查的關鍵字。"""
     try:
         if llm_search.needs_search(question, previous_query):
             yield {"state": "planning"}
             return search_keywords(path, question, previous_query)
         yield {"state": "generating"}
-        for event in answer(path, request, auto=True):
+        for event in answer(path, request, auto=True, thinking=thinking):
             if "tool_query" in event:
                 return event["tool_query"]
             yield event
@@ -278,7 +353,37 @@ class ToolsUnsupported(Exception):
     pass
 
 
-def completion(path, request):
+class ReplyLimit:
+    """串流的 predicted_n 含思考及標記。只累計開始作答後的 token，不能用 SSE 行數代替。"""
+
+    def __init__(self, path, limit):
+        self.path, self.limit = path, limit
+        self.previous = None
+        self.used = 0
+
+    def take(self, text, position):
+        remaining = self.limit - self.used
+        count = position - self.previous if position and self.previous else None
+        self.previous = position
+        if count is None or count <= 0 or count > remaining:
+            # 第一段可能跨過隱藏的結束標記，單一字元也可能由多個 token 組成。
+            pieces = _llama_json(self.path, "/tokenize", {
+                "content": text, "add_special": False, "parse_special": False, "with_pieces": True,
+            }).get("tokens")
+            if not pieces:
+                raise ChatError(502, "無法確認回覆長度，請重試。")
+            count = len(pieces)
+            if count > remaining:
+                raw = bytearray()
+                for token in pieces[:remaining]:
+                    piece = token["piece"]
+                    raw.extend(piece.encode() if isinstance(piece, str) else piece)
+                text = raw.decode(errors="ignore")  # 不送出被切斷的 UTF-8 字元
+        self.used += min(count, remaining)
+        return text
+
+
+def completion(path, request, *, reply_limit=None):
     with closing(LlamaConnection(path, 180)) as conn:
         conn.request("POST", "/v1/chat/completions", json.dumps(request).encode(),
                      {"Content-Type": "application/json"})
@@ -291,6 +396,8 @@ def completion(path, request):
                 raise ChatError(502, "推論失敗，請重試或換一個模型。")
             result = {"done": True}
             tool, arguments = "", ""
+            limit = ReplyLimit(path, reply_limit) if reply_limit else None
+            next_thinking_update = 0
             for line in response:
                 if not line.startswith(b"data:"):
                     continue
@@ -309,6 +416,14 @@ def completion(path, request):
                 if event.get("choices"):
                     choice = event["choices"][0]
                     delta = choice["delta"]
+                    # --reasoning-format deepseek 把思考與答案分開。絕不轉送原始 delta。
+                    if delta.get("reasoning_content") or delta.get("reasoning") or delta.get("thinking"):
+                        # 長時間思考時仍定期寫出狀態，才能及早發現使用者停止生成。
+                        if time.monotonic() >= next_thinking_update:
+                            yield {"state": "thinking"}
+                            next_thinking_update = time.monotonic() + 2
+                        if limit:
+                            limit.previous = None
                     # llama.cpp 會將一次工具呼叫的 JSON 分成多段。僅允許一次固定的公開搜尋。
                     for call in delta.get("tool_calls") or []:
                         if "tools" not in request or call.get("index", 0) != 0:
@@ -318,12 +433,23 @@ def completion(path, request):
                         arguments += function.get("arguments") or ""
                     text = delta.get("content")
                     if text:
-                        yield {"text": text}
+                        next_thinking_update = 0
+                        if limit:
+                            timings = event.get("timings", {})
+                            text = limit.take(text, timings.get("predicted_n"))
+                        if text:
+                            yield {"text": text}
+                        if limit and limit.used >= limit.limit:
+                            result.update(truncated=True, tokens=limit.used, speed=timings.get("predicted_per_second"))
+                            if "prompt_n" in timings:
+                                result["input"] = timings["prompt_n"] + timings.get("cache_n", 0)
+                            yield result
+                            return
                     if choice.get("finish_reason") == "length":
                         result["truncated"] = True
                 if event.get("usage"):
                     result["input"] = event["usage"].get("prompt_tokens")
-                    result["tokens"] = event["usage"].get("completion_tokens")
+                    result["tokens"] = limit.used if limit else event["usage"].get("completion_tokens")
                     result["speed"] = event.get("timings", {}).get("predicted_per_second")
     raise ChatError(502, "模型連線中斷，請重試。")
 
@@ -345,6 +471,7 @@ class LocalLLM:
         self.warming = None
         self.cancel_warmup = False
         self.process = self.directory = self.model = None
+        self.thinking = None
         self.memory = None
         self.next_check = 0
         self.last_used = 0
@@ -372,7 +499,7 @@ class LocalLLM:
                     return {"models": [], "error": str(error)}
             memory = self.memory
         for item in models:
-            item["limited"] = memory["budget"] is not None and item["bytes"] > memory["budget"]
+            item["limited"] = memory["budget"] is not None and item["memory_bytes"] > memory["budget"]
         error = "可用記憶體不足，請換用較小的 GGUF 模型。" if all(m["limited"] for m in models) else None
         return {"models": models, "memory": memory, "error": error, "warmup": self.preheat,
                 "web_search": self.web_search}
@@ -388,6 +515,7 @@ class LocalLLM:
         if self.directory:
             self.directory.cleanup()
         self.process = self.directory = self.model = None
+        self.thinking = None
 
     def close(self):
         with self.lock:
@@ -399,18 +527,24 @@ class LocalLLM:
             if self.process and not self.busy and time.monotonic() - self.last_used >= IDLE_SECONDS:
                 self._stop()
 
-    def _start(self, model, size):
+    def _start(self, selected):
         self._stop()
+        model, size = selected["id"], selected["memory_bytes"]
         self.memory = capacity(self.binary, self.mode == "cpu")
-        if self.memory["budget"] is not None and size > self.memory["budget"]:
+        budget = self.memory["budget"]
+        if budget is not None and size > budget:
             raise ChatError(503, "目前記憶體不足，請釋放資源或改用較小的模型。")
         self.directory = tempfile.TemporaryDirectory(prefix="game-llm-")
         self.socket = str(Path(self.directory.name) / "llama.sock")
         device = ["--device", "none", "--gpu-layers", "0"] if self.mode == "cpu" else []
+        lazy = ["--load-mode", "mmap", "--lazy-mode", "on"] if size < selected["bytes"] else []
+        # 純 CPU 靠按需查表才放得下時，避免載入期間另外配置一份重排權重。
+        if lazy and self.memory["cpu"] and budget is not None and selected["bytes"] > budget:
+            lazy.append("--no-repack")
         self.process = subprocess.Popen(
             [self.binary, "--model", self.root / model, "--alias", "local", "--host", self.socket,
-             "--offline", "--no-webui", "--no-mmproj", "--reasoning", "off", "--parallel", "1",
-             "--ctx-size", str(self.memory["context"]), *device],
+             "--offline", "--no-webui", "--no-mmproj", "--reasoning", "auto", "--reasoning-format", "deepseek",
+             "--parallel", "1", "--ctx-size", str(self.memory["context"]), *device, *lazy],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.model = model
 
@@ -427,8 +561,10 @@ class LocalLLM:
                 with closing(LlamaConnection(self.socket, 2)) as conn:
                     conn.request("GET", "/health")
                     with conn.getresponse() as response:
-                        if response.status == 200:
-                            return
+                        ready = response.status == 200
+                if ready:
+                    self.thinking = thinking_config(self.socket, self.memory["context"])
+                    return
             except (OSError, http.client.HTTPException):
                 pass
             time.sleep(0.2)
@@ -492,7 +628,7 @@ class LocalLLM:
                         raise ChatError(429, "本機模型使用中，請稍後重試。")
                     if not ready:
                         try:
-                            self._start(model, selected["bytes"])
+                            self._start(selected)
                         except OSError as error:
                             self._stop()
                             raise ChatError(503, "無法啟動 llama-server，請檢查執行檔與權限。") from error
@@ -523,7 +659,7 @@ class LocalLLM:
             search_unavailable = False
             try:
                 if mode == "auto" and llm_search.allow_auto(question):
-                    query = yield from automatic_query(self.socket, request, question, previous_query)
+                    query = yield from automatic_query(self.socket, request, question, previous_query, self.thinking)
                     if query is None:  # 模型已直接回答。
                         return
                 if query:
@@ -539,7 +675,8 @@ class LocalLLM:
                     raise ChatError(502, str(error)) from error
                 search_unavailable = True
             yield {"state": "generating"}
-            for event in answer(self.socket, request, sources=sources, search_unavailable=search_unavailable):
+            for event in answer(self.socket, request, thinking=self.thinking, sources=sources,
+                                search_unavailable=search_unavailable):
                 if search_unavailable and event.get("done"):
                     event["search_unavailable"] = True
                 yield event

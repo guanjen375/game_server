@@ -64,7 +64,10 @@
                 updateNetwork();
                 model.replaceChildren();
                 for (const item of info.models) {
-                    const label = item.name + ' · ' + size(item.bytes) + (item.limited ? '（記憶體不足）' : '');
+                    const memoryLabel = item.memory_bytes < item.bytes
+                        ? '估計常駐 ' + size(item.memory_bytes) + '（檔案 ' + size(item.bytes) + '）'
+                        : size(item.bytes);
+                    const label = item.name + ' · ' + memoryLabel + (item.limited ? '（記憶體不足）' : '');
                     const option = new Option(label, item.id);
                     option.dataset.name = item.name;
                     option.disabled = item.limited;
@@ -229,7 +232,8 @@
                     status.textContent = '正在搜尋網路';
                 }
                 if (event.sources) sourceCount = event.sources.length;
-                if (event.state === 'generating') status.textContent = '正在思考';
+                if (event.state === 'generating') status.textContent = '正在準備回答';
+                if (event.state === 'thinking' && status.textContent !== '正在思考') status.textContent = '正在思考';
                 if (event.text) {
                     text += event.text;
                     if (sourceCount && text.includes('[')) {

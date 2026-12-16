@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -11,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import llm_gguf
 import llm_language
 import local_llm
 import open_server
@@ -25,21 +27,47 @@ if "--list-devices" in sys.argv:
     print("Available devices:\n  CUDA0: GPU (8192 MiB, 6144 MiB free)")
     sys.exit()
 
+thinking = sys.argv[sys.argv.index("--model") + 1].endswith("/thinking.gguf")
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
-        assert self.path == "/health"
+        assert self.path in ("/health", "/props")
         self.send_response(200)
         self.end_headers()
+        caps = {"supports_reasoning_effort": True, "reasoning_effort_levels": ["low", "high"]} if thinking else {}
+        self.wfile.write(json.dumps({"chat_template_caps": caps}).encode())
+
+    def chunk(self, delta, position):
+        event = {"choices": [{"delta": delta}], "timings": {"predicted_n": position, "prompt_n": 160, "cache_n": 40}}
+        self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
 
     def do_POST(self):
-        assert self.path == "/v1/chat/completions"
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.send_response(200)
         self.end_headers()
+        if self.path == "/tokenize":
+            assert request["with_pieces"] and not request["add_special"]
+            self.wfile.write(json.dumps({"tokens": [{"piece": c} for c in request["content"]]}).encode())
+            return
         content = request["messages"][-1]["content"]
+        if self.path == "/v1/chat/completions/input_tokens":
+            assert thinking and "系統時鐘" in content
+            self.wfile.write(json.dumps({"input_tokens": 16000 if "長對話" in content else 200}).encode())
+            return
+        assert self.path == "/v1/chat/completions"
+        enabled = request["chat_template_kwargs"]["enable_thinking"]
+        if enabled:
+            assert thinking and request["reasoning_effort"] == "low" and request["reasoning_budget_tokens"] > 0
+            self.chunk({"reasoning_content": "不得流出"}, 1)
+            self.chunk({"reasoning": "隱藏片段"}, 2)
+            if "只剩思考" in content:
+                self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
+                return
+        else:
+            assert request["reasoning_budget_tokens"] == 0 and request["reasoning_effort"] == "off"
         if request.get("tools") and "原生呼叫" in content:
             event = {"choices": [{"delta": {"content": "讓我先查詢。"}}]}
             self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
@@ -50,6 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b'data: [DONE]\n\n')
             return
         if "response_format" in request:
+            assert not enabled and request["max_tokens"] == 90
             query = "東京晴空塔高度" if "上次搜尋詞：台北101高度" in content else "台北101高度"
             if "馬刺" in content:
                 query = "馬刺 賽爾提克 戰績"
@@ -57,6 +86,12 @@ class Handler(BaseHTTPRequestHandler):
                 query = "user@example.com"
             event = {"choices": [{"delta": {"content": json.dumps({"query": query})}}]}
             self.wfile.write(("data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n").encode())
+            return
+        if enabled:
+            self.chunk({"content": "答", "reasoning_content": "內部推理"}, 4)
+            self.chunk({"content": "案是"}, 6)
+            self.chunk({"content": "四"}, 7)
+            self.wfile.write(b'data: {"usage":{"completion_tokens":8,"prompt_tokens":200},"choices":[]}\n\ndata: [DONE]\n\n')
             return
         for text in ("回覆", json.dumps(request)):
             event = {"choices": [{"delta": {"content": text}}]}
@@ -68,6 +103,27 @@ with UnixStreamServer(sys.argv[sys.argv.index("--host")+1], Handler) as server:
 '''
 
 CHAT = {"account": "001", "model": "sub/test.gguf", "messages": [{"role": "user", "content": "請回答"}]}
+
+
+def write_gguf(path, arch=None, *, table=False, kind=8):
+    """小型 GGUF v3。表的前後都有一般權重，Q8_0 表長 68 bytes，另有 28 bytes 填充。"""
+    def string(value):
+        return struct.pack("<Q", len(value)) + value
+
+    fields = [string(b"general.alignment") + struct.pack("<II", 4, 32),
+              string(b"tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, 2) + string(b"a") + string(b"b")]
+    if arch:
+        fields.append(string(b"general.architecture") + struct.pack("<I", 8) + string(arch))
+    tensors = []
+    if table:
+        for name, shape, dtype, offset in [(b"token_embd.weight", (4, 2), 0, 0),
+                                           (b"per_layer_token_embd.weight", (32, 2), kind, 32),
+                                           (b"blk.0.engram_kv.weight", (4, 2), 0, 128)]:
+            tensors.append(string(name) + struct.pack("<IQQIQ", 2, *shape, dtype, offset))
+    data = struct.pack("<4sIQQ", b"GGUF", 3, len(tensors), len(fields)) + b"".join(fields + tensors)
+    if table:
+        data += bytes(-len(data) % 32 + 160)
+    return path.write_bytes(data)
 
 
 class LocalLLMTest(unittest.TestCase):
@@ -125,6 +181,49 @@ class LocalLLMTest(unittest.TestCase):
         with patch.dict(os.environ, LOCAL_LLM_MODEL=CHAT["model"]):
             self.assertEqual(len(self.server.llm.info()["models"]), 1)
             self.assertEqual(self.chat(dict(CHAT, model="big-00001-of-00002.gguf"))[0], 400)
+
+    def test_lazy_tensor_in_later_shard_changes_both_capacity_checks(self):
+        first = self.models / "custom-00001-of-00002.gguf"
+        second = self.models / "custom-00002-of-00002.gguf"
+        total = write_gguf(first, b"deepseek41") + write_gguf(second, table=True)
+        budget = total - 68
+        memory = {"budget": budget, "context": 16384, "ram": budget, "vram": 0, "cpu": False}
+        with patch.object(local_llm, "capacity", return_value=memory) as check:
+            info = json.loads(self.request("/api/local-llm/models")[1])
+            model = next(m for m in info["models"] if m["id"] == first.name)
+            self.assertEqual((model["bytes"], model["memory_bytes"], model["limited"]), (total, budget, False))
+            check.return_value = dict(memory, budget=budget - 1)
+            self.assertEqual(self.chat(dict(CHAT, model=first.name))[0], 503)
+            self.assertIsNone(self.server.llm.process)
+            self.assertTrue(self.server.llm.info()["models"][1]["limited"])
+            self.server.llm.next_check = 0
+            check.return_value = memory
+            self.assertEqual(self.chat(dict(CHAT, model=first.name))[0], 200)
+            args = self.server.llm.process.args
+            self.assertEqual(args[args.index("--load-mode") + 1], "mmap")
+            self.assertEqual(args[args.index("--lazy-mode") + 1], "on")
+            self.assertNotIn("--no-repack", args)
+            self.server.llm.close()
+            with patch.dict(os.environ, LOCAL_LLM="cpu"):
+                self.server.llm = local_llm.LocalLLM()
+            check.return_value = dict(memory, cpu=True, context=8192)
+            self.assertEqual(self.chat(dict(CHAT, model=first.name))[0], 200)
+            self.assertIn("--no-repack", self.server.llm.process.args)
+
+    def test_lazy_sizes_use_actual_tensor_and_fall_back_for_other_or_incomplete_files(self):
+        path = self.models / "DeepSeek-V4.1-Flash-Q8_0.gguf"
+        for arch, kind, expected in [(b"qwen4exp", 8, 68), (b"deepseek41", 2, 36),
+                                     (b"gemma3n", 8, 0), (b"deepseek41", 999, 0)]:
+            with self.subTest(arch=arch, kind=kind):
+                size = write_gguf(path, arch, table=True, kind=kind)
+                self.assertEqual(llm_gguf.model_sizes([path]), (size, size - expected))
+        size = write_gguf(path, b"deepseek41", table=True)
+        self.assertEqual(llm_gguf.model_sizes([path]), (size, size - 68))
+        with path.open("r+b") as f:
+            f.truncate(size - 80)
+        self.assertEqual(llm_gguf.model_sizes([path]), (size - 80, size - 80))
+        path.write_bytes(b"GGUF\x03")
+        self.assertEqual(llm_gguf.model_sizes([path]), (5, 5))
 
     def test_lobby_tool_is_independent_of_rooms_recordings_and_bots(self):
         lobby = self.request("/")[1]
@@ -232,6 +331,8 @@ class LocalLLMTest(unittest.TestCase):
         self.assertTrue(forwarded["messages"][-1]["content"].endswith(messages[-1]["content"]))
         self.assertIn("UTC+8", forwarded["messages"][-1]["content"])
         self.assertEqual((forwarded["temperature"], forwarded["max_tokens"]), (0, 12))
+        self.assertFalse(forwarded["chat_template_kwargs"]["enable_thinking"])
+        self.assertNotIn({"state": "thinking"}, events)
         self.assertEqual(forwarded["tools"], [local_llm.llm_search.TOOL])
         self.assertEqual(events[-1]["tokens"], 2)
         llm = self.server.llm
@@ -245,6 +346,116 @@ class LocalLLMTest(unittest.TestCase):
         llm.reap()
         self.assertIsNone(llm.process)
         self.assertFalse(self.server.data_dir.exists())
+
+    def test_thinking_template_toggle_only_and_context_counting(self):
+        props = {"chat_template": "{% if enable_thinking %}", "default_generation_settings": {"n_ctx": 8192}}
+        with patch.object(local_llm, "_llama_json", return_value=props):
+            config = local_llm.thinking_config("socket", 16384)
+        self.assertEqual(config, (8192, None))
+        reply = local_llm.contextualize(local_llm.validate(CHAT), auto=True)
+        with patch.object(local_llm, "_llama_json", return_value={"input_tokens": 4000}) as count:
+            request = local_llm.thinking_request("socket", reply, config)
+            self.assertEqual(count.call_args.args[1], "/v1/chat/completions/input_tokens")
+            self.assertEqual(count.call_args.args[2]["tools"], reply["tools"])
+            self.assertNotIn("reasoning_effort", request)
+            self.assertTrue(request["chat_template_kwargs"]["enable_thinking"])
+            self.assertEqual(request["max_tokens"] + 4000, 8191)
+            self.assertEqual(request["reasoning_budget_tokens"], 8191 - 4000 - 4096 - local_llm.THINKING_OVERHEAD)
+            for value in ({}, {"input_tokens": -1}, {"input_tokens": 4096}):
+                count.return_value = value
+                self.assertIsNone(local_llm.thinking_request("socket", reply, config))
+        self.assertFalse(reply["chat_template_kwargs"]["enable_thinking"])
+        self.assertEqual(reply["max_tokens"], 4096)
+
+    def test_thinking_is_private_and_does_not_use_visible_limit(self):
+        (self.models / "thinking.gguf").write_bytes(b"GGUF")
+        data = dict(CHAT, model="thinking.gguf", max_tokens=3, web_mode="off",
+                    reasoning_effort="high", reasoning_budget_tokens=99999)
+        with patch.object(local_llm, "completion", wraps=local_llm.completion) as complete:
+            self.server.llm.warmup(data["model"])
+            args = self.server.llm.process.args
+            self.assertEqual(args[args.index("--reasoning") + 1], "auto")
+            self.assertEqual(args[args.index("--reasoning-format") + 1], "deepseek")
+            self.assertNotIn("--lazy-mode", args)
+            status, body = self.chat(data)
+            self.assertEqual(status, 200)
+            warm, reply = [call.args[1] for call in complete.call_args_list]
+            self.assertEqual((warm["max_tokens"], warm["reasoning_effort"], warm["reasoning_budget_tokens"]),
+                             (4, "off", 0))
+            self.assertFalse(warm["chat_template_kwargs"]["enable_thinking"])
+            self.assertTrue(reply["chat_template_kwargs"]["enable_thinking"])
+            self.assertEqual(reply["reasoning_effort"], "low")
+            self.assertEqual(reply["reasoning_budget_tokens"], local_llm.THINKING_BUDGET)
+            self.assertGreater(reply["max_tokens"], local_llm.THINKING_BUDGET + 3)
+        events = [json.loads(line) for line in body.splitlines()]
+        self.assertEqual([e["state"] for e in events if "state" in e], ["generating", "thinking"])
+        self.assertEqual("".join(e.get("text", "") for e in events), "答案是")
+        self.assertEqual(events[-1]["input"], 200)
+        self.assertEqual(events[-1]["tokens"], 3)
+        self.assertTrue(events[-1]["truncated"])
+        saved = self.history("open", conversation=events[-1]["conversation"]["id"])[1]
+        self.assertEqual(saved["turns"][0]["answer"], "答案是")
+        for secret in ("不得流出", "隱藏片段", "內部推理", "reasoning_content"):
+            self.assertNotIn(secret, body + str(saved))
+        self.assertFalse(self.server.llm.busy)
+        # 切換到無思考模板，不沿用上一個模型的能力。
+        body = self.chat(dict(CHAT, max_tokens=3))[1]
+        self.assertNotIn('"state": "thinking"', body)
+        self.assertEqual(json.loads(json.loads(body.splitlines()[-2])["text"])["max_tokens"], 3)
+
+    def test_thinking_on_direct_auto_search_and_rewrite_paths(self):
+        (self.models / "thinking.gguf").write_bytes(b"GGUF")
+        source = {"title": "範例", "url": "https://example.com", "snippet": "摘要"}
+        with patch.object(local_llm.llm_search, "search", return_value=[source]), \
+                patch.object(local_llm, "completion", wraps=local_llm.completion) as complete:
+            for question, modes in [("問候", [True]), ("幫我查台北101", [False, True]),
+                                    ("原生呼叫過長", [True, False, True])]:
+                complete.reset_mock()
+                body = self.chat(dict(CHAT, model="thinking.gguf",
+                                      messages=[{"role": "user", "content": question}]))[1]
+                requests = [call.args[1] for call in complete.call_args_list]
+                self.assertEqual([r["chat_template_kwargs"]["enable_thinking"] for r in requests], modes)
+                for request in requests:
+                    if "response_format" in request:
+                        self.assertEqual((request["max_tokens"], request["reasoning_budget_tokens"]), (90, 0))
+                events = [json.loads(line) for line in body.splitlines()]
+                self.assertIn({"state": "thinking"}, events)
+                self.assertNotIn("不得流出", body)
+                self.assertEqual(events[-1]["tokens"], 4)
+                self.assertNotIn("truncated", events[-1])
+                saved = self.history("open", conversation=events[-1]["conversation"]["id"])[1]
+                self.assertEqual(saved["turns"][0]["answer"], "答案是四")
+
+    def test_thinking_reserves_context_and_retries_empty_answer_only_once(self):
+        (self.models / "thinking.gguf").write_bytes(b"GGUF")
+        with patch.object(local_llm, "completion", wraps=local_llm.completion) as complete:
+            def ask(content, limit):
+                complete.reset_mock()
+                return self.chat(dict(CHAT, model="thinking.gguf", max_tokens=limit, web_mode="off",
+                                      messages=[{"role": "user", "content": content}]))[1]
+
+            ask("長對話", 256)
+            reply = complete.call_args.args[1]
+            self.assertTrue(0 < reply["reasoning_budget_tokens"] < local_llm.THINKING_BUDGET)
+            self.assertLess(reply["max_tokens"] + 16000, 16384)
+            self.assertGreaterEqual(reply["max_tokens"] - reply["reasoning_budget_tokens"], 256)
+            ask("長對話", 384)
+            reply = complete.call_args.args[1]
+            self.assertEqual((reply["reasoning_budget_tokens"], reply["max_tokens"]), (0, 384))
+            body = ask("只剩思考", 8)
+            first, retry = [call.args[1] for call in complete.call_args_list]
+            self.assertEqual((first["reasoning_effort"], retry["reasoning_effort"]), ("low", "off"))
+            self.assertEqual(retry["max_tokens"], 8)
+            self.assertNotIn("不得流出", body)
+            self.assertEqual(body.count('"done": true'), 1)
+            self.assertIn("回覆", body)
+
+    def test_merged_chunk_clips_at_token_not_character_boundary(self):
+        limit = local_llm.ReplyLimit("socket", 2)
+        pieces = [{"piece": "你好"}, {"piece": [240, 159]}, {"piece": [140, 149]}]
+        with patch.object(local_llm, "_llama_json", return_value={"tokens": pieces}):
+            self.assertEqual(limit.take("你好🌕", 15), "你好")
+        self.assertEqual(limit.used, 2)
 
     def test_concurrent_inference_is_refused_and_aborted_load_is_cleaned_up(self):
         llm = self.server.llm
