@@ -432,8 +432,11 @@ async function undoFromMenu(page) {
 
 async function checkUndo(page) {
     const result = await page.evaluate(() => {
+        const sent = game.match.events.find(e => e.kind === 'transmit');
+        game.intervals.set(sent.id, 1.3);
         game.undo();
         const match = game.match;
+        const staleInterval = game.intervals.has(sent.id);
         const current = { version: match.rulesVersion, players: match.players.length, turn: match.prompt.seat, sends: match.events.filter((e) => e.kind === 'transmit').length };
         const v82 = new Fengsheng.Match(match.players.map(({ name, ai }) => ({ name, ai })), 619, 82, null);
         game.refresh(v82.view(0), true);
@@ -455,12 +458,13 @@ async function checkUndo(page) {
         game.choose({ key: 'send/80' });
         game.undo();
         return {
-            current, card, previousRules, oldSixTiming, oldSixRulesHidden, legacy: JSON.stringify(game.match.record()) === JSON.stringify(record),
+            current, card, staleInterval, previousRules, oldSixTiming, oldSixRulesHidden, legacy: JSON.stringify(game.match.record()) === JSON.stringify(record),
             restored: game.match.cardSummary(80), oldSeats: document.querySelectorAll('.seat').length,
             deck: document.getElementById('deckRules').textContent
         };
     });
     assert.deepEqual(result.current, { version: currentRulesVersion, players: 8, turn: 0, sends: 0 });
+    assert.equal(result.staleInterval, false);
     assert.match(result.previousRules[0], /全副 58 張/);
     assert.match(result.previousRules[1], /共 12 張/);
     assert.match(result.previousRules[2], /放黑後摸三張牌/);
@@ -1041,7 +1045,7 @@ async function checkDirectSendAndSwap(page) {
 }
 
 async function checkBladeSeal(page) {
-    const { direct, swap, lure, intercept } = await page.evaluate(() => {
+    const { direct, swap, lure, intercept, responder } = await page.evaluate(() => {
         window.startSoloFixture();
         game.choose({ hero: '刀鋒' });
         game.clearPlayback();
@@ -1050,10 +1054,13 @@ async function checkBladeSeal(page) {
         const direct = card('直達情報'), swap = card('調包'), lure = card('調虎離山'), intercept = card('截獲');
         g.players.forEach(p => { p.hand = []; });
         g.players[0].hand = [direct];
-        g.players[2].hand = [swap, lure, intercept];
+        // Use a second human for the response UI. BOT prompts are private since v87.
+        const responder = g.players.find(p => p.i > 1 && p.role !== '打醬油');
+        responder.ai = false;
+        responder.hand = [swap, lure, intercept];
         g.prompt.options = g.buildPlayOptions(g.players[0]);
         game.refresh(g.view(0), true);
-        return { direct, swap, lure, intercept };
+        return { direct, swap, lure, intercept, responder: responder.i };
     });
     const handCard = id => '#hand [data-card="' + id + '"]';
     await page.click(handCard(direct));
@@ -1062,12 +1069,12 @@ async function checkBladeSeal(page) {
     assert.deepEqual(await page.$$eval('#actions [data-choice]', els => els.map(el => el.dataset.choice)), ['seal', 'unlocked', 'cancel']);
     assert.equal(await page.$eval('#actions [data-choice="seal"]', el => el.textContent), '下達密令');
     await page.click('#actions [data-choice="seal"]');
-    await page.evaluate(() => {
+    await page.evaluate(seat => {
         game.clearPlayback();
-        game.seat = 2;
-        game.refresh(game.match.view(2), true);
+        game.seat = seat;
+        game.refresh(game.match.view(seat), true);
         clearTimeout(game.botTimer);
-    });
+    }, responder);
     assert.match(await page.$eval('#transitPanel', el => el.innerText), /【密令】不可拒收，可截獲/);
     assert.match(await page.$eval('#transitPanel', el => el.innerText), /暗牌/);
     for (const id of [swap, lure]) {
@@ -1861,6 +1868,55 @@ async function checkFastForward(page) {
     await checkDurations(page, 5);
 }
 
+async function checkPrivateContest(page) {
+    const result = await page.evaluate(async () => {
+        window.startSoloFixture(87);
+        const g = game.match;
+        g.move(0, { showAllFactions: false });
+        g.move(0, { hero: '老鬼' });
+        for (const p of g.players) p.hand = [];
+        g.players[0].hand = [21];
+        g.players[1].intel = [3, 4];
+        // The two blue allies pass. The independent in the earlier seat then stops the third.
+        for (const i of [2, 4, 6]) {
+            g.players[i].hand = [26 + i];
+            g.players[i].probeResults.set(1, { role: g.players[1].role });
+        }
+        g.driver = g.transmitIntel(g.players[0], 21);
+        g.resume();
+        g.move(1, { key: 'accept' });
+        const frames = [], refresh = game.refresh;
+        game.fastForward = true;
+        try {
+            game.refresh = function (v) {
+                refresh.call(this, v);
+                if (v.phase === '爭奪') frames.push({
+                    turn: v.turn, highlighted: !!document.querySelector('.seat.responding'),
+                    timed: !document.getElementById('actionInterval').hidden,
+                    caption: document.getElementById('decision').textContent
+                });
+            };
+            game.refresh(g.view(0));
+            for (let i = 0; g.prompt && i < 60; i++) await new Promise(requestAnimationFrame);
+            const rows = game.historyEvents().filter(e => e.phase === '爭奪' || e.kind === 'intel');
+            return { frames, steps: rows.map(e => e.kind), stamps: rows.map(e => game.historyStamp(e)),
+                passes: g.actions.filter(a => a.key === 'pass').length };
+        } finally {
+            delete game.refresh;
+            game.fastForward = false;
+        }
+    });
+    assert.ok(result.passes >= 4);
+    assert.deepEqual(result.steps, ['intel', 'card', 'acceptIntent']);
+    assert.equal(result.frames.length, 2);
+    for (const frame of result.frames) {
+        assert.deepEqual(frame.turn, []);
+        assert.ok(!frame.highlighted && !frame.timed);
+        assert.doesNotMatch(frame.caption, /黑玫瑰|譯電員|六姐|打醬油/);
+    }
+    for (const stamp of result.stamps) assert.doesNotMatch(stamp, /秒/);
+}
+
 async function checkRoomPlayback(frame) {
     await frame.waitForFunction(() => game.boardReady && !game.running);
     await frame.click('#predictionBtn');
@@ -2313,6 +2369,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkDurations(b, 5);
         await b.click('#rulesDialog [data-close]');
         await checkFastForward(b);
+        await checkPrivateContest(b);
         await b.click('#rulesBtn');
         await b.select('#majorActionSeconds', '4');
         await b.click('#rulesDialog [data-close]');

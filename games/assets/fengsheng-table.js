@@ -698,6 +698,8 @@
                 $('priorDeliveryRules').hidden = version >= 7;
                 $('lockedDeliveryRules').hidden = version < 5 || version >= 7;
                 $('receiptSteps').hidden = version < 7;
+                $('contestOrderRule').textContent = version >= 87 ?
+                    '從待收人起，真人依逆時針順序出牌或略過。真人都略過後由 BOT 回應。' : '從待收人起逆時針輪流出牌或略過。';
                 $('sealedDirectRule').hidden = version < 38;
                 $('intelVisibilityRules').hidden = version < 7;
                 $('inspectIntelRule').textContent = version >= 46 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合第一次查看時，指定一名其他存活角色並隨機抽取他的一張手牌。' :
@@ -910,6 +912,11 @@
             if ($('detailDialog')?.open) $('detailDialog').close();
             const record = this.match.record();
             this.match = F.Match.replay({ ...record, actions: record.actions.slice(0, targetLen) });
+            if (this.match.rulesVersion >= 87) {
+                // Reused event IDs must not put an old interval on a new contest.
+                for (const id of this.intervals.keys()) if (id > this.match.sequence) this.intervals.delete(id);
+                this.lastShownAt = null;
+            }
             if (wasOver) window.GameRecorder?.reopen?.();
             this.lastId = 0;
             this.refresh(this.match.view(0), true);
@@ -937,7 +944,11 @@
             const g = this.match;
             this.botTimer = setTimeout(() => {
                 if (this.match !== g || this.showingEvent || !g.prompt || g.prompt.seat === 0) return;
-                g.move(g.prompt.seat, g.bot());
+                // No timer, table refresh or seat highlight for each private pass.
+                const before = g.sequence;
+                do {
+                    if (!g.move(g.prompt.seat, g.bot())) return;
+                } while (g.botContestPending && g.sequence === before);
                 this.refresh(g.view(0));
             }, 0);
         }
@@ -1129,9 +1140,11 @@
 
         present(e) {
             const now = performance.now();
-            if (this.lastShownAt != null && (!this.reviewing || !this.intervals.has(e.id)))
+            // The elapsed time either side of a contest includes private polling.
+            const contest = this.rulesVersion >= 87 && e.phase === '爭奪';
+            if (!contest && this.lastShownAt != null && (!this.reviewing || !this.intervals.has(e.id)))
                 this.intervals.set(e.id, (now - this.lastShownAt) / 1000);
-            this.lastShownAt = now;
+            this.lastShownAt = contest ? null : now;
             this.presentedId = e.id;
             this.renderInterval(e);
             this.renderPlaybackTools();

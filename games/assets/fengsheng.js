@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 86;
+    const currentRulesVersion = 87;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -446,6 +446,10 @@
             this.resume();
         }
 
+        get botContestPending() {
+            return this.rulesVersion >= 87 && this.phase === '爭奪' && !!this.prompt && this.players[this.prompt.seat].ai;
+        }
+
         move(seat, m) {
             if (!m || typeof m !== 'object' || this.winner) return false;
             if (this.phase === '選將' && !this.driver) {
@@ -465,7 +469,8 @@
             if (!this.prompt || seat !== this.prompt.seat) return false;
             if (!this.prompt.options.some((o) => o.key === m.key)) return false;
             this.actions.push({ seat, key: m.key });
-            this.serial++;
+            // Keep passes in the private replay, out of decision IDs and BOT tie breaks.
+            if (m.key !== 'pass' || !this.botContestPending) this.serial++;
             this.resume(m.key);
             return true;
         }
@@ -3534,6 +3539,21 @@
                 const knownTo = colorIsPublic ? route.map((q) => q.i) : [];
                 const outcomes = this.routeOutcomes(p, p, delivery, route, knownTo);
                 values = this.routeValues(p, p, outcomes);
+                if (this.rulesVersion >= 87 && p.ai && this.isBlocker(p)) {
+                    // The first reader can always claim it. For later seats use
+                    // the forecast, including refusals and the end of a locked route.
+                    const odds = this.roleProbs(p);
+                    for (const i of [0, 1]) {
+                        let risk = 0;
+                        for (const { player, chance } of outcomes) {
+                            if (player === p || this.intelCount(player, colors[i]) !== 1) continue;
+                            risk += (player === route[0] ? 1 : chance[i]) * (1 - odds[player.i].打醬油);
+                        }
+                        // A second card costs more than a mission completion or
+                        // a refill incentive, but less than a visible third.
+                        values[i] -= 60 * Math.min(1, risk);
+                    }
+                }
                 if (this.rulesVersion >= 8 && delivery === '密電') {
                     // The sender suffers the full black intel even after five refusals.
                     values[2] = outcomes.reduce((sum, { player, chance }) =>
@@ -3755,6 +3775,14 @@
                 this.transitColor(tr, viewer.i) === '黑' && this.blackAttackPriority(viewer, this.players[tr.holder]) &&
                 !(actionLabel === '截獲' && this.oneFromWin(actor, viewer.role, '黑'))) return -this.blackIntelHarm(0, 2);
             const change = this.transitActionChanges(viewer, actor, actionLabel, knowsColor);
+            if (this.rulesVersion >= 87 && viewer === actor && actor.ai && this.isBlocker(actor) && actionLabel === '截獲') {
+                // Remove the private collection incentive before averaging a
+                // face-down card. Keep the existing cost of letting a rival win.
+                for (const i of [0, 1]) {
+                    const gain = this.independentReceiptValue(actor, colors[i], false);
+                    if (gain > 0) change[i] = this.rivalFinishChance(actor, this.players[tr.holder], colors[i]) ? change[i] - gain : 0;
+                }
+            }
             if (knowsColor) return change[colors.indexOf(this.cards[tr.cardId].color)];
             return this.blindTransitActionValue(viewer, actionLabel, change);
         }
@@ -7216,6 +7244,16 @@
             yield* this.autoQuickDecrypt(holder, tr);
         }
 
+        contestOrder(first) {
+            const seats = this.orderFrom(first, 1);
+            if (this.rulesVersion < 87) return seats;
+            // A BOT acting after a human who is later in seat order would
+            // identify itself. Take all human decisions before polling BOTs.
+            // Only the scheduler sees the groups. Each retains circular order.
+            const priority = p => !p.ai ? 0 : p.role === soyRole ? 2 : 1;
+            return seats.sort((a, b) => priority(a) - priority(b));
+        }
+
         *contestIntel(tr) {
             this.phase = '爭奪';
             const holder = this.players[tr.holder];
@@ -7223,7 +7261,7 @@
             let first = holder.i;
             while (this.transit === tr && !this.winner) {
                 let played = false;
-                for (const p of this.orderFrom(first, 1)) {
+                for (const p of this.contestOrder(first)) {
                     const opts = this.responseOptions(p, [receipt], tr);
                     if (this.rulesVersion >= 12 && p.i === this.turn) {
                         const snipe = this.sniperOption(p);
@@ -8502,7 +8540,7 @@
                 ? this.draftSeat >= 0
                     ? [this.draftSeat]
                     : []
-                : this.prompt && !this.winner
+                : this.prompt && !this.winner && !this.botContestPending
                   ? [this.prompt.seat]
                   : [];
             const myTurn = turn.includes(seat);

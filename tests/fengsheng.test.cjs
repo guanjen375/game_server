@@ -13167,9 +13167,9 @@ test('v82 even a private probe of another independent never creates an ally or a
     }
 });
 
-test('v82 red and blue predictions, sends and contests can run without reading other live roles or mission progress', () => {
-    for (const seat of [1, 2]) {
-        const g = missionTable('老槍'), actor = g.players[seat], holder = g.players[4];
+test('red and blue predictions, sends and contests can run without reading other live roles or mission progress', () => {
+    for (const version of [82, 87]) for (const seat of [1, 2]) {
+        const g = missionTable('老槍', version), actor = g.players[seat], holder = g.players[4];
         g.turn = seat;
         actor.hand = [0, 3, 6, 26, 46, 55];
         holder.intel = [1, 2];
@@ -13192,7 +13192,8 @@ test('v82 red and blue predictions, sends and contests can run without reading o
 
 test('independents intercept a winning third for either faction even when it cannot advance a mission', () => {
     for (const [version, completed, heroes] of [
-        [82, true, independentHeroes], [84, true, independentHeroes], [84, false, ['老槍', '譯電員', '情報處長']]
+        [82, true, independentHeroes], [84, true, independentHeroes], [84, false, ['老槍', '譯電員', '情報處長']],
+        [87, true, independentHeroes], [87, false, ['老槍', '譯電員', '情報處長']]
     ]) for (const hero of heroes) {
         for (const [seat, intel, cardId] of [[1, [0, 1], 2], [2, [3, 4], 5]]) {
             const g = missionTable(hero, version), actor = g.players[4], holder = g.players[seat];
@@ -13509,5 +13510,178 @@ test('v83 and v84 replay the same initial 老槍 and 譯電員 seats under their
         assert.deepEqual(replay.completedMissions, g.completedMissions);
         assert.deepEqual(replay.events, g.events);
         assert.deepEqual(replay.view(0), g.view(0));
+    }
+});
+
+function contestText(g, holder, cardId) {
+    g.transit = { sender: 3, holder, intended: holder, cardId, delivery: '文本', dir: 1,
+        knownTo: [3], faceUp: true, visited: new Set(), colorClues: [], receiptClues: [] };
+    beginEffect(g, g.contestIntel(g.transit));
+}
+
+test('v87 gives faction defenders the first play and still stops either third after they pass', () => {
+    for (const [holder, defender, card, pair] of [[1, 6, 18, [0, 1]], [2, 5, 21, [3, 4]]]) {
+        for (const version of [86, 87]) {
+            const g = missionTable('老金', version), jin = g.players[4];
+            g.players[holder].intel = pair;
+            jin.hand = [28];
+            g.players[defender].hand = [29];
+            contestText(g, holder, card);
+            assert.equal(g.prompt.seat, version === 86 ? jin.i : defender);
+            if (version === 87) {
+                assert.equal(g.bot().key, 'intercept/29');
+                choose(g, g.players[defender], 'pass');
+                assert.equal(g.prompt.seat, jin.i);
+            }
+            assert.equal(g.bot().key, 'intercept/28');
+            choose(g, jin, g.bot().key);
+            assert.equal(g.transit.holder, jin.i);
+        }
+    }
+});
+
+test('v87 restarts faction priority after a swap and preserves circular order within each group', () => {
+    const g = missionTable('老金', 87);
+    for (const i of [1, 4, 6, 7]) g.players[i].hand = [25 + i];
+    g.players[5].hand = [56];
+    contestText(g, 2, 21);
+    choose(g, g.players[5], 'swap/56');
+    for (const i of [6, 1, 7, 4]) choose(g, g.players[i], 'pass');
+    assert.equal(g.prompt, null);
+    assert.deepEqual(g.events.map(e => e.kind), ['swap']);
+});
+
+test('v87 private passes expose no turn, decision number, report or evidence to other seats', () => {
+    const g = missionTable('老金', 87);
+    const [human, red, blue] = g.players;
+    human.showAllFactions = false;
+    for (const clue of g.publicClues) clue.confirmed = null;
+    for (const i of [0, 4, 5, 7]) g.players[i].hand = [26 + i];
+    contestText(g, 2, 21);
+    // Seat 0 is later in circular order than every BOT with an answer.
+    assert.deepEqual(g.view(0).turn, [0]);
+    choose(g, human, 'pass');
+    const before = structuredClone(g.view(0));
+    const beliefs = [red, blue].map(p => g.roleProbs(p, false));
+    const serial = g.serial;
+    assert.deepEqual(before.turn, []);
+    assert.equal(before.decision, null);
+    assert.equal(before.prompt, '');
+    assert.deepEqual(before.options, []);
+    for (const i of [5, 4, 7]) {
+        assert.equal(g.prompt.seat, i);
+        assert.deepEqual(g.view(0), before);
+        assert.deepEqual([red, blue].map(p => g.roleProbs(p, false)), beliefs);
+        choose(g, g.players[i], 'pass');
+    }
+    assert.equal(g.serial, serial);
+    assert.equal(g.prompt, null);
+    assert.deepEqual(g.events, []);
+});
+
+test('v87 老金 waits for missing mission colors to arrive instead of stealing a first or second text', () => {
+    for (const [holder, card, own, other] of [[1, 18, 0, 3], [2, 21, 3, 0]]) {
+        for (const version of [86, 87]) for (const count of [0, 1]) {
+            const g = missionTable('老金', version), jin = g.players[4];
+            jin.intel = [other];
+            jin.usedQizu = true;
+            jin.hand = [28, 29, 30];
+            g.players[holder].intel = count ? [own] : [];
+            assert.ok(g.valuesMissionColor(jin, g.cards[card].color));
+            contestText(g, holder, card);
+            assert.equal(g.prompt.seat, jin.i);
+            if (version === 86) assert.match(g.bot().key, /^intercept\//);
+            else {
+                assert.equal(g.bot().key, 'pass');
+                choose(g, jin, 'pass');
+                g.transit.holder = jin.i;
+                beginEffect(g, g.decideTransitStop(g.transit, g.players[3]));
+                assert.equal(g.prompt.seat, jin.i);
+                assert.equal(g.bot().key, 'accept');
+            }
+        }
+    }
+});
+
+test('v87 a blind intercept cannot use the actual card and a known black keeps its old score', () => {
+    const scores = [];
+    for (const version of [86, 87]) {
+        const g = missionTable('老金', version), jin = g.players[4];
+        jin.intel = [0];
+        jin.usedQizu = true;
+        jin.hand = [28, 29, 30];
+        g.transit = { sender: 3, holder: 2, intended: 2, directTarget: 2, cardId: 3, delivery: '直達',
+            knownTo: [3], faceUp: false, forced: true, visited: new Set() };
+        beginEffect(g, g.contestIntel(g.transit));
+        const impact = () => g.transitActionValue(jin, jin, '截獲');
+        const blind = impact();
+        g.transit.cardId = 6;
+        assert.equal(impact(), blind);
+        g.transit.knownTo.push(jin.i);
+        scores.push({ blind, black: impact() });
+    }
+    assert.ok(scores[1].blind < scores[0].blind);
+    assert.equal(scores[1].black, scores[0].black);
+});
+
+test('v87 independent sends avoid a second true intel by changing cards or direct recipients', () => {
+    for (const version of [86, 87]) for (const [text, first] of [[18, 0], [21, 3]]) {
+        const g = missionTable('老金', version), jin = g.players[4], next = g.players[5];
+        next.intel = [first];
+        next.hand = [13, 14, 15, 7];
+        const send = hand => {
+            jin.hand = hand;
+            g.prompt = { seat: jin.i, options: g.buildPlayOptions(jin).filter(o => o.mode === 'send') };
+            return g.bot().key;
+        };
+        assert.equal(send([text, 6]), 'send/' + (version === 86 ? text : 6));
+        assert.equal(send([text]), 'send/' + text);
+        jin.hand = [first + 1];
+        const target = q => g.directSendTargetScore(jin, q, first + 1);
+        if (version === 87) assert.ok(target(g.players[6]) > target(next));
+    }
+});
+
+test('v87 prices a later second on the predicted route without reading hidden camps or changing contest values', () => {
+    const rows = [86, 87].map(version => {
+        const g = missionTable('老金', version), jin = g.players[4], later = g.players[6];
+        jin.hand = [4, 27, 56];
+        later.intel = [3];
+        for (const p of g.players) {
+            g.publicClues[p.i].confirmed = null;
+            if (p !== jin) Object.defineProperty(p, 'role', { get() { assert.fail('read a hidden camp'); } });
+        }
+        const send = g.ringSendScore(jin, 27);
+        const riskFree = g.directSendTargetScore(jin, g.players[5], 4);
+        g.phase = '爭奪';
+        g.transit = { sender: 3, holder: later.i, intended: later.i, cardId: 21, delivery: '文本',
+            dir: 1, knownTo: [3], faceUp: true, visited: new Set(), colorClues: [] };
+        return { send, riskFree, lure: g.transitActionValue(jin, jin, '調虎離山'), swap: g.swapValue(jin, g.transit, 56) };
+    });
+    assert.ok(rows[1].send < rows[0].send);
+    for (const key of ['riskFree', 'lure', 'swap']) assert.equal(rows[1][key], rows[0][key]);
+});
+
+test('v86 and v87 replay and rewind a human decision during a contest with the original BOT order', () => {
+    for (const version of [86, 87]) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, 8700, version, null);
+        assert.ok(g.move(0, { hero: '小馬哥' }));
+        let checkpoint;
+        while (g.prompt && !g.winner && g.actions.length < 2000) {
+            if (!checkpoint && g.phase === '爭奪' && !g.prompt.seat)
+                checkpoint = { length: g.actions.length, view: structuredClone(g.view(0)), move: g.bot() };
+            assert.ok(g.move(g.prompt.seat, g.bot()));
+        }
+        assert.ok(g.winner && checkpoint);
+        if (version === 86) assert.deepEqual([g.actions.length, g.rng], [610, 1394213193]);
+        const record = JSON.parse(JSON.stringify(g.record()));
+        const rewind = Match.replay({ ...record, actions: record.actions.slice(0, checkpoint.length) });
+        assert.deepEqual(rewind.view(0), checkpoint.view);
+        assert.deepEqual(rewind.bot(), checkpoint.move);
+        const replay = Match.replay(record);
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.equal(replay.serial, g.serial);
     }
 });
