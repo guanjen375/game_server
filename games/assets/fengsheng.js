@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 89;
+    const currentRulesVersion = 90;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -1701,6 +1701,11 @@
                     role !== actor.role && odds[role] && this.winningProgress(q, role)) : this.winningProgress(q, rival);
                 const hostile = this.blackOpponentChance(actor.role, odds);
                 if (!pursuing && hostile <= 2 * odds[actor.role]) score = 0;
+                else if (this.rulesVersion >= 90 && !kill && actor.hero === '小馬哥' && hostile > 0.5 &&
+                    this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手) {
+                    // Each black is one of three needed to deny a likely rival a free placement.
+                    score += hostile * campProgressValue(true, this.winningProgress(q, rival)) / 3;
+                }
             }
             return score;
         }
@@ -6743,7 +6748,13 @@
 
         ghostPlacementValue(actor, target, id) {
             const color = this.cards[id].color;
-            const value = this.settledIntelValue(actor, target, color);
+            let value = this.settledIntelValue(actor, target, color);
+            if (this.rulesVersion >= 90 && actor.role !== soyRole && color === '黑' && value > 0 &&
+                target.hero !== '偽造師' && !this.ally(actor, target)) {
+                // A partial attack cannot stop a winning receipt. Discount it by the hits still needed.
+                const hits = 3 - this.intelCount(target, '黑');
+                if (hits > 1) value /= hits;
+            }
             return this.rulesVersion >= 77 && value > 0 ? this.ghostSniperValue(actor, target, id, value) : value;
         }
 

@@ -14066,3 +14066,68 @@ test('v89 a double 狙擊 can stop a lethal 擊殺 or 血染玫瑰 at placement,
         }
     }
 });
+
+test('v90 英雄本色 pressures a likely enemy with an unused 鬼手 but still takes a clear kill', () => {
+    for (const version of [89, 90]) {
+        const g = supportTable(version, '刀鋒', '小馬哥', '老鬼', '老金', '老槍', '譯電員', '怪盜九九', '禮服蒙面人');
+        const [, ma, ghost, jin, other] = g.players;
+        g.turn = ma.i;
+        ghost.hand = [12, 13, 14];
+        jin.hand = [15, 16, 17];
+        ghost.intel = [3];
+        // Three-to-two odds of blue versus independent. Jin is known blue.
+        g.publicClues[ghost.i].confirmed = g.publicClues[other.i].confirmed = null;
+        g.publicClues[ghost.i].roleEvidence.軍情處 = Math.log(1.5);
+        beginEffect(g, g.placeBlackIntel(ma, '英雄本色'));
+        assert.equal(g.bot().key, String(version === 90 ? ghost.i : jin.i));
+        const score = () => g.blackPlacementScore(ma, ghost);
+        const ready = score();
+        ghost.hand = [0, 1, 2];
+        assert.equal(score(), ready, 'hidden card colors must not affect the target');
+        ghost.usedOnce.鬼手 = true;
+        assert.ok(score() < g.blackPlacementScore(ma, jin));
+        assert.equal(score() < ready, version === 90);
+        ghost.usedOnce.鬼手 = false;
+        jin.intel = [6, 7];
+        assert.ok(g.blackPlacementScore(ma, jin) > score());
+    }
+});
+
+test('v90 老鬼 saves 鬼手 and recasts when 譯電員 has two reds and killing 小馬哥 costs 老金', () => {
+    for (const version of [89, 90]) {
+        const g = supportTable(version, '刀鋒', '譯電員', '老鬼', '老金', '老槍', '小馬哥', '怪盜九九', '禮服蒙面人');
+        const [, reader, ghost, jin, , ma, thief] = g.players;
+        g.turn = ghost.i;
+        ghost.hand = [19, 74, 26, 2];
+        ghost.intel = [3];
+        reader.intel = [18, 1, 4];
+        ma.intel = [0, 6, 7];
+        jin.intel = [8, 9];
+        thief.intel = [5];
+        g.prompt = { seat: ghost.i, options: g.buildPlayOptions(ghost) };
+        assert.equal(g.bot().key, version === 90 ? 'recast/74' : 'skill/鬼手');
+        assert.ok(g.prompt.options.some(o => o.key === 'skill/鬼手'), 'manual play stays legal');
+        if (version === 89) {
+            beginEffect(g, g.playGhostHand(ghost));
+            assert.equal(g.bot().key, String(reader.i));
+        }
+    }
+});
+
+test('v90 鬼手 still plays a lethal black or a winning first black for an allied 偽造師', () => {
+    for (const win of [false, true]) {
+        const { g, ghost, ma: ally, target, play } = ghostMaTable(90, 0);
+        if (win) {
+            g.setActiveHero(ally, '偽造師');
+            ally.intel = [0, 1];
+        }
+        assert.equal(play(), 'skill/鬼手');
+        beginEffect(g, g.playGhostHand(ghost));
+        for (const key of [String(win ? ally.i : target.i), '6']) {
+            assert.equal(g.bot().key, key);
+            choose(g, ghost, key);
+        }
+        if (win) assert.equal(g.winner, ghost.role);
+        else assert.equal(target.alive, false);
+    }
+});
