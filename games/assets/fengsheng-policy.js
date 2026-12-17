@@ -278,8 +278,12 @@
                     const count = gifts.own + (side === 2 ? gifts.紅 + gifts.藍 : gifts[colors[side]]);
                     const row = probs[target];
                     if (!count || !row[camp] || row[camp] === 1) continue;
+                    // The recipient had no choice. A single compulsory gift from an
+                    // unverified sender is weak evidence, even if we suspect their camp.
+                    const tentative = game.rulesVersion >= 91 && count === 1 && !gifts.own &&
+                        game.players[seat].alive && !game.publicClues[seat].confirmed && !viewer?.probeResults?.get(seat)?.role;
                     // A second gift corroborates the first. Human strategy is less predictable.
-                    const factor = 1 + (2 * trust - 1) * (count === 1 ? 3 : 8) * (game.players[seat].ai ? 1 : 0.5);
+                    const factor = 1 + (2 * trust - 1) * (tentative ? 0.3 : count === 1 ? 3 : 8) * (game.players[seat].ai ? 1 : 0.5);
                     const total = 1 + (factor - 1) * row[camp];
                     factions.forEach(r => { row[r] *= (r === camp ? factor : 1) / total; });
                     evidence[target][side] += Math.log(factor);

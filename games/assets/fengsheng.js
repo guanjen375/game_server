@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 90;
+    const currentRulesVersion = 91;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -2377,7 +2377,10 @@
                 .map(p => odds[p.i][actor.role]));
             const hostility = p => this.rulesVersion >= 54 ? 1 - odds[p.i][actor.role] :
                 odds[p.i][rival] + (progress >= 2 ? odds[p.i].打醬油 : 0);
-            const focus = (p, seats) => Math.min(1, (1 + this.publicClues[p.i].hostile[target.i]) / seats);
+            const focus = (p, seats) => {
+                const clues = this.publicClues[p.i];
+                return Math.min(1, (1 + clues.hostile[target.i] + (clues.blackAttacks?.[target.i] || 0)) / seats);
+            };
             // 英雄本色 can add black during any transmission, including the rest of Beauty's own turn.
             const reactions = order.filter(p => p.i !== target.i && this.hasSkill(p, '英雄本色'))
                 .map(p => hostility(p) * focus(p, exposedAllies) * this.blackRate / order.length * ordinaryRisk);
@@ -3855,6 +3858,11 @@
         }
 
         recordMoveColorClue(tr, actor, label) {
+            if (this.rulesVersion >= 91 && actor.i !== tr.holder) {
+                // Bind the denial to this physical card and its former holder.
+                // A swap reveals the original before installing its replacement.
+                (tr.denials ||= []).push({ actor: actor.i, target: tr.holder });
+            }
             if (this.rulesVersion < 8 || tr.faceUp || tr.publicColor || (this.rulesVersion >= 25 && actor.ai)) return;
             const informed = tr.knownTo.includes(actor.i);
             const sender = this.players[tr.sender];
@@ -5659,8 +5667,35 @@
         addIntelChoiceEvidence({ actor, target }, weights) {
             const key = actor + '/' + target;
             const prior = this.intelChoiceEvidence.get(key);
-            this.intelChoiceEvidence.set(key, { actor, target, weights: prior ? prior.weights.map((w, i) => w + weights[i]) : weights });
+            if (prior) prior.weights = prior.weights.map((w, i) => w + weights[i]);
+            else this.intelChoiceEvidence.set(key, { actor, target, weights });
             this._inferCacheKey = '';
+        }
+
+        recordOpposition(actor, target, factor) {
+            if (actor === target) return;
+            // Compare the pair in each possible deal. Later probes can change
+            // either read. A soy seat on either side supplies no camp evidence.
+            const key = actor + '/' + target;
+            const prior = this.intelChoiceEvidence.get(key)?.opposition || 1;
+            const odds = Math.min(16, prior * factor);
+            if (odds === prior) return;
+            const d = Math.log(odds / prior) / 2;
+            this.addIntelChoiceEvidence({ actor, target }, [-d, d, 0, d, -d, 0, 0, 0, 0]);
+            this.intelChoiceEvidence.get(key).opposition = odds;
+        }
+
+        recordBlackAttack(actor, target) {
+            if (actor === target || target.hero === '偽造師') return;
+            const lethal = this.intelCount(target, '黑') >= 2;
+            // An ally can deliberately feed a black to trigger a receipt skill.
+            const skill = this.turnBurnSkill(target);
+            const support = skill && this.canUseReceiptSkill(target, skill);
+            this.recordOpposition(actor.i, target.i, lethal ? 8 : support ? 1.5 : 6);
+            // Keep the targeting history for 愛情 without counting the same
+            // attack again in the older human relationship heuristic.
+            const hits = this.publicClues[actor.i].blackAttacks ||= {};
+            hits[target.i] = (hits[target.i] || 0) + 1.25;
         }
 
         revealIntelChoice(tr) {
@@ -5684,6 +5719,17 @@
         recordRevealedIntel(tr) {
             // A swap exposes the original send. Later decisions concern a different physical card.
             this.revealIntelChoice(tr);
+            if (this.rulesVersion >= 91) {
+                const color = this.cards[tr.cardId].color;
+                // Taking a black away can be a rescue. Never infer hostility
+                // from the color while the card is still hidden.
+                if (color !== '黑') {
+                    for (const { actor, target } of tr.denials || []) this.recordOpposition(actor, target, 1.5);
+                } else if (tr.interceptOnly && !tr.blade && tr.swappedBy == null) {
+                    this.recordBlackAttack(this.players[tr.sender], this.players[tr.directTarget]);
+                }
+                delete tr.denials;
+            }
             if (tr.policyReadings) {
                 const color = colors.indexOf(this.cards[tr.cardId].color);
                 for (const seen of tr.policyReadings) policy.apply(this, seen, row => row[color]);
@@ -5727,7 +5773,8 @@
                 sender && sender.i !== recipient.i && !trSnap?.intercepted && trSnap?.swappedBy == null) {
                 const locked = this.lockedSeats.has(recipient.i);
                 if (c.color === '黑') {
-                    if (!trSnap || locked || trSnap.delivery === '直達') this.publicClues[sender.i].hostile[recipient.i] += 1.25;
+                    if (this.rulesVersion >= 91) this.recordBlackAttack(sender, recipient);
+                    else if (!trSnap || locked || trSnap.delivery === '直達') this.publicClues[sender.i].hostile[recipient.i] += 1.25;
                 } else if (locked || trSnap?.delivery === '直達') {
                     this.publicClues[sender.i].sentColorTo[recipient.i][c.color] += locked ? 1 : 0.3;
                 }

@@ -14131,3 +14131,143 @@ test('v90 鬼手 still plays a lethal black or a winning first black for an alli
         else assert.equal(target.alive, false);
     }
 });
+
+function oppositionTable(version, hero = '小馬哥', recipient = '譯電員') {
+    const g = supportTable(version, hero, '致命香水', recipient, '大美女', '老槍', '老金', '六姐', '禮服蒙面人');
+    const [actor, observer, target, spare] = g.players;
+    // One undisclosed seat of each camp. The target is known blue.
+    g.publicClues[actor.i].confirmed = g.publicClues[spare.i].confirmed = null;
+    const red = () => g.roleProbs(observer)[actor.i].潛伏戰線;
+    return { g, actor, observer, target, spare, red };
+}
+
+test('v91 香水 remembers 小馬哥 denying 譯電員 twice and giving her black, but honors a confirmed rival', () => {
+    for (const [version, enemy] of [[90, false], [91, false], [91, true]]) {
+        const { g, actor, observer, target, spare, red } = oppositionTable(version);
+        const [, , , , , , six, address] = g.players;
+        if (enemy) {
+            [actor.role, spare.role] = [spare.role, actor.role];
+            for (const p of [actor, spare]) p.camp = D.camps[p.role];
+        }
+        target.lastQuickTheftTurn = g.turnNo;
+        actor.intel = [21];
+        six.hand = [4];
+        actor.hand = [13];
+        beginEffect(g, g.transmitIntel(six, 4, target.i));
+        choose(g, target, 'accept');
+        choose(g, actor, 'lure/13/2');
+        const lured = red();
+
+        beginEffect(g, g.placeBlackIntel(actor, '英雄本色'));
+        choose(g, actor, target.i);
+        const attacked = red();
+        target.hand = [5];
+        actor.hand = [29];
+        beginEffect(g, g.transmitIntel(target, 5, address.i));
+        choose(g, address, 'reject');
+        choose(g, actor, 'intercept/29');
+        assert.equal(g.intelCount(actor, '藍'), 2);
+        if (version === 91) {
+            assert.ok(lured > 0.5 && attacked > 0.85 && red() > attacked && red() < 1);
+        } else assert.equal(red(), attacked);
+
+        if (enemy) observer.probeResults.set(actor.i, { role: actor.role });
+        const card = enemy ? 3 : 6;
+        actor.hand = [card, 1, 2];
+        observer.hand = [28, 30];
+        beginEffect(g, g.transmitIntel(actor, card, address.i));
+        choose(g, address, 'reject');
+        assert.equal(g.prompt.seat, observer.i);
+        assert.equal(g.transitColor(g.transit, observer.i), null);
+        if (enemy || version === 90) assert.match(g.bot().key, /^intercept\//);
+        else {
+            assert.equal(g.bot().key, 'pass');
+            choose(g, observer, 'pass');
+            assert.match(g.prompt.text, /英雄本色/);
+        }
+    }
+});
+
+test('v91 deliberate black is strong, bounded evidence for human and BOT actors and updates on later probes', () => {
+    for (const ai of [false, true]) {
+        const { g, actor, observer, target, red } = oppositionTable(91);
+        actor.ai = ai;
+        g.publicClues[target.i].confirmed = g.publicClues[5].confirmed = null;
+        beginEffect(g, g.placeBlackIntel(actor, '英雄本色'));
+        choose(g, actor, target.i);
+        assert.equal(red(), 0.5, 'opposition alone cannot identify a color');
+        const before = g.roleProbs(null);
+        observer.probeResults.set(target.i, { role: '軍情處' });
+        assert.ok(red() > 0.9 && red() < 1);
+        observer.probeResults.set(target.i, { role: '潛伏戰線' });
+        assert.ok(red() < 0.1 && red() > 0);
+        assert.deepEqual(g.roleProbs(null), before, 'the private result stays private');
+        for (let i = 0; i < 20; i++) g.recordBlackAttack(actor, target);
+        assert.ok(red() > 0.01, 'repeated attacks cannot prove a camp');
+        observer.probeResults.set(actor.i, { role: '潛伏戰線' });
+        assert.equal(red(), 1);
+    }
+});
+
+test('v91 discounts black that can help its recipient and ignores random placements', () => {
+    for (const [hero, skill] of [['職業殺手', '擊殺'], ['黑玫瑰', '血染玫瑰']]) {
+        for (const recipient of ['譯電員', '小馬哥', '偽造師']) {
+            const { g, actor, target, red } = oppositionTable(91, hero, recipient);
+            beginEffect(g, g.placeBlackIntel(actor, skill));
+            choose(g, actor, target.i);
+            if (recipient === '譯電員') assert.ok(red() > 0.8 && red() < 1);
+            if (recipient === '小馬哥') assert.ok(red() < 0.7);
+            if (recipient === '偽造師') assert.equal(red(), 0.5);
+        }
+    }
+    const { g, actor, target, red } = oppositionTable(91);
+    beginEffect(g, g.receiveIntel(target, 6, actor, { dealtRandomly: true }));
+    assert.equal(red(), 0.5);
+});
+
+test('v91 a lone forced gift from an unverified sender carries less weight than a corroborated gift', () => {
+    for (const version of [90, 91]) {
+        const { g, actor, target, red } = oppositionTable(version, '小馬哥', '刀鋒');
+        g.publicClues[target.i].confirmed = g.publicClues[5].confirmed = null;
+        g.publicClues[target.i].roleEvidence.軍情處 = Math.log(20);
+        const before = red();
+        g.recordDirectedIntel(target.i, actor.i, '藍');
+        assert.ok(red() < before);
+        assert.equal(red() > 0.5, version === 91);
+        g.recordDirectedIntel(target.i, actor.i, '藍');
+        assert.ok(red() < 0.25);
+    }
+});
+
+test('v91 a black 密令 points at the intended seat after reveal, even if intercepted', () => {
+    const { g, actor, observer, target, spare, red } = oppositionTable(91, '刀鋒', '情報處長');
+    actor.hand = [6];
+    spare.hand = [28];
+    beginEffect(g, g.transmitIntel(actor, 6, target.i));
+    choose(g, actor, 'seal');
+    assert.equal(g.transitColor(g.transit, observer.i), null);
+    assert.equal(red(), 0.5);
+    choose(g, spare, 'intercept/28');
+    assert.deepEqual(spare.intel, [6]);
+    assert.ok(red() > 0.8 && red() < 1);
+    assert.ok(g.intelChoiceEvidence.get('0/2').opposition > 1);
+    assert.ok(!g.intelChoiceEvidence.has('0/3') && !g.intelChoiceEvidence.has('3/2'));
+});
+
+test('v91 a blind 截獲 is evaluated once the original is exposed, independently of a later 調包', () => {
+    for (const id of [3, 6]) {
+        const { g, actor, observer, target, red } = oppositionTable(91, '小馬哥', '情報處長');
+        const sender = g.players[6], swapper = g.players[5];
+        sender.hand = [id];
+        actor.hand = [29];
+        swapper.hand = [52];
+        beginEffect(g, g.transmitIntel(sender, id, target.i));
+        choose(g, target, 'accept');
+        choose(g, actor, 'intercept/29');
+        assert.equal(g.transitColor(g.transit, observer.i), null);
+        assert.equal(red(), 0.5);
+        choose(g, swapper, 'swap/52');
+        assert.deepEqual(actor.intel, [52]);
+        assert.ok(Math.abs(red() - (id === 3 ? 0.6 : 0.5)) < 1e-8);
+    }
+});
