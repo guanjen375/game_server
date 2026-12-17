@@ -99,7 +99,7 @@
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -445,6 +445,10 @@
     v83Faces.push(...extraProbes);
     for (const c of extraProbes) addBladeFaces(v83Faces, c);
     const cards = v80Cards.concat(extraProbes);
+    const v89Faces = v83Faces.map(c => c.protectedIntel ? { ...c, sniperCost: 2,
+        shortRule: '可用一次【愛情】或兩次【狙擊】燒毀。' +
+            (c.placedBy === '血染玫瑰' ? '小馬哥、怪盜九九和禮服蒙面人每兩次摸牌階段可自動燒毀一張玫瑰黑。' : '') +
+            '不觸發收黑技能。若因此陣亡，仍會觸發【悼亡】。' } : c);
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -923,14 +927,45 @@
         英雄本色: '每次收到普通黑情報，可在另一名存活角色面前放一張黑情報，再摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' + autoBurn,
         棄卒保帥: '自己回合內，傳出的情報首次被他人干擾時，指定一名存活角色（可選自己），將其手牌補至八張。指定他人時，你再摸三張牌，即使對方手牌已滿也一樣。'
     };
+    const v88Skills = {
+        鬼手: '限定技。佈局時，可將一張手牌放入自己或他人的情報區。閃靈可在結算時發動【狙擊】。',
+        城府: '被【試探】時，先摸兩張牌，再結算【試探】。',
+        合謀: '自己的回合中，任何階段都可隨機抽取他人一張手牌。每回合最多三次，可重複選同一人。',
+        狙擊: '自己的佈局或爭奪階段，或有人收下情報時，可燒毀任一人的一張情報。每局兩次。',
+        血染玫瑰: '回合開始時，可在任一人的情報區新增一張玫瑰黑情報，再摸一張牌。每局最多三次。',
+        英雄: '收到普通黑情報後若仍存活，可指定一人摸四張牌，包含自己。' + autoBurn,
+        悼亡: '每當有人陣亡（含自己），指定一名存活角色將手牌補至八張。你仍存活時可選自己。',
+        精明: '自己的摸牌階段摸三張牌。',
+        愛情: '佈局時，可替自己或他人燒毀一張黑情報，或讓該角色摸兩張牌。每回合一次。',
+        英雄本色: '收到普通黑情報時，可在他人情報區新增一張黑情報。即使因收黑陣亡，仍可發動。' + autoBurn,
+        亮劍: '紅、藍方可將【試探】或【退回】當作己方顏色的直達情報傳出。這張情報無法被【調包】。',
+        密令: '傳出直達情報時，可指定收件人必須收下。其他人只能用【截獲】接手。',
+        擊殺: '回合開始時，可在自己或他人的情報區新增一張黑情報。這張情報只有【愛情】能燒毀。',
+        陰謀: '傳出情報時，可隨機抽取另一名角色的一張手牌。',
+        陽謀: '收到普通黑情報時，可隨機抽取他人的一張手牌。' + autoBurn,
+        妙手: '自己摸牌前，可隨機抽取他人的一張手牌。略過後仍可發動【偷天】。',
+        偷天: '自己摸牌前，可將他人的一張真情報收入手牌，或燒毀自己的一張普通黑情報。【血染玫瑰】與【擊殺】新增的黑情報受保護。',
+        隔牆有耳: '每當場上有【試探】結算，你就摸一張牌。',
+        調度: '佈局時，可交給他人一張手牌，再摸一張牌。每回合一次。',
+        速譯: '情報傳到你面前或在你面前被【調包】時，私下查看牌面。每回合首次查看時，隨機抽取他人的一張手牌。',
+        探底: '可將【試探】當作【退回】。用【退回】試探時，私下查明對方陣營，略過摸牌或棄牌，照常觸發相關技能。',
+        拷問: '自己的【試探】結算後，可隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次。抽到手牌才計次並摸牌。',
+        攻守兼備: '每輪成功干擾情報，第一次摸 ' + perfumeDraws.interference[0] + ' 張，第二次摸 ' + perfumeDraws.interference[1] +
+            ' 張。【截獲】【調虎離山】【調包】【退回】都算，干擾自己的情報或手牌已滿也計次。自己的回合開始時重置，開局到首次回合前也算一輪。',
+        調香: '摸牌階段摸 ' + perfumeDraws.normal + ' 張牌，若上輪未成功干擾則摸 ' + perfumeDraws.quiet +
+            ' 張。除重鑄外，每次摸牌前可先棄牌，張數以本次摸牌數為限。',
+        棄卒保帥: '自己傳出的情報首次受他人干擾時，指定一人（可選自己）將手牌補至八張，你再摸三張牌。同回合第二次起，可隨機抽取當次干擾者的一張手牌。',
+        復寫: '限定技。自己的回合中，可複製另一名存活角色的全部情報，取代你原有的情報。',
+        以假亂真: '你的黑情報都視為己方真情報。即使集滿三張黑情報，也不會陣亡。',
+        捷報: '集齊三張真情報，己方立即獲勝。紅、藍情報可合併計算。',
+        易容: '自己的回合中，可化身為另一名存活角色，保留自己的手牌、情報與陣營。每輪一次。'
+    };
     const skills = {
-        ...v83Skills,
-        英雄本色: '每次收到普通黑情報，可在另一名存活角色面前放一張黑情報。放黑不消耗手牌，也不摸牌。若因收黑陣亡，仍可放黑。' + autoBurn,
-        妙手: '自己摸牌前，可選一名其他存活角色，隨機抽取他的一張手牌。無論是否發動，接著都可使用【偷天】。',
-        偷天: '自己摸牌前，可取走另一名存活角色面前的一張真情報收入手牌，或燒毀自己的一張普通黑情報。不能燒毀【血染玫瑰】或【擊殺】放的黑情報。',
-        合謀: '自己回合的任意階段可發動，合計最多三次。每次選一名其他存活角色，隨機抽取他的一張手牌。可重複選同一人，也可稍後再抽。',
-        英雄: '每次收到普通黑情報並存活時，可指定一名存活角色（可選自己）摸四張牌。' + autoBurn,
-        棄卒保帥: '自己回合內，傳出的情報首次被他人干擾時，指定一名存活角色（可選自己）將手牌補至八張，你再摸三張牌。第二次起，每次可隨機抽取當次干擾者的一張手牌。'
+        ...v88Skills,
+        狙擊: '自己的佈局或爭奪階段，或有人收下情報時，可燒毀任一人的一張情報。每局兩次。燒毀【擊殺】或【血染玫瑰】的黑情報需消耗兩次。這兩種情報剛放下時，只能燒毀該張。',
+        擊殺: '回合開始時，可在自己或他人的情報區新增一張黑情報。可用一次【愛情】或兩次【狙擊】燒毀。',
+        血染玫瑰: '回合開始時，可在任一人的情報區新增一張玫瑰黑情報，再摸一張牌。每局最多三次。玫瑰黑可用一次【愛情】或兩次【狙擊】燒毀。',
+        愛情: '佈局時，可替自己或他人燒毀一張黑情報，或讓該角色摸兩張牌。每回合一次。也能燒毀【擊殺】和【血染玫瑰】的黑情報。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -995,7 +1030,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -1022,7 +1057,7 @@
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
             version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills :
             version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills :
-            version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : skills,
+            version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : version < 89 ? v88Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

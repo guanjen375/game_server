@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 88;
+    const currentRulesVersion = 89;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -714,8 +714,11 @@
             const before = this.intelCount(holder, color) - (received ? 1 : 0);
             const after = before + 1;
             let consequence = '';
-            if (after === 3 && this.cards[cardId]?.protectedIntel) consequence = '直接陣亡';
-            else if (after === 3 && color === '黑' && this.rulesVersion >= 43) {
+            if (after === 3 && this.cards[cardId]?.protectedIntel) {
+                const cost = this.cards[cardId].sniperCost;
+                consequence = cost && this.players.some(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft >= cost) ?
+                    '可消耗 ' + cost + ' 次【狙擊】燒毀這張黑情報，否則陣亡' : '直接陣亡';
+            } else if (after === 3 && color === '黑' && this.rulesVersion >= 43) {
                 consequence = this.players.some(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft > 0) ?
                     '可用【狙擊】移除黑情報，結算後仍有三黑即陣亡' : '陣亡';
             } else if (after === 3 && color === '黑') {
@@ -4074,15 +4077,17 @@
             }
         }
 
-        canRemoveIntel(id, skill = '', owner) {
+        canRemoveIntel(id, skill = '', owner, actor) {
             const card = this.cards[id];
+            if (skill === '狙擊' && card.sniperCost)
+                return this.hasSkill(actor, skill) && actor.sniperUsesLeft >= card.sniperCost;
             return !card.protectedIntel || card.removableBy === skill || (this.rulesVersion >= 53 && card.placedBy === '血染玫瑰' &&
                 !!owner?.roseBurnPending && owner.alive && this.turn === owner.i && this.phase === '摸牌' && this.turnBurnSkill(owner) === skill);
         }
 
-        burnableIntel(p, color, skill) {
+        burnableIntel(p, color, skill, actor) {
             if (color === '黑' && p.hero === '偽造師') return [];
-            return p.intel.filter(id => this.canRemoveIntel(id, skill, p) && (!color || this.cards[id].color === color));
+            return p.intel.filter(id => this.canRemoveIntel(id, skill, p, actor) && (!color || this.cards[id].color === color));
         }
 
         transferableTrueIntel(p, taker) {
@@ -4370,9 +4375,9 @@
             }
         }
 
-        removeIntelCard(p, id, toDiscard = true, skill) {
+        removeIntelCard(p, id, toDiscard = true, skill, actor) {
             const idx = p.intel.indexOf(id);
-            if (idx < 0 || !this.canRemoveIntel(id, skill, p)) return false;
+            if (idx < 0 || !this.canRemoveIntel(id, skill, p, actor)) return false;
             p.intel.splice(idx, 1);
             if (this.rulesVersion >= 82 && p.hero === '大美女' && this.cards[id].color === '黑') this.noteMission(p);
             if (p.roseBurnPending && this.cards[id].placedBy === '血染玫瑰' && this.firstRoseIntel(p) == null) delete p.roseBurnPending;
@@ -5745,6 +5750,11 @@
             // A receipt that started at three black cannot also earn an automatic burn after a rescue.
             const blackCount = this.intelCount(recipient, '黑');
             if (c.protectedIntel) {
+                // A protected placement permits only a response to the new card.
+                if (c.sniperCost && (yield* this.offerProtectedSniper(recipient, c))) {
+                    this.phase = prevPhase;
+                    return;
+                }
                 if (blackCount >= 3) yield* this.handleDeath(recipient, sender, { protectedIntel: true });
                 else if (!this.checkVictory() && recipient.hero === '偽造師') this.excludeCompletedGoals(recipient);
                 this.phase = prevPhase;
@@ -5986,11 +5996,12 @@
                 opts.push(choice('pass', '不置入黑情報', hold ? 1 : 0));
                 const prompt = rose ? '【血染玫瑰】選一名存活角色（可選自己），直接置入一張玫瑰黑情報' +
                     (this.rulesVersion >= 72 ? '，再摸一張牌' : '') + '（本局剩 ' + actor.roseUsesLeft + ' 次）。' :
+                    kill && this.rulesVersion >= 89 ? '【擊殺】選一人，在其情報區新增一張黑情報' + (openingBotKill ? '。' : '（可選自己）。') :
                     kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色' + (openingBotKill ? '' : '（可選自己）') + '，置入一張只有【愛情】能燒毀的黑情報。' :
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
+                    this.rulesVersion >= 88 ? '【英雄本色】' + (actor.alive ? '' : '陣亡時仍可發動。') + '在他人情報區新增一張黑情報。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
-                    this.rulesVersion >= 88 ? '【英雄本色】選另一名存活角色放一張黑情報。放黑不消耗手牌，也不摸牌。' :
                     this.rulesVersion >= 83 ? '【英雄本色】選另一名存活角色放一張黑情報，再摸一張牌。放黑不消耗手牌。' :
                     this.rulesVersion >= 63 ? '【英雄本色】選一人放一張黑情報，再摸三張牌。' :
                     this.rulesVersion >= 61 ? '【英雄本色】選一人放一張黑情報，再摸兩張牌。' :
@@ -6478,6 +6489,21 @@
             });
         }
 
+        *offerProtectedSniper(recipient, card) {
+            const receipt = { recipient, card };
+            for (const actor of this.orderFrom(recipient.i)) {
+                if (!this.canRemoveIntel(card.id, '狙擊', recipient, actor)) continue;
+                const score = this.sniperCardBurnScore(actor, recipient, card.id, undefined, receipt);
+                const key = yield* this.ask(actor, recipient.hero + '的情報區新增了【' + (card.placedBy || card.name) +
+                    '】的黑情報。要消耗 ' + card.sniperCost + ' 次【狙擊】燒毀它嗎？', [
+                    choice('skill/狙擊', '【狙擊】燒毀這張黑情報（消耗 ' + card.sniperCost + ' 次）', score, { skill: '狙擊' }),
+                    choice('pass', '略過，繼續結算', 0)
+                ]);
+                if (key === 'skill/狙擊') return this.burnWithSniper(actor, recipient, card.id, receipt);
+            }
+            return false;
+        }
+
         *offerReceiptSniper(recipient, card) {
             const receipt = { recipient, card };
             for (const actor of this.orderFrom(recipient.i)) {
@@ -6585,11 +6611,13 @@
         }
 
         sniperCardBurnScore(actor, target, id, inspectedColor, receipt) {
-            if (this.cards[id].protectedIntel) return -Infinity;
+            if (!this.canRemoveIntel(id, '狙擊', target, actor)) return -Infinity;
+            if (receipt?.card?.sniperCost && id !== receipt.card.id) return -Infinity;
+            const uses = this.cards[id].sniperCost || 1;
             const col = this.cards[id].color;
             if ((receipt && target !== receipt.recipient) || this.likelyIndependent(actor, target)) return -12;
             if (this.rulesVersion >= 21 && this.isBlocker(actor)) {
-                const reserve = 3 * (4 - actor.sniperUsesLeft);
+                const reserve = 3 * (4 - actor.sniperUsesLeft) * uses;
                 const burned = this.publicClues[actor.i].sniperColors;
                 const showsBoth = col !== '黑' && burned.size === 1 && !burned.has(col);
                 const exposure = showsBoth ? 16 * (1 - this.roleProbs(null)[actor.i].打醬油) : 0;
@@ -6601,7 +6629,7 @@
             }
             if (this.rulesVersion >= 39) {
                 // Save scarce shots for a rival approaching victory or a teammate in danger.
-                const reserve = this.rulesVersion >= 69 ? this.limitedSkillReserve(actor, '狙擊') : 6 + 4 * (3 - actor.sniperUsesLeft);
+                const reserve = this.rulesVersion >= 69 ? uses * this.limitedSkillReserve(actor, '狙擊') : 6 + 4 * (3 - actor.sniperUsesLeft);
                 if (receipt) return this.sniperReceiptValue(actor, target, col) - reserve;
                 if (col !== '黑' || target.hero === '偽造師')
                     return this.sniperProactiveBurnValue(actor, target, col, inspectedColor) - reserve;
@@ -6635,7 +6663,8 @@
         }
 
         sniperTargets(actor) {
-            return this.alivePlayers().filter((q) => this.burnableIntel(q).length && (this.rulesVersion >= 18 || q !== actor));
+            return this.alivePlayers().filter(q => (this.rulesVersion >= 18 || q !== actor) &&
+                q.intel.some(id => this.canRemoveIntel(id, '狙擊', q, actor)));
         }
 
         sniperTargetScore(actor, q, receipt) {
@@ -6794,13 +6823,14 @@
                     target = this.players[Number(pick)];
                     if (this.rulesVersion < 12) this.revealHero(actor, '狙擊');
                 }
-                const burnable = this.burnableIntel(target);
+                const burnable = this.burnableIntel(target, null, '狙擊', actor);
                 if (!burnable.length) break;
                 const cOpts = burnable.map((id) => {
-                    const col = this.cards[id].color;
+                    const card = this.cards[id];
                     return choice(
                         String(id),
-                        '燒毀【' + colorLabel(col) + '·' + this.cards[id].name + '】' + (id === receipt?.card.id ? '（剛收下）' : ''),
+                        '燒毀【' + colorLabel(card.color) + '·' + (card.placedBy || card.name) + '】' +
+                            (card.sniperCost ? '（消耗 ' + card.sniperCost + ' 次）' : '') + (id === receipt?.card.id ? '（剛收下）' : ''),
                         this.sniperCardBurnScore(actor, target, id, undefined, receipt),
                         { card: id }
                     );
@@ -6816,42 +6846,48 @@
                 );
                 if (cPick === 'cancel') return false;
                 if (!cPick || cPick === 'done') break;
-                const remId = Number(cPick);
-                if (this.rulesVersion >= 12 && k === 0) {
-                    if (!separateUses) actor.usedOnce.狙擊 = true;
-                    this.revealHero(actor, '狙擊');
-                }
-                const burnedCol = this.cards[remId]?.color;
-                if (this.rulesVersion >= 25 && actor.ai) this.observeSupport(actor, target, '狙擊', remId, receipt);
-                if (this.removeIntelCard(target, remId, true)) {
-                    if (separateUses) actor.sniperUsesLeft--;
-                    const clues = this.publicClues[actor.i];
-                    // Removing wild or mixed-color victory progress does not identify the sniper's own color.
-                    const ordinaryBurn = !this.specialScoringColor(target, burnedCol);
-                    if (ordinaryBurn && this.rulesVersion >= 13 && burnedCol !== '黑') {
-                        const newEvidence = this.rulesVersion >= 21 ? !clues.sniperColors.has(burnedCol) : actor !== target;
-                        if (newEvidence) {
-                            if (this.rulesVersion >= 21) clues.sniperColors.add(burnedCol);
-                            const oppositeCamp = campRoles[1 - colors.indexOf(burnedCol)];
-                            if (this.rulesVersion < 25 || !actor.ai) {
-                                clues.roleEvidence[oppositeCamp] += colorLogOdds;
-                                if (this.rulesVersion >= 15) clues.roleEvidence.打醬油 += Math.log(0.5 / (1 - favoredColorChance));
-                            }
-                        }
-                    } else if (ordinaryBurn && actor !== target) {
-                        if (burnedCol === '黑') clues.helpful[target.i] += 1.5;
-                        else clues.hostile[target.i] += 1.6;
-                    }
-                    const burnedCard = this.rulesVersion >= 42 ? this.cardSummary(remId) : '【' + colorLabel(burnedCol) + '】';
-                    this.event(
-                        'burn',
-                        actor,
-                        actor.hero + '以【狙擊】燒毀了' + target.hero + '面前的' + burnedCard +
-                            (separateUses ? '（本局剩 ' + actor.sniperUsesLeft + ' 次）' : ''),
-                        { card: remId, target: target.i, targets: [target.i] }
-                    );
-                }
+                this.burnWithSniper(actor, target, Number(cPick), receipt);
             }
+            return true;
+        }
+
+        burnWithSniper(actor, target, remId, receipt) {
+            const card = this.cards[remId], separateUses = this.rulesVersion >= 18;
+            if (!target.intel.includes(remId) || !this.canRemoveIntel(remId, '狙擊', target, actor)) return false;
+            if (this.rulesVersion >= 12) {
+                if (!separateUses) actor.usedOnce.狙擊 = true;
+                this.revealHero(actor, '狙擊');
+            }
+            const burnedCol = card.color;
+            if (this.rulesVersion >= 25 && actor.ai) this.observeSupport(actor, target, '狙擊', remId, receipt);
+            if (!this.removeIntelCard(target, remId, true, '狙擊', actor)) return false;
+            if (separateUses) actor.sniperUsesLeft -= card.sniperCost || 1;
+            const clues = this.publicClues[actor.i];
+            // Removing wild or mixed-color victory progress does not identify the sniper's own color.
+            const ordinaryBurn = !this.specialScoringColor(target, burnedCol);
+            if (ordinaryBurn && this.rulesVersion >= 13 && burnedCol !== '黑') {
+                const newEvidence = this.rulesVersion >= 21 ? !clues.sniperColors.has(burnedCol) : actor !== target;
+                if (newEvidence) {
+                    if (this.rulesVersion >= 21) clues.sniperColors.add(burnedCol);
+                    const oppositeCamp = campRoles[1 - colors.indexOf(burnedCol)];
+                    if (this.rulesVersion < 25 || !actor.ai) {
+                        clues.roleEvidence[oppositeCamp] += colorLogOdds;
+                        if (this.rulesVersion >= 15) clues.roleEvidence.打醬油 += Math.log(0.5 / (1 - favoredColorChance));
+                    }
+                }
+            } else if (ordinaryBurn && actor !== target) {
+                if (burnedCol === '黑') clues.helpful[target.i] += 1.5;
+                else clues.hostile[target.i] += 1.6;
+            }
+            const burnedCard = this.rulesVersion >= 42 ? this.cardSummary(remId) : '【' + colorLabel(burnedCol) + '】';
+            this.event(
+                'burn',
+                actor,
+                actor.hero + '以【狙擊】燒毀了' + target.hero + '面前的' + burnedCard +
+                    (card.sniperCost ? '（消耗 ' + card.sniperCost + ' 次，本局剩 ' + actor.sniperUsesLeft + ' 次）' :
+                        separateUses ? '（本局剩 ' + actor.sniperUsesLeft + ' 次）' : ''),
+                { card: remId, target: target.i, targets: [target.i] }
+            );
             return true;
         }
 

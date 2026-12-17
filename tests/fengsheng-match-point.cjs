@@ -304,18 +304,27 @@ class Observed extends Match {
         return id;
     }
 
-    *offerReceiptSniper(q, card) {
-        const shooter = this.players.find(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft > 0);
+    offerReceiptSniper(q, card) {
+        return this.trackSniper(q, card, super.offerReceiptSniper(q, card));
+    }
+
+    offerProtectedSniper(q, card) {
+        return this.trackSniper(q, card, super.offerProtectedSniper(q, card));
+    }
+
+    *trackSniper(q, card, response) {
+        const shooter = this.players.find(p => this.hasSkill(p, '狙擊') && p.sniperUsesLeft >= (card.sniperCost || 1));
         const block = shooter && q.role !== shooter.role && campColors[q.role] &&
             this.winningProgress(q, q.role) === this.victoryThreshold(q);
         const rescue = shooter && shooter !== q && shooter.role === q.role && q.hero !== '偽造師' &&
             this.intelCount(q, '黑') >= 3;
-        yield* super.offerReceiptSniper(q, card);
+        const burned = yield* response;
         if (block) {
             this.count('third');
             if (this.winningProgress(q, q.role) < this.victoryThreshold(q)) this.count('stopped');
         }
         if (rescue) this.count('saveChance');
+        return burned;
     }
 
     *decideTransitStop(tr, sender) {

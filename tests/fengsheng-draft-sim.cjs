@@ -39,11 +39,11 @@ class SimulationMatch extends Match {
         return super.factionBotRoster(shuffled, vacancies);
     }
 
-    removeIntelCard(owner, id, toDiscard, skill) {
+    removeIntelCard(owner, id, toDiscard, skill, actor) {
         const beauty = this.players[this.turn];
         const urgent = skill === '愛情' && this.intelCount(beauty, '黑') === 2;
         const targetBlack = urgent ? this.intelCount(owner, '黑') : 0;
-        const removed = super.removeIntelCard(owner, id, toDiscard, skill);
+        const removed = super.removeIntelCard(owner, id, toDiscard, skill, actor);
         if (removed && urgent) (this.urgentLove ||= []).push({ self: beauty === owner, targetBlack });
         return removed;
     }

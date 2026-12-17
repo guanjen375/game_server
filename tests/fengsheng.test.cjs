@@ -13953,3 +13953,116 @@ test('v88 棄卒保帥 sees the second player after a swap and intercept on one 
     assert.deepEqual(interceptor.intel, [46]);
     assert.equal(g.prompt, null);
 });
+
+function protectedShotTable(version = 89) {
+    return supportTable(version, '閃靈', '大美女', '老金', '黑玫瑰', '職業殺手', '老槍', '刀鋒', '貝雷帽');
+}
+
+test('v89 a double 狙擊 replays both the self-rescue offer and its result for both seats', () => {
+    for (const hero of ['黑玫瑰', '職業殺手']) {
+        const seats = botSeats(8);
+        seats[0].ai = seats[1].ai = false;
+        const g = new Match(seats, 2, 89, null);
+        assert.ok(g.move(0, { hero }));
+        assert.ok(g.move(1, { hero: '閃靈' }));
+        const [sender, flash] = g.players;
+        choose(g, sender, flash.i);
+        assert.deepEqual(g.view(sender.i).options, []);
+        assert.deepEqual(g.view(flash.i).options.map(o => o.key), ['skill/狙擊', 'pass']);
+        const pending = structuredClone(g.record());
+        choose(g, flash, 'skill/狙擊');
+        assert.deepEqual(flash.intel, []);
+        assert.equal(flash.sniperUsesLeft, 0);
+        const replay = Match.replay(g.record());
+        for (const seat of [0, 1]) assert.deepEqual(replay.view(seat), g.view(seat));
+        const undo = Match.replay(pending);
+        const sniper = undo.players[flash.i];
+        assert.equal(sniper.sniperUsesLeft, 2);
+        assert.equal(sniper.intel.length, 1);
+        assert.equal(undo.prompt.seat, sniper.i);
+        assert.match(undo.prompt.text, /消耗 2 次【狙擊】/);
+    }
+});
+
+test('v89 狙擊 spends both uses on either protected black, only after the player confirms the card', () => {
+    for (const id of [D.roseMarkers[1][0], D.killMarkers[1][0]]) {
+        const g = protectedShotTable();
+        const [flash, owner] = g.players;
+        owner.intel = [6, id];
+        if (g.cards[id].placedBy) owner.roseBurnPending = true;
+        assert.deepEqual(g.burnableIntel(owner, '黑', '偷天'), [6]);
+        assert.deepEqual(g.burnableIntel(owner, '黑', '愛情'), [6, id]);
+        assert.deepEqual(g.burnableIntel(owner, '黑'), [6]);
+        const select = () => {
+            beginEffect(g, g.playSniper(flash));
+            choose(g, flash, owner.i);
+            assert.match(g.prompt.options.find(o => o.card === id).label, /消耗 2 次/);
+            assert.doesNotMatch(g.prompt.options.find(o => o.card === 6).label, /消耗 2 次/);
+        };
+        select();
+        choose(g, flash, 'cancel');
+        assert.deepEqual(owner.intel, [6, id]);
+        assert.equal(flash.sniperUsesLeft, 2);
+        select();
+        choose(g, flash, id);
+        assert.deepEqual(owner.intel, [6]);
+        assert.ok(!owner.roseBurnPending);
+        assert.equal(flash.sniperUsesLeft, 0);
+        assert.equal(g.sniperOption(flash), null);
+        assert.ok(!g.discard.includes(id));
+        const burn = g.events.findLast(e => e.kind === 'burn');
+        assert.match(burn.text, /消耗 2 次，本局剩 0 次/);
+        assert.equal(g.view(0).publicSeatHistory[0].findLast(s => s.id <= burn.id).sniperUsesLeft, 0);
+    }
+});
+
+test('v89 one remaining 狙擊 can still burn ordinary intel but cannot target protected cards or spend past zero', () => {
+    const g = protectedShotTable();
+    const [flash, owner, other] = g.players;
+    const rose = D.roseMarkers[1][0], kill = D.killMarkers[2][0];
+    owner.intel = [rose, 6];
+    other.intel = [kill, 7];
+    beginEffect(g, g.playSniper(flash));
+    choose(g, flash, owner.i);
+    choose(g, flash, 6);
+    assert.equal(flash.sniperUsesLeft, 1);
+    assert.deepEqual(g.sniperTargets(flash).map(p => p.i), [other.i]);
+    beginEffect(g, g.playSniper(flash));
+    choose(g, flash, other.i);
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['7', 'cancel']);
+    assert.equal(g.move(flash.i, { key: String(kill) }), false);
+    assert.equal(g.sniperCardBurnScore(flash, owner, rose), -Infinity);
+    assert.equal(g.removeIntelCard(other, kill, true, '狙擊', flash), false);
+    choose(g, flash, 7);
+    assert.equal(flash.sniperUsesLeft, 0);
+    assert.deepEqual(owner.intel, [rose]);
+    assert.deepEqual(other.intel, [kill]);
+});
+
+test('v89 a double 狙擊 can stop a lethal 擊殺 or 血染玫瑰 at placement, without a cheaper alternative', () => {
+    for (const id of [D.roseMarkers[1][0], D.killMarkers[1][0]]) {
+        for (const [version, shots, rescue] of [[89, 2, true], [89, 2, false], [89, 1, false], [88, 2, false]]) {
+            const g = protectedShotTable(version);
+            const [flash, owner, , rose, killer] = g.players;
+            const sender = g.cards[id].placedBy ? rose : killer;
+            g.turn = sender.i;
+            flash.sniperUsesLeft = shots;
+            owner.intel = [6, 7];
+            beginEffect(g, g.receiveIntel(owner, id, sender));
+            if (version === 89 && shots === 2) {
+                assert.equal(g.prompt.seat, flash.i);
+                assert.match(g.prompt.text, /消耗 2 次【狙擊】/);
+                assert.deepEqual(g.prompt.options.map(o => o.key), ['skill/狙擊', 'pass']);
+                assert.equal(g.move(flash.i, { key: '6' }), false);
+                assert.equal(g.bot().key, 'skill/狙擊');
+                choose(g, flash, rescue ? 'skill/狙擊' : 'pass');
+            }
+            assert.equal(g.prompt, null);
+            assert.equal(owner.alive, rescue);
+            assert.deepEqual(owner.intel, rescue ? [6, 7] : [6, 7, id]);
+            assert.equal(flash.sniperUsesLeft, rescue ? 0 : shots);
+            assert.equal(g.events.filter(e => e.kind === 'burn').length, Number(rescue));
+            if (version === 88) assert.equal(g.canRemoveIntel(id, '狙擊', owner, flash), false);
+        }
+    }
+});

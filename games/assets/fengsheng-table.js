@@ -263,14 +263,41 @@
         探底: '【試探】可當【退回】，用【退回】試探可直接查明陣營。'
     };
     const v88Summaries = {
-        英雄本色: '收到普通黑情報可向他人放黑，不摸牌。摸牌前自動燒一張普通黑情報。',
-        妙手: '摸牌前可隨機抽他人一張手牌。',
-        偷天: '摸牌前可取他人一張真情報，或燒自己一張普通黑情報。不能燒玫瑰黑。',
-        合謀: '自己回合最多三次，每次隨機抽他人一張手牌。可重複選同一人。',
-        英雄: '收到普通黑情報可讓一人摸四張，含自己。摸牌前自動燒一張普通黑情報。',
-        棄卒保帥: '自己發報首次受干擾，指定一人補至八張，自己摸三張。之後可抽當次干擾者一張手牌。'
+        鬼手: '佈局時，可將一張手牌放入任一人的情報區。每局一次。',
+        城府: '被【試探】時先摸兩張牌。',
+        合謀: '自己的回合最多三次。每次隨機抽取他人一張手牌，可重複選人。',
+        狙擊: '佈局、爭奪或收件時，可燒毀一張情報。每局兩次。',
+        血染玫瑰: '回合開始時，可給任一人一張玫瑰黑情報，再摸一張牌。每局三次。',
+        英雄: '收到普通黑情報後若仍存活，可讓自己或他人摸四張牌。',
+        悼亡: '有人陣亡（含自己）時，讓一名存活者補至八張手牌。',
+        精明: '摸牌階段摸三張牌。',
+        愛情: '佈局時，可替一人燒毀一張黑情報或讓他摸兩張牌。每回合一次。',
+        英雄本色: '收到普通黑情報時，可在他人情報區新增一張黑情報。',
+        亮劍: '紅、藍方可用【試探】或【退回】傳己方顏色的直達情報，免疫【調包】。',
+        密令: '直達情報可指定必收，其他人只能【截獲】。',
+        擊殺: '回合開始時，可在任一人的情報區新增一張黑情報。',
+        陰謀: '傳出情報時，可隨機抽取他人一張手牌。',
+        陽謀: '收到普通黑情報時，可隨機抽取他人一張手牌。',
+        妙手: '摸牌前，可隨機抽取他人一張手牌。',
+        偷天: '摸牌前，可拿走他人一張真情報，或燒毀自己一張普通黑情報。',
+        隔牆有耳: '每次【試探】結算後，摸一張牌。',
+        調度: '佈局時可給他人一張手牌，再摸一張。每回合一次。',
+        速譯: '私下查看傳來或被【調包】的情報。每回合首次查看時，隨機抽取他人一張手牌。',
+        探底: '【試探】可當【退回】，也可用【退回】私下查明陣營。',
+        拷問: '試探後可隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次。',
+        攻守兼備: '每輪前兩次成功干擾情報，依序摸 ' + D.perfumeDraws.interference[0] + ' 張、' +
+            D.perfumeDraws.interference[1] + ' 張。自己的回合開始時重置。',
+        調香: '摸牌階段摸 ' + D.perfumeDraws.normal + ' 張，上輪未成功干擾則摸 ' + D.perfumeDraws.quiet +
+            ' 張。摸牌前可先棄掉至多同樣張數的手牌。',
+        棄卒保帥: '發報首次受干擾時，讓一人補至八張，自己摸三張。之後可隨機抽取干擾者一張手牌。',
+        復寫: '自己的回合可複製他人的全部情報，取代原有情報。每局一次。',
+        以假亂真: '黑情報算作己方真情報，集滿三張也不會陣亡。',
+        捷報: '集齊三張真情報即獲勝，紅藍可混合計算。',
+        易容: '自己的回合可化身為他人，獲得其技能。每輪一次。'
     };
     function skillSummary(name, version) {
+        if (version >= 89 && name === '狙擊') return '每局兩次。燒毀一般情報消耗一次，【擊殺】或【血染玫瑰】的黑情報消耗兩次。';
+        if (version >= 89 && name === '擊殺') return '回合開始時，可給任一人一張黑情報。可用【愛情】或兩次【狙擊】燒毀。';
         if (version >= 88 && v88Summaries[name]) return v88Summaries[name];
         if (version >= 83 && name === '英雄本色') return '收到普通黑情報，可在他人面前放黑再摸一張。陣亡仍可放黑，不摸牌。摸牌前自動燒一張普通黑情報。';
         if (version >= 83 && name === '棄卒保帥') return '自己回合發報首次受他人干擾時，指定一人補至八張手牌。選他人時你再摸三張。';
@@ -279,7 +306,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion(rulesVersion >= 88 ? 88 : rulesVersion >= 83 ? 83 : rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
+        const summaryRules = D.skillsForVersion(rulesVersion >= 89 ? 89 : rulesVersion >= 88 ? 88 : rulesVersion >= 83 ? 83 : rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -683,7 +710,8 @@
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
-                $('sniperRules').textContent = version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或' + (version >= 43 ? '陣亡' : '瀕死') + '前出手。' + (version >= 49 ? '【擊殺】與【血染玫瑰】置入的黑情報直接結算。' : '【擊殺】置入的黑情報直接結算。') :
+                $('sniperRules').textContent = version >= 89 ? '閃靈的【狙擊】每局可用兩次。有人收下情報時，可在判定勝負或陣亡前出手。燒毀一般情報消耗一次，燒毀【擊殺】或【血染玫瑰】的黑情報消耗兩次。' :
+                    version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或' + (version >= 43 ? '陣亡' : '瀕死') + '前出手。' + (version >= 49 ? '【擊殺】與【血染玫瑰】置入的黑情報直接結算。' : '【擊殺】置入的黑情報直接結算。') :
                     '閃靈的【狙擊】每局可用三次，座位會顯示剩餘次數。';
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
@@ -693,7 +721,7 @@
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59;
-                $('heroicDrawRule').textContent = version >= 88 ? '小馬哥以【英雄本色】放黑不消耗手牌，也不摸牌。因收黑陣亡時仍可放黑。禮服蒙面人收到普通黑情報並存活時，可用【英雄】指定一人摸四張牌，包含自己。' :
+                $('heroicDrawRule').textContent = version >= 88 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
                     version >= 83 ? '小馬哥以【英雄本色】放黑後摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' :
                     version >= 63 ? '小馬哥以【英雄本色】放黑後摸三張牌。若已陣亡，仍可放黑。' :
                     version >= 61 ? '小馬哥以【英雄本色】放黑後摸兩張牌。若已陣亡，仍可放黑。' :
@@ -703,7 +731,7 @@
                 $('refillRules').hidden = version < 49;
                 $('roseDrawRule').hidden = $('refillBonusRule').hidden = $('perfumeRules').hidden = version < 72;
                 $('refillBonusRule').textContent = version >= 88 ?
-                    '老金再摸三張，手牌上限仍為八張。同回合第二次起，每次可隨機抽取當次干擾者的一張手牌，也可略過。' :
+                    '老金再摸三張牌。同回合第二次起，可隨機抽取當次干擾者一張手牌。' :
                     version >= 83 ?
                     '指定自己只補至八張。指定他人時，對方補牌後老金再摸三張牌，即使對方手牌已滿也一樣。' :
                     '指定他人時，對方補牌後，老金再摸兩張牌。';
@@ -785,7 +813,8 @@
                     : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'
                     : '角色累積 3 張黑情報即暴露陣亡，並公開身分。';
-                if (version >= 53) $('deathRules').textContent += '【擊殺】或【血染玫瑰】置入第三黑時，收件人直接陣亡。只有【愛情】能燒毀【擊殺】情報。';
+                if (version >= 89) $('deathRules').textContent += '【擊殺】或【血染玫瑰】剛新增黑情報時，閃靈只能消耗兩次【狙擊】燒毀這一張。';
+                else if (version >= 53) $('deathRules').textContent += '【擊殺】或【血染玫瑰】置入第三黑時，收件人直接陣亡。只有【愛情】能燒毀【擊殺】情報。';
                 else if (version >= 49) $('deathRules').textContent += '【擊殺】與【血染玫瑰】置入的黑情報只有【愛情】能燒毀。若這是第三張，收件人直接陣亡。';
                 else if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
                 const deck = D.cardsForVersion(version);
@@ -1472,6 +1501,11 @@
                 (v.rulesVersion >= 80 && /^【(?:試探 · |探底】)/.test(v.prompt));
             const targetHint = (p) => {
                 if (!isTarget(p.i)) return '';
+                if (v.rulesVersion >= 89 && v.prompt?.startsWith('【狙擊】')) {
+                    const costs = p.intel.map(id => this.cards[id].sniperCost || 1)
+                        .filter(cost => cost <= ps[this.seat].sniperUsesLeft);
+                    return '消耗 ' + [...new Set(costs)].sort().join(' 或 ') + ' 次';
+                }
                 if (v.rulesVersion >= 88 && /【(?:合謀|妙手)】/.test(v.prompt)) return '隨機抽 1 張';
                 if (v.rulesVersion >= 74 && v.prompt?.startsWith('【合謀】'))
                     return '可抽 ' + Math.min(2, p.handCount, this.handLimit - ps[this.seat].handCount) + ' 張';
@@ -1488,7 +1522,6 @@
                 this.cards, this.campMarks.get(p.i));
             const n = ps.length;
             const rivalOffsets = Array.from({ length: n - 1 }, (_, k) => n - 1 - k);
-            $('field').classList.toggle('is-targeting', ps.some((p) => isTarget(p.i)));
             $('rivals').innerHTML = rivalOffsets
                 .map((off) => renderSeat(ps[(this.seat + off) % n]))
                 .join('');
@@ -1825,6 +1858,8 @@
             }
 
             const frag = document.createDocumentFragment();
+            const choosingProtected = this.rulesVersion >= 89 && v.prompt?.startsWith('【狙擊】') &&
+                opts.some(o => this.cards[o.card]?.sniperCost);
             for (const o of opts) {
                 const b = document.createElement('button');
                 b.type = 'button';
@@ -1834,6 +1869,7 @@
                 const label = this.rulesVersion >= 36 && this.rulesVersion < 80 && o.key === 'use/試探/' + this.selected && !o.skill
                     ? '使用【試探】查驗陣營' : o.label;
                 b.textContent = (distinguish ? '用' + color + '牌 · ' : '') + label;
+                if (choosingProtected && o.card != null && !this.cards[o.card].sniperCost) b.textContent += '（消耗 1 次）';
                 if (o.mode === 'action' || o.skill) b.className = 'action-play';
                 if (o.key.startsWith('recast/')) {
                     b.className = 'action-recast';
@@ -2101,12 +2137,14 @@
                 if ($('battle').hidden) return;
                 const open = supportsPopover && desk.matches(':popover-open');
                 if (!open) desk.toggleAttribute('popover', supportsPopover && (short.matches || (narrow.matches && this.view?.players[this.seat]?.handCount > 6)));
-                field.classList.remove('tight-table', 'compact-hand', 'brief-commands');
+                field.classList.remove('tight-table', 'compact-hand', 'compact-choices', 'brief-commands');
                 this.commandPages.unpage();
                 if (!open) deskPages.unpage();
                 if (play.clientHeight < 160 || deskPages.overflows() || this.commandPages.overflows())
                     field.classList.add('tight-table');
                 if (play.clientHeight < 125) field.classList.add('compact-hand');
+                // A direct response like 狙擊 needs a full button row even without a seat picker.
+                if (play.clientHeight < 48 || field.querySelector('.seat.target')) field.classList.add('compact-choices');
                 if (supportsPopover && !open && deskPages.overflows())
                     desk.setAttribute('popover', '');
                 if ($('actions').childElementCount && play.clientHeight < 150 &&
