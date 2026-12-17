@@ -213,6 +213,9 @@
             if (name === '調香') return '下次摸牌階段摸 ' + D.perfumeTurnDraw(p.perfumeInterferences) + ' 張';
         }
         if (name === '攻守兼備' && p.usedTurnSkill === name) return '本回合後續每次摸 2 張';
+        if (name === '合謀' && p.collusionLeft) return '本回合剩 ' + p.collusionLeft + ' 次';
+        if (version >= 88 && name === '棄卒保帥' && p.usedTurnSkill === name)
+            return p.handCount >= D.handLimit ? '已補牌，手牌已滿' : '再受干擾可抽牌';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '血染玫瑰' && p.roseUsesLeft != null)
@@ -259,7 +262,16 @@
         隔牆有耳: '每次【試探】結算後摸一張。',
         探底: '【試探】可當【退回】，用【退回】試探可直接查明陣營。'
     };
+    const v88Summaries = {
+        英雄本色: '收到普通黑情報可向他人放黑，不摸牌。摸牌前自動燒一張普通黑情報。',
+        妙手: '摸牌前可隨機抽他人一張手牌。',
+        偷天: '摸牌前可取他人一張真情報，或燒自己一張普通黑情報。不能燒玫瑰黑。',
+        合謀: '自己回合最多三次，每次隨機抽他人一張手牌。可重複選同一人。',
+        英雄: '收到普通黑情報可讓一人摸四張，含自己。摸牌前自動燒一張普通黑情報。',
+        棄卒保帥: '自己發報首次受干擾，指定一人補至八張，自己摸三張。之後可抽當次干擾者一張手牌。'
+    };
     function skillSummary(name, version) {
+        if (version >= 88 && v88Summaries[name]) return v88Summaries[name];
         if (version >= 83 && name === '英雄本色') return '收到普通黑情報，可在他人面前放黑再摸一張。陣亡仍可放黑，不摸牌。摸牌前自動燒一張普通黑情報。';
         if (version >= 83 && name === '棄卒保帥') return '自己回合發報首次受他人干擾時，指定一人補至八張手牌。選他人時你再摸三張。';
         if (version >= 81 && name === '拷問') return '自己回合試探後可隨機抽對方兩張手牌，再摸兩張。每回合對每人限一次。';
@@ -267,7 +279,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion(rulesVersion >= 83 ? 83 : rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
+        const summaryRules = D.skillsForVersion(rulesVersion >= 88 ? 88 : rulesVersion >= 83 ? 83 : rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -430,11 +442,15 @@
         const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
             version >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
+        const refilled = version >= 88 && trackedSkill === '棄卒保帥';
         const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn, version) :
             p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
+            p.collusionLeft != null ? (p.collusionLeft ? '合謀剩 ' + p.collusionLeft + ' 次' : '合謀已用完') :
+            refilled ? (p.handCount >= D.handLimit ? '手牌已滿' : '可抽干擾者') :
             trackedSkill === '攻守兼備' ? '攻守兼備後續 2 張' :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, version) : p.concealed ? '潛伏' : '亮出';
-        const available = p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose);
+        const available = p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ||
+            p.collusionLeft > 0 || (refilled && p.handCount < D.handLimit);
         return '<span class="stealth-pill' + (available ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') + '">' + esc(badge) + '</span>';
     }
@@ -445,10 +461,12 @@
         const isResponding = v.turn.includes(p.i) && v.active !== p.i && p.alive && !v.over;
         const locked = v.lockedSeats?.includes(p.i);
         const lured = v.luredSeats?.includes(p.i);
+        const shortHint = targetHint && v.rulesVersion >= 88 && v.prompt?.startsWith('【偷天】') ?
+            (p.i === me ? '燒普通黑' : '取真情報') : targetHint;
         const statusText = !p.alive || v.over
             ? ''
             : targetHint
-              ? targetHint
+              ? shortHint
               : v.transit?.holder === p.i
                 ? '情報在面前'
                 : isResponding
@@ -670,11 +688,13 @@
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
+                $('turnSkillRules').hidden = version < 88;
                 $('mourningRule').textContent = version >= 77 ?
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59;
-                $('heroicDrawRule').textContent = version >= 83 ? '小馬哥以【英雄本色】放黑後摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' :
+                $('heroicDrawRule').textContent = version >= 88 ? '小馬哥以【英雄本色】放黑不消耗手牌，也不摸牌。因收黑陣亡時仍可放黑。禮服蒙面人收到普通黑情報並存活時，可用【英雄】指定一人摸四張牌，包含自己。' :
+                    version >= 83 ? '小馬哥以【英雄本色】放黑後摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' :
                     version >= 63 ? '小馬哥以【英雄本色】放黑後摸三張牌。若已陣亡，仍可放黑。' :
                     version >= 61 ? '小馬哥以【英雄本色】放黑後摸兩張牌。若已陣亡，仍可放黑。' :
                     version >= 60 ? '小馬哥存活時，每次以【英雄本色】放黑就摸一張牌。一般發報傳黑不摸牌。' :
@@ -682,7 +702,9 @@
                 $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
                 $('roseDrawRule').hidden = $('refillBonusRule').hidden = $('perfumeRules').hidden = version < 72;
-                $('refillBonusRule').textContent = version >= 83 ?
+                $('refillBonusRule').textContent = version >= 88 ?
+                    '老金再摸三張，手牌上限仍為八張。同回合第二次起，每次可隨機抽取當次干擾者的一張手牌，也可略過。' :
+                    version >= 83 ?
                     '指定自己只補至八張。指定他人時，對方補牌後老金再摸三張牌，即使對方手牌已滿也一樣。' :
                     '指定他人時，對方補牌後，老金再摸兩張牌。';
                 $('perfumeRules').textContent = version >= 78 ?
@@ -803,6 +825,14 @@
             if (!this.running) this.drain();
         }
 
+        get pendingSelection() {
+            // Each completed theft is a separate undo step. Stopping between
+            // thefts keeps the previous card and its undo point.
+            if (this.rulesVersion >= 88 && this.view.prompt?.startsWith('【合謀】'))
+                return this.match.actions.at(-1)?.key === 'skill/合謀';
+            return this.view.options.some(o => o.key === 'cancel');
+        }
+
         choose(move) {
             if (
                 this.pending ||
@@ -823,7 +853,7 @@
                 });
             } else {
                 const isDraft = this.view.phase === '選將';
-                const hadCancel = this.view.options.some((o) => o.key === 'cancel');
+                const hadCancel = this.pendingSelection;
                 const beforeLen = this.match.actions.length;
                 const ok = this.match.move(0, move);
                 this.pending = false;
@@ -881,6 +911,7 @@
 
         async switchHandCard(id) {
             if (this.pending || this.showingEvent || !this.view) return;
+            const hadCancel = !this.online && this.pendingSelection;
             if (this.online) {
                 this.pending = true;
                 try {
@@ -893,7 +924,7 @@
                     this.renderBoard();
                 }
             } else if (this.match.move(0, { key: 'cancel' })) {
-                if (this.undoStack.length) this.undoStack.pop();
+                if (hadCancel && this.undoStack.length) this.undoStack.pop();
                 this.view = this.match.view(0);
                 this.selected = this.view.options.some((o) => o.card === id) ? id : null;
                 this.renderBoard();
@@ -1395,7 +1426,7 @@
             }
             return { ...p, ...state, hero, handCount, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
                 sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, usedTurnSkill: state.usedTurnSkill,
-                perfumeInterferences: state.perfumeInterferences,
+                perfumeInterferences: state.perfumeInterferences, collusionLeft: state.collusionLeft,
                 roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
                 usedDisguise: state.usedDisguise, roseBurnPending: state.roseBurnPending,
                 usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };
@@ -1441,6 +1472,7 @@
                 (v.rulesVersion >= 80 && /^【(?:試探 · |探底】)/.test(v.prompt));
             const targetHint = (p) => {
                 if (!isTarget(p.i)) return '';
+                if (v.rulesVersion >= 88 && /【(?:合謀|妙手)】/.test(v.prompt)) return '隨機抽 1 張';
                 if (v.rulesVersion >= 74 && v.prompt?.startsWith('【合謀】'))
                     return '可抽 ' + Math.min(2, p.handCount, this.handLimit - ps[this.seat].handCount) + ' 張';
                 const hint = targetChoice(p.i)?.targetHint;

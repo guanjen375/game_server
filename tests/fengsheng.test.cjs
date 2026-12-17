@@ -13685,3 +13685,271 @@ test('v86 and v87 replay and rewind a human decision during a contest with the o
         assert.equal(replay.serial, g.serial);
     }
 });
+
+test('v88 英雄本色 places black without drawing, including on a lethal receipt, and v87 still draws one', () => {
+    for (const [version, lethal, draws] of [[87, false, 1], [88, false, 0], [88, true, 0]]) {
+        const g = supportTable(version, '小馬哥', '大美女', '老金', '老鬼', '六姐', '老槍', '刀鋒', '譯電員');
+        const [ma, , target] = g.players;
+        if (lethal) ma.intel = [7, 8];
+        g.pile = [11, 12];
+        beginEffect(g, g.receiveIntel(ma, 6));
+        assert.match(g.prompt.text, /英雄本色/);
+        if (version >= 88) assert.doesNotMatch(g.prompt.text, /再摸|摸一張/);
+        choose(g, ma, target.i);
+        assert.equal(ma.alive, !lethal);
+        assert.equal(g.intelCount(target, '黑'), 1);
+        assert.equal(g.cards[target.intel[0]].name, '英雄本色');
+        assert.equal(g.pile.length, 2 - draws);
+        assert.equal(ma.hand.length, draws);
+        assert.equal(g.events.filter(e => e.kind === 'draw').length, draws);
+    }
+});
+
+test('v88 貝雷帽 chooses the hand and intel separately, even when no true intel exists', () => {
+    assert.deepEqual(D.heroesForVersion(87).貝雷帽.skills, ['偷天']);
+    assert.deepEqual(D.heroesForVersion(88).貝雷帽.skills, ['妙手', '偷天']);
+    for (const takeHand of [true, false]) {
+        const { g, beret, ally, rival } = beretTable(88);
+        ally.intel = [0, 3];
+        g.random = () => 0.75;
+        beginEffect(g, g.runTurn(beret));
+        assert.match(g.prompt.text, /妙手/);
+        assert.deepEqual(g.prompt.options.map(o => o.key), ['1', '2', 'pass']);
+        choose(g, beret, takeHand ? rival.i : 'pass');
+        assert.match(g.prompt.text, /偷天/);
+        assert.deepEqual(g.prompt.options.map(o => o.key), ['1', 'pass']);
+        choose(g, beret, ally.i);
+        choose(g, beret, 3);
+        assert.equal(g.phase, '佈局');
+        assert.deepEqual(ally.intel, [0]);
+        assert.deepEqual(ally.hand, [12, 13]);
+        assert.deepEqual(rival.hand, takeHand ? [14] : [14, 15]);
+        assert.deepEqual(beret.hand, takeHand ? [15, 3, 18, 17] : [3, 18, 17]);
+        const view = g.view(ally.i);
+        assert.equal(view.players[0].hand, undefined);
+        assert.equal(view.events.find(e => e.skill === '妙手')?.card, undefined);
+    }
+    const { g, beret, ally, rival } = beretTable(88);
+    ally.intel = [];
+    beginEffect(g, g.runTurn(beret));
+    choose(g, beret, rival.i);
+    assert.equal(rival.hand.length, 1);
+    assert.equal(beret.hand.length, 3);
+    assert.equal(g.phase, '佈局');
+});
+
+test('v88 偷天 can instead burn exactly one ordinary black of your choice, even at the hand limit', () => {
+    for (const protectedId of [D.roseMarkers[0][0], D.killMarkers[0][0]]) {
+        const { g, beret, ally } = beretTable(88);
+        beret.hand = [20, 21, 22, 23, 24, 25, 26, 27];
+        beret.intel = [protectedId, 6];
+        beginEffect(g, g.runTurn(beret));
+        assert.match(g.prompt.text, /偷天.*燒毀/);
+        assert.deepEqual(g.prompt.options.map(o => o.key), ['0', 'pass']);
+        assert.equal(g.move(beret.i, { key: String(ally.i) }), false);
+        choose(g, beret, beret.i);
+        assert.deepEqual(beret.intel, [protectedId]);
+        assert.deepEqual(g.discard, [6]);
+        assert.equal(beret.hand.length, 8);
+        assert.equal(g.phase, '佈局');
+        assert.equal(g.takeTableIntel(beret).next().done, true);
+    }
+    const { g, beret, ally, rival } = beretTable(88);
+    beret.intel = [6, 7];
+    beginEffect(g, g.runTurn(beret));
+    choose(g, beret, rival.i);
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['1', '0', 'pass']);
+    choose(g, beret, beret.i);
+    choose(g, beret, 7);
+    assert.deepEqual(beret.intel, [6]);
+    assert.deepEqual(ally.intel, [0, 1]);
+    assert.deepEqual(g.discard, [7]);
+    assert.equal(g.events.find(e => e.kind === 'burn').skill, '偷天');
+    assert.equal(g.phase, '佈局');
+});
+
+test('v88 合謀 steals one at a time, allows repeats and preserves remaining uses through replay', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 3104, 88, null);
+    assert.ok(g.move(0, { hero: '老槍' }));
+    const [gun, first, second] = g.players;
+    for (const key of ['skill/合謀', 'cancel', 'skill/合謀', '1', 'cancel', 'skill/合謀', '2', '1']) {
+        choose(g, gun, key);
+        const replay = Match.replay(g.record());
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.equal(replay.rng, g.rng);
+        const count = g.events.filter(e => e.skill === '合謀' && e.target != null).length;
+        assert.equal(g.collusionLeft(gun), 3 - count);
+        assert.equal(g.view(1).players[0].collusionLeft, count ? 3 - count : undefined);
+        assert.ok(gun.hand.length <= 8);
+    }
+    assert.deepEqual([gun.hand.length, first.hand.length, second.hand.length], [8, 1, 2]);
+    assert.deepEqual(g.events.filter(e => e.skill === '合謀' && e.target != null).map(e => e.target), [1, 2, 1]);
+    const thefts = g.events.filter(e => e.skill === '合謀' && e.target != null);
+    const history = g.view(0).publicSeatHistory[0];
+    assert.deepEqual(thefts.map(e => history.find(row => row.id === e.id).collusionLeft), [2, 1, 0]);
+    gun.hand.pop();
+    assert.equal(g.collusionOption(gun), null);
+    beginEffect(g, g.runTurn(gun));
+    assert.equal(g.collusionLeft(gun), 3);
+    assert.equal(g.view(0).players[0].usedTurnSkill, undefined);
+});
+
+test('v88 合謀 skips empty and dead seats and saves any uses blocked by a full hand', () => {
+    const g = supportTable(88, '老槍', '大美女', '老金', '老鬼', '六姐', '小馬哥', '刀鋒', '譯電員');
+    const [gun, a, b, c, dead] = g.players;
+    gun.hand = [0, 1, 2, 3, 4, 5, 6];
+    a.hand = [7];
+    b.hand = [8];
+    c.hand = [9];
+    dead.alive = false;
+    dead.hand = [10];
+    assert.equal(g.nextTurnIncome(gun, g.alivePlayers()), 5);
+    beginEffect(g, g.playSpecialSkill(gun, '合謀'));
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['1', '2', '3', 'cancel']);
+    choose(g, gun, a.i);
+    assert.equal(g.prompt, null);
+    assert.equal(gun.hand.length, 8);
+    assert.equal(g.collusionLeft(gun), 2);
+    assert.equal(g.collusionOption(gun), null);
+    gun.hand.splice(0, 3);
+    beginEffect(g, g.playSpecialSkill(gun, '合謀'));
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['2', '3', 'cancel']);
+    choose(g, gun, b.i);
+    choose(g, gun, c.i);
+    assert.deepEqual(gun.hand.slice(-3), [7, 8, 9]);
+    assert.equal(g.collusionLeft(gun), 0);
+    assert.equal(g.prompt, null);
+    g.turn = b.i;
+    assert.equal(g.canCollude(gun), false);
+});
+
+test('v88 英雄 offers four cards to self or another survivor and can be declined independently of 悼亡', () => {
+    for (const [key, held, gain] of [['0', 0, 4], ['1', 0, 4], ['1', 7, 1], ['pass', 0, 0]]) {
+        const g = supportTable(88, '禮服蒙面人', '大美女', '老金', '老鬼', '六姐', '老槍', '刀鋒', '譯電員');
+        const [mask, ally, dead] = g.players;
+        dead.alive = false;
+        if (key === '1') mask.hand = [20, 21, 22, 23, 24, 25, 26, 27];
+        ally.hand = D.cards.slice(30, 30 + held).map(c => c.id);
+        g.pile = [10, 11, 12, 13, 14];
+        beginEffect(g, g.receiveIntel(mask, 6));
+        assert.match(g.prompt.text, /英雄.*四張/);
+        assert.equal(g.move(mask.i, { key: String(dead.i) }), false);
+        assert.equal(g.prompt.options.some(o => o.target === mask.i), key !== '1');
+        choose(g, mask, key);
+        assert.equal(mask.hand.length, key === '1' ? 8 : gain);
+        assert.equal(ally.hand.length, held + (key === '1' ? gain : 0));
+        assert.equal(g.pile.length, 5 - gain);
+        assert.deepEqual(mask.intel, [6]);
+        assert.equal(g.events.find(e => e.skill === '英雄')?.target, gain ? Number(key) : undefined);
+    }
+    const g = supportTable(88, '禮服蒙面人', '大美女', '老金', '老鬼', '六姐', '老槍', '刀鋒', '譯電員');
+    const [mask, ally] = g.players;
+    beginEffect(g, g.receiveIntel(mask, D.roseMarkers[0][0]));
+    assert.equal(g.prompt, null);
+    mask.intel.push(7);
+    beginEffect(g, g.receiveIntel(mask, 6));
+    assert.equal(mask.alive, false);
+    assert.match(g.prompt.text, /悼亡/);
+    choose(g, mask, ally.i);
+    assert.equal(ally.hand.length, 8);
+    assert.equal(g.events.some(e => e.skill === '英雄'), false);
+});
+
+test('v88 棄卒保帥 refills first and subsequently steals only from the current interferer, once per incident', () => {
+    const g = jinTable(88, '老鬼');
+    const [jin, ally, first, second] = g.players;
+    jin.hand = [0];
+    first.hand = [3, 4];
+    second.hand = [5, 6];
+    g.pile = [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20];
+    const interfere = (who, action) => beginEffect(g, g.afterInterference(who, { sender: jin.i }, action));
+    interfere(jin, '調包');
+    assert.equal(g.prompt, null);
+    interfere(first, '截獲');
+    assert.match(g.prompt.text, /棄卒保帥.*補至八張/);
+    choose(g, jin, ally.i);
+    assert.equal(ally.hand.length, 8);
+    assert.deepEqual(jin.hand, [0, 26, 27, 28]);
+    assert.equal(jin.usedQizu, true);
+    interfere(second, '調虎離山');
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['3', 'pass']);
+    assert.equal(g.move(jin.i, { key: String(first.i) }), false);
+    const rng = g.rng;
+    choose(g, jin, 'pass');
+    assert.equal(g.rng, rng);
+    assert.deepEqual(second.hand, [5, 6]);
+    for (const [who, action] of [[first, '調包'], [second, '退回'], [first, '截獲']]) {
+        const hand = who.hand.slice();
+        interfere(who, action);
+        assert.deepEqual(g.prompt.options.map(o => o.key), [String(who.i), 'pass']);
+        choose(g, jin, who.i);
+        assert.equal(who.hand.length, hand.length - 1);
+        assert.ok(hand.includes(jin.hand.at(-1)) && !who.hand.includes(jin.hand.at(-1)));
+        assert.equal(g.events.at(-1).card, undefined);
+    }
+    assert.equal(jin.hand.length, 7);
+    interfere(first, '截獲');
+    assert.equal(g.prompt, null);
+    g.turn = second.i;
+    interfere(second, '截獲');
+    assert.equal(g.prompt, null);
+    g.turn = jin.i;
+    g.turnNo++;
+    interfere(second, '截獲');
+    assert.match(g.prompt.text, /補至八張/);
+    choose(g, jin, jin.i);
+    assert.equal(jin.hand.length, 8);
+    interfere(second, '截獲');
+    assert.equal(g.prompt, null);
+    assert.equal(second.hand.length, 1);
+});
+
+test('v88 刀鋒 draws three in his draw phase, also when copied, without changing the deal or older games', () => {
+    for (const version of [87, 88]) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, 3104, version, null);
+        assert.ok(g.move(0, { hero: '刀鋒' }));
+        const [blade, other] = g.players;
+        const count = version === 88 ? 3 : 2;
+        assert.equal(g.drawPhaseCount(blade), count);
+        assert.equal(blade.hand.length, 3 + count);
+        assert.equal(other.hand.length, 3);
+        assert.equal(g.events.filter(e => e.skill === '精明').length, Number(version === 88));
+        assert.ok(g.hasSkill(blade, '亮劍') && g.hasSkill(blade, '密令'));
+    }
+    const g = supportTable(88, '千面人', '刀鋒', '老金', '大美女', '六姐', '老槍', '小馬哥', '譯電員');
+    const [copy, blade] = g.players;
+    beginEffect(g, g.runTurn(copy));
+    choose(g, copy, 'skill/易容');
+    choose(g, copy, blade.i);
+    assert.equal(copy.hand.length, 3);
+    assert.ok(g.hasSkill(copy, '精明'));
+});
+
+test('v88 棄卒保帥 sees the second player after a swap and intercept on one delivery', () => {
+    const g = supportTable(88, '老金', '大美女', '六姐', '老鬼', '老槍', '小馬哥', '刀鋒', '怪盜九九');
+    const [jin, ally, swapper, interceptor] = g.players;
+    jin.hand = [0, 2];
+    ally.hand = [1];
+    swapper.hand = [46, 3];
+    interceptor.hand = [28, 4];
+    g.pile = [5, 6, 7, 8, 9, 10, 11, 18, 19, 20, 21];
+    beginEffect(g, g.transmitIntel(jin, 0, ally.i));
+    choose(g, ally, 'accept');
+    choose(g, swapper, 'swap/46');
+    choose(g, jin, ally.i);
+    assert.equal(ally.hand.length, 8);
+    assert.equal(jin.hand.length, 4);
+    choose(g, interceptor, 'intercept/28');
+    assert.deepEqual(g.view(jin.i).options.map(o => o.key), [String(interceptor.i), 'pass']);
+    assert.deepEqual(g.view(swapper.i).options, []);
+    choose(g, jin, interceptor.i);
+    assert.deepEqual(jin.hand, [2, 8, 7, 6, 4]);
+    assert.deepEqual(swapper.hand, [3]);
+    assert.deepEqual(interceptor.hand, []);
+    assert.deepEqual(interceptor.intel, [46]);
+    assert.equal(g.prompt, null);
+});

@@ -1908,6 +1908,17 @@ button.prediction-status {
     .eight-seats .seat-title strong { font-size: 13px; }
     .eight-seats .seat-title small { white-space: nowrap; }
     .eight-seats .seat-top { min-width: 0; justify-content: start; }
+    /* Give skill counters their own row and keep the target actions above the hand. */
+    .eight-seats .tight-table.is-targeting .seat-main { padding-block: 0; row-gap: 0; }
+    .eight-seats .tight-table.is-targeting .seat-top { display: contents; }
+    .eight-seats .tight-table.is-targeting .seat-top .identity { grid-area: role; padding-inline: 2px; }
+    .eight-seats .tight-table.is-targeting .seat-top .camp-button { padding-right: 10px; }
+    .eight-seats .tight-table.is-targeting .stealth-pill { grid-column: 1 / -1; }
+    .eight-seats .tight-table.is-targeting .seat-top :is(.identity, .stealth-pill) { line-height: 1.15; padding-block: 0; }
+    .tight-table.is-targeting .seat.target .seat-status { padding-block: 0; font-size: 12px; line-height: 1.2; }
+    .compact-hand.is-targeting .hand .fs-card-foot { display: none; }
+    .compact-hand.is-targeting .player-zone { padding-block: 1px; }
+    .compact-hand.is-targeting .hand-heading h2 small { display: block; font-size: 12px; line-height: 1.15; }
     .compact-hand .hand .fs-card-head { gap: 0; padding: 1px; }
     .compact-hand .hand :is(.fs-color-name, .fs-delivery-badge) { font-size: 11px; white-space: nowrap; letter-spacing: -.03em; }
     .compact-hand .hand .fs-card-body { display: block; padding: 3px 1px; }
