@@ -39,7 +39,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 91;
+    const currentRulesVersion = 92;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -3211,7 +3211,26 @@
                 this.intelCount(sender, '黑') < 2 && this.allyProb(holder, sender) >= 0.8) {
                 take[2] = Math.min(take[2] - claim, pass[2] - 1.5);
             }
-            const prior = returned?.prior ?? this.hiddenColorWeights(holder, sender, delivery, locked, holder);
+            let prior = returned?.prior ?? this.hiddenColorWeights(holder, sender, delivery, locked, holder);
+            if (this.rulesVersion >= 92 && directReturn && !locked && this.transit?.swappedBy == null && take[2] > pass[2] &&
+                this.canUseReceiptSkill(holder, '英雄本色') && this.ally(holder, sender) && this.alivePlayers().length > 2) {
+                // An ally choosing Ma while a rival is exposed is evidence for a black
+                // delivery. Reweight only the blind decision. A known winner still goes back.
+                const shot = this.heroicRelayPriority(holder, holder) * this.allyProb(holder, sender);
+                if (shot) {
+                    const intent = shot * Math.min(take[2] - pass[2], this.blackIntelHarm(2, 2));
+                    const weights = prior.slice();
+                    weights[2] *= 1 + intent / campProgressValue(true, 0);
+                    // A winning return can be sought through many addresses.
+                    // Only Ma can take this direct and place the third black.
+                    if (this.atMatchPoint(sender, holder.role) && !this.atMatchPoint(holder, holder.role)) {
+                        const alternatives = this.alivePlayers().filter(q => q.i !== sender.i && q.i !== holder.i &&
+                            !this.hasSkill(q, '速譯') && !this.turnBurnSkill(q));
+                        weights[colors.indexOf(own)] /= 1 + shot * alternatives.length;
+                    }
+                    prior = normalize(weights);
+                }
+            }
             let blindTake = this.blindReceiptValue(holder, sender, delivery, take, prior);
             const blindPass = meanValue(prior, expectedPass) + (this.rulesVersion >= 46 ? forwardedGain : 0);
             // A two-black holder can still contest after refusing a direct. Do not risk
@@ -3347,6 +3366,40 @@
             return threat;
         }
 
+        // Only expand the list of targets for a new delivery. An attack on a
+        // collector during a contest has separate reasons to preserve the black.
+        blackFinishPriority(viewer, target) {
+            if (viewer.role === soyRole || target.hero === '偽造師' || !target.alive || target.i === viewer.i ||
+                this.intelCount(target, '黑') !== 2) return 0;
+            const odds = this.roleProbs(viewer)[target.i];
+            const rival = this.blackOpponentChance(viewer.role, odds);
+            if (rival <= 0.5 || this.blackPlacementScore(viewer, target) <= 0) return 0;
+            return rival - odds[viewer.role];
+        }
+
+        heroicRelayPriority(viewer, shooter) {
+            if (viewer.role === soyRole || !this.canUseReceiptSkill(shooter, '英雄本色') ||
+                this.intelCount(shooter, '黑') >= 2 || this.allyProb(viewer, shooter) <= 0.5) return 0;
+            // Ma chooses the victim using his own evidence. The sender can only
+            // project his public view, and cannot count on a private probe.
+            const ma = viewer.i === shooter.i ? viewer : this.assumedPlayer(shooter, viewer.role);
+            let best = 0;
+            for (const q of this.players) {
+                if (q.i === viewer.i) continue;
+                const finish = this.blackFinishPriority(ma, q);
+                if (!finish) continue;
+                if (ma === viewer) best = Math.max(best, finish);
+                else {
+                    // Team sizes correlate the two seats. Charge the risk of
+                    // arming the wrong side even when both marginal reads lean our way.
+                    const rival = campRoles.find(role => role !== viewer.role);
+                    const hit = this.jointProb(viewer, roles => roles[shooter.i] === viewer.role && roles[q.i] === rival);
+                    best = Math.max(best, 2 * hit - 1);
+                }
+            }
+            return best;
+        }
+
         rivalCollectors(sender) {
             if (this.isBlocker(sender)) return this.alivePlayers().filter((q) => q !== sender && this.blockerProgress(q) === 2);
             const rivals = campRoles.filter(role => role !== sender.role);
@@ -3453,6 +3506,50 @@
             return { swapRisk, moveRisk: moveRisk * read };
         }
 
+        priceRefillOnSend(sender, outcomes, model, visible, winningSwap, values) {
+            // Only the first outside action pays. Price the best refill after the
+            // send, including Jin's own bonus if he replenishes a teammate.
+            const space = Math.min(this.handLimit, this.handSpace(sender) + 1);
+            let draws = space;
+            for (const q of this.alivePlayers()) {
+                if (q === sender || !this.ally(sender, q)) continue;
+                draws = Math.max(draws, Math.min(space, this.refillBonusCount) +
+                    (2 * this.allyProb(sender, q) - 1) * this.handSpace(q));
+            }
+            const reader = outcomes.at(-1).player;
+            for (const { player, chance } of outcomes) {
+                if (!this.ally(sender, player)) continue;
+                const ready = this.atMatchPoint(player, sender.role);
+                if (!ready && !this.winningProgress(player, sender.role)) continue;
+                // On a return the sender cannot be lured. A winning replacement
+                // goes down first and can only be intercepted.
+                const replace = player === sender && winningSwap;
+                const lure = player === sender || this.lockedSeats.has(player.i) ? 0 : model.lure;
+                const swap = replace ? 0 : model.swap.reduce((sum, rate, i) =>
+                    sum + (this.advancesFaction(player, sender.role, colors[i]) ? 0 : rate), 0);
+                const stop = q => q.i === player.i ? 0 : model.intercept + lure + swap;
+                const answer = this.hostileContestChance(sender, sender, true, stop);
+                if (!answer) continue;
+                // 速譯 sees the original. Refusing or stealing a card never triggers
+                // 棄卒保帥. Other defenders still have to judge a hidden return.
+                const inspected = !replace && this.hasSkill(reader, '速譯');
+                const blind = inspected ? this.hostileContestChance(sender, sender, true,
+                    q => q.i === reader.i ? 0 : stop(q)) : answer;
+                const read = (0.25 + 0.75 * model.publicRoles[player.i][sender.role]) * (ready ? 0.8 : 0.2);
+                const reward = 4 * draws * this.allyProb(sender, player);
+                for (const [i, color] of colors.entries()) {
+                    const threat = this.advancesFaction(player, sender.role, color);
+                    const response = visible && !replace ? (threat ? answer * (ready ? 1 : 0.25) : 0) :
+                        (threat ? answer : blind) * read;
+                    // A refusal after inspection can itself give the bluff away.
+                    // The original must plausibly get here in the winning color too.
+                    const reach = !threat && !replace ? Math.min(chance[i], chance[campRoles.indexOf(sender.role)]) : chance[i];
+                    if (i === 2 && !replace && this.intelCount(player, '黑') >= 2) continue;
+                    values[i] += reach * response * reward;
+                }
+            }
+        }
+
         contestedSendValues(sender, outcomes, delivery, canLure, canSwap, model, values, colorIsPublic = false, winningSwap = false) {
             const swapAnswers = Array.isArray(canSwap) ? canSwap : [canSwap, canSwap];
             const candidates = campRoles.map((role, side) => ({ role, side }));
@@ -3460,6 +3557,8 @@
                 candidates.push({ role: soyRole, side: 0 }, { role: soyRole, side: 1 });
             const next = this.nextSeat(sender.i);
             const revised = values.slice();
+            if (this.rulesVersion >= 92 && sender.role !== soyRole && this.canRefillOnInterference(sender))
+                this.priceRefillOnSend(sender, outcomes, model, delivery === '文本' || colorIsPublic, winningSwap, revised);
             for (const { player, chance } of outcomes) {
                 if (winningSwap && player === sender) {
                     // The sender can swap first on a return. Opponents can still intercept
@@ -3549,15 +3648,21 @@
             const considerContest = this.rulesVersion >= 10 && !this.isBlocker(p);
             // A card sent as intel cannot also answer the contest from our hand.
             const canLure = considerContest && !interceptOnly && p.hand.some((id) => id !== cardId && this.cards[id].name === '調虎離山');
-            const swaps = considerContest && !protectedFromSwap ? p.hand.filter(id => id !== cardId && this.cards[id].name === '調包') : [];
+            const decryptValue = this.quickDecryptHandValue(p, route[0], true);
+            // A hostile first reader can take the sole remaining card before a
+            // refusal. Do not count on having that swap on the return.
+            const exposedSwap = this.rulesVersion >= 92 && p.hand.length === 2 && decryptValue < 0;
+            const swaps = considerContest && !protectedFromSwap && !exposedSwap ?
+                p.hand.filter(id => id !== cardId && this.cards[id].name === '調包') : [];
             const swapAnswers = campRoles.map(role => swaps.some(id => this.cards[id].color !== campColors[role]));
             const winningSwap = this.rulesVersion >= 43 && swaps.some(id => this.oneFromWin(p, p.role, this.cards[id].color));
             const key = delivery + route[0].i + (colorIsPublic ? '/公開' : '') + (canLure ? '/移' : '') + '/換' + swapAnswers.map(Number).join('') +
                 (interceptOnly ? '/密令' : protectedFromSwap ? '/防調包' : '') + (winningSwap ? '/致勝調包' : '');
-            let values = cache?.get(key);
+            let { values, blackReach } = cache?.get(key) ?? {};
             if (!values) {
                 const knownTo = colorIsPublic ? route.map((q) => q.i) : [];
                 const outcomes = this.routeOutcomes(p, p, delivery, route, knownTo);
+                blackReach = outcomes.at(-1).chance[2];
                 values = this.routeValues(p, p, outcomes);
                 if (this.rulesVersion >= 87 && p.ai && this.isBlocker(p)) {
                     // The first reader can always claim it. For later seats use
@@ -3597,8 +3702,8 @@
                     values = this.contestedSendValues(p, outcomes, delivery, canLure, swapAnswers, contest, values, colorIsPublic, winningSwap);
                     if (this.rulesVersion >= 56 && delivery === '直達') {
                         const address = route[0];
-                        const receipt = outcomes.find(o => o.player.i === address.i);
-                        values[2] += this.blackDirectSupport(p, address, model.intercept, receipt.chance[2]);
+                        const receipt = outcomes.at(-1);
+                        values[2] += this.blackDirectSupport(p, address, model.intercept, blackReach);
                         // Compare feeding a skill with a real finish. An ordinary direct still has
                         // to be accepted and survive interception, a lure, or a wrong-color swap.
                         if ((!interceptOnly || this.rulesVersion >= 69) && this.atMatchPoint(address, p.role) && this.credibleWinningAlly(p, address)) {
@@ -3616,10 +3721,9 @@
                         }
                     }
                 }
-                cache?.set(key, values);
+                cache?.set(key, { values, blackReach });
             }
-            let value = values[colors.indexOf(color)] - this.handKeepValue(p, cardId) * 0.45 +
-                this.quickDecryptHandValue(p, route[0], true);
+            let value = values[colors.indexOf(color)] - this.handKeepValue(p, cardId) * 0.45 + decryptValue;
             if (this.rulesVersion === 59 && color === '黑' && this.hasSkill(p, '英雄本色')) value += 4;
             const address = route[0];
             if (this.rulesVersion >= 66) {
@@ -3633,13 +3737,20 @@
                     const forced = interceptOnly || this.lockedSeats.has(address.i);
                     const black = this.intelCount(address, '黑');
                     const priority = this.blackAttackPriority(p, address);
+                    const reach = this.rulesVersion >= 92 ? blackReach : 1;
+                    const finish = this.rulesVersion >= 92 ? this.blackFinishPriority(p, address) : 0;
                     // A black swap can stop a win and add a black in one action.
                     // Save it unless this direct already threatens elimination.
-                    if (this.cards[cardId].name === '調包' && !(priority && black === 2))
-                        value -= this.blackIntelHarm(1, 2);
+                    if (this.cards[cardId].name === '調包') {
+                        const lethal = black === 2 && (priority || finish);
+                        value -= (lethal ? 1 - reach : 1) * this.blackIntelHarm(1, 2);
+                    }
                     if (forced || (!colorIsPublic && this.intelCount(p, '黑') < 2)) {
-                        value += priority * (1 - this.blackSupportCapacity(address)) *
+                        value += reach * Math.max(priority, finish) * (1 - this.blackSupportCapacity(address)) *
                             (this.blackIntelHarm(black, 2) + campProgressValue(true, 2));
+                        if (this.rulesVersion >= 92 && reach && this.canUseReceiptSkill(address, '英雄本色'))
+                            value += reach * this.heroicRelayPriority(p, address) *
+                                (this.blackIntelHarm(2, 2) + campProgressValue(true, 2));
                     }
                 }
             }

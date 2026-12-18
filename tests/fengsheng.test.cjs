@@ -14271,3 +14271,152 @@ test('v91 a blind 截獲 is evaluated once the original is exposed, independentl
         assert.ok(Math.abs(red() - (id === 3 ? 0.6 : 0.5)) < 1e-8);
     }
 });
+
+function blackDirectTable(version, hero = '老金') {
+    const g = supportTable(version, hero, '小馬哥', '六姐', '譯電員', '老鬼', '老槍', '職業殺手', '大美女');
+    const [sender, ma, six, reader, soy, ally] = g.players;
+    sender.ai = true;
+    sender.hand = [6, 2];
+    const reach = q => g.routeOutcomes(sender, sender, '直達', [q, sender]).at(-1).chance[2];
+    const score = (q, id = 6, cache = new Map()) => g.directSendScores(sender, q, id, cache).open;
+    return { g, sender, ma, six, reader, soy, ally, reach, score };
+}
+
+test('v92 scales black focus by acceptance, including cached routes, 速譯 and compulsory 密令', () => {
+    const scores = [91, 92].map(version => {
+        const { g, sender, six, reader, score, reach } = blackDirectTable(version, '刀鋒');
+        six.intel = [4, 5];
+        reader.intel = [21, 22];
+        const cache = new Map();
+        const direct = target => {
+            score(target, 2, cache); // A different color can populate the route first.
+            const { open, sealed } = g.directSendScores(sender, target, 6, cache);
+            assert.equal(open, score(target));
+            return { open, sealed, reach: reach(target) };
+        };
+        return { informed: direct(reader), blind: direct(six) };
+    });
+    const [old, now] = scores;
+    assert.equal(now.informed.reach, 0);
+    assert.ok(old.informed.open > 0 && now.informed.open < 0);
+    assert.equal(now.informed.sealed, old.informed.sealed);
+    assert.ok(now.blind.reach > 0 && now.blind.reach < 1);
+    const full = old.informed.open - now.informed.open;
+    assert.ok(Math.abs(old.blind.open - now.blind.open - full * (1 - now.blind.reach)) < 1e-8);
+});
+
+test('v92 Jin keeps a winning swap and draws an enemy interception instead of losing it to 速譯', () => {
+    for (const version of [91, 92]) {
+        const { g, sender, ma, six, reader } = blackDirectTable(version);
+        sender.hand = [];
+        sender.intel = [0, 1];
+        reader.intel = [3, 4];
+        reader.hand = [34, 35, 36, 37];
+        six.hand = [28, 29, 30, 31];
+        g.pile = [2, 5, 7, 8, 9, 10, 11, 46, 6];
+        beginEffect(g, g.runTurn(sender));
+        assert.equal(g.bot().key, 'send/6');
+        choose(g, sender, 'send/6');
+        assert.equal(g.bot().key, String(version === 91 ? reader.i : ma.i));
+        if (version === 91) continue;
+        choose(g, sender, ma.i);
+        assert.equal(g.bot().key, 'reject');
+        choose(g, ma, 'reject');
+        assert.equal(g.bot().key, 'swap/46');
+        choose(g, sender, 'swap/46');
+        assert.match(g.bot().key, /^intercept\//);
+        choose(g, six, g.bot().key);
+        assert.equal(g.prompt.seat, sender.i);
+        assert.match(g.prompt.text, /棄卒保帥/);
+        choose(g, sender, g.bot().key);
+        assert.equal(sender.hand.length, 3);
+        assert.ok(g.players.some(q => q !== sender && q.hand.length === 8));
+    }
+});
+
+test('v92 Jin values a credible hidden return using only public opposing hand sizes and the unused refill', () => {
+    const { g, sender, six, reader, ally, score } = blackDirectTable(92);
+    sender.intel = [0, 1];
+    sender.hand = [6];
+    const bonus = q => {
+        const total = score(q);
+        sender.lastQizuTurn = g.turnNo;
+        const spent = score(q);
+        delete sender.lastQizuTurn;
+        return total - spent;
+    };
+    assert.equal(bonus(ally), 0);
+    ally.hand = [28, 29];
+    assert.equal(bonus(ally), 0);
+    ally.hand = [];
+    six.hand = [28, 29];
+    const bait = bonus(ally);
+    assert.ok(bait > 0);
+    assert.equal(bonus(reader), 0);
+    six.hand = [4, 5];
+    assert.equal(bonus(ally), bait);
+    six.hand = [28, 29];
+    beginEffect(g, g.transmitIntel(sender, 6, ally.i));
+    assert.equal(g.bot().key, 'reject');
+    choose(g, ally, 'reject');
+    assert.match(g.bot().key, /^intercept\//);
+    choose(g, six, g.bot().key);
+    assert.match(g.prompt.text, /棄卒保帥/);
+});
+
+test('v92 a second black creates a finish without match point, weighted by the chance of landing it', () => {
+    const [old, now] = [91, 92].map(version => {
+        const { g, sender, six, reach } = blackDirectTable(version, '刀鋒');
+        six.intel = [7, 8];
+        assert.equal(g.atMatchPoint(six, six.role), false);
+        return { ...g.directSendScores(sender, six, 6, new Map()), reach: reach(six) };
+    });
+    assert.ok(now.sealed > old.sealed && now.open > old.open);
+    assert.ok(Math.abs(now.open - old.open - now.reach * (now.sealed - old.sealed)) < 1e-8);
+});
+
+test('v92 a teammate at match point can send Ma a blind black to finish 六姐 and still get a known winner back', () => {
+    for (const version of [91, 92]) {
+        const { g, sender, ma, six, score, reach } = blackDirectTable(version, '情報處長');
+        sender.intel = [0, 1];
+        sender.hand = [6];
+        six.intel = [7, 8];
+        ma.intel = [9];
+        const known = g.routeOutcomes(sender, sender, '直達', [ma, sender], [ma.i]).at(-1);
+        assert.equal(known.chance[0], 0);
+        assert.equal(known.chance[2], 1);
+        const best = g.scoreHandSends(sender).bestRawSend;
+        assert.equal(score(ma) === best, version === 92);
+        assert.equal(reach(ma) > 0.5, version === 92);
+        beginEffect(g, g.transmitIntel(sender, 6, ma.i));
+        assert.equal(g.transitColor(g.transit, ma.i), null);
+        assert.equal(g.bot().key, version === 92 ? 'accept' : 'reject');
+        if (version === 91) continue;
+        choose(g, ma, 'accept');
+        assert.equal(g.bot().key, String(six.i));
+        choose(g, ma, six.i);
+        assert.equal(g.intelCount(ma, '黑'), 2);
+        assert.equal(six.alive, false);
+    }
+});
+
+test('v92 Ma needs a safe, available shot at a likely opponent for a relay', () => {
+    for (const reason of ['spent', 'lethal', 'forger', 'ally', 'soy', 'rival Ma']) {
+        const { g, sender, ma, six, reader, ally, soy, reach } = blackDirectTable(92, '情報處長');
+        sender.intel = [0, 1];
+        sender.hand = [6];
+        const victim = reason === 'ally' ? ally : reason === 'soy' ? soy : six;
+        victim.intel = [7, 8];
+        if (reason === 'spent') ma.usedRoundSkill = '英雄本色';
+        if (reason === 'lethal') ma.intel = [9, 10];
+        if (reason === 'forger') g.setActiveHero(six, '偽造師');
+        if (reason === 'rival Ma') {
+            g.setActiveHero(ma, '老金');
+            g.setActiveHero(reader, '小馬哥');
+            assert.equal(g.heroicRelayPriority(sender, reader), 0);
+            continue;
+        }
+        assert.equal(g.heroicRelayPriority(sender, ma), 0, reason);
+        assert.ok(reach(ma) < 0.5, reason);
+    }
+});
