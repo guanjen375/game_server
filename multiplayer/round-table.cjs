@@ -1,8 +1,7 @@
 'use strict';
-const {Match, botMove} = require('../games/assets/criminal-dance.js');
 const {check} = require('./rules.cjs');
 
-module.exports = function criminalDanceTable(players) {
+module.exports = function roundTable(players, {Match, botMove}) {
     let match;
     return {
         start() { match = match ? match.nextRound() : new Match(players); },

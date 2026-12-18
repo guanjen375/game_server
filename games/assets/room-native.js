@@ -44,7 +44,7 @@ function roomControls(room, seat, seats) {
 export function mount(game, room) {
     let render;
     switch (room.game) {
-    case 'sanguosha': case 'sanguosha-ol': case 'fengsheng': case 'splendor': case 'criminal-dance':
+    case 'sanguosha': case 'sanguosha-ol': case 'fengsheng': case 'splendor': case 'criminal-dance': case 'love-letter':
         render = (view, ctx) => game.syncRoom(view, ctx.seat, ctx.seats, ctx.showResult); break;
     case 'gongzhu': render = gongZhuTable(game, room); break;
     case 'bigtwo': case 'paipaizhan': render = pokerTable(game, room); break;

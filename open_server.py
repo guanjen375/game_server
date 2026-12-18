@@ -142,6 +142,11 @@ CATALOG = {
         "desc": "犯人牌會在四人之間換手。循線指認犯人，或帶著最後一張牌逃脫。",
         "aliases": ["犯人在跳舞"],
     },
+    "love-letter": {
+        "name": "月下情書", "category": "卡牌", "icon": "箋", "seats": 4,
+        "desc": "抽一張、打一張。猜角色、比劍或換牌，設法留到最後。",
+        "aliases": ["月下情書", "情書", "情书"],
+    },
     "splendor": {
         "name": "璀璨寶石", "category": "卡牌", "icon": "◆", "seats": "2–4",
         "desc": "收集寶石、投資工坊，爭取貴族來訪與最高聲望。",
@@ -586,7 +591,8 @@ def game_card(game, modelled=False, favorite=False, favorites_only=False):
         cover = f'<img src="/assets/{art}.webp" alt="" width="680" height="383" loading="lazy" decoding="async">'
     else:
         cover = f'<span class="cover-letter" aria-hidden="true">{html.escape(game["icon"])}</span>'
-    seats_label = f'1–{game["seats"] - rooms.MIN_BOTS[slug]} 位真人' if slug in rooms.MIN_BOTS else f'{game.get("seats")} 人'
+    seats_label = (f'1–{game["seats"] - rooms.MIN_BOTS.get(slug, 0)} 位真人'
+                   if slug in rooms.MIN_BOTS or slug in rooms.AUTO_FILL else f'{game.get("seats")} 人')
     players = (f'<span class="players"><i class="ui-icon i-people" aria-hidden="true"></i>{seats_label}</span>'
                if game.get("seats") else "")
     model = '<span class="model">可以和模型對打</span>' if modelled else ""
@@ -660,7 +666,8 @@ def room_page(game, code=""):
     art = "sanguosha" if slug == "sanguosha-ol" else slug
     editions = '<p><a href="/sanguosha-ol">三國殺 OL · 591 個武將版本</a></p>' if slug == "sanguosha" and not code else ""
     body = f"""<link rel="stylesheet" href="/assets/room.css">
-<main class="shell room-main" id="main" data-game="{slug}" data-code="{code}" data-sizes="{sizes}" data-min-bots="{rooms.MIN_BOTS.get(slug, 0)}">
+<main class="shell room-main" id="main" data-game="{slug}" data-code="{code}" data-sizes="{sizes}"
+      data-min-bots="{rooms.MIN_BOTS.get(slug, 0)}" data-auto-fill="{int(slug in rooms.AUTO_FILL)}">
   <section class="room-card" id="roomCard">
     <div class="room-cover"><img src="/assets/{art}.webp" alt=""></div>
     <div class="room-content"><h1>{html.escape(game["name"])}</h1>

@@ -1,0 +1,138 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {mkdtemp, rm, readdir, readFile} = require('node:fs/promises');
+const {tmpdir} = require('node:os');
+const path = require('node:path');
+const {createInterface} = require('node:readline');
+const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
+const {Match} = require('../games/assets/love-letter.js');
+
+async function ready(page) {
+    const frame = await (await page.waitForSelector('#roomTableFrame.ready')).contentFrame();
+    await frame.waitForFunction(() => window.game?.view);
+    return frame;
+}
+
+async function play(frames) {
+    // The active seat plays through the same buttons used by a human. Synchronize
+    // on action numbers because other clients may still be receiving the last move.
+    let previous = -1;
+    for (;;) {
+        await frames[0].waitForFunction(t => game.view.turnNo > t, {}, previous);
+        const {actor, turnNo, over} = await frames[0].evaluate(() => game.view);
+        if (over) break;
+        previous = turnNo;
+        const frame = frames[actor];
+        if (!frame) continue; // Solo BOTs animate one turn at a time.
+        await frame.waitForFunction(t => game.view.turnNo === t && game.view.options.length, {}, turnNo);
+        const move = await frame.evaluate(() => MoonLetters.botMove(game.view));
+        await frame.click('[data-card="' + move.card + '"]');
+        if (move.target !== undefined) await frame.click('[data-target="' + move.target + '"]');
+        if (move.guess !== undefined) await frame.click('[data-guess="' + move.guess + '"]');
+        await frame.click('#sendBtn');
+    }
+    await Promise.all(frames.map(f => f.waitForFunction(() => game.view.over)));
+    for (const [i, frame] of frames.entries()) {
+        assert.equal(await frame.$eval('#nextBtn', b => b.hidden), i !== 0);
+        assert.equal(await frame.$$eval('#scoreList li', list => list.length), 4);
+        assert.ok(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    const result = await frames[0].evaluate(() => game.view.result);
+    await frames[0].click('#nextBtn');
+    for (const frame of frames) {
+        await frame.waitForFunction(() => game.view.round === 2);
+        assert.deepEqual(await frame.evaluate(() => game.view.players.map(p => p.wins)), result.wins);
+    }
+}
+
+async function run() {
+    const data = await mkdtemp(path.join(tmpdir(), 'moon-letters-'));
+    const server = spawn('python3', ['-u', '-c', [
+        'import sys', 'from pathlib import Path', 'from open_server import GameServer, GameHandler',
+        'GameHandler.log_message = lambda *args: None',
+        'with GameServer(("127.0.0.1", 0), GameHandler) as s:',
+        '    s.data_dir = Path(sys.argv[1])', '    print(s.server_port, flush=True)', '    s.serve_forever()'
+    ].join('\n'), data], {cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'inherit']});
+    let browser;
+    try {
+        const port = (await createInterface({input: server.stdout})[Symbol.asyncIterator]().next()).value;
+        const base = 'http://127.0.0.1:' + port;
+        browser = await puppeteer.launch({headless: true, executablePath: process.env.GAME_CHROME,
+            args: ['--no-sandbox', '--disable-dev-shm-usage']});
+        const errors = [];
+        for (let n = 1; n <= 4; n++) {
+            const pages = [];
+            for (let i = 0; i < n; i++) {
+                const page = await (await browser.createBrowserContext()).newPage();
+                page.on('pageerror', e => errors.push(e.message));
+                page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + r.url()); });
+                await page.setViewport(i % 2 ? {width: 360, height: 780, isMobile: true, hasTouch: true} :
+                    {width: 1280, height: 820});
+                pages.push(page);
+            }
+            const [host, guest] = pages;
+            if (n === 1) {
+                await host.goto(base);
+                await host.click('a[href="/love-letter"]');
+            } else await host.goto(base + '/情書');
+            await host.waitForSelector('#humanCount');
+            assert.deepEqual(await host.$$eval('#humanCount option', items => items.map(o => o.value)), ['1', '2', '3', '4']);
+            await host.select('#humanCount', n === 2 ? '4' : String(n));
+            await host.click('#createRoom button');
+            let frames;
+            if (n === 1) {
+                await host.waitForFunction(() => window.game?.view);
+                frames = [host];
+            } else {
+                await host.waitForSelector('#startRoom');
+                for (const [j, page] of pages.slice(1).entries()) {
+                    await page.goto(host.url());
+                    await page.click('#joinRoom');
+                    await host.waitForFunction(left => document.querySelectorAll('.roster [data-slot]').length === left, {}, 2 - j);
+                }
+                await host.click('#startRoom');
+                frames = await Promise.all(pages.map(ready));
+                const before = await frames[1].evaluate(() => game.view);
+                await guest.reload();
+                frames[1] = await ready(guest);
+                assert.deepEqual(await frames[1].evaluate(() => game.view), before);
+                assert.ok(await frames[1].evaluate(() => game.match === null && !('seed' in game.view)));
+            }
+            for (const [i, frame] of frames.entries()) {
+                assert.deepEqual(await frame.evaluate(() => [game.view.seat, game.view.players.filter(p => p.ai).length]), [i, 4 - n]);
+                assert.ok(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            }
+            await host.bringToFront();
+            await frames[0].click('#bookBtn');
+            assert.equal(await frames[0].$$eval('#dialogContent tr td:first-of-type', cells => cells.length), 8);
+            await frames[0].click('#closeBtn');
+            await frames[0].click('#rulesBtn');
+            assert.equal(await frames[0].$$eval('#dialogContent dt', items => items.length), 8);
+            await frames[0].click('#closeBtn');
+            await play(frames);
+            console.log(n + ' human seats, settlement and next round OK');
+            for (const page of pages) await page.browserContext().close();
+        }
+        const folder = path.join(data, 'love-letter');
+        const seats = [];
+        for (const month of await readdir(folder)) {
+            if (!/^\d{4}-\d\d$/.test(month)) continue;
+            for (const file of await readdir(path.join(folder, month))) {
+                if (!file.endsWith('.json')) continue;
+                const r = JSON.parse(await readFile(path.join(folder, month, file), 'utf8'));
+                if (r.status !== 'finished') continue;
+                assert.deepEqual(Match.replay(r).result, r.result);
+                seats.push(Object.values(r.players).filter(p => !p.ai).length);
+            }
+        }
+        assert.deepEqual(seats.sort(), [1, 2, 3, 4]);
+        assert.deepEqual(errors, []);
+        console.log('All saved deals replayed successfully.');
+    } finally {
+        await browser?.close();
+        server.kill();
+        await rm(data, {recursive: true, force: true});
+    }
+}
+run().catch(err => { console.error(err); process.exitCode = 1; });

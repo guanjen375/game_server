@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hant" data-game="love-letter">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#182544">
+    <title>月下情書｜四人推理牌桌</title>
+    <link rel="stylesheet" href="assets/palette.css">
+    <link rel="stylesheet" href="assets/tables.css">
+    <link rel="stylesheet" href="assets/love-letter.css">
+    <script src="assets/interface.js" defer></script>
+    <script src="assets/love-letter.js" defer></script>
+    <script src="assets/love-letter-table.js" defer></script>
+</head>
+<body>
+<header class="table-header">
+    <div class="table-identity">
+        <span class="table-emblem" data-game-mark aria-hidden="true">♥</span>
+        <div><h1>月下情書</h1><p class="table-round" id="roundInfo">四人局</p></div>
+    </div>
+    <nav class="table-tools" aria-label="牌桌工具">
+        <button type="button" class="table-tool" id="bookBtn"><i class="ui-icon i-journal-text" aria-hidden="true"></i>牌表</button>
+        <button type="button" class="table-tool" id="rulesBtn"><i class="ui-icon i-card-list" aria-hidden="true"></i>規則</button>
+        <details class="table-menu">
+            <summary class="table-tool" aria-label="牌桌選單"><i class="ui-icon i-three-dots" aria-hidden="true"></i>選單</summary>
+            <div class="menu-panel">
+                <button type="button" class="table-tool" id="logBtn">出牌紀錄</button>
+                <button type="button" class="table-tool" id="notesBtn">私人線索</button>
+            </div>
+        </details>
+    </nav>
+</header>
+<main class="post-office">
+    <section class="sky" aria-labelledby="turnTitle">
+        <div class="night-info"><span id="progress"></span><span id="deck"></span></div>
+        <h2 id="turnTitle"></h2>
+        <p id="turnHint"></p>
+        <div class="previous"><span id="prevLabel"></span><p id="lastMail"></p></div>
+    </section>
+    <section class="standings panel" aria-label="四位玩家">
+        <div class="ledger-head"><strong>先贏三局</strong><span>打過的牌</span><span>狀態</span></div>
+        <ol id="seats"></ol>
+    </section>
+    <section class="desk panel" id="desk" aria-labelledby="handTitle">
+        <div class="hand-block">
+            <div class="section-head"><h2 id="handTitle">我的手牌</h2><span id="handHint">抽一張，打一張</span></div>
+            <div id="hand" aria-labelledby="handTitle"></div>
+        </div>
+        <div class="workbench">
+            <div id="actionPanel" data-table-commands="below">
+                <h2 id="prompt" role="status"></h2>
+                <p id="preview"></p>
+                <div id="actions"></div>
+            </div>
+            <div class="journal">
+                <div class="section-head">
+                    <h3>私人線索</h3>
+                    <button type="button" id="cluesBtn" class="link">翻閱線索</button>
+                </div>
+                <div id="clues"></div>
+            </div>
+        </div>
+    </section>
+    <section class="settlement panel" id="resultPanel" hidden aria-labelledby="resultTitle">
+        <div class="section-head"><h2 id="resultTitle"></h2><span id="sealed"></span></div>
+        <ol id="scoreList"></ol>
+        <div class="result-foot"><p id="resultInfo"></p><button id="nextBtn" type="button" class="primary" data-next-round>下一局</button></div>
+    </section>
+    <section class="history panel" aria-label="最近的出牌">
+        <div class="section-head"><h3>最近出牌</h3><button type="button" id="historyBtn" class="link">全部紀錄</button></div>
+        <ol id="timeline"></ol>
+    </section>
+</main>
+<dialog id="postDialog" aria-labelledby="dialogTitle">
+    <div class="section-head dialog-head"><h2 id="dialogTitle"></h2><button type="button" class="link" aria-label="關閉視窗" id="closeBtn">關閉</button></div>
+    <div id="dialogContent"></div>
+</dialog>
+</body>
+</html>

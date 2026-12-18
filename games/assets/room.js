@@ -5,6 +5,7 @@
     const {game, code} = main.dataset;
     const sizes = main.dataset.sizes.split(',').map(Number);
     const minBots = Number(main.dataset.minBots || 0);
+    const autoFill = main.dataset.autoFill === '1';
     const title = main.querySelector('h1').textContent;
     const error = $('roomError');
     const esc = value => String(value).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -47,7 +48,7 @@
     function setup() {
         panel.innerHTML = `<form id="createRoom" class="room-form">
             <label>牌桌人數 ${sizes.length > 1 ? '<select id="tableSize"></select>' : '<strong>' + sizes[0] + ' 人桌</strong>'}</label>
-            <label>${game === 'criminal-dance' ? '預計真人' : '真人玩家'}（含房主）<select id="humanCount"></select></label>
+            <label>${autoFill ? '預計真人' : '真人玩家'}（含房主）<select id="humanCount"></select></label>
             <p class="room-help" id="seatPreview" aria-live="polite"></p>
             <button class="primary" type="submit">建立房間</button></form>
             <form class="join-by-code" action="/room"><label>已有房號
@@ -58,7 +59,7 @@
         function preview() {
             const real = Number(humans.value), bots = capacity() - real;
             $('createRoom').querySelector('button').textContent = real === 1 ? '開始單人遊戲' : '建立房間';
-            $('seatPreview').textContent = game === 'criminal-dance' && real > 1 ?
+            $('seatPreview').textContent = autoFill && real > 1 ?
                 '可邀請 ' + (real - 1) + ' 位朋友，開始時未到的座位由 BOT 補上。' :
                 real + ' 位真人、' + bots + ' 位 BOT。' + (real > 1 ? '建房後可分享邀請連結。' : '可直接與 BOT 開局。');
             if (game === 'fengsheng') $('seatPreview').textContent += '兩名打醬油 BOT 彼此不相認，各自執行機密任務，達成後牌局繼續。只有紅、藍方能獲勝。';
@@ -166,7 +167,6 @@
 
     function waiting(r) {
         const host = r.seat === 0, joined = r.seat !== null, full = !r.seats.includes('open');
-        const autoFill = game === 'criminal-dance';
         const filled = r.seats.filter(k => k !== 'open').length;
         const canOpenBot = r.seats.filter(k => k === 'bot').length > minBots;
         const rows = r.seats.map((kind, i) => {

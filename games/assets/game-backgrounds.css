@@ -11,6 +11,7 @@
 [data-game="local-llm"]      { --game-art: url("local-llm.webp");      --game-tone: 5 37 33; }
 [data-game="splendor"]       { --game-art: url("splendor.webp");       --game-tone: 12 41 43; }
 [data-game="criminal-dance"] { --game-art: url("criminal-dance.webp"); --game-tone: 13 30 50; }
+[data-game="love-letter"]    { --game-art: url("love-letter.webp");    --game-tone: 18 23 56; }
 [data-game="sanguosha"]      { --game-art: url("sanguosha.webp");      --game-tone: 35 34 24; }
 [data-game="sanguosha-ol"]   { --game-art: url("sanguosha-battlefield.webp"); --game-tone: 29 39 52; }
 [data-game="fengsheng"] {

@@ -122,11 +122,16 @@ class RoomHTTPTest(unittest.TestCase):
                     self.assertEqual((roles.count("潛伏戰線"), roles.count("軍情處"), roles.count("打醬油")), (3, 3, 2))
                 self.assertEqual(self.api(path + "/leave", self.host, {})[0], 200)
 
-    def test_criminal_dance_fills_unoccupied_seats_only_when_the_host_starts(self):
-        self.assertEqual(self.api("", self.host, dict(game="criminal-dance", count=3, humans=1))[0], 400)
+    def test_auto_fill_only_when_the_host_starts(self):
+        for game in ("criminal-dance", "love-letter"):
+            with self.subTest(game=game):
+                self.check_auto_fill(game)
+
+    def check_auto_fill(self, game):
+        self.assertEqual(self.api("", self.host, dict(game=game, count=3, humans=1))[0], 400)
         for humans in range(1, 5):
             with self.subTest(humans=humans):
-                path = self.create("criminal-dance", count=4, humans=4)
+                path = self.create(game, count=4, humans=4)
                 guests = [secrets.token_hex(24) for _ in range(humans - 1)]
                 for seat, token in enumerate(guests, start=1):
                     self.assertEqual(self.api(path + "/join", token, {})[1]["seat"], seat)

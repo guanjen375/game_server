@@ -1,4 +1,10 @@
-棋聚桌遊室的封面由內建 ImageGen 生成。
+除另有說明外，棋聚桌遊室的封面由內建 ImageGen 生成。
+
+love-letter.webp
+《月下情書》原創向量插畫轉成 WebP。月色下的城市、信封與心形封蠟。
+
+love-letter-cards.webp
+由內建 ImageGen 生成的原創角色插畫。由左至右，上排為追影人、占星師、霧術師、劍士，下排為雙燕信使、賭徒、薔薇夫人、星后。
 
 local-llm.webp
 Use case: product-mockup. A wide 16:9 macro editorial photograph for LOCAL LLM, a professional on-premise AI inference tool. A single prominent physical square processor with a satin charcoal metallic lid and soft chamfered edges, inlaid with one warm luminous amber outline of a speech bubble with three dots, seated on a dark petrol-green printed circuit board. The glowing chat glyph is the only marking. Fine intricate parallel copper-gold traces and miniature surface-mount components fan out from the chip into a beautifully detailed deep green board across the whole frame. Photographed at a slight three-quarter angle from above, cinematic side light, precise engineering details, subtle depth of field, rich contrast. Keep the chip large and centered, clear at thumbnail scale with a safe margin for a 2:1 crop. No words, numbers, additional glyphs, logos, games, people, border or watermark.
