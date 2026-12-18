@@ -1,25 +1,24 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {Match, cards, ranks, vault, goal, botMove, clues, remainingCounts} = require('../games/assets/love-letter.js');
+const {Match, cards, ranks, goal, botMove, clues, remainingCounts} = require('../games/assets/love-letter.js');
 const {startTable} = require('../multiplayer/table.cjs');
 
 const players = Array.from({length: 4}, (_, i) => ({name: 'P' + i, ai: false}));
 const deck = ranks.flatMap(i => Array(cards[i].count).fill(i));
 
-// Supply the four retained cards, the vault, the moon and the first few draws.
+// Supply the four retained cards, and the first few draws.
 // Fill in the rest from the real deck so impossible test deals fail immediately.
-function deal(held, hidden, moon, ...draws) {
+function deal(held, ...draws) {
     const m = new Match(players, {first: 0}), rest = deck.slice();
     assert.equal(held.length, 4);
     assert.ok(draws.length);
-    for (const id of [...held, hidden, moon, ...draws]) {
+    for (const id of [...held, ...draws]) {
         const i = rest.indexOf(id);
         assert.notEqual(i, -1, 'Not enough copies of ' + id);
         rest.splice(i, 1);
     }
-    m.held = held.concat(hidden);
-    m.board.moon = moon;
+    m.held = held.slice();
     m.draw = draws.shift();
     m.pile = rest.concat(draws.reverse());
     return m;
@@ -32,11 +31,13 @@ function play(m, card, target, guess) {
 
 test('four seats draw one, play one, and reject invalid decisions without revealing hidden cards', () => {
     assert.throws(() => new Match(players.slice(1)));
-    assert.equal(deck.length, 18);
-    const m = deal([1, 2, 3, 4], 5, 6, 1, 7);
+    assert.equal(deck.length, 16);
+    const m = deal([1, 2, 3, 4], 1, 7);
     const before = m.view(0);
     assert.deepEqual(before.hand, [1, 1]);
-    assert.equal(before.remaining, 11);
+    assert.equal(before.remaining, 10);
+    assert.ok(!('moon' in before.board));
+    assert.equal(m.record().rulesVersion, 2);
     assert.equal(before.options.length, 3 * 8);
     assert.deepEqual(m.view(1).hand, [2]);
     assert.deepEqual(m.view(1).options, []);
@@ -56,9 +57,9 @@ test('four seats draw one, play one, and reject invalid decisions without reveal
 });
 
 test('a missed guess reveals the attacker only to the target and publicly rules out the guess', () => {
-    const m = deal([1, 4, 5, 2], 7, 3, 8, 1);
+    const m = deal([1, 4, 5, 2], 8, 1);
     const e = play(m, 1, 1, 6);
-    assert.deepEqual(e, {seat: 0, card: 1, target: 1, guess: 6, moon: 3});
+    assert.deepEqual(e, {seat: 0, card: 1, target: 1, guess: 6});
     assert.deepEqual(m.view(1).notes, [{turn: 1, who: 0, rank: 8}]);
     assert.equal(clues(m.view(1))[0].mask, 1 << 8);
     for (const i of [0, 2, 3]) {
@@ -69,29 +70,28 @@ test('a missed guess reveals the attacker only to the target and publicly rules 
     assert.equal(m.view(0).options.length, 0);
 });
 
-test('private viewing follows cards through an exchange, including the hidden vault', () => {
-    const m = deal([2, 5, 4, 6], 7, 1, 3, 2);
+test('a private read follows the two hands through a direct exchange', () => {
+    const m = deal([2, 5, 4, 6], 3, 2);
     play(m, 2, 2);
-    assert.deepEqual(m.view(0).notes, [{turn: 1, who: 2, rank: 4, vault: 7}]);
+    assert.deepEqual(m.view(0).notes, [{turn: 1, who: 2, rank: 4}]);
     assert.deepEqual(m.view(2).notes, []);
     const e = play(m, 5, 2);
-    assert.deepEqual(e, {seat: 1, card: 5, target: 2, moon: 1});
-    assert.deepEqual(m.held, [3, 4, 7, 6, 2]);
-    assert.deepEqual(m.view(1).notes, [{turn: 2, received: 4, vault: 2}]);
-    assert.deepEqual(m.view(2).notes, [{turn: 2, received: 7, who: 1, rank: 4}]);
+    assert.deepEqual(e, {seat: 1, card: 5, target: 2});
+    assert.deepEqual(m.held, [3, 4, 2, 6]);
+    assert.deepEqual(m.view(1).notes, [{turn: 2, received: 4, who: 2, rank: 2}]);
+    assert.deepEqual(m.view(2).notes, [{turn: 2, received: 2, who: 1, rank: 4}]);
     assert.deepEqual(m.view(3).notes, []);
     const memory = clues(m.view(0));
     assert.equal(memory[1].mask, 1 << 4);
-    assert.equal(memory[2].mask, 1 << 7);
-    assert.notEqual(memory[vault].mask, 1 << 2);
-    assert.equal(clues(m.view(1))[vault].mask, 1 << 2);
+    assert.notEqual(memory[2].mask, 1 << 2);
+    assert.equal(clues(m.view(1))[2].mask, 1 << 2);
 });
 
 test('a matching discard can be a second copy, while playing a different rank preserves a private read', () => {
     for (const card of [4, 3]) {
-        const m = deal([2, 4, 1, 5], 7, 1, 6, 3);
+        const m = deal([2, 4, 1, 5], 6, 3);
         play(m, 2, 1);
-        if (card === 4) play(m, 4, 3);
+        if (card === 4) play(m, 4, 2);
         else play(m, 3);
         const clue = clues(m.view(0))[1];
         if (card === 4) {
@@ -102,14 +102,14 @@ test('a matching discard can be a second copy, while playing a different rank pr
 });
 
 test('wards last one circuit and targeting is skipped when every surviving opponent is protected', () => {
-    const m = deal([3, 3, 1, 4], 2, 5, 8, 6, 4, 1, 7);
+    const m = deal([3, 3, 1, 4], 8, 6, 4, 1, 7);
     play(m, 3);
     assert.equal(m.move(1, {card: 6, target: 0, guess: 0}), false);
     play(m, 3);
     play(m, 1, 3, 4);
     assert.equal(m.actor, 0);
     assert.deepEqual(m.board.wards, [false, true, false, false]);
-    const two = deal([3, 1, 2, 4], 7, 5, 8, 6);
+    const two = deal([3, 1, 2, 4], 8, 6);
     two.board.alive[2] = two.board.alive[3] = false;
     two.held[2] = two.held[3] = null;
     play(two, 3);
@@ -120,96 +120,141 @@ test('wards last one circuit and targeting is skipped when every surviving oppon
     assert.equal(two.held[1], 1);
 });
 
-test('duels use distance to the moon, expose only the loser, and give ties a private clue', () => {
-    const m = deal([4, 8, 2, 1], 7, 4, 3);
-    assert.deepEqual(play(m, 4, 1), {seat: 0, card: 4, target: 1, moon: 4, out: 1, revealed: 8});
-    assert.ok(!(clues(m.view(2))[0].mask & 1 << 8));
-    const loss = deal([4, 3, 2, 1], 7, 4, 6);
-    assert.equal(play(loss, 4, 1).out, 0);
-    const tie = deal([4, 5, 2, 1], 7, 4, 3);
+test('duels compare high cards, keep the winner private and allow ties', () => {
+    const m = deal([4, 8, 2, 1], 3);
+    assert.deepEqual(play(m, 4, 1), {seat: 0, card: 4, target: 1, out: 0, revealed: 3});
+    assert.deepEqual(m.view(0).notes, [{turn: 1, who: 1, rank: 8}]);
+    assert.deepEqual(m.view(2).notes, []);
+    assert.equal(clues(m.view(2))[1].mask & 0x0e, 0);
+    const win = deal([4, 3, 2, 1], 6);
+    assert.equal(play(win, 4, 1).out, 1);
+    const tie = deal([4, 5, 2, 1], 5);
     assert.equal(play(tie, 4, 1).out, undefined);
-    assert.deepEqual(tie.view(1).notes, [{turn: 1, who: 0, tie: 1}]);
-    assert.equal(clues(tie.view(0))[1].mask, 1 << 3 | 1 << 5);
+    assert.deepEqual(tie.view(1).notes, [{turn: 1, who: 0, rank: 5}]);
+    assert.equal(clues(tie.view(0))[1].mask, 1 << 5);
     assert.deepEqual(tie.view(2).notes, []);
 });
 
 test('a parity bet accepts zero for even and a miss eliminates the acting seat', () => {
-    const m = deal([6, 4, 2, 1], 7, 4, 8);
+    const m = deal([6, 4, 2, 1], 8);
     assert.equal(play(m, 6, 1, 0).out, 1);
-    const loss = deal([6, 4, 2, 1], 7, 4, 8);
+    const loss = deal([6, 4, 2, 1], 8);
     assert.equal(play(loss, 6, 1, 1).out, 0);
     assert.equal(loss.actor, 1);
     assert.equal(clues(loss.view(3))[1].mask, 0x154);
 });
 
-test('the public moon exchange changes the counts and the known hand', () => {
-    const m = deal([7, 2, 6, 1], 5, 3, 4);
-    const before = remainingCounts(m.view(1));
-    const e = play(m, 7);
-    assert.equal(e.newMoon, 4);
-    assert.equal(m.board.moon, 4);
-    assert.equal(m.held[0], 3);
-    assert.equal(clues(m.view(2))[0].mask, 1 << 3);
-    before[3]++;
-    before[4]--;
+test('a discard does not activate a role, replaces it privately, and invalidates earlier clues', () => {
+    const m = deal([2, 7, 3, 1], 5, 4, 6, 8);
+    play(m, 2, 2);
+    assert.equal(clues(m.view(0))[2].mask, 1 << 3);
+    const before = remainingCounts(m.view(0));
+    assert.deepEqual(play(m, 7, 2), {seat: 1, card: 7, target: 2, discarded: 3});
+    assert.equal(m.board.wards[2], false);
+    assert.deepEqual(m.board.totals, [2, 7, 3, 0]);
+    assert.deepEqual(m.hand(2), [6, 8]);
+    assert.deepEqual(m.view(2).notes, [{turn: 2, received: 6}]);
+    assert.deepEqual(m.view(1).notes, []);
+    assert.ok(clues(m.view(0))[2].mask & (1 << 6));
+    before[3]--;
     before[7]--;
     assert.deepEqual(remainingCounts(m.view(1)), before);
+
+    const self = deal([7, 2, 3, 1], 4, 6);
+    play(self, 7, 0);
+    assert.equal(self.held[0], 6);
+    assert.equal(self.board.totals[0], 11);
+    const ward = deal([3, 7, 4, 1], 5, 6);
+    play(ward, 3);
+    assert.equal(ward.move(1, {card: 7, target: 0}), false);
+    assert.ok(ward.options(1).some(m => m.target === 1));
 });
 
-test('a moon match forces the queen, but the vault exchange is always private', () => {
+test('playing or discarding the queen eliminates the holder without a replacement', () => {
     for (const hand of [[8, 4], [4, 8]]) {
-        const m = deal([hand[0], 2, 1, 3], 6, 4, hand[1]);
-        assert.deepEqual(m.view(0).options, [{card: 8}]);
-        assert.equal(m.move(0, {card: 4, target: 1}), false);
-        assert.deepEqual(play(m, 8), {seat: 0, card: 8, moon: 4});
-        assert.deepEqual(m.view(0).notes, [{turn: 1, received: 6, vault: 4}]);
-        assert.deepEqual(m.view(1).notes, []);
-        assert.equal(m.held[0], 6);
-        assert.equal(m.held[vault], 4);
+        const m = deal([hand[0], 2, 1, 3], hand[1]);
+        assert.ok(m.view(0).options.some(o => o.card === 4));
+        assert.notEqual(botMove(m.view(0)).card, 8);
+        assert.deepEqual(play(m, 8), {seat: 0, card: 8, out: 0, revealed: 4});
+        assert.deepEqual(m.hand(0), []);
     }
-    const free = deal([8, 2, 1, 3], 6, 4, 5);
-    assert.deepEqual(free.view(0).options.map(o => o.card), [8, 5, 5, 5]);
+    const m = deal([7, 8, 2, 1], 4, 3);
+    assert.deepEqual(play(m, 7, 1), {seat: 0, card: 7, target: 1, out: 1, revealed: 8});
+    assert.deepEqual(m.hand(2), [2, 3]);
+    assert.equal(remainingCounts(m.view(0))[8], 0);
+    const self = deal([7, 2, 3, 1], 8, 5);
+    assert.notEqual(botMove(self.view(0)).target, 0);
+    assert.equal(play(self, 7, 0).out, 0);
+    assert.deepEqual(self.hand(1), [2, 5]);
 });
 
-test('the last card still resolves, with ties broken in play order from the opener', () => {
-    const tie = new Match(players, {seed: 3});
-    for (const action of [[1,1,1], [1,1,6], [1,3,4], [8], [3], [2,1], [6,3,1], [1,0,4], [2,0], [6,1,0], [7]])
+test('BOT can still play when a protected opponent forces the queen out', () => {
+    const m = deal([3, 7, 1, 2], 6, 8);
+    m.board.alive[2] = m.board.alive[3] = false;
+    m.held[2] = m.held[3] = null;
+    play(m, 3);
+    assert.deepEqual(m.options(1), [{card: 7, target: 1}, {card: 8}]);
+    assert.ok(m.move(1, botMove(m.view(1))));
+    assert.equal(m.result.winner, 0);
+});
+
+test('the last turn may use the reserved replacement, and tied hands compare discarded points', () => {
+    const last = new Match(players, {seed: 2});
+    for (const action of [[3], [2,2], [1,1,8], [3], [5,2], [4,0], [7,2], [2,2], [1,3,7]]) play(last, ...action);
+    assert.equal(last.view(2).remaining, 0);
+    assert.equal(last.result, null);
+    assert.deepEqual(last.pile, [1]);
+    play(last, 7, 2);
+    assert.equal(last.pile.length, 0);
+    assert.equal(last.result.reason, 'reveal');
+    assert.deepEqual(last.result.letters, [null, 6, 1, 8]);
+    assert.equal(last.result.winner, 3);
+
+    const tie = new Match(players, {seed: 555});
+    for (const action of [[3], [3], [2,1], [1,0,8], [1,1,4], [5,2], [1,3,2], [1,1,6], [5,2], [7,1]])
         play(tie, ...action);
-    assert.equal(tie.pile.length, 0);
-    assert.equal(tie.result, null);
-    play(tie, 7);
-    assert.equal(tie.result.reason, 'reveal');
-    assert.deepEqual(tie.result.letters, [5, null, 5, null]);
+    assert.deepEqual(tie.result.letters, [null, 4, 4, null]);
+    assert.deepEqual(tie.board.totals, [2, 14, 12, 8]);
     assert.equal(tie.first, 2);
-    assert.equal(tie.result.winner, 2);
-    const m = new Match(players, {seed: 57});
-    for (const action of [[1,3,5], [1,0,4], [4,3], [3], [3], [8], [7], [2,1], [1,0,4], [6,0,1], [5,3], [5,1]])
-        play(m, ...action);
-    assert.deepEqual(m.result.letters, [null, 6, null, 4]);
-    assert.equal(m.result.winner, 1);
+    assert.equal(tie.result.winner, 1);
 });
 
-test('BOT deduces a guaranteed knockout from a public exchange and ends the match immediately', () => {
-    const m = new Match(players, {seed: 13, wins: [0, 1, goal - 1, 0]});
-    for (const action of [[3], [1,1,4], [1,3,4], [6,3,1], [6,0,0], [7]]) play(m, ...action);
-    assert.equal(m.actor, 2);
-    const move = botMove(m.view(2));
-    assert.deepEqual(move, {card: 1, target: 1, guess: 4});
-    assert.ok(m.move(2, move));
-    assert.ok(m.pile.length > 0);
+test('BOT remembers the card it handed away and takes a guaranteed knockout at match point', () => {
+    const m = new Match(players, {seed: 25, wins: [goal - 1, 1, 0, 0]});
+    for (const action of [[2,3], [7,3], [4,1], [1,3,5], [1,3,8], [5,2], [7,0]]) play(m, ...action);
+    const move = botMove(m.view(0));
+    assert.deepEqual(move, {card: 1, target: 2, guess: 2});
+    assert.ok(m.move(0, move));
+    assert.ok(m.remaining > 0);
     assert.equal(m.result.reason, 'survivor');
     assert.equal(m.result.finished, true);
-    assert.equal(m.result.winner, 2);
-    assert.equal(m.result.wins[2], goal);
+    assert.equal(m.result.winner, 0);
+    assert.equal(m.result.wins[0], goal);
     assert.deepEqual(m.waiting(), []);
-    assert.equal(m.move(2, move), false);
+    assert.equal(m.move(0, move), false);
     const next = m.nextRound();
     assert.equal(next.round, 1);
     assert.deepEqual(next.wins, [0, 0, 0, 0]);
 });
 
-test('BOT choices are independent of opponents’ actual hands, vault, pile order and seed', () => {
-    const m = deal([1, 2, 3, 4], 6, 5, 7);
+test('v1 recordings retain their original shuffle, effects, private notes and tiebreak', () => {
+    const record = {rulesVersion: 1, seed: 3, players, actions: []};
+    for (const [card, target, guess] of [[1,1,1], [1,1,6], [1,3,4], [8], [3], [2,1],
+        [6,3,1], [1,0,4], [2,0], [6,1,0], [7], [7]]) {
+        const seat = Match.replay(record).actor;
+        record.actions.push({seat, card, target, guess});
+    }
+    const old = Match.replay(record);
+    assert.deepEqual(old.result.letters, [5, null, 5, null]);
+    assert.equal(old.result.winner, 2);
+    assert.equal(old.result.vault, 4);
+    assert.ok(old.notes.flat().some(n => n.vault));
+    assert.equal(old.record().rulesVersion, 1);
+    assert.throws(() => Match.replay({...record, rulesVersion: 99}));
+});
+
+test('BOT choices are independent of opponents’ actual hands, pile order and seed', () => {
+    const m = deal([1, 2, 3, 4], 7);
     const v = m.view(0), pick = botMove(v);
     m.held.push(m.held.splice(1, 1)[0]);
     m.pile.reverse();
@@ -238,11 +283,11 @@ test('BOT deals respect every private observation, conserve the deck and replay 
             assert.ok(v.options.includes(move));
             assert.ok(m.move(m.actor, move));
         }
-        assert.ok(m.events.length <= 12);
+        assert.ok(m.events.length <= 11);
         const replay = Match.replay(JSON.parse(JSON.stringify(m.record())));
         for (const i of players.keys()) assert.deepEqual(replay.view(i), m.view(i));
         const next = m.nextRound();
-        assert.equal(next.first, (m.first + 1) % 4);
+        assert.equal(next.first, m.result.winner);
         assert.equal(next.round, 2);
         assert.deepEqual(next.wins, m.result.wins);
         assert.deepEqual(next.events, []);

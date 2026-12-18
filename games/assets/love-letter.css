@@ -61,7 +61,6 @@ ol { list-style: none; padding: 0; }
 #progress { font-size: 16px; }
 .portrait, .illustration::before { background: url(love-letter-cards.webp) var(--x) var(--y) / 400% 200%; }
 .portrait { flex: none; width: 32px; aspect-ratio: 1; border-radius: 50%; border: 1px solid #d5b574; }
-#progress .portrait { width: 37px; }
 .desk, .settlement, .history { grid-column: 1 / -1; }
 .desk { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 30px; }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -165,9 +164,8 @@ td.gone { color: var(--muted); }
     .sky { padding: 12px 16px; min-height: 106px; gap: 4px; background-position: center,center,center 51%; }
     .sky::after { inset: 4px; }
     .sky h2 { font-size: 21px; line-height: 1.25; margin: 1px 0 0; }
-    .night-info { font-size: 12px; gap: 7px; border-radius: 16px; padding-right: 9px; background: #10172fd6; }
+    .night-info { font-size: 12px; gap: 7px; border-radius: 16px; padding: 3px 9px; background: #10172fd6; }
     #progress { font-size: 13px; }
-    #progress .portrait { width: 24px; }
     #deck { padding-left: 7px; }
     #turnHint { display: none; }
     .previous { gap: 6px; }

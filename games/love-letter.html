@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="assets/tables.css">
     <link rel="stylesheet" href="assets/love-letter.css">
     <script src="assets/interface.js" defer></script>
+    <script src="assets/love-letter-v1.js" defer></script>
     <script src="assets/love-letter.js" defer></script>
     <script src="assets/love-letter-table.js" defer></script>
 </head>
@@ -38,7 +39,7 @@
         <div class="previous"><span id="prevLabel"></span><p id="lastMail"></p></div>
     </section>
     <section class="standings panel" aria-label="四位玩家">
-        <div class="ledger-head"><strong>先贏三局</strong><span>打過的牌</span><span>狀態</span></div>
+        <div class="ledger-head"><strong>先贏四局</strong><span>棄牌</span><span>狀態</span></div>
         <ol id="seats"></ol>
     </section>
     <section class="desk panel" id="desk" aria-labelledby="handTitle">
@@ -62,7 +63,7 @@
         </div>
     </section>
     <section class="settlement panel" id="resultPanel" hidden aria-labelledby="resultTitle">
-        <div class="section-head"><h2 id="resultTitle"></h2><span id="sealed"></span></div>
+        <div class="section-head"><h2 id="resultTitle"></h2><span id="resultSummary"></span></div>
         <ol id="scoreList"></ol>
         <div class="result-foot"><p id="resultInfo"></p><button id="nextBtn" type="button" class="primary" data-next-round>下一局</button></div>
     </section>

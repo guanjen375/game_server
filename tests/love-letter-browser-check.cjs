@@ -43,7 +43,24 @@ async function play(frames) {
     for (const frame of frames) {
         await frame.waitForFunction(() => game.view.round === 2);
         assert.deepEqual(await frame.evaluate(() => game.view.players.map(p => p.wins)), result.wins);
+        assert.equal(await frame.evaluate(() => game.view.first), result.winner);
     }
+}
+
+// Show a fixed hand without submitting anything to the recorder.
+async function checkQueen(page) {
+    await page.evaluate(() => {
+        clearTimeout(game.timer);
+        game.render(new MoonLetters.Match(game.view.players, {first: 0, seed: 41}).view(0));
+    });
+    await page.click('[data-card="8"]');
+    assert.equal(await page.$eval('#sendBtn', b => b.textContent), '確認出局');
+    await page.click('[data-card="7"]');
+    assert.equal(await page.$$eval('[data-target]', buttons => buttons.length), 4);
+    await page.click('[data-target="0"]');
+    assert.equal(await page.$eval('#sendBtn', b => b.textContent), '確認出局');
+    await page.click('[data-target="1"]');
+    assert.equal(await page.$eval('#sendBtn', b => b.textContent), '打出薔薇夫人');
 }
 
 async function run() {
@@ -106,11 +123,15 @@ async function run() {
             await host.bringToFront();
             await frames[0].click('#bookBtn');
             assert.equal(await frames[0].$$eval('#dialogContent tr td:first-of-type', cells => cells.length), 8);
+            assert.equal(await frames[0].$$eval('#dialogContent tr td:first-of-type',
+                cells => cells.reduce((n, cell) => n + Number(cell.textContent), 0)), 16);
             await frames[0].click('#closeBtn');
             await frames[0].click('#rulesBtn');
             assert.equal(await frames[0].$$eval('#dialogContent dt', items => items.length), 8);
+            assert.doesNotMatch(await frames[0].$eval('#dialogContent', el => el.textContent), /月令|密匣/);
             await frames[0].click('#closeBtn');
             await play(frames);
+            if (n === 1) await checkQueen(host);
             console.log(n + ' human seats, settlement and next round OK');
             for (const page of pages) await page.browserContext().close();
         }
@@ -122,6 +143,7 @@ async function run() {
                 if (!file.endsWith('.json')) continue;
                 const r = JSON.parse(await readFile(path.join(folder, month, file), 'utf8'));
                 if (r.status !== 'finished') continue;
+                assert.equal(r.rulesVersion, 2);
                 assert.deepEqual(Match.replay(r).result, r.result);
                 seats.push(Object.values(r.players).filter(p => !p.ai).length);
             }

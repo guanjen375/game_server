@@ -1,6 +1,6 @@
 (() => {
     'use strict';
-    const {Match, botMove, cards, ranks, goal, vault, title, forced, clues, remainingCounts} = window.MoonLetters;
+    const {Match, botMove, cards, ranks, goal, title, clues, remainingCounts} = window.MoonLetters;
     const $ = id => document.getElementById(id);
     const solo = Array.from({length: 4}, (_, i) => ({name: i ? 'BOT ' + (i + 1) : '玩家 1', ai: !!i}));
     const name = (v, i) => i === v.seat ? '你' : v.players[i].name;
@@ -33,23 +33,23 @@
             text += '，猜 ' + b + ' 有' + cards[e.guess].name;
             if (e.out == null) text += '，猜錯了';
             break;
-        case 2: text += '，查看 ' + b + ' 的留牌和密匣'; break;
+        case 2: text += '，查看 ' + b + ' 的手牌'; break;
         case 3: text += '，受到保護'; break;
         case 4: text += '，與 ' + b + ' 比劍' + (e.out == null ? '，平手' : ''); break;
-        case 5: text += '，與 ' + b + ' 和密匣換牌'; break;
+        case 5: text += '，與 ' + b + ' 交換手牌'; break;
         case 6: text += '，猜 ' + b + ' 的留牌是' + (e.guess ? '單數' : '雙數'); break;
-        case 7: text += '，取走 ' + title(e.moon) + '，月令改為 ' + title(e.newMoon); break;
-        case 8: text += '，與密匣換牌'; break;
+        case 7:
+            text += '，指定' + (e.target === e.seat ? '自己' : ' ' + b);
+            if (e.discarded) text += ' 棄掉 ' + title(e.discarded) + ' 並補抽';
+            break;
         }
         if (e.out != null) text += '。' + name(v, e.out) + ' 出局，亮出 ' + title(e.revealed);
         return text;
     }
     function noteText(n, v) {
         const parts = [];
-        if (n.tie != null) parts.push(name(v, n.who) + ' 的留牌與當時月令相差 ' + n.tie + ' 點');
-        if (n.received) parts.push('你換得 ' + title(n.received));
-        if (n.rank) parts.push(name(v, n.who) + ' 留著 ' + title(n.rank));
-        if (n.vault) parts.push('密匣裡是 ' + title(n.vault));
+        if (n.received) parts.push((n.who == null ? '你補抽到 ' : '你換得 ') + title(n.received));
+        if (n.rank) parts.push(name(v, n.who) + ' 當時拿著 ' + title(n.rank));
         return parts.join('，') + '。';
     }
 
@@ -102,13 +102,14 @@
             this.view = v;
             this.selected = this.target = this.guess = null;
             const active = v.options.length > 0, last = v.events.at(-1);
-            const moon = v.board.moon, alive = v.board.alive[v.seat];
+            const alive = v.board.alive[v.seat];
             $('roundInfo').textContent = '第 ' + v.round + ' 局 · ' + name(v, v.first) + ' 先手';
-            $('progress').replaceChildren(portrait(moon), '月令 ' + title(moon));
+            $('progress').textContent = '在場 ' + v.board.alive.filter(Boolean).length + ' 人';
             $('deck').textContent = '牌庫 ' + v.remaining + ' 張';
             $('turnTitle').textContent = v.over ? (v.result.finished ? '本場結束' : '本局結束') :
                 active ? '輪到你出牌' : name(v, v.actor) + ' 出牌中';
-            $('turnHint').textContent = v.over ? '公開留牌與密匣' : '比劍時，留牌越接近 ' + moon + ' 點越有利';
+            $('turnHint').textContent = v.over ? name(v, v.result.winner) + ' 得到一顆心' :
+                !v.remaining ? '最後一手，出牌後公開留牌' : '留牌同點時，比棄牌點數總和';
             $('prevLabel').textContent = last ? '第 ' + turn(v.turnNo) + ' 手' : '勝利條件';
             $('lastMail').textContent = last ? eventText(last, v) : '留到最後，或牌庫抽完時留牌最大。';
             $('desk').hidden = v.over;
@@ -139,13 +140,18 @@
                 hearts.append(el('span', '♡'.repeat(goal - p.wins)));
                 label.append(who, hearts);
                 const played = el('span', null, 'played');
-                for (const e of v.events) if (e.seat === i) {
-                    const chip = el('span', e.card);
-                    chip.title = title(e.card);
+                const addCard = (id, label) => {
+                    const chip = el('span', id);
+                    chip.title = label + title(id);
                     chip.setAttribute('aria-label', chip.title);
                     played.append(chip);
+                };
+                for (const e of v.events) {
+                    if (e.seat === i) addCard(e.card, '打出 ');
+                    if (e.target === i && e.discarded) addCard(e.discarded, '棄掉 ');
                 }
-                if (!played.childElementCount) played.textContent = '尚未出牌';
+                if (!played.childElementCount) played.textContent = '尚無棄牌';
+                else played.title = '合計 ' + v.board.totals[i] + ' 點';
                 const status = out ? '出局' : v.over ? (v.result.winner === i ? '勝出' : '亮牌') :
                     active ? '出牌中' : v.board.wards[i] ? '受保護' : '在場';
                 row.append(label, played, el('strong', status, 'state'));
@@ -158,7 +164,7 @@
             for (const [i, clue] of memory.entries()) {
                 if (i === v.seat || !clue.mask) continue;
                 const possible = ranks.filter(r => clue.mask & (1 << r));
-                const who = i === vault ? '密匣' : name(v, i);
+                const who = name(v, i);
                 if (possible.length === 1) {
                     const entry = el('strong', who + ' · ' + title(possible[0]), 'role');
                     entry.prepend(portrait(possible[0]));
@@ -181,11 +187,9 @@
             const panel = $('actions');
             panel.replaceChildren();
             if (this.selected === null) {
-                const must = forced(v.hand, v.board.moon);
-                $('prompt').textContent = !v.options.length ? '等待 ' + name(v, v.actor) + ' 出牌' :
-                    must ? '這手必須打出星后' : '從手上選一張打出';
+                $('prompt').textContent = !v.options.length ? '等待 ' + name(v, v.actor) + ' 出牌' : '從手上選一張打出';
                 $('preview').textContent = !v.options.length ? '點牌表可以查看每個角色還剩幾張。' :
-                    must ? '另一張牌和月令同點，打出星后後與密匣換牌。' :
+                    v.hand.includes(8) ? '星后是最大的牌。打出或棄掉星后，你會立刻出局。' :
                     !v.remaining ? '這是最後一手。結算效果後，還在場的人比留牌點數。' :
                     '打出的角色會發動能力，另一張留在手中。';
                 return;
@@ -197,17 +201,20 @@
             $('prompt').textContent = '打出' + cards[id].name + (targeted ? '，指定一人' : '');
             let info = '留下 ' + title(retained);
             if (cards[id].target && !targeted) info += '。無人可指定，略過效果';
-            else if (id === 4) info += '，與月令相差 ' + Math.abs(retained - v.board.moon) + ' 點';
-            else if (id === 5) info = '將 ' + title(retained) + ' 放入密匣，拿走對方的留牌';
-            else if (id === 7) info = '月令變成 ' + title(retained) + '，你拿到 ' + title(v.board.moon);
-            else if (id === 8) info = '將 ' + title(retained) + ' 與密匣裡的牌交換';
+            else if (id === 4) info = '用 ' + title(retained) + ' 和對方比點數，點數小的出局';
+            else if (id === 5) info = '將 ' + title(retained) + ' 與對方的手牌交換';
+            else if (id === 7 && this.target === v.seat) info = '你將棄掉 ' + title(retained) +
+                (retained === 8 ? '，立刻出局' : '，補抽一張');
+            else if (id === 7) info = this.target === null ? '可指定自己或一名對手棄牌' :
+                name(v, this.target) + ' 棄牌，你留下 ' + title(retained);
+            else if (id === 8) info = '打出星后，你會立刻出局';
             $('preview').textContent = info + '。';
             if (targeted) {
                 const targets = el('div', null, 'choices');
                 for (const [i, p] of v.players.entries()) {
-                    if (i === v.seat) continue;
+                    if (i === v.seat && !cards[id].self) continue;
                     const state = !v.board.alive[i] ? ' · 出局' : v.board.wards[i] ? ' · 受保護' : '';
-                    const b = button(p.name + state, 'option', () => {
+                    const b = button((i === v.seat ? '自己' : p.name) + state, 'option', () => {
                         this.target = i;
                         this.guess = null;
                         this.choice();
@@ -231,7 +238,8 @@
                 panel.append(guesses);
             }
             const move = options.find(m => (m.target ?? null) === this.target && (m.guess ?? null) === this.guess);
-            const label = move ? '打出' + cards[id].name : this.target === null ? '請先指定一人' :
+            const lose = id === 8 || (id === 7 && this.target === v.seat && retained === 8);
+            const label = lose ? '確認出局' : move ? '打出' + cards[id].name : this.target === null ? '請先指定一人' :
                 id === 1 ? '猜對方的角色' : '猜對方的單雙';
             const confirm = button(label, 'primary', () => this.submit(move));
             confirm.id = 'sendBtn';
@@ -243,22 +251,24 @@
         result() {
             const v = this.view, r = v.result;
             $('resultTitle').textContent = name(v, r.winner) + ' 贏得本' + (r.finished ? '場' : '局');
-            $('sealed').textContent = '密匣 · ' + title(r.vault);
+            $('resultSummary').textContent = r.finished ? '先贏 ' + goal + ' 局' : '下一局由勝者先手';
             const order = v.players.map((_, i) => (v.first + i) % 4)
-                .sort((a, b) => r.letters[b] - r.letters[a]);
+                .sort((a, b) => r.letters[b] - r.letters[a] || v.board.totals[b] - v.board.totals[a]);
             $('scoreList').replaceChildren(...order.map(i => {
                 const line = el('li', null, r.winner === i ? 'won' : '');
                 const id = r.letters[i] ?? v.events.find(e => e.out === i).revealed;
                 const role = el('span', title(id), 'role');
                 role.prepend(portrait(id));
                 line.append(el('strong', name(v, i)), role,
-                    el('span', r.letters[i] ? '留牌' : '出局'), el('strong', r.wins[i] + ' ♥'));
+                    el('span', r.letters[i] ? '棄牌 ' + v.board.totals[i] : '出局'), el('strong', r.wins[i] + ' ♥'));
                 return line;
             }));
             const tie = r.letters[order[0]] === r.letters[order[1]];
             const host = !window.RoomTable || v.seat === 0;
             const reason = r.reason === 'survivor' ? '只剩一人在場。' :
-                tie ? '最高點數相同，由本局較早行動的人勝出。' : '牌庫抽完，留牌點數最大的人勝出。';
+                !tie ? '牌庫抽完，留牌點數最大的人勝出。' :
+                v.board.totals[order[0]] !== v.board.totals[order[1]] ? '留牌同點，棄牌總和較大的人勝出。' :
+                '留牌和棄牌總和都相同，由本局較早行動的人勝出。';
             $('resultInfo').textContent = reason + (host ? '' : '等待房主開局。');
             $('nextBtn').hidden = !host;
             $('nextBtn').textContent = r.finished ? '重新計分開局' : '開始下一局';
@@ -292,12 +302,12 @@
             if (this.dialog === 'rules') {
                 const rules = el('ol', null, 'rules');
                 for (const text of [
-                    '四人各拿一張角色牌。桌上翻開一張「月令」，另蓋一張放進「密匣」。',
-                    '輪到你時自動抽一張。從兩張中打出一張，照牌面執行，另一張留在手上。若有星后，且另一張與月令同點，必須打出星后。',
-                    '只能指定還在場且沒有受保護的對手。沒有人可指定時，打出的牌不發動效果。出局就亮出留牌，等下一局再加入。',
-                    '比劍時，留牌點數離月令較遠的人出局。假如月令是 4，手上留 3 的人能贏留 7 的人。',
-                    '只剩一人時他立刻勝出。抽走最後一張的人出牌後，仍在場的人公開留牌，點數最大者勝。同點時從先手順時針算，較早的人勝。',
-                    '每贏一局得 1 顆心。每局先手順時針換人，先得到 3 顆心的人贏得整場。'
+                    '共 16 張牌，四人各拿一張。牌底留一張，只有最後一手需要補抽時才用。',
+                    '輪到你時自動抽一張。從兩張手牌中打出一張，依照牌上的文字行動。打出或棄掉星后就立刻出局。',
+                    '只能指定還在場且未受保護的對手。薔薇夫人也可以指定自己。沒有人能指定時，照常出牌，略過效果。',
+                    '被指定棄牌時，亮出手牌。棄掉星后就出局，不補牌。其他牌不發動能力，棄掉後補抽一張。出局的人亮出手牌，下一局再加入。',
+                    '只剩一人就立即獲勝。牌庫抽完且牌效結算後，在場的人公開留牌，比點數大小。同點比打出及棄掉的牌的點數總和，仍然平手就由本局較早行動的人勝出。',
+                    '每局勝者得到一顆心，下一局由他先手。先贏 ' + goal + ' 局的人贏得整場。'
                 ]) rules.append(el('li', text));
                 const list = el('dl');
                 for (const id of ranks) {
@@ -322,7 +332,7 @@
                     el('td', mine || '—', mine ? 'known' : ''));
                 table.append(row);
             }
-            content.replaceChildren(el('p', '共 18 張。剩餘張數包含所有人的手牌、密匣和牌庫，已扣掉月令、打出的牌與出局時亮出的牌。'), table);
+            content.replaceChildren(el('p', '共 16 張。剩餘張數包含所有手牌、牌庫和預留的補牌，已扣掉打出、棄掉及出局時亮出的牌。'), table);
         }
     };
 
