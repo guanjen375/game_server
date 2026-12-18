@@ -295,7 +295,14 @@
         捷報: '集齊三張真情報即獲勝，紅藍可混合計算。',
         易容: '自己的回合可化身為他人，獲得其技能。每輪一次。'
     };
+    const v94Summaries = {
+        愛情: '每回合一次，替一人燒一張黑情報或讓他摸一張牌。手牌不足兩張時改摸兩張。',
+        妙手: '摸牌前，可從手牌至少兩張的人手中隨機抽一張。',
+        偷天: '摸牌前可拿他人一張真情報，或燒自己一張普通黑情報。不能連續兩輪拿同一人的情報。',
+        速譯: '私下查看收到或被調包的情報。每回合首次查看時，從手牌至少兩張的人手中隨機抽一張。'
+    };
     function skillSummary(name, version) {
+        if (version >= 94 && v94Summaries[name]) return v94Summaries[name];
         if (version >= 89 && name === '狙擊') return '每局兩次。燒毀一般情報消耗一次，【擊殺】或【血染玫瑰】的黑情報消耗兩次。';
         if (version >= 89 && name === '擊殺') return '回合開始時，可給任一人一張黑情報。可用【愛情】或兩次【狙擊】燒毀。';
         if (version >= 88 && v88Summaries[name]) return v88Summaries[name];
@@ -306,7 +313,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion(rulesVersion >= 89 ? 89 : rulesVersion >= 88 ? 88 : rulesVersion >= 83 ? 83 : rulesVersion >= 81 ? 81 : rulesVersion >= 80 ? 80 : 78);
+        const summaryRules = D.skillsForVersion([94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -717,6 +724,10 @@
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
                 $('turnSkillRules').hidden = version < 88;
+                $('drawSupportRules').hidden = version < 94;
+                $('beretRules').textContent = version >= 94 ?
+                    '貝雷帽摸牌前可用【妙手】從手牌至少兩張的其他角色手中隨機抽一張，再用【偷天】拿走他人一張真情報或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。' :
+                    '貝雷帽摸牌前可用【妙手】隨機抽取他人一張手牌，再用【偷天】將他人的一張真情報收入手牌，或燒毀自己的一張普通黑情報。';
                 $('mourningRule').textContent = version >= 77 ?
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
@@ -752,7 +763,8 @@
                     '從待收人起，真人依逆時針順序出牌或略過。真人都略過後由 BOT 回應。' : '從待收人起逆時針輪流出牌或略過。';
                 $('sealedDirectRule').hidden = version < 38;
                 $('intelVisibilityRules').hidden = version < 7;
-                $('inspectIntelRule').textContent = version >= 46 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合第一次查看時，指定一名其他存活角色並隨機抽取他的一張手牌。' :
+                $('inspectIntelRule').textContent = version >= 94 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合首次查看時，從手牌至少兩張的其他角色手中隨機抽取一張。' :
+                    version >= 46 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合第一次查看時，指定一名其他存活角色並隨機抽取他的一張手牌。' :
                     version >= 45 ? '譯電員會自動發動【速譯】私下查看這張情報並摸兩張牌。' :
                     version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
                     '【破譯】讓你私下看牌，再決定收下或拒收。';
@@ -825,6 +837,7 @@
                 $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors(deck) +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
                     (version >= 73 ? '【調包】共 ' + swaps.length + ' 張（' + colors(swaps) + '）。' : '') +
+                    (version >= 94 ? '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。' + D.actionDescriptionsForVersion(version).真偽莫辨 : '') +
                     (version >= 35 ? '抽完即換上一副洗好的 ' + deck.length + ' 張新牌，棄牌留在棄牌堆。' : '');
             }
             this.pending = false;
@@ -1505,6 +1518,10 @@
                     const costs = p.intel.map(id => this.cards[id].sniperCost || 1)
                         .filter(cost => cost <= ps[this.seat].sniperUsesLeft);
                     return '消耗 ' + [...new Set(costs)].sort().join(' 或 ') + ' 次';
+                }
+                if (v.rulesVersion >= 94 && v.prompt?.startsWith('【愛情】指定一人摸')) {
+                    const count = p.handCount < 2 ? 2 : 1;
+                    return p.handCount >= this.handLimit && !p.skills.includes('調香') ? '手牌已滿' : '可摸 ' + count + ' 張';
                 }
                 if (v.rulesVersion >= 88 && /【(?:合謀|妙手)】/.test(v.prompt)) return '隨機抽 1 張';
                 if (v.rulesVersion >= 74 && v.prompt?.startsWith('【合謀】'))

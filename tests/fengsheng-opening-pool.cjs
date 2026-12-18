@@ -1,7 +1,7 @@
 'use strict';
 
 // node tests/fengsheng-opening-pool.cjs count [games] [tolerance] [firstSeed] [version] [workers]
-// node tests/fengsheng-opening-pool.cjs --verify [games] [version] [workers]
+// node tests/fengsheng-opening-pool.cjs --verify [games] [version] [workers] [poolVersion]
 // node tests/fengsheng-opening-pool.cjs --ensure  (refresh missing or stale data)
 // node tests/fengsheng-opening-pool.cjs --check   (read-only freshness check)
 const { once } = require('node:events');
@@ -15,6 +15,51 @@ const { roles, hasMaRosePair } = require('../games/assets/fengsheng-data.js');
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
 const poolFile = version => path.join(__dirname, '../games/assets/fengsheng-openings-v' + version + '.js');
 
+// Averages across both camps would conceal a roster that strands only one side.
+// Count each affected side or seat once per trial, including unfinished trials.
+const camps = ['潛伏戰線', '軍情處'];
+class HandPressure {
+    constructor() {
+        this.short = [false, false];
+        this.allEmpty = [false, false];
+        this.streak = [0, 0];
+        this.empty = [];
+        this.repeated = roles.map(() => false);
+    }
+
+    start(p) {
+        if (!camps.includes(p.role)) return;
+        const empty = p.hand.length === 0;
+        if (empty && this.empty[p.i]) this.repeated[p.i] = true;
+        this.empty[p.i] = empty;
+    }
+
+    end(players) {
+        const alive = [0, 0], cards = [0, 0];
+        for (const p of players) {
+            const side = camps.indexOf(p.role);
+            if (!p.alive || side < 0) continue;
+            alive[side]++;
+            cards[side] += p.hand.length;
+        }
+        // Compare per-survivor hands. A lone survivor in the elimination
+        // endgame is not evidence of an entire team being unable to act.
+        for (const i of [0, 1]) {
+            const low = alive[i] >= 2 && alive[1 - i] >= 2 && cards[i] <= alive[i] &&
+                cards[1 - i] >= 4 * alive[1 - i];
+            this.streak[i] = low ? this.streak[i] + 1 : 0;
+            if (low && !cards[i]) this.allEmpty[i] = true;
+            if (this.allEmpty[i] || this.streak[i] >= 3) this.short[i] = true;
+        }
+    }
+}
+
+function withinHandLimits(row, games) {
+    const valid = (counts, n, percent) => Array.isArray(counts) && counts.length === n &&
+        counts.every(x => Number.isInteger(x) && x >= 0 && 100 * x <= percent * games);
+    return valid(row.teamShortages, 2, 15) && valid(row.repeatEmpty, roles.length, 30);
+}
+
 // Each worker plays one game at a time. Match launches an all-BOT table in its constructor.
 let salt;
 class PoolMatch extends Match {
@@ -22,7 +67,14 @@ class PoolMatch extends Match {
     factionBotRoster(shuffled) { return shuffled; }
     recordSeatReports() {}
 
+    *runTurn(p) {
+        this.pressure?.start(p);
+        yield* super.runTurn(p);
+        if (!this.winner) this.pressure?.end(this.players);
+    }
+
     *run() {
+        if (this.rulesVersion >= 94 || workerData.verify) this.pressure = new HandPressure();
         this.lineup = {
             roles: this.players.map(p => p.role),
             heroes: this.players.map(p => p.hero),
@@ -45,13 +97,15 @@ class PoolMatch extends Match {
     }
 }
 
-function simulate(seed) {
-    const { games, version, verify } = workerData;
+function simulate({ seed, opening }) {
+    const { games, version, verify, tolerance } = workerData;
     let lineup, completed = 0, redWins = 0, eliminationWins = 0;
+    const counts = { teamShortages: [0, 0], repeatEmpty: roles.map(() => 0) };
+    if (verify) counts.allEmpty = [0, 0];
     for (let trial = 0; trial < games; trial++) {
         // Separate streams per seed. Even salts select the pool, odd salts evaluate it.
         salt = (2 * (Math.imul(seed, 1000003) + trial) + Number(verify)) >>> 0;
-        const m = new PoolMatch(seats, seed, version);
+        const m = new PoolMatch(seats, seed, version, opening);
         if (!lineup) {
             lineup = m.lineup;
             if (version >= 65 && hasMaRosePair(lineup)) return null;
@@ -59,17 +113,26 @@ function simulate(seed) {
         while (!m.winner && m.prompt && m.actions.length < 2000) {
             if (!m.move(m.prompt.seat, m.bot())) throw Error('Rejected BOT move at seed ' + seed + ', salt ' + salt);
         }
+        if (m.pressure) {
+            if (verify) m.pressure.allEmpty.forEach((hit, i) => { if (hit) counts.allEmpty[i]++; });
+            m.pressure.short.forEach((hit, i) => { if (hit) counts.teamShortages[i]++; });
+            m.pressure.repeated.forEach((hit, i) => { if (hit) counts.repeatEmpty[i]++; });
+        }
         if (m.winner) {
             completed++;
             if (m.winner === '潛伏戰線') redWins++;
             // An intel victory names its collector. A team elimination has no actor.
             if (m.events.findLast(e => e.kind === 'victory').seat === null) eliminationWins++;
         }
+        // Stop only when even the best possible remaining results cannot qualify.
+        if (!verify && version >= 94 && (!withinHandLimits(counts, games) ||
+            (trial + 1 - completed) * 10 > games ||
+            100 * Math.max(redWins, completed - redWins) > (50 + tolerance) * games)) return null;
     }
-    return { seed, ...lineup, redWins, games: completed, eliminationWins };
+    return { seed, ...lineup, redWins, games: completed, eliminationWins, ...(version >= 94 || verify ? counts : {}) };
 }
 
-function reportVerification(results) {
+function reportVerification(results, games) {
     const rates = results.map(r => r.redWins / r.games);
     const n = rates.length;
     const mean = rates.reduce((a, b) => a + b, 0) / n;
@@ -84,6 +147,10 @@ function reportVerification(results) {
         '，全池以對方全員出局獲勝 ' + eliminated + '/' + completed + ' (' + (100 * eliminated / completed).toFixed(2) + '%)');
     console.log('紅方勝率平均 ' + (mean * 100).toFixed(2) + '%，標準差 ' + points(variance) +
         '，扣除抽樣誤差後 ' + points(variance - noise));
+    const sum = field => results.reduce((n, r) => n + r[field].reduce((a, b) => a + b, 0), 0);
+    console.log('全隊缺牌 ' + sum('teamShortages') + '/' + (2 * n * games) + ' 隊次，其中全員空手 ' +
+        sum('allEmpty') + ' 隊次。紅藍角色連續空手開回合 ' +
+        sum('repeatEmpty') + '/' + (6 * n * games) + ' 人次');
 }
 
 async function main() {
@@ -92,20 +159,22 @@ async function main() {
     const ensure = mode === '--ensure', check = mode === '--check';
     const args = process.argv.slice(verify || ensure || check ? 3 : 2).map(Number);
     const sourceHash = openingSourceHash();
-    let count, games, tolerance, firstSeed, version, workers;
-    if (verify) [games, version, workers] = args;
+    let count, games, tolerance, firstSeed, version, workers, poolVersion;
+    if (verify) [games, version, workers, poolVersion] = args;
     else [count = ensure || check ? 200 : undefined, games = 100, tolerance = 5, firstSeed = 100000, version, workers] = args;
     version ??= currentRulesVersion;
+    poolVersion ??= version;
     const cpus = os.availableParallelism?.() ?? os.cpus().length;
     workers ??= ensure ? Math.max(1, Math.floor(cpus / 2)) : cpus;
-    if (args.length > (verify ? 3 : 6) || !Number.isSafeInteger(version) || version < 15 || version > currentRulesVersion ||
+    if (args.length > (verify ? 4 : 6) || !Number.isSafeInteger(version) || version < 15 || version > currentRulesVersion ||
+        !Number.isSafeInteger(poolVersion) || poolVersion < 15 || poolVersion > currentRulesVersion ||
         !Number.isSafeInteger(workers) || workers < 1 || (!verify && (!Number.isSafeInteger(count) || count < 1 ||
             !Number.isSafeInteger(firstSeed) || firstSeed < 0 || firstSeed + count > 2 ** 32 || !(tolerance >= 0 && tolerance <= 50)))) {
         throw Error('Usage: node tests/fengsheng-opening-pool.cjs count [games] [tolerance] [firstSeed] [version] [workers]\n' +
-            '       node tests/fengsheng-opening-pool.cjs --verify [games] [version] [workers]\n' +
+            '       node tests/fengsheng-opening-pool.cjs --verify [games] [version] [workers] [poolVersion]\n' +
             '       node tests/fengsheng-opening-pool.cjs --ensure | --check');
     }
-    const file = poolFile(version);
+    const file = poolFile(poolVersion);
     if (ensure || check) {
         let existing;
         if (fs.existsSync(file)) {
@@ -115,6 +184,7 @@ async function main() {
         if (existing?.rulesVersion === version && existing.sourceHash === sourceHash &&
             existing.openings?.length >= count && existing.gamesPerOpening >= games && existing.tolerance <= tolerance &&
             existing.openings.every(r => !hasMaRosePair(r) && r.games * 10 >= existing.gamesPerOpening * 9 &&
+                (version < 94 || withinHandLimits(r, existing.gamesPerOpening)) &&
                 Math.abs(100 * r.redWins - 50 * r.games) <= tolerance * r.games)) {
             console.log('風聲 v' + version + ' 開局池已符合目前規則與 BOT，' + existing.openings.length + ' 個陣容');
             return;
@@ -125,7 +195,8 @@ async function main() {
     }
     const pool = verify ? require(file) : null;
     if (verify) {
-        if (pool.rulesVersion !== version || !pool.openings.length) throw Error('Invalid opening pool: ' + file);
+        if (pool.rulesVersion !== poolVersion || !pool.openings.length) throw Error('Invalid opening pool: ' + file);
+        if (poolVersion !== version) console.log('固定使用 v' + poolVersion + ' 開局池的座位、陣營、角色與先手');
         count = pool.openings.length;
         games ??= pool.gamesPerOpening;
     }
@@ -138,14 +209,16 @@ async function main() {
     const concurrency = Math.min(workers, count);
     console.log('v' + version + '，每個陣容 ' + games + ' 局，' + concurrency + ' workers');
     async function runWorker() {
-        const worker = new Worker(__filename, { workerData: { games, version, verify } });
+        const worker = new Worker(__filename, { workerData: { games, version, verify, tolerance } });
         try {
             while (verify ? next < count : results.length < count) {
                 const original = pool?.openings[next];
                 const seed = verify ? original.seed : firstSeed + next;
                 if (seed >= 2 ** 32) break;
                 next++;
-                worker.postMessage(seed);
+                // A different deck size shifts both first seat and hero draws. Pin
+                // the lineup only for cross-version checks. Reproduce native seeds otherwise.
+                worker.postMessage({ seed, opening: poolVersion !== version ? original : undefined });
                 const [r] = await once(worker, 'message');
                 if (verify) {
                     if (!r || r.firstSeat !== original.firstSeat || r.roles.some((role, i) => role !== original.roles[i] ||
@@ -164,7 +237,7 @@ async function main() {
     // Finish all in-flight seeds, then use exactly the prefix through the Nth success.
     results.sort((a, b) => a.seed - b.seed);
     if (verify) {
-        reportVerification(results);
+        reportVerification(results, games);
     } else {
         const openings = results.slice(0, count);
         const attempts = openings.at(-1).seed - firstSeed + 1;
@@ -189,5 +262,6 @@ async function main() {
     console.log('耗時 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');
 }
 
-if (isMainThread) main().catch(error => { console.error(error); process.exitCode = 1; });
-else parentPort.on('message', seed => parentPort.postMessage(simulate(seed)));
+module.exports = { HandPressure, withinHandLimits };
+if (!isMainThread && require.main === module) parentPort.on('message', request => parentPort.postMessage(simulate(request)));
+else if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

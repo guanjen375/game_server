@@ -96,10 +96,38 @@
             老金: factionWinRate(774, 1586)
         }
     };
+    // v94 uniform rosters, 4,000 all-BOT games and 1,440 with a single
+    // human-only pick played by the BOT. See reports/fengsheng/v94-simulation.json.
+    const v94DraftProfile = {
+        ...v49DraftProfile, rulesVersion: 94, strengthMeasuredVersion: 94,
+        strength: {
+            六姐: factionWinRate(733, 1555),
+            刀鋒: factionWinRate(762, 1487),
+            大美女: factionWinRate(726, 1536),
+            小馬哥: factionWinRate(837, 1520),
+            怪盜九九: factionWinRate(722, 1525),
+            情報處長: factionWinRate(765, 1500),
+            禮服蒙面人: factionWinRate(738, 1495),
+            老槍: factionWinRate(745, 1518),
+            老金: factionWinRate(703, 1501),
+            老鬼: factionWinRate(876, 1506),
+            致命香水: factionWinRate(754, 1836),
+            譯電員: factionWinRate(659, 1484),
+            貝雷帽: factionWinRate(970, 1854),
+            閃靈: factionWinRate(1100, 1846),
+            黑玫瑰: factionWinRate(910, 1837),
+            偽造師: factionWinRate(171, 288),
+            千面人: factionWinRate(147, 288),
+            攝影師: factionWinRate(100, 288),
+            線報員: factionWinRate(106, 288),
+            職業殺手: factionWinRate(177, 288)
+        }
+    };
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
-        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion }))];
+        v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
+        v94DraftProfile];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -215,7 +243,11 @@
         試探: '指定一名其他存活角色。符合牌面陣營時由他摸牌或自選棄牌，否則無效果。只有你知道試探條件和結論。也可重鑄，棄掉此牌並摸一張牌。'
     };
     const probeDistribution = '共 20 張，全部為密電。四種類型各 5 張（紅 2、藍 2、黑 1）。';
-    const actionDescriptions = { ...v80Descriptions, 試探: probeDistribution + v80Descriptions.試探 };
+    const v83Descriptions = { ...v80Descriptions, 試探: probeDistribution + v80Descriptions.試探 };
+    const actionDescriptions = {
+        ...v83Descriptions,
+        真偽莫辨: '按存活人數翻牌洗勻，從你起逆時針每人收一張情報。只可發動【狙擊】，不觸發其他技能。'
+    };
     const probeKinds = {
         redDraw: {
             title: '試探 · 潛伏補給',
@@ -337,7 +369,7 @@
             (spec.effect === 'draw' ? '摸一張牌' : '棄一張手牌') + '。';
     }
     const v13Cards = publicProbeCards.map((c) => c.probe ? { ...c, shortRule: '私下' + c.shortRule } : c);
-    const v21Cards = v13Cards.map((c) => c.probe ? c : { ...c, timing: actionTimings[c.name], shortRule: actionDescriptions[c.name] });
+    const v21Cards = v13Cards.map((c) => c.probe ? c : { ...c, timing: actionTimings[c.name], shortRule: v83Descriptions[c.name] });
     const v31Cards = v21Cards.filter((c) => c.name !== '破譯');
     const chainCards = printDeck(sixSeatDeck, chainTimings, chainDescriptions);
     const beforeRescueCards = publicProbeCards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
@@ -352,7 +384,7 @@
         if (version < 7) return lockedCards;
         return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards :
             version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards :
-            version < 80 ? v74Cards : version < 83 ? v80Cards : cards;
+            version < 80 ? v74Cards : version < 83 ? v80Cards : version < 94 ? v83Cards : cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
@@ -444,11 +476,17 @@
         .map((c, i) => ({ ...c, id: v83Faces.length + i }));
     v83Faces.push(...extraProbes);
     for (const c of extraProbes) addBladeFaces(v83Faces, c);
-    const cards = v80Cards.concat(extraProbes);
+    const v83Cards = v80Cards.concat(extraProbes);
     const v89Faces = v83Faces.map(c => c.protectedIntel ? { ...c, sniperCost: 2,
         shortRule: '可用一次【愛情】或兩次【狙擊】燒毀。' +
             (c.placedBy === '血染玫瑰' ? '小馬哥、怪盜九九和禮服蒙面人每兩次摸牌階段可自動燒毀一張玫瑰黑。' : '') +
             '不觸發收黑技能。若因此陣亡，仍會觸發【悼亡】。' } : c);
+
+    // Restore the original three printed cards without enabling their skill faces in the deck.
+    const v94Faces = v89Faces.map(c => c.name === '真偽莫辨' && c.printedId == null ?
+        { ...c, shortRule: actionDescriptions.真偽莫辨 } : c);
+    const cards = v83Cards.concat(v94Faces.filter(c => c.name === '真偽莫辨' && c.printedId == null))
+        .sort((a, b) => a.id - b.id);
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -960,12 +998,19 @@
         捷報: '集齊三張真情報，己方立即獲勝。紅、藍情報可合併計算。',
         易容: '自己的回合中，可化身為另一名存活角色，保留自己的手牌、情報與陣營。每輪一次。'
     };
-    const skills = {
+    const v89Skills = {
         ...v88Skills,
         狙擊: '自己的佈局或爭奪階段，或有人收下情報時，可燒毀任一人的一張情報。每局兩次。燒毀【擊殺】或【血染玫瑰】的黑情報需消耗兩次。這兩種情報剛放下時，只能燒毀該張。',
         擊殺: '回合開始時，可在自己或他人的情報區新增一張黑情報。可用一次【愛情】或兩次【狙擊】燒毀。',
         血染玫瑰: '回合開始時，可在任一人的情報區新增一張玫瑰黑情報，再摸一張牌。每局最多三次。玫瑰黑可用一次【愛情】或兩次【狙擊】燒毀。',
         愛情: '佈局時，可替自己或他人燒毀一張黑情報，或讓該角色摸兩張牌。每回合一次。也能燒毀【擊殺】和【血染玫瑰】的黑情報。'
+    };
+    const skills = {
+        ...v89Skills,
+        愛情: '佈局時，可替自己或他人燒毀一張黑情報，或讓該角色摸一張牌。若他只有零或一張手牌，改摸兩張牌。每回合一次。也能燒毀【擊殺】和【血染玫瑰】的黑情報。',
+        妙手: '自己摸牌前，可指定手牌至少兩張的其他角色，隨機抽取他的一張手牌。略過後仍可發動【偷天】。',
+        偷天: '自己摸牌前，可將他人的一張真情報收入手牌，或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。【血染玫瑰】與【擊殺】新增的黑情報受保護。',
+        速譯: '情報傳到你面前或在你面前被【調包】時，私下查看牌面。每回合首次查看時，指定手牌至少兩張的其他角色，隨機抽取他的一張手牌。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -1023,14 +1068,14 @@
         sixSeatRoles,
         phases,
         actionDescriptions,
-        actionDescriptionsForVersion: version => version < 80 ? v32Descriptions : version < 83 ? v80Descriptions : actionDescriptions,
+        actionDescriptionsForVersion: version => version < 80 ? v32Descriptions : version < 83 ? v80Descriptions : version < 94 ? v83Descriptions : actionDescriptions,
         probeDistribution,
         actionTimings,
         deliveryMeta,
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -1057,7 +1102,8 @@
             version < 59 ? v58Skills : version < 60 ? v59Skills : version < 61 ? v60Skills : version < 62 ? v61Skills :
             version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills :
             version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills :
-            version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : version < 89 ? v88Skills : skills,
+            version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : version < 89 ? v88Skills :
+            version < 94 ? v89Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
