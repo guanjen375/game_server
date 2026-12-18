@@ -14420,3 +14420,245 @@ test('v92 Ma needs a safe, available shot at a likely opponent for a relay', () 
         assert.ok(reach(ma) < 0.5, reason);
     }
 });
+
+function interceptorTable(version = 93, hero = '黑玫瑰') {
+    const g = supportTable(version, '刀鋒', '老金', hero, '致命香水', '情報處長', '怪盜九九', '大美女', '老鬼');
+    const [, jin, actor, ally, director, thief] = g.players;
+    g.turn = actor.i;
+    g.roundNo = 4;
+    actor.intel = [3, 4];
+    jin.intel = [6, 7];
+    jin.hand = [19, 20, 21, 22, 23, 24];
+    director.intel = [8, 9];
+    director.hand = [12, 13, 14, 15, 16, 17, 18];
+    thief.intel = [10, 1];
+    g.pile = [25, 11, 46];
+    const intercept = (p, card = 26) => {
+        const tr = { holder: 7, cardId: 0, faceUp: true };
+        g.event('card', p, '打出【截獲】', { as: '截獲', card });
+        g.recordMoveColorClue(tr, p, '截獲');
+        g.recordRevealedIntel(tr);
+    };
+    return { g, jin, actor, ally, director, thief, intercept };
+}
+
+test('v93 血染玫瑰 removes an active interceptor before an idle two-black rival or a self-burner', () => {
+    for (const version of [92, 93]) for (const last of [false, true]) {
+        const { g, jin, actor, ally, director, thief, intercept } = interceptorTable(version);
+        intercept(director);
+        actor.roseUsesLeft = last ? 1 : 2;
+        if (last) {
+            jin.alive = false;
+            jin.hand = [];
+            ally.intel = [5, 14];
+            director.hand = [12, 13, 15, 16, 17, 18, 19, 20];
+            for (const card of [27, 28, 29]) intercept(director, card);
+        }
+        assert.equal(g.roleProbs(actor)[director.i].打醬油, 1);
+        beginEffect(g, g.placeBlackIntel(actor, '血染玫瑰'));
+        const target = version === 93 ? director : last ? thief : jin;
+        assert.equal(g.bot().key, String(target.i));
+        choose(g, actor, target.i);
+        assert.equal(director.alive, version === 92);
+        assert.equal(g.intelCount(director, '黑'), version === 93 ? 3 : 2);
+    }
+});
+
+test('v93 a credible teammate alone can justify the third black, but a color pair or a past play alone cannot', () => {
+    const { g, jin, actor, ally, director, intercept } = interceptorTable();
+    const score = () => g.blackPlacementScore(actor, director, true);
+    assert.ok(score() < 0, 'a large hand alone is not a demonstrated threat');
+    intercept(jin);
+    assert.ok(score() < 0, 'history belongs to the acting seat');
+    intercept(director, 27);
+    const ready = score();
+    assert.ok(ready > 0, 'a soy player with no true intel can still block a win');
+    actor.intel = [];
+    assert.ok(score() < 0);
+    jin.intel.push(3, 4);
+    assert.ok(score() < 0, 'a red seat with two blue intel is not a blue collector');
+    jin.intel.splice(2);
+    ally.intel = [3, 4];
+    assert.equal(score(), ready);
+    director.intel.pop();
+    assert.ok(score() < 0, 'one more black must be lethal');
+    director.intel.push(9);
+    director.hand.length = 2;
+    assert.ok(score() > 0 && score() < ready);
+    director.hand = [];
+    assert.ok(score() < 0);
+});
+
+test('v93 interception pressure uses visible plays and unknown cards, never a private hand or mission state', () => {
+    const { g, actor, director, intercept } = interceptorTable();
+    intercept(director);
+    const score = () => g.attackTargetScore(actor, director, { kill: true });
+    const value = score();
+    director.hand = [27, 28, 29, 30, 31, 32, 33];
+    g.completedMissions.add(director.i);
+    assert.equal(score(), value);
+    director.hand = [12, 13, 14, 15, 16, 17, 18];
+    for (const card of [27, 28, 29, 30, 31, 32]) intercept(director, card);
+    assert.ok(score() > 0 && score() < value, 'fewer unseen intercepts reduce the threat');
+    actor.hand = [33];
+    assert.ok(score() < 0, 'the only remaining copy is in our own hand');
+});
+
+test('v93 intercepting black to rescue someone is not evidence of stopping a win, even after a swap', () => {
+    for (const [original, replacement] of [[3, 56], [6, 52]]) {
+        const { g, actor, target } = oppositionTable(93, '刀鋒', '情報處長');
+        const sender = g.players[6], swapper = g.players[5];
+        sender.hand = [original];
+        actor.hand = [29];
+        swapper.hand = [replacement];
+        beginEffect(g, g.transmitIntel(sender, original, target.i));
+        choose(g, target, 'accept');
+        choose(g, actor, 'intercept/29');
+        assert.ok(!g.publicClues[actor.i].interceptedTrue, 'the intercepted card is still hidden');
+        choose(g, swapper, 'swap/' + replacement);
+        assert.deepEqual(actor.intel, [replacement]);
+        assert.equal(!!g.publicClues[actor.i].interceptedTrue, original === 3);
+    }
+    const { g, actor, director } = interceptorTable();
+    const tr = { holder: actor.i, cardId: 3, faceUp: true };
+    g.recordMoveColorClue(tr, director, '調虎離山');
+    g.recordRevealedIntel(tr);
+    assert.ok(g.blackPlacementScore(actor, director, true) < 0, 'a lure is not an intercept');
+});
+
+test('v93 a possible teammate is not a safe shot, and black still follows the special 偽造師 rules', () => {
+    const { g, actor, director, jin, intercept } = interceptorTable();
+    // Both 情報處長 and 大美女 can be drafted by either of the remaining roles.
+    g.publicClues[director.i].confirmed = g.publicClues[6].confirmed = null;
+    intercept(director);
+    assert.equal(g.allyProb(actor, director), 0.5);
+    assert.ok(g.blackPlacementScore(actor, director, true) < 0);
+    g.setActiveHero(jin, '偽造師');
+    intercept(jin, 27);
+    assert.equal(g.blackPlacementScore(actor, jin, true), g.specialIntelValue(actor, jin, '黑'));
+});
+
+test('v93 both camps value proven interceptors, keep allies safe and take a faction win first', () => {
+    for (const [hero, skill] of [['小馬哥', '英雄本色'], ['職業殺手', '擊殺']]) {
+        const { g, jin, actor, ally, director, thief, intercept } = interceptorTable(93, hero);
+        // Make the attacker red for the second case, keeping the same public information.
+        if (hero === '職業殺手') {
+            for (const p of g.players) {
+                if (p.role === '打醬油') continue;
+                p.role = p.role === '軍情處' ? '潛伏戰線' : '軍情處';
+                p.camp = D.camps[p.role];
+                g.publicClues[p.i].confirmed = p.role;
+            }
+            actor.intel = [0, 2];
+        }
+        const score = p => g.blackPlacementScore(actor, p, skill === '擊殺');
+        ally.hand = [47, 48, 49, 51, 52, 53, 54];
+        ally.intel = D.blackMarkers[ally.i].slice(0, 2);
+        intercept(ally);
+        intercept(director, 27);
+        assert.ok(score(ally) < 0);
+        beginEffect(g, g.placeBlackIntel(actor, skill));
+        assert.equal(g.bot().key, String(director.i));
+        const ordinary = score(jin);
+        intercept(jin, 28);
+        assert.ok(score(jin) > ordinary, 'a faction opponent also gains interception priority');
+        jin.hand = [];
+        thief.alive = g.players[0].alive = false;
+        assert.ok(score(jin) > score(director), 'eliminating the last enemy immediately wins');
+    }
+});
+
+function probeDecision(version, id, swap = false) {
+    const g = supportTable(version, '大美女', '譯電員', '老金', '刀鋒', '老槍', '禮服蒙面人', '致命香水', '怪盜九九');
+    const [first, actor, second] = g.players;
+    if (swap) {
+        [first.role, second.role] = [second.role, first.role];
+        for (const p of [first, second]) p.camp = D.camps[p.role];
+    }
+    g.publicClues[first.i].confirmed = g.publicClues[second.i].confirmed = null;
+    first.hand = [10, 11, 12];
+    second.hand = [13, 14, 16];
+    actor.hand = [id, 2, 9];
+    g.pile = [5, 4, 6, 27, 15];
+    g.turn = actor.i;
+    beginEffect(g, g.runTurn(actor));
+    return { g, first, second, actor };
+}
+
+test('v93 a BOT probes uncertain seats even with its own 盤查 or the other camp’s 補給', () => {
+    for (const [id, effect] of [[64, 'discard'], [65, 'draw']]) {
+        assert.equal(probeDecision(92, id).g.bot().key, 'recast/' + id);
+        const targets = new Set(), outcomes = new Set();
+        for (const swap of [true, false]) {
+            const { g, actor } = probeDecision(93, id, swap);
+            assert.equal(g.bot().key, 'use/試探/' + id);
+            choose(g, actor, g.bot().key);
+            const q = g.players[g.bot().key];
+            targets.add(q.i);
+            assert.equal(g.allyProb(actor, q), 0.5);
+            choose(g, actor, q.i);
+            if (g.prompt.seat === q.i) choose(g, q, g.bot().key);
+            const result = g.events.find(e => e.kind === 'probe');
+            outcomes.add(result.outcome);
+            if (result.outcome !== 'none') {
+                assert.equal(q.role === actor.role, effect === 'discard');
+                const publicRead = g.roleProbs(null)[q.i];
+                assert.ok(publicRead.軍情處 > 0 && publicRead.潛伏戰線 > 0);
+            }
+            assert.equal(g.roleProbs(actor)[q.i][q.role], 1);
+            assert.equal(g.view(q.i).events.find(e => e.as === '試探').card, undefined);
+            // The first probe resolved the last two seats. A second copy can be recast.
+            actor.hand.push(id + 4);
+            g.prompt = { seat: actor.i, options: g.buildPlayOptions(actor) };
+            assert.equal(g.bot().key, 'recast/' + (id + 4));
+        }
+        assert.equal(targets.size, 1, 'the private deal cannot influence the target');
+        assert.deepEqual(outcomes, new Set([effect, 'none']));
+    }
+});
+
+test('v93 a blocked effect can still identify a seat, and a human may still choose to recast', () => {
+    for (const id of [64, 65]) {
+        const { g, actor, first, second } = probeDecision(93, id);
+        first.hand = id === 64 ? [] : [10, 11, 12, 17, 18, 19, 20, 21];
+        const spec = D.probeKinds[g.cards[id].probe];
+        assert.ok(g.probeTargetScore(actor, first, spec) > g.probeTargetScore(actor, second, spec));
+        choose(g, actor, 'use/試探/' + id);
+        assert.equal(g.bot().key, String(first.i));
+        choose(g, actor, first.i);
+        assert.equal(g.events.find(e => e.kind === 'probe').outcome, 'none');
+        assert.equal(g.roleProbs(actor)[first.i][first.role], 1);
+
+        const manual = probeDecision(93, id);
+        manual.actor.ai = false;
+        assert.ok(manual.g.view(manual.actor.i).options.some(o => o.key === 'recast/' + id));
+        choose(manual.g, manual.actor, 'recast/' + id);
+        assert.ok(manual.g.events.some(e => e.kind === 'recast'));
+    }
+});
+
+test('v93 uncertainty is specific to the camp printed on the probe, not the color of the intel', () => {
+    const { g, actor, first, second } = probeDecision(93, 64);
+    // Two seats could be blue or soy. Neither could be red.
+    g.publicClues[first.i].confirmed = first.role;
+    g.publicClues[4].confirmed = null;
+    g.policyRevision++;
+    actor.hand.push(65);
+    const recasts = () => g.buildPlayOptions(actor).filter(o => o.key.startsWith('recast/') && o.score > 0).map(o => o.card);
+    assert.equal(g.roleProbs(actor)[second.i].軍情處, 0.5);
+    assert.deepEqual(recasts(), [64]);
+    g.rememberProbeClue(actor, second, '軍情處');
+    assert.deepEqual(recasts(), [64, 65]);
+});
+
+test('v93 recast becomes available to the BOT as reads firm up, even without a direct confirmation', () => {
+    for (const id of [64, 65]) {
+        const { g, actor, first } = probeDecision(93, id);
+        for (const confidence of [0.85, 0.95]) {
+            g.publicClues[first.i].roleEvidence.潛伏戰線 = Math.log(confidence / (1 - confidence));
+            g.policyRevision++;
+            g.prompt.options = g.buildPlayOptions(actor);
+            assert.equal(g.bot().key === 'recast/' + id, confidence === 0.95);
+        }
+    }
+});

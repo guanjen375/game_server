@@ -35,11 +35,14 @@
     // A whole faction result outweighs even a likely individual casualty.
     const factionWinValue = 1000;
     const blindInterceptChance = 0.65;
+    // A printed probe answers one yes/no question, even if a full or empty
+    // hand hides the effect. An already excluded color cannot narrow it further.
+    const informativeProbe = hit => hit > 0.1 && hit < 0.9;
     // BOTs overwhelmingly favor their own color in a deliberate red/blue self-swap
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 92;
+    const currentRulesVersion = 93;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -1512,15 +1515,37 @@
             return givenRole ? bonus / chance : bonus;
         }
 
+        // A third black can clear a path to a winning delivery, even if the
+        // victim's death contributes nothing towards eliminating a faction.
+        interceptorEliminationValue(actor, q, odds) {
+            const size = q.hand?.length ?? q.publicHandSize;
+            if (!size || !this.publicClues[q.i].interceptedTrue || this.intelCount(q, '黑') !== 2) return 0;
+            // Require better than 2:1 odds against killing an ally. A collector
+            // with our color is not enough without independent evidence of support.
+            const confidence = 1 - 3 * odds[actor.role];
+            if (confidence <= 0 || !this.players.some(p => p.alive && p.i !== q.i &&
+                this.atMatchPoint(p, actor.role) && this.credibleWinningAlly(actor, p))) return 0;
+            // A public play demonstrates willingness. Estimate whether another
+            // copy is available independently of private hands and missions.
+            const unseen = this.unseenCards(actor);
+            const rate = unseen.filter(c => c.name === '截獲').length / (unseen.length || 1);
+            const chance = 1 - (1 - rate) ** size;
+            // A full hand with even odds of another intercept is worth at most
+            // one match-point kill. Thin hands and scarce intercepts both cap it.
+            return this.blackIntelHarm(2, 2) * confidence * Math.min(size / this.handLimit, 2 * chance);
+        }
+
         attackTargetScore(actor, q, { lethalBonus = true, checkJiuji = false, kill = false } = {}) {
             if (!q || !q.alive || q.i === actor.i || this.likelyIndependent(actor, q)) return -30;
             if (q.hero === '偽造師') return this.specialIntelValue(actor, q, '黑');
             if (this.isBlocker(actor)) return this.blockerIntelValue(actor, q, '黑', undefined, kill && this.rulesVersion >= 27);
             const pr = this.roleProbs(actor)[q.i];
-            if (this.avoidBlackAttack(actor.role, pr)) return -30;
-            // Passing beats an attack without an expected faction gain.
-            if (kill && this.rulesVersion >= 21) return this.blackReceiptValue(actor, q, actor, undefined, this.rulesVersion >= 27) - 1;
-            if ((this.rulesVersion >= 34 && this.intelCount(q, '黑') >= 2) || this.turnBurnSkill(q)) return this.blackReceiptValue(actor, q, actor);
+            const denial = this.rulesVersion >= 93 ? this.interceptorEliminationValue(actor, q, pr) : 0;
+            if (!denial && this.avoidBlackAttack(actor.role, pr)) return -30;
+            // Passing beats an attack without an expected gain.
+            if (kill && this.rulesVersion >= 21) return this.blackReceiptValue(actor, q, actor, undefined, this.rulesVersion >= 27) - 1 + denial;
+            if ((this.rulesVersion >= 34 && this.intelCount(q, '黑') >= 2) || this.turnBurnSkill(q))
+                return this.blackReceiptValue(actor, q, actor) + denial;
             const pAlly = this.allyProb(actor, q);
             if (pAlly >= 0.72) return -22;
             const qBlack = this.intelCount(q, '黑');
@@ -1700,7 +1725,9 @@
                 const pursuing = this.rulesVersion >= 54 ? this.blackScoringRoles(actor.role).some(role =>
                     role !== actor.role && odds[role] && this.winningProgress(q, role)) : this.winningProgress(q, rival);
                 const hostile = this.blackOpponentChance(actor.role, odds);
-                if (!pursuing && hostile <= 2 * odds[actor.role]) score = 0;
+                // An interceptor can endanger our win without collecting their own color.
+                if (!pursuing && hostile <= 2 * odds[actor.role] &&
+                    (this.rulesVersion < 93 || !this.interceptorEliminationValue(actor, q, odds))) score = 0;
                 else if (this.rulesVersion >= 90 && !kill && actor.hero === '小馬哥' && hostile > 0.5 &&
                     this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手) {
                     // Each black is one of three needed to deny a likely rival a free placement.
@@ -2305,13 +2332,17 @@
                 value = this.inquiryTargetScore(p, q);
             } else {
                 const draw = spec.effect === 'draw';
-                // Recast enemy supplies and friendly searches, even if a miss would give information.
-                if (draw !== (spec.targetRole === p.role)) return -30;
                 const hit = odds[spec.targetRole];
-                if (!hit || (draw ? hand >= this.handLimit : !hand)) return -30;
+                const learn = this.rulesVersion >= 93 && informativeProbe(hit);
+                const helpful = draw === (spec.targetRole === p.role);
+                const effective = draw ? hand < this.handLimit : hand > 0;
+                if (!learn && (!helpful || !hit || !effective)) return -30;
                 const progress = this.winningProgress(q, spec.targetRole);
-                const material = draw ? 5 : 5 + (hand <= 2 ? 2 : 0) + progress;
-                value = hit * material + 4 * hit * (1 - hit) * (4 + progress);
+                // A close read is worth up to a two-card hand's discard cost.
+                // Charge the expected loss for supplying a rival or searching an ally.
+                const information = 4 * hit * (1 - hit) * ((learn ? 7 : 4) + progress);
+                const material = !effective ? 0 : draw ? 5 : 5 + (hand <= 2 ? 2 : 0) + progress;
+                value = information + (helpful ? hit : -hit) * material;
             }
             value += castle * (2 * ally - 1) * 3;
             if (this.canInterrogate(p, q)) {
@@ -3408,9 +3439,9 @@
                 this.winningProgress(q, role) >= this.victoryThreshold(q) - 1 && beliefs[q.i][role] > 0));
         }
 
-        sendContestModel(sender) {
-            const known = new Set(sender.hand.concat(this.players.flatMap((q) => q.intel)));
-            if (this.rulesVersion >= 43 && this.transit && this.visibleTransitCard(this.transit, sender.i))
+        unseenCards(sender) {
+            const known = new Set((sender.hand || []).concat(this.players.flatMap((q) => q.intel)));
+            if (this.rulesVersion >= 43 && this.transit && this.visibleTransitCard(this.transit, sender.hand ? sender.i : null))
                 known.add(this.transit.cardId);
             if (this.rulesVersion >= 11) {
                 // A public discard stays out of play until the edition recycles it.
@@ -3427,7 +3458,11 @@
             const deck = D.cardsForVersion(this.rulesVersion);
             const copies = this.intelCopies?.length ? this.cards.slice(D.facesForVersion(this.rulesVersion).length)
                 .filter(c => !c.marker && c.printedId == null) : [];
-            const unseen = (copies.length ? deck.concat(copies) : deck).filter(c => !known.has(c.id));
+            return (copies.length ? deck.concat(copies) : deck).filter(c => !known.has(c.id));
+        }
+
+        sendContestModel(sender) {
+            const unseen = this.unseenCards(sender);
             const rate = (test) => unseen.filter(test).length / (unseen.length || 1);
             const hands = this.players.filter((q) => q.alive && q !== sender);
             const assignments = this.inferRoles(sender).weighted.map(({ roles, weight }) => {
@@ -3972,7 +4007,8 @@
             if (this.rulesVersion >= 91 && actor.i !== tr.holder) {
                 // Bind the denial to this physical card and its former holder.
                 // A swap reveals the original before installing its replacement.
-                (tr.denials ||= []).push({ actor: actor.i, target: tr.holder });
+                (tr.denials ||= []).push({ actor: actor.i, target: tr.holder,
+                    ...(this.rulesVersion >= 93 && label === '截獲' ? { intercept: true } : {}) });
             }
             if (this.rulesVersion < 8 || tr.faceUp || tr.publicColor || (this.rulesVersion >= 25 && actor.ai)) return;
             const informed = tr.knownTo.includes(actor.i);
@@ -5835,7 +5871,10 @@
                 // Taking a black away can be a rescue. Never infer hostility
                 // from the color while the card is still hidden.
                 if (color !== '黑') {
-                    for (const { actor, target } of tr.denials || []) this.recordOpposition(actor, target, 1.5);
+                    for (const { actor, target, intercept } of tr.denials || []) {
+                        this.recordOpposition(actor, target, 1.5);
+                        if (intercept) this.publicClues[actor].interceptedTrue = true;
+                    }
                 } else if (tr.interceptOnly && !tr.blade && tr.swappedBy == null) {
                     this.recordBlackAttack(this.players[tr.sender], this.players[tr.directTarget]);
                 }
@@ -8110,8 +8149,13 @@
                     if (others.length) opts.push(choice('use/試探/' + id,
                         convertedProbe ? '【探底】以【退回】私查陣營，不摸棄' : '【' + c.probeTitle + '】' + c.shortRule, score,
                         { card: id, ...(convertedProbe ? { skill: '探底' } : {}), mode: 'action', directTargets: others.map(q => q.i) }));
-                    if (spec) opts.push(choice('recast/' + id, '重鑄【' + c.probeTitle + '】棄掉此牌，摸一張牌',
-                        best <= 0 ? 8.5 : 7.5 - cost * 0.5, { card: id, mode: 'action' }));
+                    if (spec) {
+                        const learn = this.rulesVersion >= 93 && others.some(q => informativeProbe(this.roleProbs(p)[q.i][spec.targetRole]));
+                        // Keep the manual option. A better send can still take precedence over probing.
+                        const recast = learn ? -Infinity : best <= 0 ? 8.5 : 7.5 - cost * 0.5;
+                        opts.push(choice('recast/' + id, '重鑄【' + c.probeTitle + '】棄掉此牌，摸一張牌',
+                            recast, { card: id, mode: 'action' }));
+                    }
                 } else if ((c.name === '試探' || convertedProbe) && others.length) {
                     const spec = probeKinds[c.probe];
                     const title = c.probeTitle || c.name;

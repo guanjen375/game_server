@@ -1735,6 +1735,9 @@ async function checkMourningRefill(page) {
         game.choose({ hero: '禮服蒙面人' });
         game.clearPlayback();
         const g = game.match, [mask, victim] = g.players;
+        // This fixture starts with a lethal hit. A drafted 閃靈 could rescue
+        // the victim before 悼亡, as covered separately by checkProtectedSniper.
+        for (const p of g.players) if (p.sniperUsesLeft) p.sniperUsesLeft = 0;
         mask.hand = [0, 1, 2];
         victim.intel = [6, 7];
         g.driver = g.receiveIntel(victim, FengshengData.killMarkers[1][0], g.players[2]);
@@ -1751,6 +1754,7 @@ async function checkMourningRefill(page) {
         game.choose({ hero: '禮服蒙面人' });
         game.clearPlayback();
         const g = game.match, [mask, heir, full] = g.players;
+        for (const p of g.players) if (p.sniperUsesLeft) p.sniperUsesLeft = 0;
         mask.intel = [6, 7];
         heir.hand = [];
         full.hand = [0, 1, 2, 3, 4, 5, 9, 10];
