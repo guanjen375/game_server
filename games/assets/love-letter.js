@@ -82,8 +82,8 @@
             tell(seat, {who: target, rank: theirs});
             break;
         case 4:
-            tell(seat, {who: target, rank: theirs});
-            tell(target, {who: seat, rank: mine});
+            tell(seat, {who: target, rank: theirs, mine});
+            tell(target, {who: seat, rank: mine, mine: theirs});
             if (mine !== theirs) out(mine < theirs ? seat : target);
             break;
         case 5:
@@ -136,6 +136,10 @@
     }
 
     class Match {
+        // Rebuilt during replay. Never put hidden hands in public events or
+        // send a partial review to a client, even if its seat is already out.
+        #review = [];
+
         constructor(players, {seed = Math.floor(Math.random() * 4294967296), round = 1,
                               wins = [0, 0, 0, 0], first} = {}, rules = current) {
             if (players.length !== 4) throw Error('月下情書需要四席');
@@ -173,8 +177,15 @@
             const move = this.options(seat).find(m =>
                 m.card === input.card && m.target === input.target && m.guess === input.guess);
             if (!move) return false;
+            const {target} = move;
+            const step = {before: this.remaining + 1, hand: this.held[seat], draw: this.draw};
+            if (target != null && target !== seat) step.other = this.held[target];
             const event = this.rules.resolve(this.board, this.held, seat, this.draw, move,
                 (i, note) => this.notes[i].push({turn: this.events.length + 1, ...note}), this.pile);
+            step.kept = this.held[seat];
+            if (step.other != null) step.otherKept = this.held[target];
+            step.after = this.remaining;
+            this.#review.push(step);
             this.events.push(event);
             const survivor = this.board.alive.filter(Boolean).length === 1;
             if (survivor || !this.remaining) {
@@ -208,7 +219,13 @@
                 decision: moves.length ? String(this.events.length) : null,
                 board: copyBoard(this.board), remaining: this.remaining,
                 hand: this.hand(seat), options: moves, result: this.result,
-                events: this.events.map(e => ({...e})), notes: this.notes[seat].map(n => ({...n}))
+                events: this.events.map((e, i) => {
+                    if (this.rules.version === 1) return {...e};
+                    const {before, after} = this.#review[i];
+                    return {...e, before, after};
+                }),
+                notes: this.notes[seat].map(n => ({...n})),
+                ...(this.result && this.rules.version === 2 ? {review: this.#review.map(s => ({...s}))} : {})
             };
         }
 
@@ -266,11 +283,37 @@
         if (out !== undefined) memory[out].mask = 0;
     }
 
-    function clues(view, publicOnly = false) {
+    function clues(view, publicOnly = false, onObservation) {
         const memory = seats.map(unknown);
         const notes = new Map(publicOnly ? [] : view.notes.map(n => [n.turn, n]));
-        view.events.forEach((e, i) => observe(memory, e, view.seat, notes.get(i + 1)));
+        view.events.forEach((e, i) => {
+            const note = notes.get(i + 1);
+            observe(memory, e, view.seat, note);
+            onObservation?.(memory, e, i + 1, note);
+        });
         return memory;
+    }
+
+    // Keep provenance by seat. Rank masks follow a card through swaps, while
+    // historical evidence stays with the player who used to hold that card.
+    function handIntel(view) {
+        const intel = seats.map(() => ({mask: all, known: null, previous: null}));
+        clues(view, false, (memory, e, turn, note) => {
+            for (const i of seats) {
+                const info = intel[i], mask = memory[i].mask;
+                info.mask = mask;
+                const rank = mask && !(mask & (mask - 1)) ? Math.log2(mask) : null;
+                const swapped = e.card === 5 && e.target != null && (i === e.seat || i === e.target);
+                if (info.known && (rank !== info.known.rank || swapped)) {
+                    info.previous = info.known;
+                    info.known = null;
+                }
+                if (rank && (!info.known || note?.who === i)) {
+                    info.known = {rank, turn, card: e.card, direct: note?.who === i};
+                }
+            }
+        });
+        return intel;
     }
 
     function leftAfter(left, event) {
@@ -464,7 +507,7 @@
         return ties[Math.floor(random() * ties.length)];
     }
 
-    const api = {cards, ranks, goal, title, clues, remainingCounts, Match, botMove};
+    const api = {cards, ranks, goal, title, clues, handIntel, remainingCounts, Match, botMove};
     if (typeof module === 'object' && module.exports) module.exports = api;
     else window.MoonLetters = api;
 })();

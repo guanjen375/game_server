@@ -22,6 +22,8 @@ async function play(frames) {
         await frames[0].waitForFunction(t => game.view.turnNo > t, {}, previous);
         const {actor, turnNo, over} = await frames[0].evaluate(() => game.view);
         if (over) break;
+        if (frames.length > 1) assert.ok(await frames[0].evaluate(() =>
+            !('review' in game.view) && !document.querySelector('#timeline .card-path')));
         previous = turnNo;
         const frame = frames[actor];
         if (!frame) continue; // Solo BOTs animate one turn at a time.
@@ -35,16 +37,84 @@ async function play(frames) {
     await Promise.all(frames.map(f => f.waitForFunction(() => game.view.over)));
     for (const [i, frame] of frames.entries()) {
         assert.equal(await frame.$eval('#nextBtn', b => b.hidden), i !== 0);
-        assert.equal(await frame.$$eval('#scoreList li', list => list.length), 4);
+        assert.equal(await frame.$$eval('#scoreList tr', list => list.length), 4);
+        assert.ok(await frame.evaluate(() => {
+            const v = game.view;
+            return v.review.length === v.turnNo &&
+                document.querySelector('#scoreList .won').dataset.seat === String(v.result.winner) &&
+                [...document.querySelectorAll('#timeline .entry')].every((el, n) =>
+                    Number(el.dataset.turn) === n + 1 && el.querySelectorAll('.card-path span').length === 4);
+        }));
         assert.ok(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
+    await frames[0].click('#historyModes [data-mode="live"]');
+    assert.ok(await frames[0].evaluate(() => Number(document.querySelector('#timeline li').dataset.turn) === game.view.turnNo
+        && !document.querySelector('#timeline .card-path')));
+    await frames[0].click('#historyModes [data-mode="review"]');
+    assert.equal(await frames[0].$eval('#timeline li', node => node.dataset.turn), '1');
     const result = await frames[0].evaluate(() => game.view.result);
     await frames[0].click('#nextBtn');
     for (const frame of frames) {
         await frame.waitForFunction(() => game.view.round === 2);
         assert.deepEqual(await frame.evaluate(() => game.view.players.map(p => p.wins)), result.wins);
         assert.equal(await frame.evaluate(() => game.view.first), result.winner);
+        assert.ok(await frame.evaluate(() => !document.getElementById('previousBtn').hidden));
     }
+}
+
+async function checkIntelligence(page) {
+    await page.evaluate(() => {
+        clearTimeout(game.timer);
+        const ps = game.view.players, $ = s => document.querySelector(s);
+        function expect(expr, message) { if (!expr) throw Error(message); }
+        function ui(m, seat) { game.render(m.view(seat)); }
+        function play(m, [card, target, guess]) {
+            expect(m.move(m.actor, {card, target, guess}), 'bad fixture');
+        }
+        const m = new MoonLetters.Match(ps, {seed: 25});
+        for (const move of [[2,3], [7,3], [4,1]]) play(m, move);
+        ui(m, 1);
+        expect($('#timeline .private').textContent.includes('低 4 點'), 'loser sees the exact margin');
+        ui(m, 0);
+        expect(!$('#timeline .private'), 'other seat cannot read a duel or draw');
+        for (const move of [[1,3,5], [1,3,8], [5,2]]) play(m, move);
+        ui(m, 0);
+        const seat = $('#seats [data-seat="2"]');
+        expect(seat.querySelector('.face') && seat.querySelector('.back'), 'one known card and a new draw');
+        expect(seat.textContent.includes('第 6 手與你換牌'), 'source shown beside seat');
+        expect($('#timeline .private').textContent.includes('交出 2 占星師'), 'exchange sent');
+        expect($('#timeline .private').textContent.includes('收到 6 賭徒'), 'exchange received');
+        expect($('#deckAlert').dataset.left === '3' && !$('#deckAlert').hidden, 'three cards warning');
+        ui(m, 1);
+        expect(!$('#seats [data-seat="2"] .face'), 'no exchange leak to eliminated player');
+        play(m, [7,0]);
+        ui(m, 0);
+        expect($('#timeline .private').textContent.includes('補抽到 1 追影人'), 'private replacement');
+        expect($('#deckAlert').dataset.left === '1' && !$('#deckAlert').hidden, 'one card warning');
+        ui(m, 2);
+        expect(!$('#timeline li:first-child .private'), 'attacker cannot see replacement');
+        expect($('#seats [data-seat="0"] .stale').textContent.includes('曾持有 6 賭徒'), 'replaced card is history');
+        play(m, [1,2,2]);
+        ui(m, 0);
+        expect($('#resultTitle').textContent.includes('只剩一人'), 'survivor reason');
+        expect($('#scoreList [data-seat="1"]').textContent.includes('第 3 手出局'), 'elimination turn');
+        expect($('#timeline [data-turn="7"]').textContent.includes('補抽到 1 追影人'), 'post-game review');
+        for (const [seed, moves, expected] of [
+            [555, [[3],[3],[2,1],[1,0,8],[1,1,4],[5,2],[1,3,2],[1,1,6],[5,2],[7,1]], '14 點、BOT 3 12 點'],
+            [1014, [[1,3,1],[8],[7,0],[7,1],[1,0,1],[2,1],[2,1],[5,3],[1,0,5]], '最早行動'],
+            [2, [[3],[2,2],[1,1,8],[3],[5,2],[4,0],[7,2],[2,2],[1,3,7],[7,2]], '8 星后']
+        ]) {
+            const match = new MoonLetters.Match(ps, {seed});
+            for (const move of moves) {
+                ui(match, 0);
+                expect($('#deckAlert').hidden === (match.remaining >= 4), 'deck warning visibility');
+                expect(+$('#deckAlert').dataset.left === match.remaining, 'current count in warning');
+                play(match, move);
+            }
+            ui(match, 0);
+            expect($('#resultInfo').textContent.includes(expected), 'missing reason ' + expected);
+        }
+    });
 }
 
 // Show a fixed hand without submitting anything to the recorder.
@@ -131,7 +201,10 @@ async function run() {
             assert.doesNotMatch(await frames[0].$eval('#dialogContent', el => el.textContent), /月令|密匣/);
             await frames[0].click('#closeBtn');
             await play(frames);
-            if (n === 1) await checkQueen(host);
+            if (n === 1) {
+                await checkQueen(host);
+                await checkIntelligence(host);
+            }
             console.log(n + ' human seats, settlement and next round OK');
             for (const page of pages) await page.browserContext().close();
         }

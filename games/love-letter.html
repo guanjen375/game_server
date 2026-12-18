@@ -27,19 +27,21 @@
             <div class="menu-panel">
                 <button type="button" class="table-tool" id="logBtn">出牌紀錄</button>
                 <button type="button" class="table-tool" id="notesBtn">私人線索</button>
+                <button type="button" class="table-tool" id="previousBtn" hidden>上一局復盤</button>
             </div>
         </details>
     </nav>
 </header>
-<main class="post-office">
+<main class="post-office" id="table">
     <section class="sky" aria-labelledby="turnTitle">
         <div class="night-info"><span id="progress"></span><span id="deck"></span></div>
         <h2 id="turnTitle"></h2>
         <p id="turnHint"></p>
+        <p id="deckAlert" role="status" hidden></p>
         <div class="previous"><span id="prevLabel"></span><p id="lastMail"></p></div>
     </section>
-    <section class="standings panel" aria-label="四位玩家">
-        <div class="ledger-head"><strong>先贏四局</strong><span>棄牌</span><span>狀態</span></div>
+    <section class="standings panel" id="standings" aria-label="四位玩家">
+        <div class="ledger-head"><strong>先贏四局</strong><span>手牌與線索</span><span>棄牌</span><span>狀態</span></div>
         <ol id="seats"></ol>
     </section>
     <section class="desk panel" id="desk" aria-labelledby="handTitle">
@@ -63,12 +65,21 @@
         </div>
     </section>
     <section class="settlement panel" id="resultPanel" hidden aria-labelledby="resultTitle">
-        <div class="section-head"><h2 id="resultTitle"></h2><span id="resultSummary"></span></div>
-        <ol id="scoreList"></ol>
-        <div class="result-foot"><p id="resultInfo"></p><button id="nextBtn" type="button" class="primary" data-next-round>下一局</button></div>
+        <h2 id="resultTitle"></h2>
+        <p id="resultInfo"></p>
+        <table class="results" aria-label="本局結算">
+            <thead><tr><th>玩家</th><th>最終手牌</th><th>棄牌與總和</th><th>結果</th></tr></thead>
+            <tbody id="scoreList"></tbody>
+        </table>
+        <div class="result-foot"><p id="resultSummary"></p><button id="nextBtn" type="button" class="primary" data-next-round>下一局</button></div>
     </section>
-    <section class="history panel" aria-label="最近的出牌">
-        <div class="section-head"><h3>最近出牌</h3><button type="button" id="historyBtn" class="link">全部紀錄</button></div>
+    <section class="history panel" aria-label="出牌紀錄">
+        <div class="section-head">
+            <h3 id="historyTitle">即時紀錄</h3>
+            <div id="historyModes" hidden></div>
+            <button type="button" id="historyBtn" class="link">全部紀錄</button>
+        </div>
+        <p id="historyHint"></p>
         <ol id="timeline"></ol>
     </section>
 </main>
