@@ -144,7 +144,8 @@
         if (v.over) return '牌局已結束';
         if (!v.players[seat].alive) return '你已陣亡';
         if (v.options.some((o) => o.mode === 'gift')) return '已選作贈牌';
-        if (card.color !== '黑' && v.options.some((o) => o.placeAt != null)) return '這次技能須選黑色手牌';
+        if (card.color !== '黑' && v.options.some((o) => o.placeAt != null || o.skill === '血染玫瑰' && o.directTargets))
+            return '這次技能須選黑色手牌';
         if (v.options.some((o) => o.key === 'cancel')) return '點選可改選手牌';
         const tr = v.transit;
         if (v.rulesVersion >= 7) {
@@ -227,6 +228,7 @@
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '血染玫瑰' && p.roseUsesLeft != null)
             return '剩 ' + p.roseUsesLeft + ' 次' + (p.usedRose && p.roseUsesLeft ? '，本回合已用' : '');
+        if (name === '血染玫瑰' && p.usedRose) return '本回合已用';
         if (name === '狙擊' && p.sniperUsesLeft != null) return p.sniperUsesLeft ? '剩 ' + p.sniperUsesLeft + ' 次' : '已使用';
         return p.usedOnce?.[name] ? '已使用' : '';
     }
@@ -323,6 +325,8 @@
         速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
     };
     function skillSummary(name, version) {
+        if (version >= 98 && name === '血染玫瑰') return '自己回合開始時限一次。將一張黑色手牌轉為進階黑交給一人，再摸一張牌。';
+        if (version >= 98 && name === '擊殺') return '每局一次。回合開始時，可指定一人直接陣亡。陣亡技能照常結算。';
         if (version >= 97 && name === '餘香') return '陣亡時，可燒毀一名存活角色的一張情報。';
         if (version >= 96 && v96Summaries[name]) return v96Summaries[name];
         if (version >= 95 && v95Summaries[name]) return v95Summaries[name];
@@ -337,7 +341,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -529,7 +533,7 @@
                 '<span>補<span>牌剩</span> ' + left + '<span> 次</span></span><span><span>下次</span>摸 ' +
                 D.perfumeTurnDraw(p.perfumeInterferences) + '<span> 張</span></span></span>';
         }
-        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
+        const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null || p.usedRose ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
             version >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
         const refilled = version >= 88 && version < 95 && trackedSkill === '棄卒保帥';
@@ -787,9 +791,13 @@
                 $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
                     '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
                 $('advancedBlackRules').hidden = !advanced;
+                $('advancedBlackSource').textContent = version >= 98 ?
+                    '【血染玫瑰】轉成的黑情報（進階）即使是第三黑，也不觸發收黑技能。' :
+                    '職業殺手的【擊殺】和黑玫瑰的【血染玫瑰】新增的都是黑情報（進階）。';
                 $('scentBurnRule').hidden = version < 97;
                 $('protectedReceiptRule').textContent = advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報';
-                $('rosePlacementRule').textContent = advanced ?
+                $('rosePlacementRule').textContent = version >= 98 ?
+                    '黑玫瑰在自己回合開始時，可用【血染玫瑰】將一張自己的黑色手牌轉為黑情報（進階），放到自己或他人面前。每回合限一次。' : advanced ?
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張' + D.advancedBlack + '，每局最多三次。' :
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張玫瑰黑情報，每局最多三次。';
                 $('drawSupportRules').hidden = version < 94;
@@ -821,7 +829,7 @@
                     '指定他人時，對方補牌後，老金再摸兩張牌。';
                 $('perfumeRules').textContent = version >= 78 ?
                     '致命香水【攻守兼備】' + this.skillDescriptions.攻守兼備 + '【調香】' + this.skillDescriptions.調香 +
-                    (version >= 97 ? '【餘香】' + this.skillDescriptions.餘香 + '先結算【狙擊】，確認陣亡後才可發動。若同時觸發【悼亡】，先結算【悼亡】。' : '') :
+                    (version >= 97 ? '【餘香】' + this.skillDescriptions.餘香 + '收件時先結算【狙擊】，確認陣亡後才可發動。若同時觸發【悼亡】，先結算【悼亡】。' : '') :
                     '每名玩家的回合內，致命香水首次發動【攻守兼備】摸三張牌，之後每次摸兩張。只有成功干擾情報才算發動。每次摸牌前都可以先用【調香】騰出空位。';
                 $('humanOnlyHeroes').textContent = advanced ? '四名特殊角色僅供真人選用。' :
                     version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
@@ -905,6 +913,7 @@
                 else if (version >= 53) $('deathRules').textContent += '【擊殺】或【血染玫瑰】置入第三黑時，收件人直接陣亡。只有【愛情】能燒毀【擊殺】情報。';
                 else if (version >= 49) $('deathRules').textContent += '【擊殺】與【血染玫瑰】置入的黑情報只有【愛情】能燒毀。若這是第三張，收件人直接陣亡。';
                 else if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
+                if (version >= 98) $('deathRules').textContent += '職業殺手【擊殺】' + this.skillDescriptions.擊殺;
                 const deck = D.cardsForVersion(version);
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
@@ -1919,7 +1928,9 @@
             const selectedUses =
                 this.selected != null ? v.options.filter((o) => o.card === this.selected) : [];
             let selectedGuide = '';
-            if (v.phase === '佈局' && !v.responseOrder?.length && selectedUses.length) {
+            if (directOpt?.skill === '血染玫瑰') {
+                selectedGuide = '【血染玫瑰】點選一人（可選自己），將選好的手牌轉為' + D.advancedBlack + '。';
+            } else if (v.phase === '佈局' && !v.responseOrder?.length && selectedUses.length) {
                 let instruction = '選擇下方的出牌方式';
                 if (directOpt) instruction = directOpt.mode === 'send' && this.rulesVersion >= 7 ?
                     D.directSendVisibility(directOpt.skill, this.rulesVersion) +
@@ -1951,7 +1962,9 @@
             }
 
             let opts = v.options;
-            if (this.selected != null && selectedUses.length) {
+            if (opts.some(o => o.skill === '血染玫瑰' && o.directTargets)) {
+                opts = opts.filter(o => o.card == null);
+            } else if (this.selected != null && selectedUses.length) {
                 opts = opts.filter((o) => o.card === this.selected || o.key === 'pass');
             } else if (opts.some((o) => o.target != null && o.key === String(o.target))) {
                 // Target step: seats glow on board, including skills used during discard.
