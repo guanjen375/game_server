@@ -732,7 +732,7 @@ async function checkBeret(page) {
     // Ordinary deal after the pool has been unloaded. The only true intel is
     // blue, on a teammate. Seat 2 has hand cards but no intel.
     await page.evaluate(() => {
-        game.start(70);
+        game.start(2523);
         const g = game.match;
         g.move(0, { hero: '貝雷帽' });
         // Return seat 7's blue direct unchanged.
@@ -2091,7 +2091,7 @@ async function checkMourningRefill(page) {
 async function checkZhenwei(page) {
     // This ordinary deal gives black to the sender, 禮服蒙面人 and 小馬哥.
     const hands = await page.evaluate(() => {
-        window.startSoloFixture(undefined, 23160);
+        window.startSoloFixture(undefined, 22340);
         game.choose({ hero: '怪盜九九' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
@@ -2112,7 +2112,7 @@ async function checkZhenwei(page) {
         announcement: game.view.events.find(e => e.as === '真偽莫辨').text
     }));
     assert.deepEqual(result.hands, [hands[0] - 1, ...hands.slice(1)]);
-    assert.deepEqual(result.black, ['怪盜九九', '小馬哥', '禮服蒙面人', '老鬼']);
+    assert.deepEqual(result.black, ['怪盜九九', '禮服蒙面人', '老金', '貝雷帽', '小馬哥']);
     assert.match(result.announcement, /只可發動【狙擊】/);
     await undoFromMenu(page);
     await page.waitForSelector('#hand [data-card="62"]');
@@ -2820,7 +2820,7 @@ async function checkCardFaces(frame, regularColumns) {
                     p = await ctx.newPage();
                 // Keep the human in the first seat with the current deck and ordinary dealer.
                 await p.evaluateOnNewDocument(() => {
-                    window.startSoloFixture = (version, seed = version < 83 ? 619 : version < 94 ? 3104 : 464) => {
+                    window.startSoloFixture = (version, seed = version < 83 ? 619 : version < 94 ? 3104 : version < 100 ? 464 : 22) => {
                         if (!version) return game.start(seed);
                         game.reset();
                         game.seat = 0;
@@ -2851,9 +2851,9 @@ async function checkCardFaces(frame, regularColumns) {
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
         await b.click('#rulesBtn');
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 28、直達 24、文本 17，紅 22、藍 22、黑 25）.*20 張【試探】/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調包】共 12 張（紅 4、藍 4、黑 4）/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【真偽莫辨】共 3 張.*只可發動【狙擊】.*一副洗好的 69 張新牌/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 68 張（密電 28、直達 23、文本 17，紅 21、藍 21、黑 26）.*20 張【試探】/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調包】共 11 張（紅 3、藍 3、黑 5）/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【真偽莫辨】共 3 張.*只可發動【狙擊】.*一副洗好的 68 張新牌/);
         assert.match(await b.$eval('#deathRules', el => el.textContent), /【狙擊】.*仍有三張黑情報.*直接陣亡/);
         assert.match(await b.$eval('#handLimitRule', el => el.textContent), /上限八張/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
@@ -3005,7 +3005,7 @@ async function checkCardFaces(frame, regularColumns) {
                 JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
         }));
         // Ordinary deal with Perfume, a BOT 職業殺手 and one more faction-only rival below.
-        await b.evaluate(() => window.startSoloFixture(undefined, 1708));
+        await b.evaluate(() => window.startSoloFixture(undefined, 2923));
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.

@@ -207,7 +207,7 @@
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
-        ...[98, 99].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
+        ...[98, 99, 100].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -464,7 +464,7 @@
         if (version < 7) return lockedCards;
         return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards :
             version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards :
-            version < 80 ? v74Cards : version < 83 ? v80Cards : version < 94 ? v83Cards : cards;
+            version < 80 ? v74Cards : version < 83 ? v80Cards : version < 94 ? v83Cards : version < 100 ? v94Cards : cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
@@ -520,13 +520,14 @@
     }
     const v49Cards = v43Cards.map(c => v49Faces[c.id]);
     // Retire copies without renumbering any card or skill face used by replays.
-    function deckWithSwaps(perColor) {
+    function deckWithSwaps(deck, perColor) {
         const retired = new Set(['紅', '藍', '黑'].flatMap(color =>
-            v49Cards.filter(c => c.name === '調包' && c.color === color).slice(perColor[color])));
-        return v49Cards.filter(c => c.name !== '真偽莫辨' && !retired.has(c));
+            deck.filter(c => c.name === '調包' && c.color === color).slice(perColor[color])));
+        return deck.filter(c => !retired.has(c));
     }
-    const v73Cards = deckWithSwaps({ 紅: 3, 藍: 3, 黑: 4 });
-    const v74Cards = deckWithSwaps({ 紅: 4, 藍: 4, 黑: 4 });
+    const withoutZhenwei = v49Cards.filter(c => c.name !== '真偽莫辨');
+    const v73Cards = deckWithSwaps(withoutZhenwei, { 紅: 3, 藍: 3, 黑: 4 });
+    const v74Cards = deckWithSwaps(withoutZhenwei, { 紅: 4, 藍: 4, 黑: 4 });
     const roseRemovalRule = '【愛情】可燒毀玫瑰黑情報。小馬哥、怪盜九九、禮服蒙面人若持有玫瑰黑，每到自己摸牌前計一次，每兩次自動燒一張。';
     const v53Faces = v49Faces.map(c => c.placedBy === '血染玫瑰' ? { ...c,
         shortRule: roseRemovalRule + '置入與因此陣亡時均略過收黑技能。' } : c);
@@ -565,7 +566,7 @@
     // Restore the original three printed cards without enabling their skill faces in the deck.
     const v94Faces = v89Faces.map(c => c.name === '真偽莫辨' && c.printedId == null ?
         { ...c, shortRule: actionDescriptions.真偽莫辨 } : c);
-    const cards = v83Cards.concat(v94Faces.filter(c => c.name === '真偽莫辨' && c.printedId == null))
+    const v94Cards = v83Cards.concat(v94Faces.filter(c => c.name === '真偽莫辨' && c.printedId == null))
         .sort((a, b) => a.id - b.id);
 
     // From v95 擊殺 and 血染玫瑰 add the same kind of intel. Both marker ranges keep their IDs.
@@ -589,6 +590,13 @@
         ...c, name: advancedBlack, advanced: advancedTag, shortRule: v97AdvancedRule
     } : c);
     const v99Faces = v98Faces.map(c => c.marker && c.advanced ? { ...c, timing: '【血染玫瑰】新增' } : c);
+
+    // Give the fifth black 調包 its own printed ID and paired face without shifting replay IDs.
+    const blackSwap = v94Cards.find(c => c.name === '調包' && c.color === '黑');
+    const extraSwap = { ...blackSwap, id: v99Faces.length, roseId: v99Faces.length + 1 };
+    const v100Faces = v99Faces.concat(extraSwap,
+        { ...v99Faces[blackSwap.roseId], id: extraSwap.roseId, printedId: extraSwap.id });
+    const cards = deckWithSwaps(v94Cards.concat(extraSwap), { 紅: 3, 藍: 3, 黑: 5 });
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -1232,7 +1240,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 100 ? v100Faces : version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,

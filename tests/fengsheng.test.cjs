@@ -4724,7 +4724,7 @@ test('v6 亮劍、預謀 and 換日 can transmit the same physical hand card as 
 });
 
 test('every printed 直達 lets either camp refuse for free, even with 退回 in hand', () => {
-    for (const card of D.cards.filter((c) => c.delivery === '直達')) {
+    for (const card of D.cardsForVersion(14).filter((c) => c.delivery === '直達')) {
         for (const seat of [1, 2]) {
             const g = tacticalTable();
             const sender = g.players[0], holder = g.players[seat];
@@ -8572,7 +8572,7 @@ test('v51 each 真偽莫辨 offers 陰謀 once across all recipients, even when 
 test('v51 a black 真偽莫辨 receipt can still trigger 陽謀, and a later normal send can trigger 陰謀', () => {
     const g = factionTable(51, '怪盜九九', '老金', '六姐', '情報處長', '刀鋒', '黑玫瑰', '大美女', '致命香水');
     const [thief, donor] = g.players;
-    g.pile = D.cards.filter(c => c.color === '黑' && c.name !== '真偽莫辨').map(c => c.id);
+    g.pile = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '黑' && c.name !== '真偽莫辨').map(c => c.id);
     donor.hand = [0, 1, 2];
     beginEffect(g, g.resolveZhenwei(thief, findCard(c => c.name === '真偽莫辨')));
     assert.match(g.prompt.text, /陰謀/);
@@ -8717,7 +8717,7 @@ test('v53 counts only the owner’s draws with a rose, and on the second burns o
 test('v53 burns only the oldest rose per pair of turns and clears the count when 愛情 takes the last rose', () => {
     const g = factionTable(53, '怪盜九九', '黑玫瑰', '大美女', '閃靈');
     const [owner, rose, beauty, flash] = g.players;
-    const [first, second, third] = D.cards.filter(c => c.color === '黑').map(c => g.cards[c.id].roseId);
+    const [first, second, third] = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '黑').map(c => g.cards[c.id].roseId);
     const kill = D.killMarkers[owner.i][0];
     owner.intel = [first, second];
     beginEffect(g, g.runTurn(owner));
@@ -15435,7 +15435,8 @@ test('v95 棄卒保帥 fires on each real interference of one delivery and repla
     ally.hand = [1];
     swapper.hand = [46, 3];
     interceptor.hand = [28, 4];
-    g.pile = D.cards.slice(60, 69).concat(D.cards.slice(5, 28)).map(c => c.id);
+    const deck = D.cardsForVersion(g.rulesVersion);
+    g.pile = deck.slice(60).concat(deck.slice(5, 28)).map(c => c.id);
     beginEffect(g, g.transmitIntel(jin, 0, ally.i));
     choose(g, ally, 'accept');
     choose(g, swapper, 'swap/46');
@@ -15723,7 +15724,7 @@ test('v96 棄卒保帥 draws six for another seat first and three for Jin, only 
     jin.hand = [0, 1, 2];
     ally.hand = [];
     other.hand = [3, 4, 5, 6];
-    full.hand = D.cards.slice(-8).map(c => c.id);
+    full.hand = D.cardsForVersion(g.rulesVersion).slice(-8).map(c => c.id);
     g.pile = D.cards.slice(19, 39).map(c => c.id).reverse();
     const order = [...g.pile].reverse();
     const trigger = () => beginEffect(g, g.afterInterference(other, { sender: jin.i }, '調包'));
@@ -16426,7 +16427,7 @@ test('replays preserve the v98 rose hand selection between the v97 and v99 marke
 });
 
 test('v99 rooms offer a free rose placement and prompt the fallen mourner after 擊殺', t => {
-    t.mock.method(Math, 'random', () => 2 / 2 ** 32);
+    t.mock.method(Math, 'random', () => 24 / 2 ** 32);
     for (const hero of ['黑玫瑰', '職業殺手']) {
         const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
         let state = table.start();
@@ -16741,14 +16742,14 @@ test('v99 陰謀 BOT compares the pair with passing and an independent prioritiz
 });
 
 test('v99 room 陰謀 conceals the first selection and both stolen cards from other seats', t => {
-    t.mock.method(Math, 'random', () => 2 / 2 ** 32);
+    t.mock.method(Math, 'random', () => 24 / 2 ** 32);
     const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
     let state = table.start();
     const move = (seat, move) => {
         state = table.command({ action: 'move', seat, decision: state.views[seat].decision, move });
     };
     ['怪盜九九', '小馬哥', '攝影師'].forEach((hero, seat) => move(seat, { hero }));
-    move(0, { key: 'send/7' });
+    move(0, { key: 'send/11' });
     move(0, { key: '1' });
     const before = state.views[1];
     move(0, { key: '1' });
@@ -16762,4 +16763,53 @@ test('v99 room 陰謀 conceals the first selection and both stolen cards from ot
     }
     assert.equal(state.views[2].players[0].hand, undefined);
     assert.match(state.views[1].prompt, /收下或拒收/);
+});
+
+test('v100 deals 3 red, 5 black and 3 blue 調包 on the first deck and refills, with matching BOT odds', () => {
+    const old = D.cardsForVersion(99), deck = D.cardsForVersion(100);
+    const nonSwap = c => c.name !== '調包';
+    const counts = cards => ['紅', '藍', '黑'].map(color =>
+        cards.filter(c => c.name === '調包' && c.color === color).length);
+    assert.deepEqual(counts(old), [4, 4, 4]);
+    assert.deepEqual(deck.filter(nonSwap), old.filter(nonSwap));
+    assert.equal(deck.length, 68);
+    const ids = deck.map(c => c.id);
+    assert.equal(new Set(ids).size, 68);
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 132, 100, null);
+    assert.deepEqual(g.pile.slice().sort((a, b) => a - b), ids);
+    assert.deepEqual(counts(g.pile.map(id => g.cards[id])), [3, 3, 5]);
+    assert.equal(g.swapRate, 11 / 68);
+    assert.deepEqual(g.swapColorRates, [3 / 11, 3 / 11, 5 / 11]);
+    assert.equal(g.blackRate, 26 / 68);
+    g.discard.push(...g.pile.splice(0));
+    const fresh = [g.takeFromPile(), ...g.pile].map(id => g.cards[id]);
+    assert.deepEqual(fresh.map(c => c.originalFace).sort((a, b) => a - b), ids);
+    assert.deepEqual(counts(fresh), [3, 3, 5]);
+});
+
+test('v100 the fifth black 調包 can replace a delivery and is only revealed to the reader by 速譯', () => {
+    const { g, reader, swapper, observer, send } = readerTable(100);
+    const fifth = D.cardsForVersion(100).filter(c => c.name === '調包' && c.color === '黑')[4];
+    assert.equal(fifth.delivery, '直達');
+    swapper.hand = [fifth.id];
+    send();
+    choose(g, reader, 'accept');
+    choose(g, swapper, 'swap/' + fifth.id);
+    assert.equal(g.view(reader.i).transit.cardId, fifth.id);
+    assert.equal(g.view(observer.i).transit.cardId, null);
+    choose(g, reader, 'accept');
+    assert.deepEqual(reader.intel, [fifth.id]);
+    assert.equal(g.intelCount(reader, '黑'), 1);
+});
+
+test('v99 and v100 replays retain their own 調包 deck and shuffled card IDs', () => {
+    for (const version of [99, 100]) {
+        const g = new Match(botSeats(8), 24, version, null);
+        for (let i = 0; i < 30 && g.prompt; i++) assert.ok(g.move(g.prompt.seat, g.bot()));
+        const replay = Match.replay(g.record());
+        assert.deepEqual(replay.pile, g.pile);
+        assert.deepEqual(replay.view(0), g.view(0));
+    }
 });
