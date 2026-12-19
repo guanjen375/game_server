@@ -206,7 +206,8 @@
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
-        v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile, { ...v97DraftProfile, rulesVersion: 98 }];
+        v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
+        ...[98, 99].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -587,6 +588,7 @@
     const v98Faces = v97Faces.map(c => c.placedBy === '血染玫瑰' && c.printedId != null ? {
         ...c, name: advancedBlack, advanced: advancedTag, shortRule: v97AdvancedRule
     } : c);
+    const v99Faces = v98Faces.map(c => c.marker && c.advanced ? { ...c, timing: '【血染玫瑰】新增' } : c);
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -1152,11 +1154,18 @@
         血染玫瑰: v96Skills.血染玫瑰.replace(advancedPlacementRule, perfumeBurnRule),
         餘香: '當你陣亡時，可燒毀任一存活角色面前的一張情報，包括' + advancedBlack + '。'
     };
-    const skills = {
+    const v98Skills = {
         ...v97Skills,
         血染玫瑰: '自己回合開始時，可將一張自己的黑色手牌轉為' + advancedBlack + '，置入自己或他人的情報區，再摸一張牌。每回合限一次。' +
             '即使是第三黑，也不觸發收黑技能。' + perfumeBurnRule,
         擊殺: '每局限一次。自己回合開始時，可指定一名存活角色（可選自己）直接陣亡。無須累積黑情報，不能用【狙擊】救援。陣亡技能照常結算。'
+    };
+    const skills = {
+        ...v98Skills,
+        精明: '自己的摸牌階段多摸一張牌。一般摸三張，空手時摸四張。',
+        陰謀: '傳出情報時，可選兩名不同的其他存活角色，從他們手中各隨機抽取一張手牌。若只有一人有牌，或手牌只剩一格空位，就只抽一人。',
+        血染玫瑰: '自己回合開始時，可在自己或他人的情報區新增一張' + advancedBlack + '。每回合限一次，不消耗手牌，也不額外摸牌。' +
+            '即使是第三黑，也不觸發收黑技能。' + perfumeBurnRule
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -1223,7 +1232,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -1251,7 +1260,7 @@
             version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills :
             version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills :
             version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : version < 89 ? v88Skills :
-            version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : version < 97 ? v96Skills : version < 98 ? v97Skills : skills,
+            version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : version < 97 ? v96Skills : version < 98 ? v97Skills : version < 99 ? v98Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

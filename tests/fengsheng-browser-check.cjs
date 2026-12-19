@@ -1787,6 +1787,26 @@ async function checkReconsiderSwap(page) {
 
 async function checkRoseUses(page) {
     await page.evaluate(() => {
+        window.startSoloFixture(99, 464);
+        game.choose({ hero: '黑玫瑰' });
+        game.clearPlayback();
+        game.match.pile = [12, 11, 3, 2];
+        game.refresh(game.match.view(0), true);
+    });
+    assert.match(await page.$eval('#decision', el => el.textContent), /血染玫瑰.*黑情報（進階）.*不消耗手牌.*不額外摸牌/);
+    assert.ok(await page.$('#actions [data-choice="pass"]'));
+    assert.ok(await page.$('#self .seat.target'));
+    await page.click('.seat.target[data-seat="1"]');
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.phase === '佈局');
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [33, 73, 47, 2, 3]);
+    assert.equal(await page.evaluate(() => game.match.cards[game.view.players[1].intel[0]].marker), true);
+    assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /血染玫瑰本回合已用/);
+    await page.evaluate(() => game.undo());
+    assert.ok(await page.$('.seat.target[data-seat="1"]'));
+    assert.deepEqual(await page.evaluate(() => game.view.players[1].intel), []);
+
+    // Old games still select a specific black card before the target.
+    await page.evaluate(() => {
         window.startSoloFixture(98, 464);
         game.choose({ hero: '黑玫瑰' });
         game.clearPlayback();
@@ -1815,6 +1835,33 @@ async function checkRoseUses(page) {
     await page.click('#inspectBtn');
     assert.match(await page.$eval('#detail .skill-list', el => el.textContent), /血染玫瑰（本回合已用）/);
     await page.click('#detailDialog [data-close]');
+}
+
+async function checkThiefPair(page) {
+    await page.evaluate(() => {
+        window.startSoloFixture(99, 464);
+        game.choose({ hero: '怪盜九九' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+        game.choose({ key: 'send/2' });
+        game.choose({ key: '1' });
+    });
+    await page.waitForFunction(() => !game.running && game.view.prompt?.includes('請選第一人'));
+    const first = '.seat.target[data-seat="1"]', second = '.seat.target[data-seat="2"]';
+    const before = await page.evaluate(() => game.view.players.map(p => p.handCount));
+    assert.ok(await page.$('#actions [data-choice="pass"]'));
+    await page.click(first);
+    assert.equal(await page.$(first), null);
+    assert.match(await page.$eval('#decision', el => el.textContent), /已選小馬哥.*請選第二人/);
+    assert.deepEqual(await page.evaluate(() => game.view.players.map(p => p.handCount)), before);
+    await page.click('#actions [data-choice="cancel"]');
+    await page.click(first);
+    await page.click(second);
+    await page.waitForFunction(() => game.match.events.some(e => e.skill === '陰謀'));
+    assert.deepEqual(await page.evaluate(() => game.match.events.find(e => e.skill === '陰謀').targets), [1, 2]);
+    await page.evaluate(() => game.undo());
+    assert.ok(await page.$(first));
+    assert.deepEqual(await page.evaluate(() => game.view.players.map(p => p.handCount)), before);
 }
 
 async function checkDirectKill(page) {
@@ -2816,13 +2863,13 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /共 20 張，全部為密電.*各 5 張（紅 2、藍 2、黑 1）/);
         assert.doesNotMatch(await b.$eval('#privateProbeRules', el => el.textContent), /城府/);
         assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌.*陣亡.*不摸牌.*【英雄】.*摸四張牌/);
-        assert.match(await b.$eval('#turnSkillRules:not([hidden])', el => el.textContent), /妙手.*偷天.*不能燒毀黑情報（進階）.*合謀.*三次.*刀鋒.*三張/);
+        assert.match(await b.$eval('#turnSkillRules:not([hidden])', el => el.textContent), /妙手.*偷天.*不能燒毀黑情報（進階）.*合謀.*三次.*刀鋒.*精明.*多摸一張.*空手.*四張/);
         assert.match(await b.$eval('#advancedBlackRules:not([hidden])', el => el.textContent),
             /【血染玫瑰】.*黑情報（進階）.*第三黑.*不觸發收黑技能.*【愛情】一次.*【狙擊】要消耗兩次.*【偷天】不能燒毀.*累計兩次摸牌/);
         assert.match(await b.$eval('#scentBurnRule:not([hidden])', el => el.textContent), /陣亡時也可用【餘香】/);
-        assert.match(await b.$eval('#blackPlacementRules:not([hidden])', el => el.textContent), /【血染玫瑰】.*黑色手牌轉為黑情報（進階）.*每回合限一次/);
-        assert.match(await b.$eval('#drawSupportRules:not([hidden])', el => el.textContent), /手牌仍為零.*至少摸三張.*愛情.*摸一張.*摸兩張/);
-        assert.match(await b.$eval('#roseDrawRule:not([hidden])', el => el.textContent), /每次發動額外摸一張/);
+        assert.match(await b.$eval('#blackPlacementRules:not([hidden])', el => el.innerText), /【血染玫瑰】.*新增一張黑情報（進階）.*每回合限一次.*不消耗手牌.*不額外摸牌/);
+        assert.match(await b.$eval('#drawSupportRules:not([hidden])', el => el.textContent), /手牌仍為零.*至少摸三張.*精明.*四張.*愛情.*摸一張.*摸兩張/);
+        assert.ok(await b.$('#roseDrawRule[hidden]'));
         assert.match(await b.$eval('#refillRules:not([hidden])', el => el.textContent),
             /^老金【棄卒保帥】.*每次受他人干擾.*指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次。略過時不摸牌。/);
         assert.ok(await b.$eval('#refillBonusRule', el => el.hidden));
@@ -2917,7 +2964,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.evaluate(() => game.start(1));
         for (const [hero, rule] of [
             ['小馬哥', /英雄本色.*新增一張黑情報，再摸兩張牌.*陣亡時仍可新增，但不摸牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次.*黑情報（進階）需消耗兩次/],
-            ['黑玫瑰', /血染玫瑰.*回合開始.*黑色手牌轉為黑情報（進階）.*再摸一張牌.*每回合限一次/], ['怪盜九九', /傳出情報.*陽謀.*收到普通黑情報/],
+            ['黑玫瑰', /血染玫瑰.*回合開始.*新增一張黑情報（進階）.*每回合限一次.*不消耗手牌.*不額外摸牌/], ['怪盜九九', /陰謀.*傳出情報.*兩名不同.*各隨機抽取一張.*陽謀.*收到普通黑情報/],
             ['老鬼', /鬼手.*結算時發動【狙擊】/],
             ['禮服蒙面人', /英雄.*普通黑情報.*摸四張牌.*包含自己.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
             ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
@@ -2926,7 +2973,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['職業殺手', /擊殺.*每局限一次.*直接陣亡.*不能用【狙擊】救援.*陣亡技能照常結算/],
             ['老槍', /自己的回合.*一張手牌.*最多三次.*重複選同一人/], ['大美女', /愛情.*自己或他人.*燒毀.*摸兩張牌.*每回合一次/],
             ['貝雷帽', /妙手.*至少兩張.*隨機抽取.*一張手牌.*偷天.*一張真情報.*燒毀自己.*不能連續兩輪.*不能燒毀黑情報（進階）/],
-            ['刀鋒', /亮劍.*無法被【調包】.*密令.*精明.*摸三張牌/], ['情報處長', /每當場上有【試探】結算.*摸一張牌/]
+            ['刀鋒', /亮劍.*無法被【調包】.*密令.*精明.*多摸一張.*空手.*四張/], ['情報處長', /每當場上有【試探】結算.*摸一張牌/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
             await expandDraftSkills(b, hero);
@@ -3037,6 +3084,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkAutomaticTranslation(b);
         await checkReconsiderSwap(b);
         await checkRoseUses(b);
+        await checkThiefPair(b);
         await checkDirectKill(b);
         await checkSniperUses(b);
         await checkProtectedSniper(b);

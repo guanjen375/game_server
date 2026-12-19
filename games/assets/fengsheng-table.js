@@ -146,6 +146,7 @@
         if (v.options.some((o) => o.mode === 'gift')) return '已選作贈牌';
         if (card.color !== '黑' && v.options.some((o) => o.placeAt != null || o.skill === '血染玫瑰' && o.directTargets))
             return '這次技能須選黑色手牌';
+        if (v.prompt?.startsWith('【陰謀】')) return '點選要抽取手牌的角色';
         if (v.options.some((o) => o.key === 'cancel')) return '點選可改選手牌';
         const tr = v.transit;
         if (v.rulesVersion >= 7) {
@@ -325,7 +326,10 @@
         速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
     };
     function skillSummary(name, version) {
-        if (version >= 98 && name === '血染玫瑰') return '自己回合開始時限一次。將一張黑色手牌轉為進階黑交給一人，再摸一張牌。';
+        if (version >= 99 && name === '陰謀') return '傳出情報時，可選兩名不同的其他角色，各隨機抽一張手牌。';
+        if (version >= 99 && name === '精明') return '摸牌階段多摸一張。一般摸三張，空手摸四張。';
+        if (version >= 99 && name === '血染玫瑰') return '自己回合開始時限一次。給一人一張進階黑，不消耗手牌，也不額外摸牌。';
+        if (version === 98 && name === '血染玫瑰') return '自己回合開始時限一次。將一張黑色手牌轉為進階黑交給一人，再摸一張牌。';
         if (version >= 98 && name === '擊殺') return '每局一次。回合開始時，可指定一人直接陣亡。陣亡技能照常結算。';
         if (version >= 97 && name === '餘香') return '陣亡時，可燒毀一名存活角色的一張情報。';
         if (version >= 96 && v96Summaries[name]) return v96Summaries[name];
@@ -341,7 +345,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -788,15 +792,21 @@
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
                 $('turnSkillRules').hidden = version < 88;
+                $('smartDrawRule').textContent = version >= 99 ?
+                    '刀鋒和大美女以【精明】在自己的摸牌階段多摸一張牌。一般摸三張，空手時摸四張。' :
+                    '刀鋒和大美女以【精明】在摸牌階段摸三張牌。';
+                $('emptyDrawRule').textContent = version >= 99 ?
+                    '【精明】再加一張，合計四張。【調香】照常摸三張或四張。' : '原本可摸三張或四張的人照常摸牌。';
                 $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
                     '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
                 $('advancedBlackRules').hidden = !advanced;
                 $('advancedBlackSource').textContent = version >= 98 ?
-                    '【血染玫瑰】轉成的黑情報（進階）即使是第三黑，也不觸發收黑技能。' :
+                    '【血染玫瑰】放置的黑情報（進階）即使是第三黑，也不觸發收黑技能。' :
                     '職業殺手的【擊殺】和黑玫瑰的【血染玫瑰】新增的都是黑情報（進階）。';
                 $('scentBurnRule').hidden = version < 97;
                 $('protectedReceiptRule').textContent = advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報';
-                $('rosePlacementRule').textContent = version >= 98 ?
+                $('rosePlacementRule').textContent = version >= 99 ?
+                    '黑玫瑰在自己回合開始時，可用【血染玫瑰】在自己或他人的情報區新增一張黑情報（進階）。每回合限一次，不消耗手牌，也不額外摸牌。' : version === 98 ?
                     '黑玫瑰在自己回合開始時，可用【血染玫瑰】將一張自己的黑色手牌轉為黑情報（進階），放到自己或他人面前。每回合限一次。' : advanced ?
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張' + D.advancedBlack + '，每局最多三次。' :
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張玫瑰黑情報，每局最多三次。';
@@ -820,7 +830,8 @@
                 $('refillRule').textContent = version >= 96 ? '老金【棄卒保帥】' + this.skillDescriptions.棄卒保帥 : advanced ?
                     '老金在自己的回合傳出情報後，每次受他人干擾，都可用【棄卒保帥】指定一人（可選自己）摸六張牌，也可略過。每名角色每輪只能被指定一次，下次輪到老金時重新計算。手牌已滿的人不能指定。' :
                     '老金傳出的情報首次受他人干擾時，以【棄卒保帥】指定一人（可選自己）將手牌補至八張。';
-                $('roseDrawRule').hidden = $('perfumeRules').hidden = version < 72;
+                $('roseDrawRule').hidden = version < 72 || version >= 99;
+                $('perfumeRules').hidden = version < 72;
                 $('refillBonusRule').hidden = version < 72 || advanced;
                 $('refillBonusRule').textContent = version >= 88 ?
                     '老金再摸三張牌。同回合第二次起，可隨機抽取當次干擾者一張手牌。' :
@@ -1625,7 +1636,7 @@
                     const count = p.handCount < 2 ? 2 : 1;
                     return p.handCount >= this.handLimit && !p.skills.includes('調香') ? '手牌已滿' : '可摸 ' + count + ' 張';
                 }
-                if (v.rulesVersion >= 88 && /【(?:合謀|妙手)】/.test(v.prompt)) return '隨機抽 1 張';
+                if (v.rulesVersion >= 88 && /【(?:合謀|妙手|陰謀)】/.test(v.prompt)) return '隨機抽 1 張';
                 if (v.rulesVersion >= 74 && v.prompt?.startsWith('【合謀】'))
                     return '可抽 ' + Math.min(2, p.handCount, this.handLimit - ps[this.seat].handCount) + ' 張';
                 const hint = targetChoice(p.i)?.targetHint;
@@ -2377,6 +2388,7 @@
                 } else if (
                     this.view.turn?.includes(this.seat) &&
                     this.view.options.some((o) => o.key === 'cancel') &&
+                    !this.view.prompt?.startsWith('【陰謀】') &&
                     !this.view.options.some((o) => o.mode === 'gift')
                 ) {
                     this.switchHandCard(id);

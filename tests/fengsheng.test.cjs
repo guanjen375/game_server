@@ -16405,8 +16405,8 @@ test('v98 易容 cannot restore a spent 擊殺 and does not spend the original k
     assert.ok(g.placeBlackIntel(copy, '擊殺').next().done);
 });
 
-test('v98 replays the hand and target decisions separately and preserves the v97 marker skills', () => {
-    for (const hero of ['黑玫瑰', '職業殺手']) for (const version of [97, 98]) {
+test('replays preserve the v98 rose hand selection between the v97 and v99 marker skills', () => {
+    for (const hero of ['黑玫瑰', '職業殺手']) for (const version of [97, 98, 99]) {
         const seats = botSeats(8);
         seats[0].ai = false;
         const g = new Match(seats, 464, version, null);
@@ -16418,14 +16418,14 @@ test('v98 replays the hand and target decisions separately and preserves the v97
         }
         choose(g, actor, target.i);
         assert.equal(target.alive, version < 98 || hero === '黑玫瑰');
-        if (version === 97) assert.ok(g.cards[target.intel[0]].marker);
+        if (version === 97 || (hero === '黑玫瑰' && version === 99)) assert.ok(g.cards[target.intel[0]].marker);
         else if (hero === '黑玫瑰') assert.equal(g.cards[target.intel[0]].printedId, 73);
         else assert.deepEqual(target.intel, []);
         assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
     }
 });
 
-test('v98 rooms keep the rose card private until commitment and prompt the fallen mourner after 擊殺', t => {
+test('v99 rooms offer a free rose placement and prompt the fallen mourner after 擊殺', t => {
     t.mock.method(Math, 'random', () => 2 / 2 ** 32);
     for (const hero of ['黑玫瑰', '職業殺手']) {
         const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
@@ -16437,12 +16437,14 @@ test('v98 rooms keep the rose card private until commitment and prompt the falle
         move(1, { hero: hero === '黑玫瑰' ? '小馬哥' : '禮服蒙面人' });
         move(2, { hero: '攝影師' });
         if (hero === '黑玫瑰') {
-            const card = state.views[0].options.find(o => o.card != null).card;
-            const before = state.views[1];
-            move(0, { key: String(card) });
-            assert.deepEqual(state.views[1], before);
+            const hand = state.views[0].players[0].hand;
+            assert.equal(hand.length, 3);
+            assert.ok(state.views[0].options.every(o => o.target != null || o.key === 'pass'));
+            assert.deepEqual(state.views[1].options, []);
             move(0, { key: '1' });
-            assert.deepEqual(state.views[1].players[1].intel, [D.facesForVersion(98)[card].roseId]);
+            assert.deepEqual(state.views[1].players[1].intel, [D.roseMarkers[1][0]]);
+            assert.deepEqual(state.views[0].players[0].hand.slice(0, 3), hand);
+            assert.equal(state.views[1].players[0].handCount, 5);
             assert.equal(state.views[1].players[0].usedRose, true);
             assert.equal(state.views[1].players[0].hand, undefined);
         } else {
@@ -16456,4 +16458,308 @@ test('v98 rooms keep the rose card private until commitment and prompt the falle
         assert.deepEqual(state.views[0].turn, [0]);
         assert.equal(state.views[0].phase, '佈局');
     }
+});
+
+test('v99 血染玫瑰 works empty-handed every own turn, even after three uses, without changing the normal draw', () => {
+    const g = supportTable(99, '黑玫瑰', '大美女', '小馬哥', '老金', '六姐', '譯電員', '老鬼', '老槍');
+    const [rose, beauty] = g.players;
+    g.turn = beauty.i;
+    assert.ok(g.placeBlackIntel(rose, '血染玫瑰').next().done);
+    assert.equal(g.protectedPlacementChance(rose), 1);
+    g.pile = D.cards.filter(c => c.color !== '黑').map(c => c.id);
+    g.turn = rose.i;
+    beginEffect(g, g.placeBlackIntel(rose, '血染玫瑰'));
+    choose(g, rose, 'pass');
+    assert.ok(rose.concealed);
+    assert.equal(rose.usedTurn.血染玫瑰, undefined);
+    for (const target of g.players.slice(0, 4)) {
+        const before = rose.hand.slice();
+        const stock = g.pile.length;
+        beginEffect(g, g.runTurn(rose));
+        assert.match(g.prompt.text, /血染玫瑰.*每回合限一次.*不消耗手牌.*不額外摸牌/);
+        assert.ok(g.prompt.options.some(o => o.target === rose.i));
+        choose(g, rose, target.i);
+        assert.deepEqual(rose.hand.slice(0, before.length), before);
+        assert.equal(g.pile.length, stock - Math.min(8 - before.length, before.length ? 2 : 3));
+        assert.deepEqual(target.intel, [D.roseMarkers[target.i][0]]);
+        assert.ok(g.view(0).players[0].usedRose);
+        assert.ok(g.placeBlackIntel(rose, '血染玫瑰').next().done);
+    }
+    assert.equal(g.events.filter(e => e.placing).length, 4);
+    assert.ok(!g.events.some(e => /本局剩|undefined/.test(e.text)));
+    assert.ok(g.removeIntelCard(beauty, beauty.intel[0], true, '愛情', beauty));
+    assert.deepEqual(g.discard, []);
+});
+
+test('v99 a free third rose still costs two 狙擊 and suppresses 英雄本色 even on death', () => {
+    for (const save of [false, true]) {
+        const g = supportTable(99, '黑玫瑰', '大美女', '小馬哥', '閃靈', '六姐', '譯電員', '老鬼', '老槍');
+        const [rose, , ma, flash] = g.players;
+        rose.hand = [6];
+        ma.intel = [7, 8];
+        g.pile = [1, 2, 3];
+        beginEffect(g, g.placeBlackIntel(rose, '血染玫瑰'));
+        assert.equal(g.bot().key, String(ma.i));
+        assert.match(g.view(0).options.find(o => o.target === ma.i).receiptCount.consequence, /2 次【狙擊】/);
+        choose(g, rose, ma.i);
+        assert.equal(g.cards[ma.intel.at(-1)].advanced, D.advancedTag);
+        choose(g, flash, save ? 'skill/狙擊' : 'pass');
+        assert.equal(flash.sniperUsesLeft, save ? 0 : 2);
+        assert.equal(ma.alive, save);
+        assert.deepEqual(rose.hand, [6]);
+        assert.deepEqual(g.pile, [1, 2, 3]);
+        assert.ok(!g.events.some(e => e.skill === '英雄本色'));
+    }
+});
+
+test('v99 精明 adds one to the normal or empty-hand draw for both heroes, never to separate draws', () => {
+    for (const hero of ['大美女', '刀鋒']) for (const version of [98, 99]) for (const empty of [true, false]) {
+        const g = balanceTable(version, hero);
+        const [p] = g.players;
+        p.hand = empty ? [] : [0];
+        g.pile = [1, 2, 3, 4, 5, 6];
+        const count = version === 99 && empty ? 4 : 3;
+        assert.equal(g.nextTurnIncome(p, g.alivePlayers()), count);
+        assert.equal(g.drawPhaseCount(g.assumedPlayer(p, p.role)), count);
+        beginEffect(g, g.runTurn(p));
+        assert.equal(p.hand.length, count + Number(!empty));
+        assert.equal(g.events.filter(e => e.skill === '精明').length, 1);
+        assert.equal(g.events.some(e => /空手/.test(e.text)), version === 99 && empty);
+        assert.equal(g.drawCards(p, 1).next().value.length, 1);
+    }
+    assert.match(D.skillsForVersion(99).精明, /多摸一張.*空手.*四張/);
+    assert.doesNotMatch(D.skillsForVersion(98).精明, /四張/);
+});
+
+test('v99 Jin avoids offering Ma the only two-black casualty in the reported third turn', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 1269701913, 98, {
+        roles: ['軍情處', '軍情處', '潛伏戰線', '軍情處', '潛伏戰線', '潛伏戰線', '打醬油', '打醬油'],
+        heroes: ['小馬哥', '致命香水', '黑玫瑰', '刀鋒', '貝雷帽', '老金', '六姐', '譯電員'],
+        firstSeat: 3
+    }, 'pool');
+    g.move(0, { showAllFactions: false });
+    g.move(0, { hero: '小馬哥' });
+    while (g.actions.length < 29) {
+        const seat = g.prompt.seat;
+        assert.ok(g.move(seat, seat ? g.bot() : { key: 'pass' }));
+    }
+    const after = Match.replay({ ...g.record(), rulesVersion: 99 });
+    for (const table of [g, after]) {
+        const [ma, , rose, , , jin] = table.players;
+        assert.equal(table.turnNo, 3);
+        assert.equal(table.intelCount(rose, '黑'), 2);
+        assert.ok(table.jointProb(jin, r => r[ma.i] === '軍情處' && r[rose.i] === '潛伏戰線') > 0.4);
+        choose(table, jin, 'send/9');
+        assert.equal(table.bot().key === String(ma.i), table === g);
+        assert.ok(table.prompt.options.some(o => o.target === ma.i));
+    }
+});
+
+function trailingDefense() {
+    const { g, ma, beauty, reader, tr, choices } = maContest(99, [0.65, 0.3, 0.05]);
+    beauty.alive = g.players[6].alive = false;
+    const helpers = [g.players[4], g.players[7]];
+    helpers.forEach((p, i) => {
+        p.intel = D.blackMarkers[p.i].slice(0, 2);
+        p.hand = D.cards.slice(12 + 8 * i, 20 + 8 * i).map(c => c.id);
+        g.publicClues[p.i].interceptedTrue = true;
+    });
+    return { g, ma, reader, tr, helpers, swap: () => choices(reader).find(o => o.key.startsWith('swap/')).score };
+}
+
+test('v99 a trailing camp can wait for independent defenses on a blind Ma swap but still stops a visible win', () => {
+    const { g, ma, tr, helpers, swap } = trailingDefense();
+    assert.ok(swap() < 0);
+    tr.cardId = threatCard('直達情報', '紅');
+    assert.ok(swap() < 0, 'unknown card face cannot change the decision');
+    tr.faceUp = true;
+    assert.ok(swap() > 0);
+    tr.faceUp = false;
+    tr.interferenceSeats = [ma.i];
+    assert.ok(swap() > 0, 'do not count a fresh opportunity again');
+    delete tr.interferenceSeats;
+    helpers.forEach(q => { q.hand = []; });
+    assert.ok(swap() > 0, 'empty hands cannot intercept');
+    assert.ok(g.players[0].alive);
+});
+
+test('v99 one countershot risks at most one defender, using only observable hands, skills and actions', () => {
+    const { g, ma, reader, helpers: [a, b] } = trailingDefense();
+    const risk = () => g.heroicCasualtyCost(reader, ma, ma.role);
+    const first = risk();
+    assert.ok(first > 0);
+    b.intel.pop();
+    assert.equal(risk(), first);
+    const burn = g.burnTargetScore(reader, a), theft = g.handTheftTargetValue(reader, a);
+    assert.ok(burn > 0 && !g.ally(reader, a));
+    a.hand = new Proxy(a.hand, { get(hand, key) {
+        if (key !== 'length') throw Error('private card');
+        return hand.length;
+    } });
+    ma.probeResults.set(a.i, { role: ma.role });
+    g.completedMissions.add(a.i);
+    assert.equal(risk(), first);
+    g.publicClues[a.i].interceptedTrue = false;
+    assert.ok(risk() < first);
+    assert.ok(g.burnTargetScore(reader, a) < burn);
+    assert.ok(g.handTheftTargetValue(reader, a) > theft);
+    a.hand = [1];
+    assert.ok(risk() < first / 2);
+    a.intel.pop();
+    assert.equal(risk(), 0);
+});
+
+function independentEndgame(hero, version = 99) {
+    const g = supportTable(version, '黑玫瑰', '大美女', '刀鋒', '老鬼', hero, '老金', '老槍', '譯電員');
+    const [red, , blade, ghost, actor, , fallen] = g.players;
+    g.turn = actor.i;
+    g.roundNo = 3;
+    fallen.alive = false;
+    blade.intel = [3, 4, 6, 7];
+    red.intel = [8, 9];
+    ghost.hand = [10, 11];
+    return { g, red, blade, ghost, actor };
+}
+
+test('v99 an independent Ma pressures the larger camp despite a two-black collector on the smaller side', () => {
+    for (const reverse of [false, true]) {
+        const { g, red, blade, actor } = independentEndgame('小馬哥');
+        if (reverse) {
+            for (const p of g.players) if (p.role !== '打醬油')
+                g.publicClues[p.i].confirmed = p.role = p.role === '軍情處' ? '潛伏戰線' : '軍情處';
+            blade.intel = [0, 1, 6, 7];
+        }
+        assert.ok(g.independentAttackValue(actor, blade) < 0);
+        assert.equal(g.blackAttackPriority(actor, blade), 0);
+        assert.ok(g.independentAttackValue(actor, red) > 0);
+        beginEffect(g, g.placeBlackIntel(actor, '英雄本色'));
+        assert.equal(g.bot().key, String(red.i));
+        assert.ok(g.settledIntelValue(actor, blade, D.campColors[blade.role], red) < -900);
+    }
+});
+
+test('v99 an independent weighs the remaining hand and unused 鬼手 before creating a one-versus-two', () => {
+    const { g, blade, ghost, actor } = independentEndgame('六姐');
+    g.players[5].alive = false;
+    const score = () => g.independentAttackValue(actor, blade);
+    const unspent = score();
+    ghost.usedOnce.鬼手 = true;
+    const spent = score();
+    assert.ok(spent < unspent && unspent < 0);
+    ghost.hand = [];
+    assert.ok(score() < spent);
+    ghost.alive = false;
+    assert.ok(score() < -900);
+});
+
+test('v99 direct 擊殺 uses the same balance as a lethal black even with zero black', () => {
+    // Construct a skill scenario without changing the normal faction-only draft restriction.
+    for (const version of [98, 99]) {
+        const { g, blade, actor, ghost } = independentEndgame('職業殺手', version);
+        g.players[5].alive = false;
+        g.setActiveHero(ghost, '小馬哥');
+        assert.equal(D.canDraftHero(D.heroes.職業殺手, actor, version), false);
+        beginEffect(g, g.placeBlackIntel(actor, '擊殺'));
+        assert.equal(g.bot().key, version === 98 ? String(blade.i) : 'pass');
+        if (version === 99) {
+            blade.intel = [3, 4];
+            beginEffect(g, g.placeBlackIntel(actor, '擊殺'));
+            assert.equal(g.bot().key, 'pass');
+        }
+    }
+});
+
+test('v99 陰謀 chooses distinct living hands before either random draw and keeps 陽謀 separate', () => {
+    const g = supportTable(99, '怪盜九九', '老金', '刀鋒', '大美女', '六姐', '老鬼', '黑玫瑰', '老槍');
+    const [thief, holder, a, b, dead] = g.players;
+    thief.hand = [6];
+    a.hand = [0, 1];
+    b.hand = [3, 4];
+    dead.hand = [5];
+    dead.alive = false;
+    beginEffect(g, g.transmitIntel(thief, 6, holder.i));
+    const rng = g.rng;
+    const choices = () => g.view(thief.i).options.map(o => o.key);
+    assert.deepEqual(choices(), ['2', '3', 'pass']);
+    choose(g, thief, a.i);
+    assert.deepEqual(choices(), ['3', 'cancel']);
+    assert.equal(g.move(thief.i, { key: '2' }), false);
+    assert.deepEqual(thief.hand, []);
+    choose(g, thief, 'cancel');
+    assert.equal(g.rng, rng);
+    assert.deepEqual(a.hand, [0, 1]);
+    choose(g, thief, b.i);
+    choose(g, thief, a.i);
+    assert.deepEqual([thief.hand.length, a.hand.length, b.hand.length], [2, 1, 1]);
+    assert.deepEqual([...thief.hand, ...a.hand, ...b.hand].sort(), [0, 1, 3, 4]);
+    assert.deepEqual(g.events.filter(e => e.skill === '陰謀').map(e => e.targets), [[b.i, a.i]]);
+    choose(g, holder, 'reject');
+    assert.match(g.prompt.text, /陽謀/);
+    choose(g, thief, a.i);
+    assert.equal(g.prompt, null);
+    assert.equal(thief.hand.length, 3);
+    assert.equal(b.hand.length, 1);
+});
+
+test('v99 陰謀 respects one free slot, one available victim and passing, with v98 still taking one', () => {
+    for (const [version, size, hands, pass] of [[99, 7, 2], [99, 3, 1], [99, 3, 2, true], [98, 3, 2]]) {
+        const g = balanceTable(version, '怪盜九九');
+        const [thief, a, b] = g.players;
+        thief.hand = D.cards.slice(10, 10 + size).map(c => c.id);
+        a.hand = [1, 2];
+        b.hand = hands === 2 ? [3] : [];
+        beginEffect(g, g.stealRandomHand(thief, '陰謀'));
+        choose(g, thief, pass ? 'pass' : a.i);
+        assert.equal(g.prompt, null);
+        assert.equal(thief.hand.length, size + Number(!pass));
+        assert.equal(a.hand.length, pass ? 2 : 1);
+        assert.equal(b.hand.length, hands - 1);
+    }
+    assert.match(D.skillsForVersion(99).陰謀, /兩名不同.*各隨機抽取一張/);
+    assert.doesNotMatch(D.skillsForVersion(98).陰謀, /兩名不同/);
+});
+
+test('v99 陰謀 BOT compares the pair with passing and an independent prioritizes the larger side', () => {
+    const g = supportTable(99, '老金', '怪盜九九', '刀鋒', '大美女', '六姐', '老鬼', '黑玫瑰', '老槍');
+    const [ally, thief, a, b, , , fallen] = g.players;
+    ally.hand = [2];
+    a.hand = [3];
+    beginEffect(g, g.stealRandomHand(thief, '陰謀'));
+    assert.equal(g.bot().key, 'pass');
+    b.hand = [4];
+    beginEffect(g, g.stealRandomHand(thief, '陰謀'));
+    choose(g, thief, g.bot().key);
+    choose(g, thief, g.bot().key);
+    assert.deepEqual(thief.hand.slice().sort(), [3, 4]);
+    assert.deepEqual(ally.hand, [2]);
+    fallen.alive = false;
+    b.hand = [4];
+    const independent = g.players[4];
+    assert.ok(g.handTheftTargetValue(independent, ally) > g.handTheftTargetValue(independent, b));
+});
+
+test('v99 room 陰謀 conceals the first selection and both stolen cards from other seats', t => {
+    t.mock.method(Math, 'random', () => 2 / 2 ** 32);
+    const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
+    let state = table.start();
+    const move = (seat, move) => {
+        state = table.command({ action: 'move', seat, decision: state.views[seat].decision, move });
+    };
+    ['怪盜九九', '小馬哥', '攝影師'].forEach((hero, seat) => move(seat, { hero }));
+    move(0, { key: 'send/7' });
+    move(0, { key: '1' });
+    const before = state.views[1];
+    move(0, { key: '1' });
+    assert.deepEqual(state.views[1], before);
+    move(0, { key: '2' });
+    for (const view of state.views.slice(0, 3)) {
+        assert.deepEqual(view.players.slice(0, 3).map(p => p.handCount), [6, 2, 2]);
+        const event = view.events.find(e => e.skill === '陰謀');
+        assert.deepEqual(event.targets, [1, 2]);
+        assert.equal(event.card, undefined);
+    }
+    assert.equal(state.views[2].players[0].hand, undefined);
+    assert.match(state.views[1].prompt, /收下或拒收/);
 });
