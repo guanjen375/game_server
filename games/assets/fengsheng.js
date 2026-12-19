@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 96;
+    const currentRulesVersion = 97;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -619,7 +619,8 @@
         // A private mark conditions the same joint distribution used to display
         // this viewer's odds. Never send the real deal or another seat's reads.
         predictionFor(viewer, useCache) {
-            const result = this.inferRoles(viewer, useCache);
+            const result = this.rulesVersion >= 71 && this.rulesVersion < 97 ?
+                policy.infer(this, viewer, useCache, true) : this.inferRoles(viewer, useCache);
             const prediction = { probs: result.probs };
             if (this.rulesVersion >= 71 && !viewer.showAllFactions && this.phase !== '選將' && !this.winner) {
                 prediction.deals = result.weighted.map(({ ranks, weight }) => [ranks.join(''), weight]);
@@ -991,7 +992,7 @@
             if (viewer.i === q.i || !q.alive || this.winner) return q.role;
             const clue = this.publicClues[q.i];
             if (clue?.confirmed) return clue.confirmed;
-            const pr = this.roleProbs(viewer)[q.i];
+            const pr = this.rulesVersion >= 97 ? this.inferRoles(viewer).dealPrior[q.i] : this.roleProbs(viewer)[q.i];
             if (this.rulesVersion >= 7) {
                 const possible = this.factions.filter((role) => pr[role] > 0);
                 return possible.length === 1 ? possible[0] : null;
@@ -2496,7 +2497,7 @@
 
         burnTargetScore(actor, q, skill) {
             if (!q?.alive) return -30;
-            const blacks = this.burnableIntel(q, '黑', skill);
+            const blacks = this.burnableIntel(q, '黑', skill, actor);
             if (!blacks.length) return -30;
             const b = this.intelCount(q, '黑');
             const love = this.rulesVersion >= 31 && skill === '愛情';
@@ -2693,7 +2694,10 @@
             if (helps && actor.i === target.i) return;
             const known = this.publicClues[target.i].confirmed;
             const seen = policy.measure(this, actor, [target], model => {
-                if (helps && (this.isBlocker(model) || (known && model.role !== known))) return [0];
+                // Jin also draws three and can complete a mission. Naming a
+                // recipient can pay even if the two seats are not teammates.
+                const refill = this.rulesVersion >= 97 && action === '棄卒保帥';
+                if (!refill && helps && (this.isBlocker(model) || (known && model.role !== known))) return [0];
                 // A faction sniper has no reason to burn its own ordinary victory color.
                 if (sniper && ordinaryBurn && !helps && (this.cards[id].color === campColors[model.role] ||
                     (this.soyTeam && known === model.role))) return [0];
@@ -2714,7 +2718,8 @@
                     return [rank(tr ? this.transitColor(tr, null) : null)];
                 } else if (action === '棄卒保帥') {
                     selected = this.refillTargetScore(model, target);
-                    best = this.refillDrawCount ? Math.max(0, ...this.refillCandidates(actor).map(q => this.refillTargetScore(model, q))) :
+                    const mission = refill && this.isBlocker(model) && !model.usedQizu ? campProgressValue(true, 0) : 0;
+                    best = this.refillDrawCount ? Math.max(-mission, ...this.refillCandidates(actor).map(q => this.refillTargetScore(model, q))) :
                         Math.max(...this.alivePlayers().map(q => this.refillTargetScore(model, q)));
                 } else if (giving) {
                     selected = this.dispatchTargetScore(model, target);
@@ -3334,11 +3339,16 @@
             const blindPass = meanValue(prior, expectedPass) + (this.rulesVersion >= 46 ? forwardedGain : 0);
             // A two-black holder can still contest after refusing a direct. Do not risk
             // elimination on a likely black just because the sender could be fishing for a return.
-            if (this.rulesVersion >= 58 && directReturn && this.intelCount(holder, '黑') === 2 &&
-                take[2] < 0 && prior[2] >= 0.6 && this.allyProb(holder, sender) <= 0.35) {
+            if (this.rulesVersion >= 58 && directReturn && this.intelCount(holder, '黑') === 2 && take[2] < 0 && prior[2] > 0) {
+                const likelyBlack = prior[2] >= 0.6 && this.allyProb(holder, sender) <= 0.35;
+                // A behavioral read alone cannot make a third black safe.
+                // Keep the option to stop a credible winning return or to
+                // swap in our own winner. Known colors use take/pass below.
+                const unverified = this.rulesVersion >= 97 && this.knownRoleOf(holder, sender) !== holder.role &&
+                    this.rivalFinishChance(holder, sender) < 0.35;
                 const canFinish = !this.transit?.protectedFromSwap && this.transit?.swappedBy == null &&
                     holder.hand?.some(id => this.cards[id].name === '調包' && this.oneFromWin(holder, holder.role, this.cards[id].color));
-                if (!canFinish) blindTake = Math.min(blindTake, blindPass - 1.5);
+                if (!canFinish && (likelyBlack || unverified)) blindTake = Math.min(blindTake, blindPass - 1.5);
             }
             const privateInspection = this.rulesVersion >= 6 && (delivery !== '文本' || this.transit?.swappedBy != null);
             if (!this.isBlocker(holder) && (this.rulesVersion < 54 || holder.role !== soyRole) && (this.rulesVersion >= 8 || privateInspection)) {
@@ -4327,6 +4337,8 @@
 
         canRemoveIntel(id, skill = '', owner, actor) {
             const card = this.cards[id];
+            if (skill === '餘香')
+                return !!(owner?.alive && actor && !actor.alive && this.heroes[actor.hero]?.skills.includes(skill));
             if (skill === '狙擊' && card.sniperCost)
                 return this.hasSkill(actor, skill) && actor.sniperUsesLeft >= card.sniperCost;
             return !card.protectedIntel || card.removableBy === skill || (this.rulesVersion >= 53 && this.burnsOnSecondDraw(card) &&
@@ -6670,6 +6682,39 @@
             }
         }
 
+        *lingeringScent(actor) {
+            const bySeat = new Map(), targets = [];
+            for (const q of this.alivePlayers()) {
+                const cards = this.burnableIntel(q, null, '餘香', actor).map(id => {
+                    const card = this.cards[id];
+                    const score = card.color === '黑' && q.hero !== '偽造師' ?
+                        this.burnTargetScore(actor, q, '餘香') + Number(!!card.advanced) :
+                        this.trueIntelRemovalValue(actor, q, card.color);
+                    return choice(id, '燒毀' + this.cardSummary(id), score, { card: id });
+                });
+                if (!cards.length) continue;
+                bySeat.set(q.i, cards);
+                targets.push(choice(q.i, q.hero, Math.max(...cards.map(o => o.score)), { target: q.i }));
+            }
+            if (!targets.length) return;
+            targets.push(choice('pass', '略過【餘香】', 0.5));
+            const pick = yield* this.ask(actor, '【餘香】你已陣亡，可選一名存活角色，燒毀他面前的一張情報。',
+                targets, { onDeath: true });
+            if (pick == null || pick === 'pass') return;
+            const target = this.players[Number(pick)], cards = bySeat.get(target.i);
+            let id = cards[0].card;
+            if (cards.length > 1) {
+                cards.push(choice('pass', '略過【餘香】', -100));
+                const key = yield* this.ask(actor, '【餘香】選擇' + target.hero + '面前的一張情報燒毀。',
+                    cards, { onDeath: true });
+                if (key == null || key === 'pass') return;
+                id = Number(key);
+            }
+            if (this.removeIntelCard(target, id, true, '餘香', actor))
+                this.event('burn', actor, actor.hero + '以【餘香】燒毀' + target.hero + '面前的' + this.cardSummary(id) + '。',
+                    { skill: '餘香', target: target.i, targets: [target.i], card: id });
+        }
+
         *handleDeath(victim, killer = null, { receivedBlackSend, heroicBlack, protectedIntel, skipSkills } = {}) {
             victim.alive = false;
             victim.concealed = false;
@@ -6713,6 +6758,7 @@
                         else yield* this.drawForSkill(mourner, '悼亡', this.handSpace(mourner));
                     }
                     if (this.rulesVersion < 77 && !protectedIntel && skills.includes('英雄')) yield* this.grantDraw(victim, '英雄', true);
+                    if (skills.includes('餘香')) yield* this.lingeringScent(victim);
                     if (heroicBlack) yield* this.placeBlackIntel(victim, '英雄本色');
                     if (receivedBlackSend && killer !== victim) {
                         if (this.rulesVersion >= 14 && this.rulesVersion < 26 && this.hasSkill(killer, '陰謀')) yield* this.stealRandomHand(killer, '陰謀');

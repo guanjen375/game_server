@@ -576,10 +576,11 @@ test('the current opening pool matches the rules, BOT and published admission cr
     const pool = require('../games/assets/fengsheng-openings-v' + currentRulesVersion + '.js');
     assert.equal(pool.rulesVersion, currentRulesVersion);
     assert.equal(pool.sourceHash, openingSourceHash(), 'Run node tests/fengsheng-opening-pool.cjs --ensure');
-    assert.equal(pool.openings.length, 200);
-    assert.equal(new Set(pool.openings.map(row => row.seed)).size, 200);
+    assert.equal(pool.openings.length, 1000);
+    assert.equal(new Set(pool.openings.map(row => row.seed)).size, pool.openings.length);
     assert.ok(pool.gamesPerOpening >= 100);
     for (const row of pool.openings) {
+        assert.ok(Number.isInteger(row.firstSeat) && row.firstSeat >= 0 && row.firstSeat < D.roles.length);
         assert.deepEqual(row.roles.slice().sort(), D.roles.slice().sort());
         assert.equal(new Set(row.heroes).size, 8);
         assert.ok(row.heroes.every((hero, i) => D.canDraftHero(D.heroes[hero], { ai: true, role: row.roles[i] }, currentRulesVersion)));
@@ -15692,7 +15693,7 @@ test('v95 a BOT 職業殺手 discounts self-burners and prefers a rival who keep
     }
 });
 
-for (const version of [95, 96]) test('v' + version + ' draft calibration matches the measured BOT roster and keeps earlier strengths for replays', () => {
+for (const version of [95, 96, 97]) test('v' + version + ' draft calibration matches the measured BOT roster and keeps earlier strengths for replays', () => {
     const report = require('../reports/fengsheng/v' + version + '-simulation.json');
     const previous = D.draftBalanceForVersion(version - 1), profile = D.draftBalanceForVersion(version);
     assert.equal(previous.strengthMeasuredVersion, version - 1);
@@ -15713,7 +15714,7 @@ for (const version of [95, 96]) test('v' + version + ' draft calibration matches
         assert.equal(total, sample.completed * (sample.mode === 'random' ? 6 : 1));
     }
     assert.deepEqual([...seen].sort(), Object.keys(D.heroes).sort());
-    assert.equal(previous.strength.職業殺手, version === 95 ? 100 * 177 / 288 : 100 * 1022 / 1719);
+    assert.equal(previous.strength.職業殺手, { 95: 100 * 177 / 288, 96: 100 * 1022 / 1719, 97: 100 * 1033 / 1720 }[version]);
 });
 
 test('v96 棄卒保帥 draws six for another seat first and three for Jin, only on a valid choice', () => {
@@ -15921,4 +15922,293 @@ test('v96 replays the new reader decision and both parts of Jin’s draw', () =>
         assert.deepEqual(replay.view(0), g.view(0));
         assert.equal(replay.rng, g.rng);
     }
+});
+
+test('v97 zero likelihood at the actor or a probed target never removes a possible faction', () => {
+    const policy = require('../games/assets/fengsheng-policy.js');
+    const g = skillTable(97, '小馬哥', '老金', '老鬼');
+    const [viewer, actor, target] = g.players;
+    const observation = { actor: actor.i, rows: [
+        { seat: actor.i, byRole: [[0], [1], [0]] },
+        { seat: target.i, byRole: [[1], [0], [0]] }
+    ] };
+    policy.apply(g, observation, row => row[0]);
+    assert.ok(g.policyLogs[actor.i].every(Number.isFinite));
+    assert.ok(g.probedBehavior[actor.i].get(target.i).every(Number.isFinite));
+    const inference = g.inferRoles(viewer);
+    for (const table of [inference.probs, inference.nonCollectionProbs]) {
+        for (const p of [actor, target]) assert.ok(Object.values(table[p.i]).every(v => v > 0 && v < 1));
+        assert.ok(table[actor.i].軍情處 > table[actor.i].潛伏戰線);
+        assert.ok(table[target.i].潛伏戰線 > table[target.i].軍情處);
+    }
+    viewer.probeResults.set(actor.i, { role: '打醬油' });
+    viewer.probeResults.set(target.i, { excluded: ['潛伏戰線'] });
+    assert.equal(g.roleProbs(viewer)[actor.i].打醬油, 1);
+    assert.equal(g.roleProbs(viewer)[target.i].潛伏戰線, 0);
+    assert.ok(g.roleProbs(viewer)[target.i].軍情處 < 1);
+});
+
+test('v97 keeps the legal 3/3/2 deals after Jin refills another seat in the reported v96 game', () => {
+    const old = require('./fixtures/fengsheng-beret.cjs')();
+    assert.equal(old.turnNo, 27);
+    assert.equal(old.winner, '潛伏戰線');
+    assert.equal(old.actions[302].key, '0');
+    assert.equal(old.actions[335].key, 'accept');
+    const g = Match.replay({ ...old.record(), rulesVersion: 97, actions: [] });
+    const [ma, beret, tux, jin] = g.players;
+    const actual = old.opening.roles.map(r => g.factions.indexOf(r)).join('');
+    const checkReading = view => {
+        assert.equal(view.turnNo, 20);
+        assert.equal(view.roleDeals.length, 12);
+        assert.ok(view.roleDeals.every(([, w]) => w > 0 && Number.isFinite(w)));
+        assert.ok(view.roleDeals.some(([code]) => code === actual));
+        assert.equal(view.roleProbs[1].打醬油, 0, '貝雷帽 is faction-only');
+        assert.equal(view.roleProbs[3].潛伏戰線, 0, 'three red intel without a win');
+        for (const p of [view.roleProbs[1].軍情處, view.roleProbs[3].打醬油]) assert.ok(p > 0.5 && p < 1);
+        const marked = view.roleDeals.filter(([code]) => code[4] === '0' && code[5] === '2');
+        assert.ok(marked.some(([code]) => code[2] === '0') && marked.some(([code]) => code[2] === '2'));
+    };
+    // Force the same actions even when v97 would play differently.
+    for (const [i, move] of old.actions.entries()) {
+        if (i === 193 || i === 215) {
+            assert.ok(g.allyProb(beret, ma) > 0.9);
+            assert.equal(g.intelCount(ma, '黑'), 0);
+            assert.ok(g.canUseReceiptSkill(ma, '英雄本色'));
+        }
+        if (i === 250) {
+            assert.equal(jin.usedQizu, true);
+            assert.ok(g.policyLogs[jin.i].every(Number.isFinite));
+        }
+        if (i === 291) {
+            checkReading(g.view(0));
+            checkReading(Match.replay({ ...old.record(), actions: old.actions.slice(0, i) }).view(0));
+            assert.equal(g.knownRoleOf(ma, beret), null);
+            assert.equal(g.knownRoleOf(ma, jin), null);
+            assert.ok(g.allyProb(beret, ma) > 0.5);
+            assert.ok(g.roleProbs(beret)[jin.i].打醬油 > 0.5);
+        }
+        if (i === 293) {
+            assert.equal(g.knownRoleOf(ma, beret), '軍情處');
+            assert.equal(beret.probeResults.has(ma.i), false, 'the target sees the draw, not the probe condition');
+            assert.equal(g.knownRoleOf(beret, ma), null);
+        }
+        if (i === 302) {
+            assert.equal(g.turnNo, 21);
+            assert.match(g.prompt.text, /偷天/);
+            assert.equal(g.bot().key, String(beret.i), 'burn the ordinary black');
+            const score = p => g.prompt.options.find(o => o.target === p.i).score;
+            assert.ok(score(tux) > score(ma));
+        }
+        if (i === 335) {
+            assert.equal(g.turnNo, 23);
+            assert.equal(g.intelCount(beret, '黑'), 2);
+            assert.ok(g.shownSends[jin.i].some(s => s.target === beret.i && s.delivery === '直達' && s.color === 2));
+            assert.equal(g.bot().key, 'reject');
+        }
+        assert.ok(g.move(move.seat, move), 'decision ' + i);
+    }
+    assert.equal(g.winReason, old.winReason);
+    assert.equal(g.rng, old.rng);
+});
+
+test('v97 a guessed ally cannot justify a blind lethal direct, but inspection and a winning swap still work', () => {
+    const record = require('./fixtures/fengsheng-beret.cjs')(335).record();
+    const g = Match.replay({ ...record, rulesVersion: 97 });
+    const [, beret, , jin] = g.players;
+    const decide = () => {
+        g.prompt = g.holderDecide(beret, jin).next().value;
+        return g.bot().key;
+    };
+    // Stress both softmax stages. Even an extreme behavioral read leaves
+    // every legal deal possible and cannot count as a private confirmation.
+    g.addIntelChoiceEvidence({ actor: jin.i, target: beret.i }, [0, 0, 0, 0, 1000, 0, 0, 0, 0]);
+    g.policyLogs[jin.i][2] -= 1000;
+    g.policyRevision++;
+    const read = g.inferRoles(beret);
+    assert.ok(read.weighted.every(d => d.weight > 0 && Number.isFinite(d.weight)));
+    assert.ok(read.probs[jin.i].軍情處 > 0.999 && read.probs[jin.i].軍情處 < 1);
+    assert.equal(g.knownRoleOf(beret, jin), null);
+    assert.equal(decide(), 'reject');
+    const blue = g.cards.find(c => c.name === '調包' && c.color === '藍').id;
+    const black = g.transit.cardId;
+    g.transit.cardId = blue;
+    assert.equal(decide(), 'reject', 'unseen card color cannot affect the choice');
+    g.transit.cardId = black;
+    beret.hand.push(blue);
+    assert.equal(decide(), 'accept');
+    beret.hand.pop();
+    beret.probeResults.set(jin.i, { role: '軍情處' });
+    assert.equal(g.knownRoleOf(beret, jin), '軍情處');
+    assert.equal(decide(), 'accept');
+    beret.probeResults.clear();
+    g.transit.knownTo.push(beret.i);
+    assert.equal(decide(), 'reject');
+    g.transit.cardId = blue;
+    assert.equal(decide(), 'accept');
+});
+
+function scentTable(version = 97, second = '小馬哥') {
+    const g = supportTable(version, '致命香水', second, '老槍', '職業殺手', '六姐', '大美女', '老鬼', '刀鋒');
+    g.players[0].intel = D.blackMarkers[0].slice(0, 2);
+    return g;
+}
+
+test('v97 餘香 waits for 狙擊 and a confirmed death, then lets only the fallen seat act', () => {
+    for (const save of [true, false]) {
+        const g = scentTable(97, '閃靈');
+        const [perfume, flash, target, killer] = g.players;
+        const shot = D.killMarkers[0][0];
+        target.intel = [3];
+        delete g.publicClues[0].confirmed;
+        assert.equal(g.removeIntelCard(target, 3, true, '餘香', perfume), false);
+        beginEffect(g, g.receiveIntel(perfume, shot, killer));
+        assert.equal(g.prompt.seat, flash.i);
+        assert.equal(perfume.alive, true);
+        assert.equal(g.view(flash.i).players[0].role, null);
+        assert.equal(g.move(perfume.i, { key: String(target.i) }), false);
+        choose(g, flash, save ? 'skill/狙擊' : 'pass');
+        assert.equal(perfume.alive, save);
+        assert.equal(g.intelCount(perfume, '黑'), save ? 2 : 3);
+        if (save) {
+            assert.equal(g.prompt, null);
+            assert.deepEqual(target.intel, [3]);
+            assert.ok(!g.events.some(e => e.kind === 'death' || e.skill === '餘香'));
+            continue;
+        }
+        assert.equal(g.events.at(-1).kind, 'death');
+        assert.equal(g.view(flash.i).players[0].role, perfume.role);
+        assert.deepEqual(g.view(flash.i).options, []);
+        assert.match(g.view(0).prompt, /【餘香】你已陣亡/);
+        assert.deepEqual(g.view(0).options.map(o => o.key), ['2', 'pass']);
+        assert.equal(g.move(0, { key: '0' }), false);
+        choose(g, perfume, target.i);
+        assert.equal(g.prompt, null);
+        assert.deepEqual(target.intel, []);
+        assert.deepEqual(g.discard, [3]);
+        assert.equal(g.events.at(-1).skill, '餘香');
+        assert.equal(g.events.at(-1).target, target.i);
+        assert.ok(perfume.intel.includes(shot));
+    }
+});
+
+test('v97 餘香 can burn exactly one public intel of any color or pass at either step', () => {
+    const advanced = D.roseMarkers[1][0];
+    const cards = [0, 3, 6, advanced];
+    for (const pick of [null, 'pass', ...cards]) {
+        const g = scentTable();
+        const [perfume, ally, dead, killer] = g.players;
+        ally.intel = cards.slice();
+        ally.roseBurnPending = true;
+        dead.alive = false;
+        dead.intel = [1];
+        beginEffect(g, g.receiveIntel(perfume, 7, killer));
+        assert.deepEqual(g.view(0).options.map(o => o.key), ['1', 'pass']);
+        assert.equal(g.move(0, { key: String(dead.i) }), false);
+        choose(g, perfume, pick == null ? 'pass' : ally.i);
+        if (pick != null) {
+            assert.deepEqual(g.view(0).options.map(o => o.key), [...cards.map(String), 'pass']);
+            assert.equal(g.move(0, { key: '7' }), false);
+            choose(g, perfume, pick);
+        }
+        assert.equal(g.prompt, null);
+        assert.equal(g.pendingDeathSkills, 0);
+        assert.deepEqual(ally.intel, cards.filter(id => id !== pick));
+        assert.deepEqual(g.discard, [0, 3, 6].includes(pick) ? [pick] : []);
+        assert.equal(!!ally.roseBurnPending, pick !== advanced);
+        assert.equal(g.events.filter(e => e.skill === '餘香').length, Number(cards.includes(pick)));
+        assert.equal(g.intelCount(perfume, '黑'), 3);
+    }
+});
+
+test('v97 餘香 and 悼亡 both finish before the last member of a camp loses', () => {
+    const g = scentTable(97, '禮服蒙面人');
+    const [perfume, tux, target, killer] = g.players;
+    // Move the surviving mourner to blue and eliminate the two other red seats.
+    for (const p of [tux, target]) {
+        p.role = p === tux ? '軍情處' : '潛伏戰線';
+        p.camp = D.camps[p.role];
+        g.publicClues[p.i].confirmed = p.role;
+    }
+    target.alive = g.players[5].alive = false;
+    killer.intel = [3, 4];
+    g.pile = [9, 10, 11, 12, 13, 14, 15, 16];
+    beginEffect(g, g.receiveIntel(perfume, 6, killer));
+    assert.equal(perfume.alive, false);
+    assert.match(g.prompt.text, /【悼亡】/);
+    choose(g, tux, tux.i);
+    assert.equal(tux.hand.length, 8);
+    assert.ok(!g.winner);
+    assert.match(g.prompt.text, /【餘香】/);
+    choose(g, perfume, killer.i);
+    choose(g, perfume, 3);
+    assert.equal(g.winner, '軍情處');
+    assert.deepEqual(g.events.filter(e => e.kind === 'death' || e.kind === 'victory' ||
+        ['悼亡', '餘香'].includes(e.skill)).map(e => e.skill || e.kind), ['death', '悼亡', '餘香', 'victory']);
+});
+
+test('v97 餘香 never triggers on another death, an empty table, 真偽莫辨 or a historical receipt', () => {
+    for (const mode of ['other', 'empty', 'deal', 'v96']) {
+        const g = scentTable(mode === 'v96' ? 96 : 97, '情報處長');
+        const [perfume, ally, target, killer] = g.players;
+        assert.equal(g.hasSkill(perfume, '餘香'), mode !== 'v96');
+        const victim = mode === 'other' ? ally : perfume;
+        if (victim === ally) ally.intel = D.blackMarkers[1].slice(0, 2);
+        if (mode !== 'empty') target.intel = [3];
+        beginEffect(g, g.receiveIntel(victim, 6, killer, { dealtRandomly: mode === 'deal' }));
+        assert.equal(victim.alive, false);
+        assert.equal(g.prompt, null);
+        assert.ok(!g.events.some(e => e.skill === '餘香'));
+    }
+});
+
+test('v97 餘香 BOT removes a rival match point, saves an ally or passes when burning would hurt', () => {
+    for (const plan of ['stop', 'help', 'pass']) {
+        const g = scentTable();
+        const [perfume, ally, rival, killer] = g.players;
+        const advanced = D.killMarkers[1][0];
+        ally.intel = plan === 'pass' ? [0] : [0, 6, advanced];
+        rival.intel = plan === 'stop' ? [3, 4, 7] : [7];
+        beginEffect(g, g.receiveIntel(perfume, 8, killer));
+        assert.equal(g.bot().key, plan === 'stop' ? '2' : plan === 'help' ? '1' : 'pass');
+        while (g.prompt) choose(g, perfume, g.bot().key);
+        assert.equal(g.intelCount(rival, '藍'), plan === 'stop' ? 1 : 0);
+        assert.equal(ally.intel.includes(advanced), plan === 'stop');
+        assert.deepEqual(ally.intel.filter(id => id === 0), [0]);
+        assert.ok(rival.intel.includes(7));
+    }
+});
+
+test('v97 only the fallen copy gets 餘香 and may remove a 偽造師 scoring black', () => {
+    const g = supportTable(97, '千面人', '致命香水', '偽造師', '職業殺手', '六姐', '大美女', '老鬼', '刀鋒');
+    const [copy, perfume, forger, killer] = g.players;
+    beginEffect(g, g.playSpecialSkill(copy, '易容'));
+    choose(g, copy, perfume.i);
+    copy.intel = [6, 7];
+    forger.intel = [D.killMarkers[2][0]];
+    beginEffect(g, g.receiveIntel(copy, 8, killer));
+    assert.equal(g.prompt.seat, copy.i);
+    assert.equal(g.move(perfume.i, { key: '2' }), false);
+    choose(g, copy, forger.i);
+    assert.deepEqual(forger.intel, []);
+    assert.equal(g.prompt, null);
+    assert.ok(perfume.alive);
+});
+
+test('v97 replays the two 餘香 decisions and the public burn after 悼亡', () => {
+    const g = new Match(botSeats(8), 36, 97, null);
+    while (g.prompt && !g.prompt.text.startsWith('【餘香】') && g.actions.length < 300) {
+        assert.ok(g.move(g.prompt.seat, g.bot()));
+    }
+    for (const stage of ['你已陣亡', '選擇貝雷帽']) {
+        assert.ok(g.prompt.text.includes(stage));
+        const seat = g.prompt.seat;
+        assert.equal(g.players[seat].alive, false);
+        const replay = Match.replay(g.record());
+        assert.deepEqual(replay.view(seat), g.view(seat));
+        assert.ok(g.move(seat, g.bot()));
+    }
+    const burn = g.events.findLast(e => e.skill === '餘香');
+    assert.equal(burn.kind, 'burn');
+    assert.ok(!g.players[burn.target].intel.includes(burn.card));
+    assert.deepEqual(Match.replay(g.record()).view(burn.target), g.view(burn.target));
 });

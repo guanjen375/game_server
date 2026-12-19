@@ -329,13 +329,163 @@ async function checkCampMarks(page) {
     await pick(possible[1], '打醬油');
     assert.deepEqual(await page.evaluate(() => game.predictionsAtEvent().map(row => row.打醬油)),
         before.probs.map((_, i) => Number(possible.slice(0, 2).includes(i))));
-    await page.click(marker(possible[2]));
-    assert.equal(await page.$eval('#campDialog [data-mark="打醬油"]', el => el.disabled), true);
-    await page.click('#campDialog [data-close]');
+    // The third soy note exceeds the table count. All three notes still
+    // belong to the player and survive a fresh render.
+    await pick(possible[2], '打醬油');
+    await page.evaluate(() => game.renderSeats());
+    const conflict = await page.evaluate(() => game.campReadingAtEvent());
+    assert.equal(conflict.conflict, true);
+    for (const i of possible.slice(0, 3)) assert.deepEqual(conflict.probs[i], { 潛伏戰線: 0, 軍情處: 0, 打醬油: 1 });
+    await page.click('#predictionBtn');
+    assert.match(await page.$eval('#predictionPerspective', el => el.textContent), /未標記席位暫用原推算/);
+    await page.click('#predictionDialog [data-close]');
+    await pick(possible[2], '');
     await pick(possible[0], '');
     await pick(possible[1], '');
     assert.deepEqual(await page.evaluate(() => game.predictionsAtEvent()), before.probs);
     assert.deepEqual(await raw(), before);
+}
+
+async function checkMarkPriority(page) {
+    // Flash burns two blue intel after the viewer has marked her blue.
+    // Only the unmarked seats should change when new evidence arrives.
+    await page.evaluate(() => {
+        window.startSoloFixture(97, 1708);
+        game.choose({ showAllFactions: false });
+        game.choose({ hero: '老鬼' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+    });
+    const mark = async (i, role) => {
+        await page.click('#rivals [data-mark-seat="' + i + '"]');
+        await page.click('#campDialog [data-mark="' + role + '"]:enabled');
+    };
+    const read = () => page.evaluate(() => game.predictionsAtEvent());
+    const original = await read();
+    await mark(7, '軍情處');
+    const pinned = await read();
+    assert.equal(pinned[7].軍情處, 1);
+    assert.ok(pinned[3].軍情處 < original[3].軍情處);
+    const burn = await page.evaluate(() => {
+        const g = game.match, target = g.players[1], flash = g.players[7];
+        for (let i = 0; i < 2; i++) {
+            const [id] = g.pile.splice(g.pile.findIndex(id => g.cards[id].color === '藍'), 1);
+            target.intel.push(id);
+            if (!g.burnWithSniper(flash, target, id)) throw Error('狙擊 failed');
+        }
+        game.refresh(g.view(0), true);
+        return [flash.hero, game.view.roleProbs[7].軍情處];
+    });
+    assert.equal(burn[0], '閃靈');
+    assert.ok(burn[1] < 0.01);
+    assert.equal((await read())[7].軍情處, 1);
+    // Simulate a second mark that cannot occur in the original deal.
+    await mark(6, '打醬油');
+    const rebuilt = await read();
+    await page.evaluate(() => {
+        const g = game.match, chief = g.players[3], flash = g.players[7];
+        g.observeSupport(chief, flash, '調度');
+        g.event('skill', chief, '情報處長對閃靈使用【調度】', { skill: '調度', target: flash.i });
+        game.refresh(g.view(0), true);
+    });
+    const later = await read();
+    assert.equal(later[6].打醬油, 1);
+    assert.equal(later[7].軍情處, 1);
+    assert.notEqual(later[3].軍情處, rebuilt[3].軍情處);
+    await mark(6, '');
+    const conditioned = await read();
+    assert.ok(conditioned[3].軍情處 > pinned[3].軍情處);
+    assert.equal(conditioned[7].軍情處, 1);
+    await mark(7, '');
+    assert.deepEqual(await read(), await page.evaluate(() => game.view.roleProbs));
+}
+
+async function checkBeretMarks(page) {
+    const record = require('./fixtures/fengsheng-beret.cjs')(291).record();
+    await page.evaluate(record => {
+        game.reset();
+        game.seat = 0;
+        game.match = Fengsheng.Match.replay(record);
+        game.refresh(game.match.view(0), true);
+    }, record);
+    const marker = i => '#rivals [data-mark-seat="' + i + '"]';
+    const badge = i => page.$eval(marker(i), el => el.textContent);
+    const mark = async (i, role) => {
+        await page.click(marker(i));
+        await page.click('#campDialog [data-mark="' + role + '"]:enabled');
+    };
+    const original = await soloDecision(page);
+    assert.match(await badge(1), /^偏藍 /);
+    assert.match(await badge(3), /^偏打醬油 /);
+    await mark(4, '潛伏戰線');
+    await mark(5, '打醬油');
+    assert.match(await badge(2), /^偏紅 /);
+    await mark(1, '軍情處');
+    assert.equal(await badge(2), '依標記・紅方 100%');
+    await page.click('#predictionBtn');
+    assert.equal(await page.$eval('#predictionRows [data-mark-seat="2"]', el => el.textContent), '依標記・紅方');
+    await page.click('#predictionDialog [data-close]');
+    await mark(1, '');
+    await mark(4, '');
+    await mark(5, '');
+    assert.deepEqual(await soloDecision(page), original);
+
+    // A room still running the original v96 worker can deliver zero weights.
+    // Setting the blue mark here leaves only zero-weight deals.
+    await page.evaluate(() => {
+        const legacy = game.match.inferRoles(game.match.players[0]);
+        game.view.roleProbs = legacy.probs;
+        game.view.roleDeals = legacy.weighted.map(({ ranks, weight }) => [ranks.join(''), weight]);
+        game.renderSeats();
+    });
+    assert.equal(await badge(1), '偏紅 75%');
+    await page.click(marker(1));
+    assert.equal(await page.$$eval('#campDialog .camp-options button:enabled', es => es.length), 3);
+    await page.click('#campDialog [data-mark="打醬油"]');
+    assert.equal(await badge(1), '醬油 100%');
+    const overridden = await page.evaluate(() => game.predictionsAtEvent());
+    assert.deepEqual(overridden[1], { 潛伏戰線: 0, 軍情處: 0, 打醬油: 1 });
+    for (const [role, n] of Object.entries({ 潛伏戰線: 3, 軍情處: 3, 打醬油: 2 }))
+        assert.ok(Math.abs(overridden.reduce((sum, row) => sum + row[role], 0) - n) < 1e-10);
+    await mark(1, '軍情處');
+    assert.equal(await badge(1), '藍方 100%');
+    assert.equal(await badge(3), '依標記・打醬油 100%');
+    const after = await page.evaluate(() => game.predictionsAtEvent());
+    assert.ok(after.every(row => Object.values(row).every(Number.isFinite)));
+    assert.ok(after[2].潛伏戰線 > 0 && after[2].打醬油 > 0);
+    await mark(1, '潛伏戰線');
+    await mark(1, '');
+    await mark(3, '打醬油');
+    await mark(3, '');
+    assert.deepEqual(await soloDecision(page), original);
+    // Ma's own probe confirms the third blue. Jin cannot be red because
+    // play continued at three red intel, so only soy now remains.
+    await mark(1, '潛伏戰線');
+    await page.evaluate(() => {
+        game.match.move(0, { key: 'use/試探/340' });
+        game.match.move(0, { key: '1' });
+        game.refresh(game.match.view(0), true);
+    });
+    assert.equal(await badge(1), '紅方 100%');
+    assert.equal(await page.evaluate(() => game.predictionsAtEvent()[1].潛伏戰線), 1);
+    await mark(1, '');
+    assert.equal(await badge(1), '私查確認・藍方');
+    assert.equal(await badge(3), '推算確定・打醬油 100%');
+    const probed = await soloDecision(page);
+    await mark(3, '潛伏戰線');
+    assert.equal(await badge(3), '紅方 100%');
+    assert.deepEqual(await page.evaluate(() => game.predictionsAtEvent()[3]), { 潛伏戰線: 1, 軍情處: 0, 打醬油: 0 });
+    await page.click('#predictionBtn');
+    const jin = '#predictionRows [data-mark-seat="3"]';
+    assert.equal(await page.$eval(jin, e => e.textContent), '標記・紅方');
+    await revealPage(page, jin);
+    await page.click(jin);
+    await page.click('#campDialog [data-mark="軍情處"]:enabled');
+    await page.click('#predictionDialog [data-close]');
+    assert.equal(await badge(3), '藍方 100%');
+    await mark(3, '');
+    assert.equal(await badge(3), '推算確定・打醬油 100%');
+    assert.deepEqual(await soloDecision(page), probed);
 }
 
 function soloDecision(page) {
@@ -589,7 +739,7 @@ async function checkBeret(page) {
         const play = key => {
             if (!g.move(g.prompt.seat, { key })) throw Error('Could not set up 偷天: ' + key);
         };
-        // Seat 7 keeps 血染玫瑰 for later.
+        // Skip any optional skills before the send.
         while (!g.prompt.options.some(o => o.key === 'send/51')) play('pass');
         for (const key of ['send/51', '6', 'reject']) play(key);
         while (g.prompt && g.turnNo === 1) play('pass');
@@ -782,7 +932,9 @@ async function checkConditionalProbe(page) {
     assert.match(await page.$eval('#decision', el => el.textContent), /軍情補給.*軍情處.*摸一張/);
     await page.click('#rivals .seat.target[data-seat="1"]');
     await ready();
-    assert.equal(await page.evaluate(() => game.campMarks.has(1)), false);
+    assert.equal(await page.evaluate(() => game.predictionsAtEvent()[1].軍情處), 1);
+    await page.click('#rivals [data-mark-seat="1"]');
+    await page.click('#campDialog [data-mark=""]');
     assert.equal(await page.evaluate(() => game.predictionsAtEvent()[1].軍情處), 0);
     assert.match(await page.$eval('#rivals [data-seat="1"] .identity', e => e.textContent), /私查排除/);
     await page.click('#predictionBtn');
@@ -861,9 +1013,12 @@ async function checkFactionProbe(page) {
     assert.equal(await page.evaluate(i => game.predictionsAtEvent()[i].軍情處, target), 1);
     await page.click('#rivals .seat.target[data-seat="' + target + '"]');
     await page.waitForFunction(() => !game.running && !game.items.length);
-    assert.equal(await page.evaluate(i => game.campMarks.has(i), target), false);
+    assert.equal(await page.evaluate(i => game.predictionsAtEvent()[i].軍情處, target), 1);
+    await page.click('#rivals [data-mark-seat="' + target + '"]');
+    assert.match(await page.$eval('#campReading', e => e.textContent), /私查確認・醬油/);
+    await page.click('#campDialog [data-mark=""]');
     assert.equal(await page.evaluate(i => game.predictionsAtEvent()[i].打醬油, target), 1);
-    assert.equal(await page.$('#rivals [data-mark-seat="' + target + '"]'), null);
+    assert.ok(await page.$('#rivals [data-mark-seat="' + target + '"]'));
     await page.evaluate(() => game.openHistory());
     const privateReport = await copyReport(page);
     await page.click('#logDialog [data-close]');
@@ -1771,6 +1926,48 @@ async function checkHeroDraw(page) {
     assert.deepEqual(await page.evaluate(() => game.view.players.slice(0, 2).map(p => p.handCount)), [2, 6]);
 }
 
+async function checkLingeringScent(page) {
+    const setup = () => page.evaluate(() => {
+        // No 閃靈 or 禮服蒙面人 in this deal. Go straight to the death prompt.
+        window.startSoloFixture(97, 1987);
+        game.choose({ hero: '致命香水' });
+        game.clearPlayback();
+        const g = game.match, [perfume, one, two, killed] = g.players;
+        perfume.intel = [6, 7];
+        one.intel = [3];
+        two.intel = [FengshengData.roseMarkers[2][0], 0];
+        killed.alive = false;
+        killed.intel = [4];
+        g.driver = g.receiveIntel(perfume, 8, g.players[4]);
+        g.resume();
+        game.refresh(g.view(0), true);
+        return two.intel[0];
+    });
+    const finish = () => page.waitForFunction(() => !game.running && !game.items.length && !game.view.prompt);
+    const id = await setup();
+    assert.equal(await page.evaluate(() => game.view.players[0].alive), false);
+    assert.match(await page.$eval('#decision', e => e.textContent), /【餘香】你已陣亡.*存活角色/);
+    assert.deepEqual(await page.$$eval('.seat.target', es => es.map(e => e.dataset.seat).sort()), ['1', '2']);
+    assert.match(await page.$eval('.seat.target[data-seat="1"]', e => e.textContent), /燒毀藍情報/);
+    assert.match(await page.$eval('.seat.target[data-seat="2"]', e => e.textContent), /選一張燒毀/);
+    assert.equal(await page.$eval('#actions [data-choice="pass"]', e => e.textContent), '略過【餘香】');
+    await page.click('#rivals .seat.target[data-seat="2"]');
+    const advanced = '#actions [data-choice="' + id + '"]';
+    await page.waitForSelector(advanced);
+    assert.match(await page.$eval(advanced, e => e.textContent), /燒毀.*黑情報（進階）/);
+    await page.click(advanced);
+    await finish();
+    assert.deepEqual(await page.evaluate(() => game.view.players[2].intel), [0]);
+    await setup();
+    await page.click('#rivals .seat.target[data-seat="1"]');
+    await finish();
+    assert.deepEqual(await page.evaluate(() => game.view.players[1].intel), []);
+    await setup();
+    await page.click('#actions [data-choice="pass"]');
+    await finish();
+    assert.equal(await page.evaluate(() => game.view.events.some(e => e.skill === '餘香')), false);
+}
+
 async function checkMourningRefill(page) {
     await page.evaluate(() => {
         window.startSoloFixture();
@@ -2595,13 +2792,14 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#turnSkillRules:not([hidden])', el => el.textContent), /妙手.*偷天.*不能燒毀黑情報（進階）.*合謀.*三次.*刀鋒.*三張/);
         assert.match(await b.$eval('#advancedBlackRules:not([hidden])', el => el.textContent),
             /【擊殺】.*【血染玫瑰】.*都是黑情報（進階）.*【愛情】一次.*【狙擊】要消耗兩次.*【偷天】不能燒毀.*累計兩次摸牌/);
+        assert.match(await b.$eval('#scentBurnRule:not([hidden])', el => el.textContent), /陣亡時也可用【餘香】/);
         assert.match(await b.$eval('#blackPlacementRules:not([hidden])', el => el.textContent), /【血染玫瑰】.*新增一張黑情報（進階），每局最多三次/);
         assert.match(await b.$eval('#drawSupportRules:not([hidden])', el => el.textContent), /手牌仍為零.*至少摸三張.*愛情.*摸一張.*摸兩張/);
         assert.match(await b.$eval('#roseDrawRule:not([hidden])', el => el.textContent), /每次發動額外摸一張/);
         assert.match(await b.$eval('#refillRules:not([hidden])', el => el.textContent),
             /^老金【棄卒保帥】.*每次受他人干擾.*指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次。略過時不摸牌。/);
         assert.ok(await b.$eval('#refillBonusRule', el => el.hidden));
-        assert.match(await b.$eval('#perfumeRules:not([hidden])', el => el.textContent), /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*開局.*一輪.*調香.*摸 3 張.*摸 4 張/);
+        assert.match(await b.$eval('#perfumeRules:not([hidden])', el => el.textContent), /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*開局.*一輪.*調香.*摸 3 張.*摸 4 張.*餘香.*狙擊.*確認陣亡/);
         assert.match(await b.$eval('#winRules', el => el.textContent), /打醬油 BOT 彼此不相認.*機密任務.*不公布.*牌局繼續.*阻止紅藍雙方.*只有紅、藍方能獲勝/);
         assert.doesNotMatch(await b.$eval('#winRules', el => el.textContent), /選角/);
         assert.ok(await b.$eval('#roundBurnRules', el => el.hidden));
@@ -2653,7 +2851,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '待配對');
         assert.ok(await b.evaluate(() => {
             const pool = window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
-            return pool.sourceHash && pool.sourceHash === window.FengshengOpeningHash;
+            return pool.openings.length === 1000 && pool.sourceHash && pool.sourceHash === window.FengshengOpeningHash;
         }));
         // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => window.startSoloFixture());
@@ -2696,7 +2894,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['老鬼', /鬼手.*結算時發動【狙擊】/],
             ['禮服蒙面人', /英雄.*普通黑情報.*摸四張牌.*包含自己.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
             ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
-            ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張/],
+            ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張.*餘香.*陣亡時.*存活角色.*一張情報.*黑情報（進階）/],
             ['六姐', /探底.*試探.*退回.*私下查明.*略過摸牌或棄牌.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次/],
             ['職業殺手', /擊殺.*新增一張黑情報（進階）.*一次【愛情】或兩次【狙擊】/],
             ['老槍', /自己的回合.*一張手牌.*最多三次.*重複選同一人/], ['大美女', /愛情.*自己或他人.*燒毀.*摸兩張牌.*每回合一次/],
@@ -2732,8 +2930,8 @@ async function checkCardFaces(frame, regularColumns) {
             return record.opening?.firstSeat === first && game.view.players.every(p => p.role) &&
                 JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
         }));
-        // Ordinary v96 deal with Perfume, a BOT 職業殺手 and one more faction-only rival below.
-        await b.evaluate(() => window.startSoloFixture(undefined, 1987));
+        // Ordinary deal with Perfume, a BOT 職業殺手 and one more faction-only rival below.
+        await b.evaluate(() => window.startSoloFixture(undefined, 1708));
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.
@@ -2766,7 +2964,7 @@ async function checkCardFaces(frame, regularColumns) {
         const perfume = await b.evaluate(() => game.view.players.find(p => p.hero === '致命香水').i);
         assert.match(await b.$eval('#rivals [data-seat="' + perfume + '"] .perfume-status', el => el.textContent), /補牌剩 2 次.*下次摸 4 張/);
         await b.click('#rivals [data-mark-seat="' + perfume + '"]');
-        assert.equal(await b.$eval('#campDialog [data-mark="打醬油"]', el => el.disabled), true);
+        assert.equal(await b.$eval('#campDialog [data-mark="打醬油"]', el => el.disabled), false);
         await b.click('#campDialog [data-close]');
         assert.equal(await b.$eval('#self .seat .identity', (el) => el.textContent), myDealtRole);
 
@@ -2816,6 +3014,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkProtectedSniper(b);
         await checkHeroDraw(b);
         await checkMourningRefill(b);
+        await checkLingeringScent(b);
         await checkZhenwei(b);
         await checkJinRefill(b);
         await checkJinGift(b);
@@ -2830,6 +3029,8 @@ async function checkCardFaces(frame, regularColumns) {
         await checkPrivateProbe(b);
         await checkFactionProbe(b);
         await checkConditionalProbe(b);
+        await checkMarkPriority(b);
+        await checkBeretMarks(b);
         await checkBurnRescue(b);
         await checkBurnRescue(b, true);
         await checkResponseOrder(b);
@@ -2945,10 +3146,12 @@ async function checkCardFaces(frame, regularColumns) {
         await b.bringToFront();
         assert.equal(await guest.$eval('#majorActionSeconds', (e) => e.value), '4');
         await guest.waitForFunction(() => game.boardReady && !game.running);
-        const peer = await guest.$eval('#rivals [data-mark-seat]', el => Number(el.dataset.markSeat));
+        // A human host cannot be soy in the deal. The guest can still
+        // make that private note and retain it on reconnect.
+        const peer = 0;
         const marker = '#rivals [data-mark-seat="' + peer + '"]';
         await guest.click(marker);
-        const mark = await guest.$eval('#campDialog [data-mark]:enabled', el => el.dataset.mark);
+        const mark = '打醬油';
         await guest.click('#campDialog [data-mark="' + mark + '"]');
         assert.equal(await guest.evaluate(i => game.view.players[i].role, peer), null);
         assert.equal(await host.$('[data-mark-seat]'), null);

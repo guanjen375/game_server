@@ -1,0 +1,105 @@
+{
+  "version": 97,
+  "calibration": [
+    {
+      "mode": "random",
+      "firstSeed": 60000,
+      "games": 4000,
+      "maxSteps": 2000,
+      "completed": 4000,
+      "skipped": [],
+      "heroes": {
+        "刀鋒": {
+          "wins": 701,
+          "games": 1386
+        },
+        "致命香水": {
+          "wins": 776,
+          "games": 1708
+        },
+        "閃靈": {
+          "wins": 965,
+          "games": 1700
+        },
+        "譯電員": {
+          "wins": 642,
+          "games": 1408
+        },
+        "小馬哥": {
+          "wins": 776,
+          "games": 1407
+        },
+        "貝雷帽": {
+          "wins": 834,
+          "games": 1714
+        },
+        "怪盜九九": {
+          "wins": 639,
+          "games": 1420
+        },
+        "老槍": {
+          "wins": 695,
+          "games": 1412
+        },
+        "六姐": {
+          "wins": 628,
+          "games": 1444
+        },
+        "職業殺手": {
+          "wins": 1035,
+          "games": 1720
+        },
+        "情報處長": {
+          "wins": 667,
+          "games": 1361
+        },
+        "黑玫瑰": {
+          "wins": 900,
+          "games": 1710
+        },
+        "老金": {
+          "wins": 647,
+          "games": 1370
+        },
+        "禮服蒙面人": {
+          "wins": 643,
+          "games": 1419
+        },
+        "老鬼": {
+          "wins": 792,
+          "games": 1400
+        },
+        "大美女": {
+          "wins": 660,
+          "games": 1421
+        }
+      }
+    },
+    {
+      "mode": "human-only",
+      "firstSeed": 75000,
+      "games": 1440,
+      "maxSteps": 2000,
+      "completed": 1440,
+      "skipped": [],
+      "heroes": {
+        "攝影師": {
+          "wins": 119,
+          "games": 360
+        },
+        "偽造師": {
+          "wins": 223,
+          "games": 360
+        },
+        "線報員": {
+          "wins": 153,
+          "games": 360
+        },
+        "千面人": {
+          "wins": 179,
+          "games": 360
+        }
+      }
+    }
+  ]
+}

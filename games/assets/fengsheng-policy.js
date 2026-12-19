@@ -193,19 +193,20 @@
         return { policy: true, actor: actor.i, rows };
     }
 
-    // Multiplying successive likelihoods has no ceiling. Structural impossibilities
-    // stay zero. The exponent accounts for dependence between repeated decisions.
+    // The exponent accounts for dependence between repeated decisions.
     // Calibrated against false sub-1% predictions on validation seeds 49000–49159.
     // The private-hand frequency table uses separate self-play seeds 31000–31399.
     const evidenceScale = 0.25;
-    function logs(values) {
+    function logs(values, smooth) {
         const best = Math.max(...values);
-        return values.map(v => best > 0 ? evidenceScale * Math.log(v / best) : 0);
+        // A model can give an observed play zero likelihood (private cards,
+        // mission incentives, etc.). Limit one play to 10:1 after tempering.
+        return values.map(v => best > 0 ? evidenceScale * Math.log(smooth ? Math.max(v / best, 1e-4) : v / best) : 0);
     }
 
     function apply(game, observation, select) {
         for (const { seat, byRole } of observation.rows) {
-            const change = logs(byRole.map(select));
+            const change = logs(byRole.map(select), game.rulesVersion >= 97);
             if (change.every(v => v === 0)) continue;
             let dest = game.policyLogs[seat];
             if (seat !== observation.actor) {
@@ -245,7 +246,7 @@
                 for (const { seat, byRole } of observation.rows) {
                     if (seat !== observation.actor && observation.actor === viewer.i) continue;
                     if (withoutCollections && observation.collecting && seat === observation.actor) continue;
-                    logs(byRole.map(row => row[color])).forEach((v, i) => { evidence[seat][i] += v; });
+                    logs(byRole.map(row => row[color]), game.rulesVersion >= 97).forEach((v, i) => { evidence[seat][i] += v; });
                 }
             }
         }
@@ -293,7 +294,14 @@
         return evidence;
     }
 
-    function joint(legal, evidence, base) {
+    // Masks have already removed every impossible roster. Keep the remaining
+    // weights representable even after long runs of correlated observations.
+    function relativeWeight(delta, smooth) {
+        const weight = Math.exp(delta);
+        return smooth ? Math.max(1e-12, weight) : weight;
+    }
+
+    function joint(legal, evidence, base, smooth) {
         const weights = legal.map((item, i) => {
             let value = base ? Math.log(base[i]) : 0;
             for (let s = 0; s < item.ranks.length; s++) value += evidence[s][item.ranks[s]];
@@ -303,7 +311,7 @@
         for (const w of weights) if (w > peak) peak = w;
         if (!Number.isFinite(peak)) return legal.map((item, i) => ({ roles: item.roles, ranks: item.ranks, weight: base ? base[i] : 1 / legal.length }));
         let sum = 0;
-        for (let i = 0; i < weights.length; i++) sum += weights[i] = Math.exp(weights[i] - peak);
+        for (let i = 0; i < weights.length; i++) sum += weights[i] = relativeWeight(weights[i] - peak, smooth);
         return legal.map((item, i) => ({ roles: item.roles, ranks: item.ranks, weight: weights[i] / sum }));
     }
 
@@ -313,13 +321,15 @@
         return rows.map(row => Object.fromEntries(factions.map((r, i) => [r, row[i] / (weights ? 1 : legal.length || 1)])));
     }
 
-    function infer(game, viewer, useCache) {
+    function infer(game, viewer, useCache, legacyDisplay = false) {
+        const smooth = game.rulesVersion >= 97 || legacyDisplay;
         const tr = game.transit;
         const inspected = tr && viewer && viewer === game.players[viewer.i] && tr.knownTo.includes(viewer.i);
         const blade = inspected && tr.blade && tr.swappedBy == null && viewer.i !== tr.sender;
         const selfSwap = inspected && tr.swappedBy != null && viewer.i !== tr.swappedBy && tr.choiceEvidence?.target === tr.swappedBy;
         const read = inspected && (tr.choiceEvidence?.policy || tr.policyReadings?.length);
         let key = viewer ? viewer.i + viewer.role : 'public';
+        if (legacyDisplay) key += '/display';
         for (const [s, p] of viewer?.probeResults || []) key += '/' + s + (p.role || p.excluded.join(','));
         if (blade || selfSwap || read) key += '/seen' + tr.cardId;
         const epoch = game.sequence + ':' + game.policyRevision + ':' + (game.winner || '');
@@ -366,7 +376,7 @@
                     return log;
                 });
                 const high = Math.max(...base);
-                base = base.map(v => Math.exp(v - high));
+                base = base.map(v => relativeWeight(v - high, smooth));
                 const sum = base.reduce((a, b) => a + b, 0);
                 base = base.map(v => v / sum);
                 probs = priorRows(legal, base);
@@ -374,6 +384,10 @@
         }
         const initial = game.nonCollectionLogs && probs.map(row => ({ ...row }));
         const evidence = behaviorLogs(game, viewer, probs, read ? tr : null);
+        // Old replays retain their original BOT scores. A historical log(0)
+        // destroyed the accumulated value, so ignore that entry in the UI.
+        if (legacyDisplay) for (const row of evidence)
+            for (let i = 0; i < row.length; i++) if (!Number.isFinite(row[i])) row[i] = 0;
         let weighted, support;
         // Every row shown to a player comes from the same possible 3/3/2 deals as the BOT's joint decisions.
         const marginals = deals => {
@@ -385,16 +399,16 @@
             return rows;
         };
         if (game.rulesVersion >= 54) {
-            weighted = joint(legal, evidence, base);
+            weighted = joint(legal, evidence, base, smooth);
             probs = marginals(weighted);
         }
-        const result = { probs, dealPrior: prior, get weighted() { return weighted ||= joint(legal, evidence, base); },
+        const result = { probs, dealPrior: prior, get weighted() { return weighted ||= joint(legal, evidence, base, smooth); },
             get nonCollectionProbs() {
                 if (!initial) return probs;
                 if (!support) {
                     support = initial;
                     const evidence = behaviorLogs(game, viewer, support, read ? tr : null, true);
-                    if (game.rulesVersion >= 54) support = marginals(joint(legal, evidence, base));
+                    if (game.rulesVersion >= 54) support = marginals(joint(legal, evidence, base, smooth));
                 }
                 return support;
             }

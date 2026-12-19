@@ -103,11 +103,12 @@
         return predictionPercent.format(value);
     }
 
-    function rolePrediction(row, probe) {
+    function rolePrediction({ probs, deals, allDeals }, seat, probe) {
         if (probe?.role) {
             const status = '私查確認・' + D.camps[probe.role];
             return { status, label: status };
         }
+        const row = probs?.[seat];
         if (!row) return;
         if ('打醬油' in row) {
             const roles = Object.keys(row).sort((a, b) => row[b] - row[a]);
@@ -118,7 +119,10 @@
                 const status = prefix + '尚難判定';
                 return { status, label: status };
             }
-            const status = prefix + (row[next] === 0 ? '推算確定・' + camp : '偏' + (D.campColors[top] || top));
+            const agrees = ([code]) => markRoles[code[seat]] === top;
+            const forced = deals?.length && deals.every(agrees);
+            const byMarks = forced && deals !== allDeals && !allDeals?.every(agrees);
+            const status = prefix + (forced ? (byMarks ? '依標記・' : '推算確定・') + camp : '偏' + (D.campColors[top] || top));
             return { status, label: status + ' ' + formatProbability(row[top], roles.slice(1).reduce((s, r) => s + row[r], 0)) };
         }
         const red = row.潛伏戰線, blue = row.軍情處;
@@ -319,6 +323,7 @@
         速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
     };
     function skillSummary(name, version) {
+        if (version >= 97 && name === '餘香') return '陣亡時，可燒毀一名存活角色的一張情報。';
         if (version >= 96 && v96Summaries[name]) return v96Summaries[name];
         if (version >= 95 && v95Summaries[name]) return v95Summaries[name];
         if (version >= 94 && v94Summaries[name]) return v94Summaries[name];
@@ -332,7 +337,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -437,7 +442,7 @@
     }
 
     function intelMeters(p, version, cards, mark) {
-        const c = p.counts, wanted = D.campColors[p.role || p.probeResult?.role || mark];
+        const c = p.counts, wanted = D.campColors[p.role || mark || p.probeResult?.role];
         const pill = (tone, name, value, limit, near) => '<i class="intel-pill ' + tone + (near ? ' is-near' : '') +
             '">' + name + ' ' + value + (limit ? '<span>/' + limit + '</span>' : '') + '</i>';
         const protectedIntel = Object.entries(protectedCounts(p.intel, cards)).map(([source, count]) => source + ' ' + count);
@@ -459,7 +464,39 @@
     // Each digit is a seat's faction index in a possible deal, in policy order.
     const markRoles = ['潛伏戰線', '軍情處', '打醬油'];
     function canMarkCamp(p, v, me) {
-        return v.rulesVersion >= 71 && p?.i !== me && p?.alive && !v.showAllFactions && !p.role && !p.probeResult?.role;
+        return v.rulesVersion >= 71 && p?.i !== me && p?.alive && !v.showAllFactions && !p.role;
+    }
+
+    // A player's notes can override even a deduction shared by all server
+    // rosters. Rebuild from the visible seats without using future reports.
+    function dealsFromMarks(players, marks, version, probs) {
+        const factionOnly = D.factionOnlyBotHeroes(version);
+        const choices = players.map(p => {
+            const fixed = p.role || marks.get(p.i) || p.probeResult?.role;
+            if (fixed) return [markRoles.indexOf(fixed)];
+            return [0, 1, 2].filter(rank => !p.probeResult?.excluded?.includes(markRoles[rank]) &&
+                (rank !== 2 || (p.ai && !factionOnly.includes(p.hero))));
+        });
+        const remaining = markRoles.map(role => D.roles.filter(r => r === role).length);
+        const deals = [];
+        function visit(code, weight) {
+            if (code.length === choices.length) {
+                deals.push([code, weight]);
+                return;
+            }
+            const candidates = choices[code.length];
+            for (const rank of candidates) {
+                if (!remaining[rank]) continue;
+                // No joint weight exists for this hypothetical roster. Only
+                // the unfixed seats contribute their current soft evidence.
+                const likelihood = candidates.length === 1 ? 1 : Math.max(1e-12, probs[code.length][markRoles[rank]]);
+                remaining[rank]--;
+                visit(code + rank, weight * likelihood);
+                remaining[rank]++;
+            }
+        }
+        visit('', 1);
+        return deals;
     }
 
     function markedReceipt(p, count, mark) {
@@ -750,6 +787,7 @@
                 $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
                     '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
                 $('advancedBlackRules').hidden = !advanced;
+                $('scentBurnRule').hidden = version < 97;
                 $('protectedReceiptRule').textContent = advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報';
                 $('rosePlacementRule').textContent = advanced ?
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張' + D.advancedBlack + '，每局最多三次。' :
@@ -782,7 +820,8 @@
                     '指定自己只補至八張。指定他人時，對方補牌後老金再摸三張牌，即使對方手牌已滿也一樣。' :
                     '指定他人時，對方補牌後，老金再摸兩張牌。';
                 $('perfumeRules').textContent = version >= 78 ?
-                    '致命香水【攻守兼備】' + this.skillDescriptions.攻守兼備 + '【調香】' + this.skillDescriptions.調香 :
+                    '致命香水【攻守兼備】' + this.skillDescriptions.攻守兼備 + '【調香】' + this.skillDescriptions.調香 +
+                    (version >= 97 ? '【餘香】' + this.skillDescriptions.餘香 + '先結算【狙擊】，確認陣亡後才可發動。若同時觸發【悼亡】，先結算【悼亡】。' : '') :
                     '每名玩家的回合內，致命香水首次發動【攻守兼備】摸三張牌，之後每次摸兩張。只有成功干擾情報才算發動。每次摸牌前都可以先用【調香】騰出空位。';
                 $('humanOnlyHeroes').textContent = advanced ? '四名特殊角色僅供真人選用。' :
                     version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
@@ -1465,27 +1504,47 @@
             return v.rolePredictions.findLast((entry) => entry.id <= this.presentedId);
         }
 
-        predictionsAtEvent(omitSeat) {
+        campReadingAtEvent(omitSeat) {
             const snapshot = this.predictionAtEvent();
-            if (!this.campMarks.size || !snapshot?.deals?.length) return snapshot?.probs;
-            // Condition whole rosters, preserving all correlations and the 3/3/2 totals.
-            // The picker omits its own mark so changing it is always possible.
-            let deals = snapshot.deals;
-            for (const [seat, role] of this.campMarks) {
-                if (seat === omitSeat) continue;
-                const rank = String(markRoles.indexOf(role));
-                const matches = deals.filter(([code, weight]) => weight > 0 && code[seat] === rank);
-                if (matches.length) deals = matches;
+            if (!snapshot?.probs) return {};
+            const allDeals = snapshot.deals;
+            const marks = new Map(this.campMarks);
+            marks.delete(omitSeat);
+            let deals = allDeals, rebuilt = false;
+            for (const [seat, role] of marks) {
+                deals = deals?.filter(([code]) => markRoles[code[seat]] === role);
             }
-            if (deals === snapshot.deals) return snapshot.probs;
+            if (marks.size && !deals?.length) {
+                const latest = this.presentedId >= (this.view.events.at(-1)?.id || 0);
+                const players = latest ? this.view.players : this.view.players.map(p => this.seatAtEvent(p));
+                deals = dealsFromMarks(players, marks, this.rulesVersion, snapshot.probs);
+                rebuilt = true;
+                if (!deals.length) {
+                    // Even four red notes stay pinned. There is no 3/3/2
+                    // distribution in that case, so leave unmarked rows alone.
+                    const probs = snapshot.probs.map((row, i) => marks.has(i) ?
+                        Object.fromEntries(markRoles.map(role => [role, Number(marks.get(i) === role)])) : row);
+                    return { probs, deals: allDeals, allDeals, conflict: true };
+                }
+            }
+            const weighted = deals?.every(([, weight]) => weight > 0);
+            if (!deals?.length || (deals === allDeals && weighted))
+                return { probs: snapshot.probs, deals, allDeals };
+            // Condition whole rosters to preserve the 3/3/2 totals. If an
+            // old worker lost some weights, rely on legal rosters alone.
             const rows = snapshot.probs.map(() => ({ 潛伏戰線: 0, 軍情處: 0, 打醬油: 0 }));
             let total = 0;
-            for (const [code, weight] of deals) {
+            for (const [code, raw] of deals) {
+                const weight = weighted ? raw : 1;
                 total += weight;
                 rows.forEach((row, i) => { row[markRoles[code[i]]] += weight; });
             }
             for (const row of rows) for (const role of markRoles) row[role] /= total;
-            return rows;
+            return { probs: rows, deals, allDeals, rebuilt };
+        }
+
+        predictionsAtEvent(omitSeat) {
+            return this.campReadingAtEvent(omitSeat).probs;
         }
 
         seatAtEvent(p) {
@@ -1527,17 +1586,9 @@
             }
             const ps = v.players;
             if (this.campMarks.size && !this.reviewing) {
-                // New hard evidence (such as a probe or a death) takes priority.
-                // Keep independent marks when one is contradicted.
+                // Only a public reveal or leaving play ends a private note.
                 const priorSize = this.campMarks.size;
-                const deals = this.predictionAtEvent()?.deals;
-                for (const [i, role] of this.campMarks) {
-                    if (!canMarkCamp(ps[i], v, this.seat) ||
-                        (deals?.length && !deals.some(([code, weight]) => weight > 0 && markRoles[code[i]] === role)))
-                        this.campMarks.delete(i);
-                }
-                const odds = this.predictionsAtEvent();
-                for (const [i, role] of this.campMarks) if (odds?.[i]?.[role] !== 1) this.campMarks.delete(i);
+                for (const i of this.campMarks.keys()) if (!canMarkCamp(ps[i], v, this.seat)) this.campMarks.delete(i);
                 if (priorSize !== this.campMarks.size) {
                     this.saveCampMarks();
                     if ($('predictionDialog').open) this.renderPredictions();
@@ -1546,11 +1597,16 @@
             const directOpt = !playing ? this.directSelectedOption() : null;
             const targetChoice = (i) => v.options.find((o) => o.key === String(i) && o.target === i);
             const isTarget = (i) => !playing && (targetChoice(i) || directOpt?.directTargets?.includes(i));
-            const probs = this.predictionsAtEvent();
+            const reading = this.campReadingAtEvent();
             const probing = directOpt?.key.startsWith('use/試探/') || v.prompt?.startsWith('【試探】') ||
                 (v.rulesVersion >= 80 && /^【(?:試探 · |探底】)/.test(v.prompt));
             const targetHint = (p) => {
                 if (!isTarget(p.i)) return '';
+                if (v.prompt?.startsWith('【餘香】')) {
+                    if (p.intel.length > 1) return '選一張燒毀';
+                    const card = this.cards[p.intel[0]];
+                    return card.advanced ? '燒毀進階黑' : '燒毀' + card.color + '情報';
+                }
                 if (v.rulesVersion >= 89 && v.prompt?.startsWith('【狙擊】')) {
                     const costs = p.intel.map(id => this.cards[id].sniperCost || 1)
                         .filter(cost => cost <= ps[this.seat].sniperUsesLeft);
@@ -1572,7 +1628,7 @@
                 const count = directOpt?.receiptCounts?.[p.i] || targetChoice(p.i)?.receiptCount;
                 return count ? D.intelCountChange('若收下', markedReceipt(p, count, this.campMarks.get(p.i))) : '點此指定';
             };
-            const renderSeat = (p) => seatHtml(p, v, this.seat, targetHint(p), rolePrediction(probs?.[p.i], p.probeResult),
+            const renderSeat = (p) => seatHtml(p, v, this.seat, targetHint(p), rolePrediction(reading, p.i, p.probeResult),
                 this.cards, this.campMarks.get(p.i));
             const n = ps.length;
             const rivalOffsets = Array.from({ length: n - 1 }, (_, k) => n - 1 - k);
@@ -1591,18 +1647,14 @@
                 return;
             }
             const mark = this.campMarks.get(p.i);
-            const odds = this.predictionsAtEvent(p.i)?.[p.i];
-            const ready = this.predictionAtEvent()?.deals?.length;
-            const prediction = rolePrediction(odds, p.probeResult);
+            // Omit this seat's mark so it can always be changed.
+            const reading = this.campReadingAtEvent(p.i);
+            const prediction = rolePrediction(reading, p.i, p.probeResult);
             $('campTitle').textContent = (p.i + 1) + ' 號 ' + heroCaption(p) + ' · 標記陣營';
             $('campReading').textContent = (mark ? '清除這席標記後' : '目前推測') + ' · ' + (prediction?.label || '未知身分');
             for (const b of dialog.querySelectorAll('[data-mark]')) {
-                if (!b.dataset.mark) b.disabled = !mark;
-                else {
-                    b.disabled = !ready || !odds?.[b.dataset.mark];
-                    b.title = b.disabled ? '與已知線索或陣營人數不符' : '';
-                    b.setAttribute('aria-pressed', String(b.dataset.mark === mark));
-                }
+                b.disabled = !b.dataset.mark && !mark;
+                if (b.dataset.mark) b.setAttribute('aria-pressed', String(b.dataset.mark === mark));
             }
             this.open('campDialog');
         }
@@ -1957,7 +2009,7 @@
             this.detailSeat = i;
             const mark = this.campMarks.get(i);
             const roleText = p.role ? p.role + '（' + p.camp + '）' : mark ? '標記・' + D.camps[mark] + ' 100%' :
-                rolePrediction(this.predictionsAtEvent()?.[i], p.probeResult)?.label || '未知身分（暗置）';
+                rolePrediction(this.campReadingAtEvent(), i, p.probeResult)?.label || '未知身分（暗置）';
             $('detailTitle').textContent = heroCaption(p) + ' · ' + roleText;
             const gallery = document.createElement('div');
             gallery.className = 'intel-gallery';
@@ -2069,7 +2121,8 @@
             const v = this.view;
             if (!v?.rolePredictions) return;
             const caughtUp = this.presentedId >= (v.events.at(-1)?.id || 0);
-            const probs = this.predictionsAtEvent();
+            const reading = this.campReadingAtEvent();
+            const { probs } = reading;
             if (!probs) return;
             const privateClues = this.rulesVersion >= 80 ? '、你的【試探】【探底】【速譯】結果' :
                 this.rulesVersion >= 27 && this.rulesVersion < 59 ? '、你用【試探】、【探底】或【速譯】取得的私人線索' :
@@ -2081,7 +2134,8 @@
                     '選角完成後顯示 BOT 陣營。' : '各席同時標示實際陣營，百分比為推算結果。') :
                     this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '') +
                 (this.rulesVersion >= 80 ? '你試探過的陣營會自動確認或排除。別人的試探只看公開結果。' : '') +
-                (this.rulesVersion >= 71 && !v.showAllFactions && !this.reviewing ? '點身分標籤可標記陣營，標記視為 100% 確定。' : '');
+                (this.rulesVersion >= 71 && !v.showAllFactions && !this.reviewing ? '點身分即可改標。你的標記優先，固定為 100%。' : '') +
+                (reading.conflict ? '無法按人數分配，未標記席位暫用原推算。' : reading.rebuilt ? '其餘席位依剩餘名額與可見線索重算。' : '');
             const raw = $('rawPredictions').checked;
             const format = (value, other) => raw ? String(value) : esc(formatProbability(value, other));
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
@@ -2089,9 +2143,9 @@
                 const roles = Object.keys(row);
                 const publicRole = caughtUp || v.showAllFactions ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
                 const probe = this.probeAtEvent(p);
-                const mark = !publicRole && !probe?.role && this.campMarks.get(p.i);
+                const mark = !publicRole && this.campMarks.get(p.i);
                 const status = publicRole ? (v.showAllFactions ? '實際陣營・' : '已公開・') + D.camps[publicRole] :
-                    mark ? '標記・' + D.camps[mark] : rolePrediction(row, probe).status;
+                    mark ? '標記・' + D.camps[mark] : rolePrediction(reading, p.i, probe).status;
                 const shown = caughtUp ? p : this.seatAtEvent(p);
                 const editable = this.boardReady && !this.reviewing && canMarkCamp(shown, v, this.seat);
                 const label = editable ? '<button type="button" class="prediction-status" data-mark-seat="' + p.i +

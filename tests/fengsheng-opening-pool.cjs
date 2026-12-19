@@ -161,7 +161,7 @@ async function main() {
     const sourceHash = openingSourceHash();
     let count, games, tolerance, firstSeed, version, workers, poolVersion;
     if (verify) [games, version, workers, poolVersion] = args;
-    else [count = ensure || check ? 200 : undefined, games = 100, tolerance = 5, firstSeed = 100000, version, workers] = args;
+    else [count = ensure || check ? 1000 : undefined, games = 100, tolerance = 5, firstSeed = 100000, version, workers] = args;
     version ??= currentRulesVersion;
     poolVersion ??= version;
     const cpus = os.availableParallelism?.() ?? os.cpus().length;
@@ -183,6 +183,7 @@ async function main() {
         }
         if (existing?.rulesVersion === version && existing.sourceHash === sourceHash &&
             existing.openings?.length >= count && existing.gamesPerOpening >= games && existing.tolerance <= tolerance &&
+            new Set(existing.openings.map(row => row.seed)).size === existing.openings.length &&
             existing.openings.every(r => !hasMaRosePair(r) && r.games * 10 >= existing.gamesPerOpening * 9 &&
                 (version < 94 || withinHandLimits(r, existing.gamesPerOpening)) &&
                 Math.abs(100 * r.redWins - 50 * r.games) <= tolerance * r.games)) {
