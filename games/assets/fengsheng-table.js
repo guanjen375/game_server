@@ -314,7 +314,12 @@
             ' 張。自己的回合開始時重置。',
         棄卒保帥: '自己回合發報每次受干擾，可讓一人摸六張牌。每人每輪限一次。'
     };
+    const v96Summaries = {
+        棄卒保帥: '自己回合發報受干擾，可讓另一人摸六張，自己再摸三張。每人每輪限指定一次。',
+        速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
+    };
     function skillSummary(name, version) {
+        if (version >= 96 && v96Summaries[name]) return v96Summaries[name];
         if (version >= 95 && v95Summaries[name]) return v95Summaries[name];
         if (version >= 94 && v94Summaries[name]) return v94Summaries[name];
         if (version >= 89 && name === '狙擊') return '每局兩次。燒毀一般情報消耗一次，【擊殺】或【血染玫瑰】的黑情報消耗兩次。';
@@ -327,7 +332,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -694,7 +699,7 @@
             if (view.rulesVersion >= 7 && view.transit) {
                 const tr = view.transit, cards = tableFaces(view);
                 const options = view.options.map((o) => {
-                    const effect = o.key.startsWith('swap/') ?
+                    const effect = view.rulesVersion < 96 && o.key.startsWith('swap/') ?
                         D.swapEffect(cards[tr.cardId], tr.publicColor, cards[o.card].color, view.players[tr.holder].hero) : o.effect;
                     return effect ? { ...o, label: '【' + cards[o.card].name + '】' + effect, effect } : o;
                 });
@@ -766,7 +771,7 @@
                     '小馬哥存活時，每次發報傳黑或以【英雄本色】放黑，都立即摸一張牌。';
                 $('roseBurnRules').textContent = advanced ? D.advancedTurnBurnRule : version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
-                $('refillRule').textContent = advanced ?
+                $('refillRule').textContent = version >= 96 ? '老金【棄卒保帥】' + this.skillDescriptions.棄卒保帥 : advanced ?
                     '老金在自己的回合傳出情報後，每次受他人干擾，都可用【棄卒保帥】指定一人（可選自己）摸六張牌，也可略過。每名角色每輪只能被指定一次，下次輪到老金時重新計算。手牌已滿的人不能指定。' :
                     '老金傳出的情報首次受他人干擾時，以【棄卒保帥】指定一人（可選自己）將手牌補至八張。';
                 $('roseDrawRule').hidden = $('perfumeRules').hidden = version < 72;

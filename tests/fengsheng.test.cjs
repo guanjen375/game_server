@@ -15692,12 +15692,12 @@ test('v95 a BOT 職業殺手 discounts self-burners and prefers a rival who keep
     }
 });
 
-test('v95 draft calibration measures 職業殺手 among the BOT heroes and keeps the v94 strengths for replays', () => {
-    const report = require('../reports/fengsheng/v95-simulation.json');
-    const previous = D.draftBalanceForVersion(94), profile = D.draftBalanceForVersion(95);
-    assert.equal(previous.strengthMeasuredVersion, 94);
-    assert.equal(profile.strengthMeasuredVersion, 95);
-    assert.equal(report.version, 95);
+for (const version of [95, 96]) test('v' + version + ' draft calibration matches the measured BOT roster and keeps earlier strengths for replays', () => {
+    const report = require('../reports/fengsheng/v' + version + '-simulation.json');
+    const previous = D.draftBalanceForVersion(version - 1), profile = D.draftBalanceForVersion(version);
+    assert.equal(previous.strengthMeasuredVersion, version - 1);
+    assert.equal(profile.strengthMeasuredVersion, version);
+    assert.equal(report.version, version);
     assert.deepEqual(profile.rules, previous.rules);
     const seen = new Set();
     for (const sample of report.calibration) {
@@ -15706,12 +15706,219 @@ test('v95 draft calibration measures 職業殺手 among the BOT heroes and keeps
             assert.ok(!seen.has(name));
             seen.add(name);
             assert.equal(profile.strength[name], 100 * wins / games);
-            assert.equal(D.canDraftHero(D.heroes[name], { ai: true, role: '軍情處' }, 95), sample.mode === 'random', name);
+            assert.equal(D.canDraftHero(D.heroes[name], { ai: true, role: '軍情處' }, version), sample.mode === 'random', name);
             total += games;
         }
         assert.equal(sample.completed + sample.skipped.length, sample.games);
         assert.equal(total, sample.completed * (sample.mode === 'random' ? 6 : 1));
     }
     assert.deepEqual([...seen].sort(), Object.keys(D.heroes).sort());
-    assert.equal(previous.strength.職業殺手, 100 * 177 / 288);
+    assert.equal(previous.strength.職業殺手, version === 95 ? 100 * 177 / 288 : 100 * 1022 / 1719);
+});
+
+test('v96 棄卒保帥 draws six for another seat first and three for Jin, only on a valid choice', () => {
+    const g = jinTable(96, '老鬼');
+    const [jin, ally, other, full] = g.players;
+    jin.hand = [0, 1, 2];
+    ally.hand = [];
+    other.hand = [3, 4, 5, 6];
+    full.hand = D.cards.slice(-8).map(c => c.id);
+    g.pile = D.cards.slice(19, 39).map(c => c.id).reverse();
+    const order = [...g.pile].reverse();
+    const trigger = () => beginEffect(g, g.afterInterference(other, { sender: jin.i }, '調包'));
+    trigger();
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['1', '2', '4', '5', '6', '7', 'pass']);
+    assert.equal(g.move(jin.i, { key: '0' }), false);
+    assert.equal(g.move(jin.i, { key: String(full.i) }), false);
+    choose(g, jin, 'pass');
+    assert.equal(jin.usedQizu, false);
+    assert.equal(jin.hand.length, 3);
+    trigger();
+    choose(g, jin, ally.i);
+    assert.deepEqual(ally.hand, order.slice(0, 6));
+    assert.deepEqual(jin.hand, [0, 1, 2, ...order.slice(6, 9)]);
+    trigger();
+    assert.equal(g.move(jin.i, { key: String(ally.i) }), false);
+    choose(g, jin, other.i);
+    assert.deepEqual(other.hand, [3, 4, 5, 6, ...order.slice(9, 13)]);
+    assert.deepEqual(jin.hand.slice(6), order.slice(13, 15));
+    assert.deepEqual(g.view(3).players[0].refilledSeats, [ally.i, other.i]);
+    for (const p of g.players.slice(1)) p.hand = full.hand.slice();
+    jin.hand = [];
+    trigger();
+    assert.equal(g.prompt, null, 'no legal target, even with an empty hand of his own');
+    assert.deepEqual(jin.hand, []);
+});
+
+function readerTable(version = 96) {
+    const g = supportTable(version, '譯電員', '老鬼', '六姐', '大美女', '老槍', '黑玫瑰', '刀鋒', '情報處長');
+    const [reader, next, swapper, observer, , , , sender] = g.players;
+    g.turn = sender.i;
+    swapper.hand = [56]; // black 調包
+    const send = (id = 3, target = reader) => {
+        sender.hand = [id];
+        beginEffect(g, g.transmitIntel(sender, id, target.i));
+    };
+    return { g, reader, next, swapper, observer, sender, send };
+}
+
+test('v96 速譯 privately rechecks a voluntary receipt and the BOT declines a lethal direct swap', () => {
+    const { g, reader, swapper, observer, sender, send } = readerTable();
+    reader.intel = [6, 7];
+    observer.hand = [0, 1, 2];
+    send();
+    assert.equal(observer.hand.length, 2);
+    assert.equal(g.view(reader.i).transit.cardId, 3);
+    choose(g, reader, 'accept');
+    assert.match(g.prompt.options.find(o => o.key === 'swap/56').effect, /譯電員可查看後改為拒收/);
+    choose(g, swapper, 'swap/56');
+    const mine = g.view(reader.i);
+    assert.deepEqual(mine.options.map(o => o.key), ['accept', 'reject']);
+    assert.equal(mine.options[1].nextRecipient, sender.i);
+    assert.match(mine.prompt, /換入黑情報/);
+    assert.equal(mine.transit.cardId, 56);
+    assert.equal(mine.events.findLast(e => e.skill === '速譯').card, 56);
+    assert.equal(observer.hand.length, 2, 'only the first inspection steals a hand card');
+    assert.equal(reader.hand.length, 1);
+    assert.equal(g.view(swapper.i).transit.cardId, 56);
+    for (const p of [observer, sender]) {
+        const outside = g.view(p.i);
+        assert.equal(outside.transit.cardId, null);
+        assert.deepEqual(outside.options, []);
+        assert.equal(outside.prompt, '');
+        assert.ok(!outside.events.some(e => e.card === 56 || e.text.includes('換入黑情報')));
+        assert.equal(g.move(p.i, { key: 'accept' }), false);
+    }
+    assert.equal(g.bot().key, 'reject');
+    choose(g, reader, 'reject');
+    assert.deepEqual(reader.intel, [6, 7]);
+    assert.deepEqual(sender.intel, [56]);
+    assert.ok(g.discard.includes(3));
+    assert.equal(g.events.findLast(e => e.kind === 'reject').nextRecipient, sender.i);
+});
+
+test('v96 改為拒收 skips the reader like 調虎離山 even after 退回, without counting a second interference', () => {
+    for (const original of [12, 63]) { // 文本 and 密電
+        const { g, reader, next, swapper, sender, send } = readerTable();
+        reader.hand = [18];
+        next.hand = [19];
+        send(original);
+        choose(g, reader, 'accept');
+        choose(g, swapper, 'swap/56');
+        assert.deepEqual(g.prompt.options.map(o => o.key), ['accept', 'reject']);
+        assert.equal(g.prompt.options[1].nextRecipient, next.i);
+        assert.equal(g.move(reader.i, { key: 'tuihui/18' }), false);
+        choose(g, reader, 'reject');
+        assert.equal(g.prompt.seat, next.i);
+        assert.equal(g.transit.cardId, 56);
+        assert.equal(g.view(next.i).transit.cardId, null);
+        assert.equal(g.transit.dir, 1);
+        assert.deepEqual(g.transit.interferenceSeats, [swapper.i]);
+        assert.deepEqual(g.view(next.i).luredSeats, [reader.i]);
+        assert.equal(g.prompt.options.find(o => o.key === 'tuihui/19').nextRecipient, sender.i);
+        choose(g, next, 'tuihui/19');
+        assert.deepEqual(sender.intel, [56]);
+        assert.deepEqual(reader.hand, [18]);
+        assert.ok(!g.events.some(e => e.as === '調虎離山'));
+    }
+});
+
+test('v96 a real swap triggers Jin once before the reader can pass on the replacement', () => {
+    const seats = botSeats(8);
+    for (const p of seats.slice(0, 4)) p.ai = false;
+    const g = new Match(seats, 53, 96, null);
+    const lineup = ['老金', '譯電員', '老鬼', '六姐', '大美女', '老槍', '黑玫瑰', '刀鋒'];
+    g.players.forEach((p, i) => g.setActiveHero(p, lineup[i]));
+    const [jin, reader, next, swapper] = g.players;
+    g.turn = jin.i;
+    jin.hand = [63];
+    swapper.hand = [56];
+    g.pile = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+    beginEffect(g, g.transmitIntel(jin, 63));
+    choose(g, reader, 'accept');
+    assert.match(g.view(swapper.i).options.find(o => o.key === 'swap/56').effect, /可查看後改為拒收/);
+    choose(g, swapper, 'swap/56');
+    assert.equal(g.prompt.seat, jin.i);
+    assert.equal(g.view(reader.i).transit.cardId, null, 'the new card remains hidden until 速譯');
+    choose(g, jin, next.i);
+    assert.deepEqual(next.hand, [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual(jin.hand, [6, 7, 8]);
+    assert.equal(g.view(reader.i).transit.cardId, 56);
+    for (const p of [jin, next]) {
+        const view = g.view(p.i);
+        assert.ok(!view.intelHistory.some(frame => frame.transit?.cardId === 56));
+        assert.equal(view.transit.cardId, null);
+        assert.equal(view.prompt, '');
+    }
+    choose(g, reader, 'reject');
+    assert.equal(g.prompt.seat, next.i);
+    assert.equal(g.view(next.i).transit.cardId, null);
+    choose(g, next, 'accept');
+    assert.deepEqual(next.intel, [56]);
+    assert.equal(g.events.filter(e => e.kind === 'skill' && e.skill === '棄卒保帥').length, 1);
+});
+
+test('v96 keeping the replacement resumes the contest without allowing another swap', () => {
+    const { g, reader, swapper, observer, send } = readerTable();
+    observer.hand = [28];
+    g.players[5].hand = [51];
+    send();
+    choose(g, reader, 'accept');
+    choose(g, swapper, 'swap/56');
+    choose(g, reader, 'accept');
+    assert.equal(g.phase, '爭奪');
+    assert.ok(!g.luredSeats.has(reader.i));
+    assert.equal(g.prompt.seat, observer.i);
+    choose(g, observer, 'intercept/28');
+    assert.deepEqual(observer.intel, [56]);
+    assert.deepEqual(reader.intel, []);
+    assert.equal(g.prompt, null);
+});
+
+test('v96 速譯 cannot revoke a self-swap, a forced receipt, or an ordinary v95 acceptance', () => {
+    for (const scenario of ['self', 'locked', 'intercepted', 'returned', 'legacy', 'ordinary']) {
+        const { g, reader, next, swapper, sender, send } = readerTable(scenario === 'legacy' ? 95 : 96);
+        if (scenario === 'locked') g.lockedSeats.add(reader.i);
+        if (scenario === 'self') {
+            reader.hand = swapper.hand;
+            swapper.hand = [];
+        }
+        if (scenario === 'intercepted') reader.hand = [28];
+        if (scenario === 'returned') {
+            g.turn = reader.i;
+            reader.hand = [3];
+            beginEffect(g, g.transmitIntel(reader, 3, sender.i));
+            choose(g, sender, 'reject');
+        } else {
+            send(3, ['intercepted', 'ordinary'].includes(scenario) ? next : reader);
+            if (scenario !== 'locked') choose(g, g.players[g.prompt.seat], 'accept');
+            if (scenario === 'intercepted') choose(g, reader, 'intercept/28');
+        }
+        choose(g, scenario === 'self' ? reader : swapper, 'swap/56');
+        assert.equal(g.prompt, null, scenario);
+        assert.deepEqual((scenario === 'ordinary' ? next : reader).intel, [56], scenario);
+        assert.equal(g.luredSeats.size, 0);
+    }
+});
+
+test('v96 replays the new reader decision and both parts of Jin’s draw', () => {
+    for (const hero of ['譯電員', '老金']) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, 1, 96, null);
+        assert.ok(g.move(0, { hero }));
+        const ready = () => g.prompt?.seat === 0 && (hero === '譯電員' ?
+            g.prompt.text.includes('你還要收下嗎') : g.prompt.text.startsWith('【棄卒保帥】') && g.bot().key !== 'pass');
+        for (let step = 0; step < 500 && g.prompt && !ready(); step++)
+            assert.ok(g.move(g.prompt.seat, g.bot()));
+        assert.ok(ready(), hero);
+        const pending = Match.replay(JSON.parse(JSON.stringify(g.record())));
+        assert.deepEqual(pending.view(0), g.view(0));
+        const decision = g.bot();
+        if (hero === '老金') assert.notEqual(decision.key, '0');
+        assert.ok(g.move(0, decision));
+        const replay = Match.replay(JSON.parse(JSON.stringify(g.record())));
+        assert.deepEqual(replay.view(0), g.view(0));
+        assert.equal(replay.rng, g.rng);
+    }
 });

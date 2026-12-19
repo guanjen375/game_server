@@ -1599,6 +1599,37 @@ async function checkAutomaticTranslation(page) {
         e.text.includes('僅你可見')), intel));
 }
 
+async function checkReconsiderSwap(page) {
+    for (const key of ['accept', 'reject']) {
+        const { sender, swap } = await page.evaluate(() => {
+            window.startSoloFixture();
+            game.choose({ hero: '譯電員' });
+            game.clearPlayback();
+            const g = game.match;
+            const [sender, other] = g.players.filter(p => p.ai && !['刀鋒', '怪盜九九', '老金', '致命香水'].includes(p.hero));
+            const direct = g.cards.find(c => c.name === '直達情報' && c.color === '藍').id;
+            const swap = g.cards.find(c => c.name === '調包' && c.color === '黑').id;
+            for (const p of g.players) p.hand = [];
+            g.turn = sender.i;
+            sender.hand = [direct];
+            other.hand = [swap];
+            g.driver = g.transmitIntel(sender, direct, 0);
+            g.resume();
+            if (!g.move(0, { key: 'accept' }) || !g.move(other.i, { key: 'swap/' + swap })) throw Error('未能調包');
+            game.refresh(g.view(0), true);
+            return { sender: sender.i, swap };
+        });
+        assert.match(await page.$eval('#decision', el => el.textContent), /【速譯】.*【調包】換入黑情報.*還要收下嗎/);
+        assert.match(await page.$eval('#transitPanel', el => el.innerText), /黑情報/);
+        assert.match(await page.$eval('#actions [data-choice="accept"]', el => el.textContent), /仍收下/);
+        assert.match(await page.$eval('#actions [data-choice="reject"]', el => el.textContent), /改為拒收.*發報者/);
+        await page.click('#actions [data-choice="' + key + '"]');
+        await page.waitForFunction(() => !game.running && !game.items.length);
+        const to = key === 'reject' ? sender : 0;
+        assert.deepEqual(await page.evaluate(i => game.view.players[i].intel, to), [swap]);
+    }
+}
+
 async function checkRoseUses(page) {
     await page.evaluate(() => {
         window.startSoloFixture();
@@ -1840,10 +1871,10 @@ async function checkJinRefill(page) {
         game.refresh(g.view(0), true);
     }, seat, action);
     const targets = () => page.$$eval('.seat.target', els => els.map(el => el.dataset.seat).sort());
-    assert.match(await page.$eval('#decision', el => el.textContent), /棄卒保帥.*【截獲】。可指定一人摸六張牌（可選自己），每人每輪限一次。/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /棄卒保帥.*【截獲】。指定另一人摸六張，你再摸三張。每人每輪限指定一次。/);
     assert.equal(await page.$('#actions [data-choice^="discard/"]'), null);
-    assert.deepEqual(await targets(), ['0', '1', '2', '4', '5', '6', '7'], 'a full hand cannot be named');
-    assert.match(await page.$eval('#self .seat.target', el => el.textContent), /可摸 5 張/);
+    assert.deepEqual(await targets(), ['1', '2', '4', '5', '6', '7'], 'a full hand cannot be named');
+    assert.equal(await page.$('#self .seat.target'), null);
     assert.match(await page.$eval('#rivals .seat.target[data-seat="1"]', el => el.textContent), /可摸 6 張/);
     assert.equal(await page.$eval('#actions [data-choice="pass"]', el => el.textContent), '不指定');
     await page.click('#rivals .seat.target[data-seat="1"]');
@@ -1852,28 +1883,29 @@ async function checkJinRefill(page) {
         kept: game.match.players[0].hand, filled: game.match.players[1].hand.length,
         named: game.view.events.findLast(e => e.kind === 'skill' && e.skill === '棄卒保帥')
     }));
-    assert.deepEqual(result.kept, [3, 4, 5], 'Jin draws nothing for naming another seat');
+    assert.deepEqual(result.kept, [3, 4, 5, 46, 47, 48], 'Jin draws three after the other seat draws six');
     assert.equal(result.filled, 7);
     assert.equal(result.named.target, 1);
-    assert.match(result.named.text, /^老金發動【棄卒保帥】，指定.*摸六張牌$/);
+    assert.match(result.named.text, /^老金發動【棄卒保帥】，指定.*摸六張牌，自己再摸三張牌$/);
     assert.equal(await page.$eval('#self .skill-spent', el => el.textContent), '已指定 1 人');
-    // A second interference on the same turn offers every seat but the one already named.
+    // A second interference on the same turn excludes Jin and the seat already named.
     await interfere(2, '調包');
-    assert.match(await page.$eval('#decision', el => el.textContent), /棄卒保帥.*【調包】。可指定一人/);
-    assert.deepEqual(await targets(), ['0', '2', '4', '5', '6', '7']);
+    assert.match(await page.$eval('#decision', el => el.textContent), /棄卒保帥.*【調包】。指定另一人/);
+    assert.deepEqual(await targets(), ['2', '4', '5', '6', '7']);
     await page.click('#actions [data-choice="pass"]');
     await page.waitForFunction(() => !game.view.prompt);
     assert.deepEqual(await page.evaluate(() => game.view.players[0].refilledSeats), [1]);
     await interfere(1, '退回');
-    await page.click('#self .seat.target');
+    assert.equal(await page.evaluate(() => game.match.players[0].hand.length), 6, 'no bonus on pass');
+    await page.click('#rivals .seat.target[data-seat="2"]');
     await page.waitForFunction(() => !game.showingEvent && game.view.players[0].handCount === 8);
     assert.equal(await page.$eval('#self .skill-spent', el => el.textContent), '已指定 2 人');
     await page.click('#self .seat-title');
     const skill = '#detail [data-skill-key="棄卒保帥"]';
-    assert.match(await page.$eval(skill, el => el.textContent), /^棄卒保帥（本輪已指定 1、2 號）自己回合發報每次受干擾，可讓一人摸六張牌。每人每輪限一次。$/);
+    assert.match(await page.$eval(skill, el => el.textContent), /^棄卒保帥（本輪已指定 2、3 號）自己回合發報受干擾，可讓另一人摸六張，自己再摸三張。每人每輪限指定一次。$/);
     await page.click(skill);
     await page.evaluate(() => game.detail(game.seat));
-    assert.match(await page.$eval(skill, el => el.textContent), /每次受他人干擾時，可指定一人（可選自己）摸六張牌。每名角色每輪限指定一次。$/);
+    assert.match(await page.$eval(skill, el => el.textContent), /每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次。略過時不摸牌。$/);
     await page.click('#detailDialog [data-close]');
     // Looking back shows the seats named at that point.
     assert.deepEqual(await page.evaluate(() => {
@@ -1884,7 +1916,7 @@ async function checkJinRefill(page) {
         return named;
     }), [1]);
     await interfere(2, '截獲');
-    assert.deepEqual(await targets(), ['2', '4', '5', '6', '7'], 'named seats stay out for the rest of this round');
+    assert.deepEqual(await targets(), ['4', '5', '6', '7'], 'named seats stay out for the rest of this round');
     await page.click('#actions [data-choice="pass"]');
     await page.waitForFunction(() => !game.view.prompt);
     // Jin's next turn starts a new round for the skill.
@@ -1892,11 +1924,12 @@ async function checkJinRefill(page) {
         const g = game.match;
         g.turnNo += 8;
         g.players[0].hand = [3];
+        g.players[2].hand.pop();
         g.driver = g.afterInterference(g.players[2], { sender: 0, holder: 1 }, '截獲');
         g.resume();
         game.refresh(g.view(0), true);
     });
-    assert.deepEqual(await targets(), ['0', '1', '2', '4', '5', '6', '7'], 'every seat that can draw may be named again');
+    assert.deepEqual(await targets(), ['1', '2', '4', '5', '6', '7'], 'every other seat that can draw may be named again');
     assert.equal(await page.$('#self .skill-spent'), null);
     await page.click('#actions [data-choice="pass"]');
 }
@@ -2566,7 +2599,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#drawSupportRules:not([hidden])', el => el.textContent), /手牌仍為零.*至少摸三張.*愛情.*摸一張.*摸兩張/);
         assert.match(await b.$eval('#roseDrawRule:not([hidden])', el => el.textContent), /每次發動額外摸一張/);
         assert.match(await b.$eval('#refillRules:not([hidden])', el => el.textContent),
-            /^老金在自己的回合傳出情報後，每次受他人干擾.*指定一人（可選自己）摸六張牌，也可略過。每名角色每輪只能被指定一次，下次輪到老金時重新計算/);
+            /^老金【棄卒保帥】.*每次受他人干擾.*指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次。略過時不摸牌。/);
         assert.ok(await b.$eval('#refillBonusRule', el => el.hidden));
         assert.match(await b.$eval('#perfumeRules:not([hidden])', el => el.textContent), /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*開局.*一輪.*調香.*摸 3 張.*摸 4 張/);
         assert.match(await b.$eval('#winRules', el => el.textContent), /打醬油 BOT 彼此不相認.*機密任務.*不公布.*牌局繼續.*阻止紅藍雙方.*只有紅、藍方能獲勝/);
@@ -2662,7 +2695,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['黑玫瑰', /血染玫瑰.*回合開始.*新增一張黑情報（進階），再摸一張牌.*每局最多三次/], ['怪盜九九', /傳出情報.*陽謀.*收到普通黑情報/],
             ['老鬼', /鬼手.*結算時發動【狙擊】/],
             ['禮服蒙面人', /英雄.*普通黑情報.*摸四張牌.*包含自己.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
-            ['老金', /棄卒保帥.*每次受他人干擾時，可指定一人（可選自己）摸六張牌。每名角色每輪限指定一次/],
+            ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
             ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張/],
             ['六姐', /探底.*試探.*退回.*私下查明.*略過摸牌或棄牌.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次/],
             ['職業殺手', /擊殺.*新增一張黑情報（進階）.*一次【愛情】或兩次【狙擊】/],
@@ -2686,7 +2719,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('[data-hero="譯電員"]');
         await expandDraftSkills(b, '譯電員');
         assert.doesNotMatch(await b.$eval('#draft', el => el.textContent), /打醬油|機密任務/);
-        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /私下查看.*每回合首次查看時.*至少兩張.*抽取他的一張手牌/);
+        assert.match(await b.$eval('#heroDetail', (el) => el.textContent), /私下查看.*主動收下後若被他人【調包】.*可改為拒收.*每回合首次查看時.*至少兩張.*抽取他的一張手牌/);
         await draft(b, '黑玫瑰');
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '平衡開局');
         assert.ok(await b.evaluate(() => {
@@ -2699,8 +2732,8 @@ async function checkCardFaces(frame, regularColumns) {
             return record.opening?.firstSeat === first && game.view.players.every(p => p.role) &&
                 JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
         }));
-        // Ordinary v95 deal with Perfume, a BOT 職業殺手 and one more faction-only rival below.
-        await b.evaluate(() => window.startSoloFixture(undefined, 1336));
+        // Ordinary v96 deal with Perfume, a BOT 職業殺手 and one more faction-only rival below.
+        await b.evaluate(() => window.startSoloFixture(undefined, 1987));
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.
@@ -2777,6 +2810,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkInterrogation(b);
         await checkMultiInterrogation(b);
         await checkAutomaticTranslation(b);
+        await checkReconsiderSwap(b);
         await checkRoseUses(b);
         await checkSniperUses(b);
         await checkProtectedSniper(b);

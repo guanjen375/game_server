@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 95;
+    const currentRulesVersion = 96;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -175,7 +175,7 @@
             this.handLimit = D.handLimitForVersion(rulesVersion);
             this.heroicDrawCount = rulesVersion >= 95 ? 2 : rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
             this.heroDrawCount = rulesVersion >= 88 ? 4 : rulesVersion >= 16 ? 3 : 2;
-            this.refillBonusCount = rulesVersion >= 95 ? 0 : rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
+            this.refillBonusCount = rulesVersion === 95 ? 0 : rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
             // From v95 Jin names a seat to draw this many cards, once per seat each round.
             this.refillDrawCount = rulesVersion >= 95 ? 6 : 0;
             this.perfumeDraws = D.perfumeDrawsForVersion(rulesVersion);
@@ -3216,7 +3216,8 @@
             // A face-up color is only the original. After acceptance, even the
             // sender can replace it. Use public hand counts and unaccounted copies.
             const tr = this.transit;
-            if (holder.hero === '偽造師' || this.intelCount(holder, '黑') !== 2 ||
+            if ((this.rulesVersion >= 96 && this.hasSkill(holder, '速譯')) ||
+                holder.hero === '偽造師' || this.intelCount(holder, '黑') !== 2 ||
                 (tr && D.contestRestriction('調包', tr, holder.i))) return;
             const unseen = this.unseenCards(holder);
             const rate = unseen.filter(c => c.name === '調包' && c.color === '黑').length / (unseen.length || 1);
@@ -3624,7 +3625,8 @@
                 // From v95 each outside action can pay six cards to a seat not yet named.
                 draws = Math.max(0, ...this.refillCandidates(sender, q => q.hand.length - Number(q === sender)).map(q =>
                     q === sender ? this.refillCount(space) :
-                    this.ally(sender, q) ? (2 * this.allyProb(sender, q) - 1) * this.refillCount(this.handSpace(q)) : 0));
+                    this.ally(sender, q) ? Math.min(space, this.refillBonusCount) +
+                        (2 * this.allyProb(sender, q) - 1) * this.refillCount(this.handSpace(q)) : 0));
                 if (!draws) return;
             } else for (const q of this.alivePlayers()) {
                 // Only the first outside action pays, including Jin's own bonus if he replenishes a teammate.
@@ -5061,21 +5063,31 @@
             return blindInterceptChance * risk;
         }
 
+        canReconsiderSwap(holder, swapper, tr) {
+            return this.rulesVersion >= 96 && holder.i !== swapper.i && this.hasSkill(holder, '速譯') &&
+                !tr.forced && !tr.intercepted && holder.i !== tr.sender && !this.lockedSeats.has(holder.i);
+        }
+
         swapValue(p, tr, id) {
             const sender = this.players[tr.sender], holder = this.players[tr.holder];
             const known = tr.faceUp || !!tr.publicColor || tr.knownTo.includes(p.i);
             const replacement = colors.indexOf(this.cards[id].color);
-            const pressure = this.rulesVersion >= 66 ? this.blackAttackPriority(p, holder) : 0;
+            // A voluntary reader can decline a black replacement. Do not count a
+            // guaranteed hit, and consider where it can go if the reader declines.
+            const canDecline = replacement === 2 && this.canReconsiderSwap(holder, p, tr);
+            const pressure = this.rulesVersion >= 66 && !canDecline ? this.blackAttackPriority(p, holder) : 0;
             const keepAttack = pressure && (known ? this.transitColor(tr, p.i) === '黑' : this.likelyBlackAttack(p, tr, holder, pressure));
             if (keepAttack) return -this.handKeepValue(p, id, true) - 2;
             const locked = this.lockedSeats.has(holder.i) ? holder : null;
             const winningGift = this.rulesVersion >= 47 && holder.i !== p.i && this.oneFromWin(holder, p.role, colors[replacement]);
+            const next = canDecline && this.routeAfter(sender, holder, tr.delivery, tr.dir, tr.visited)[0];
+            const onDecline = next && this.settledIntelValue(p, next, '黑', sender);
             const payoffs = role => {
                 // Preserving a possible win already on the table costs no card. Actively
                 // spending our winning color on a teammate read needs corroboration.
                 const before = colors.map(c => this.settledIntelValue(p, holder, c, sender, role, true));
                 const after = winningGift ? this.settledIntelValue(p, holder, colors[replacement], sender, role) : before[replacement];
-                return { before, after };
+                return { before, after: canDecline ? Math.min(after, onDecline) : after };
             };
             let gain = 0;
             const returning = this.originalDirectReturn(p, tr);
@@ -5303,7 +5315,8 @@
                     options.push(choice('shipo/' + id, '識破' + this.responseName(last), value - (copies[label] === 1 ? 5.2 : 3.5), { card: id }));
                 } else if (label === '調包' && receiving) {
                     const color = this.cards[id].color;
-                    const effect = D.swapEffect(this.visibleTransitCard(transit, p.i), transit.publicColor, color, holder.hero);
+                    const effect = D.swapEffect(this.visibleTransitCard(transit, p.i), transit.publicColor, color, holder.hero,
+                        this.canReconsiderSwap(holder, p, transit));
                     options.push(this.cardEffectChoice('swap/' + id, '調包，換入' + colorLabel(color), this.swapValue(p, transit, id), { card: id }, effect));
                 } else if (changesRecipient(label) && receiving) {
                     const impact = this.transitActionValue(p, p, label);
@@ -5536,7 +5549,7 @@
 
         refillCandidates(jin, handSize = q => q.hand.length) {
             const named = this.namedRefillSeats(jin);
-            return this.alivePlayers().filter(q => !named.includes(q.i) &&
+            return this.alivePlayers().filter(q => (this.rulesVersion < 96 || q.i !== jin.i) && !named.includes(q.i) &&
                 (this.hasSkill(q, '調香') || handSize(q) < this.handLimit));
         }
 
@@ -5571,10 +5584,14 @@
             const options = targets.map(q => {
                 const count = this.drawableCount(q, this.refillDrawCount);
                 return choice(q.i, q.hero + '（手牌 ' + q.hand.length + '，可摸 ' + count + ' 張）',
-                    this.refillTargetScore(actor, q) + (q.i === actor.i ? mission : 0), { target: q.i, targetHint: '可摸 ' + count + ' 張' });
+                    this.refillTargetScore(actor, q) + (this.rulesVersion >= 96 || q.i === actor.i ? mission : 0),
+                    { target: q.i, targetHint: '可摸 ' + count + ' 張' });
             });
             options.push(choice('pass', '不指定', 0));
-            const key = yield* this.ask(actor, '【棄卒保帥】' + reason + '。可指定一人摸六張牌（可選自己），每人每輪限一次。', options);
+            const prompt = this.rulesVersion >= 96 ?
+                '。指定另一人摸六張，你再摸三張。每人每輪限指定一次。' :
+                '。可指定一人摸六張牌（可選自己），每人每輪限一次。';
+            const key = yield* this.ask(actor, '【棄卒保帥】' + reason + prompt, options);
             if (!key || key === 'pass') return;
             const target = this.players[Number(key)], count = this.drawableCount(target, this.refillDrawCount);
             this.revealHero(actor, '棄卒保帥');
@@ -5586,9 +5603,11 @@
             actor.lastQizuTurn = this.turnNo;
             actor.usedQizu = true;
             this.noteMission(actor);
-            this.event('skill', actor, actor.hero + '發動【棄卒保帥】，指定' + (target.i === actor.i ? '自己' : target.hero) + '摸六張牌',
+            this.event('skill', actor, actor.hero + '發動【棄卒保帥】，指定' + (target.i === actor.i ? '自己' : target.hero) + '摸六張牌' +
+                (this.refillBonusCount ? '，自己再摸三張牌' : ''),
                 { skill: '棄卒保帥', target: target.i, targets: [target.i] });
             yield* this.drawCards(target, this.refillDrawCount);
+            if (this.refillBonusCount) yield* this.drawCards(actor, this.refillBonusCount);
         }
 
         *triggerQizu(actor, reason, interferer) {
@@ -7776,13 +7795,28 @@
             const discarded = this.cards[old];
             const printed = this.cards[discarded.printedId ?? old];
             const face = discarded.printedId == null ? '牌面' + printed.delivery : '原牌為' + printed.color + '色' + printed.delivery;
-            const effect = '原情報：' + D.originalIntelText(discarded) + '（' + face + '，公開棄置） → 換入暗牌（' + D.unknownColor + '），仍由' + holder.hero + '待收';
+            const reconsider = this.canReconsiderSwap(holder, p, tr);
+            const effect = '原情報：' + D.originalIntelText(discarded) + '（' + face + '，公開棄置） → 換入暗牌（' + D.unknownColor + '），' +
+                (reconsider ? holder.hero + '可查看後改為拒收' : '仍由' + holder.hero + '待收');
             const text = this.rulesVersion >= 7 ? p.hero + '使用【調包】。' + effect + '。' :
                 p.hero + '用【調包】換掉' + holder.hero + '面前的情報，原牌' + this.cardSummary(old) + '公開棄置，新牌蓋著待收';
             this.event('swap', p, text, { discarded: old, target: holder.i, as: '調包', ...(this.rulesVersion >= 7 ? { effect } : {}) });
             yield* this.afterInterference(p, tr, '調包');
-            // The replacement reaches the reader now. The next responder may intercept it.
+            // Give the reader a private decision before the next contest response.
+            if (reconsider) this.phase = '傳遞';
             yield* this.autoQuickDecrypt(holder, tr);
+            if (reconsider && this.transit === tr && !this.winner) {
+                const decision = yield* this.holderDecide(holder, this.players[tr.sender], tr.visited, true);
+                if (decision === 'rejected') {
+                    // Skip this seat like 調虎離山, even if 退回 later reverses
+                    // the route. The reader has not played an interference card.
+                    this.luredSeats.add(holder.i);
+                    return decision;
+                }
+                tr.informedClaim = holder.i;
+                this.phase = '爭奪';
+                this.event('acceptIntent', holder, holder.hero + '選擇收下換入的情報，繼續爭奪');
+            }
         }
 
         contestOrder(first) {
@@ -7835,7 +7869,7 @@
                     if (key === 'suyi') {
                         yield* this.quickDecrypt(p, tr);
                     } else if (label === '調包') {
-                        yield* this.swapIntel(p, opt.card, tr);
+                        if ((yield* this.swapIntel(p, opt.card, tr)) === 'rejected') return 'rejected';
                     } else if (opt.card != null) {
                         const target = this.players[opt.target];
                         const play = { actor: p, cardId: opt.card, label, target, blackId: opt.blackId, effect: opt.effect, nextRecipient: opt.nextRecipient };
@@ -8104,7 +8138,7 @@
             }
         }
 
-        *holderDecide(holder, sender, visited = new Set()) {
+        *holderDecide(holder, sender, visited = new Set(), reconsider = false) {
             const tr = this.transit;
             while (this.transit === tr && holder.alive && !this.winner) {
                 const seesCard = tr.faceUp || tr.knownTo.includes(holder.i);
@@ -8139,9 +8173,9 @@
                     }
                 }
                 if (this.rulesVersion >= 7) {
-                    opts.push(choice('accept', '收下（進入爭奪）', acceptScore));
+                    opts.push(choice('accept', reconsider ? '仍收下（繼續爭奪）' : '收下（進入爭奪）', acceptScore));
                     const next = route[0];
-                    opts.push(choice('reject', '拒收，' + recipientChange(holder, next, sender), rejectScore, { nextRecipient: next.i }));
+                    opts.push(choice('reject', (reconsider ? '改為拒收，' : '拒收，') + recipientChange(holder, next, sender), rejectScore, { nextRecipient: next.i }));
                 } else {
                     opts.push(choice('accept', knows ? '收下情報（已知：' + colorLabel(trueColor) + '）' : '收下情報', acceptScore));
                     opts.push(choice('reject', tr.delivery === '直達' ? '拒收（退回' + sender.hero + '）' : '拒收（傳給下一家）', rejectScore));
@@ -8149,7 +8183,7 @@
 
                 const returns = holder.hand.filter(id => this.cards[id].name === '退回' ||
                     (this.cards[id].name === '試探' && this.canExchangeProbe(holder)));
-                if (returns.length && !this.lockedSeats.has(holder.i) && (this.rulesVersion < 7 || tr.delivery !== '直達')) {
+                if (!reconsider && returns.length && !this.lockedSeats.has(holder.i) && (this.rulesVersion < 7 || tr.delivery !== '直達')) {
                     let reverseScore = rejectScore;
                     let effect, nextRecipient;
                     if (tr.delivery !== '直達') {
@@ -8174,7 +8208,8 @@
                     }
                 }
 
-                const hint = this.rulesVersion >= 7 ?
+                const hint = reconsider ? '【速譯】' + this.players[tr.swappedBy].hero + '用【調包】換入' + intelNature(trueColor) + '。你還要收下嗎？' :
+                    this.rulesVersion >= 7 ?
                     sender.hero + '傳來' + tr.delivery + '。' + (tr.publicColor ? (tr.blade ? '【亮劍】的己方顏色已公開。' : '【換日】已公開顏色。') : '') +
                         intelNature(trueColor) + '。' +
                         '你可以收下或拒收。選擇收下後，等一圈都略過才放進情報區。' :

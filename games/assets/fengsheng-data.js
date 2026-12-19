@@ -150,11 +150,37 @@
             線報員: factionWinRate(145, 360)
         }
     };
+    // v96 random drafts and one special pick per human-only table. See reports/fengsheng/v96-simulation.json.
+    const v96DraftProfile = {
+        ...v95DraftProfile, rulesVersion: 96, strengthMeasuredVersion: 96,
+        strength: {
+            刀鋒: factionWinRate(695, 1386),
+            致命香水: factionWinRate(754, 1708),
+            閃靈: factionWinRate(963, 1700),
+            譯電員: factionWinRate(647, 1408),
+            小馬哥: factionWinRate(785, 1407),
+            貝雷帽: factionWinRate(823, 1713),
+            怪盜九九: factionWinRate(659, 1420),
+            老槍: factionWinRate(692, 1412),
+            六姐: factionWinRate(639, 1444),
+            職業殺手: factionWinRate(1033, 1720),
+            情報處長: factionWinRate(689, 1360),
+            黑玫瑰: factionWinRate(886, 1709),
+            老金: factionWinRate(634, 1370),
+            禮服蒙面人: factionWinRate(631, 1418),
+            老鬼: factionWinRate(796, 1399),
+            大美女: factionWinRate(671, 1420),
+            攝影師: factionWinRate(123, 360),
+            偽造師: factionWinRate(237, 360),
+            線報員: factionWinRate(155, 360),
+            千面人: factionWinRate(190, 360)
+        }
+    };
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
-        v94DraftProfile, v95DraftProfile];
+        v94DraftProfile, v95DraftProfile, v96DraftProfile];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -1061,7 +1087,7 @@
     const perfumeDrawsForVersion = (version = Infinity) => version >= 95 ? v95PerfumeDraws : perfumeDraws;
     const advancedPlacementRule = '這種情報要用一次【愛情】或兩次【狙擊】才能燒毀。';
     const advancedAutoBurn = autoBurn + advancedBlack + '每兩次摸牌前才燒毀一張。';
-    const skills = {
+    const v95Skills = {
         ...v94Skills,
         狙擊: '自己的佈局或爭奪階段，或有人收下情報時，可燒毀任一人的一張情報。每局兩次。燒毀' + advancedBlack +
             '需消耗兩次，剛新增時只能燒毀該張。',
@@ -1078,7 +1104,12 @@
             ' 張。【截獲】【調虎離山】【調包】【退回】都算，干擾自己的情報或手牌已滿也計次。自己的回合開始時重置，開局到首次回合前也算一輪。',
         棄卒保帥: '自己回合傳出的情報每次受他人干擾時，可指定一人（可選自己）摸六張牌。每名角色每輪限指定一次。'
     };
-    delete skills.城府;
+    delete v95Skills.城府;
+    const skills = {
+        ...v95Skills,
+        棄卒保帥: '自己回合傳出的情報每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次。略過時不摸牌。',
+        速譯: '情報傳到你面前或在你面前被【調包】時，私下查看牌面。主動收下後若被他人【調包】，看完新牌可改為拒收，本回合傳遞時跳過你。每回合首次查看時，指定手牌至少兩張的其他角色，隨機抽取他的一張手牌。'
+    };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
     const handLimitLabel = limit => ({ 6: '六張', 8: '八張' })[limit];
@@ -1097,9 +1128,9 @@
         if (visibleCard) return intelNature(visibleCard.color) + '【' + (visibleCard.probeTitle || visibleCard.name) + '】';
         return intelNature(publicColor);
     }
-    function swapEffect(visibleCard, publicColor, replacementColor, recipient) {
+    function swapEffect(visibleCard, publicColor, replacementColor, recipient, canReconsider = false) {
         return '原情報：' + originalIntelText(visibleCard, publicColor) + ' → 換入你的' +
-            colorLabel(replacementColor) + '，仍由' + recipient + '待收';
+            colorLabel(replacementColor) + '，' + (canReconsider ? recipient + '可查看後改為拒收' : '仍由' + recipient + '待收');
     }
     function contestRestriction(action, tr, seat, holderLocked) {
         if (tr.interceptOnly && (action === '調虎離山' || action === '調包')) return '【密令】傳出的情報只能用【截獲】接手';
@@ -1172,7 +1203,7 @@
             version < 63 ? v62Skills : version < 72 ? v63Skills : version < 73 ? v72Skills : version < 74 ? v73Skills :
             version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills :
             version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : version < 89 ? v88Skills :
-            version < 94 ? v89Skills : version < 95 ? v94Skills : skills,
+            version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
