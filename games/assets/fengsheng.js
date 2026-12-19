@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 94;
+    const currentRulesVersion = 95;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -60,6 +60,7 @@
         '收件人從' + from.hero + '改為' + to.hero + (to.i === sender.i ? '（發報者）' : '');
     const cardSummary = (id, deck = D.facesForVersion(currentRulesVersion)) => {
         const c = deck[id];
+        if (c.advanced) return '【' + c.name + '】';
         return '【' + (c.probeTitle || c.name) + '】(' + colorLabel(c.color) + '·' + (c.placedBy || c.delivery) + ')';
     };
 
@@ -172,9 +173,12 @@
             if (rulesVersion >= 64) this.opening = opening;
             if (rulesVersion >= 65) this.openingStatus = openingStatus;
             this.handLimit = D.handLimitForVersion(rulesVersion);
-            this.heroicDrawCount = rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
+            this.heroicDrawCount = rulesVersion >= 95 ? 2 : rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
             this.heroDrawCount = rulesVersion >= 88 ? 4 : rulesVersion >= 16 ? 3 : 2;
-            this.refillBonusCount = rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
+            this.refillBonusCount = rulesVersion >= 95 ? 0 : rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
+            // From v95 Jin names a seat to draw this many cards, once per seat each round.
+            this.refillDrawCount = rulesVersion >= 95 ? 6 : 0;
+            this.perfumeDraws = D.perfumeDrawsForVersion(rulesVersion);
             this.interrogationDrawCount = rulesVersion >= 26 && rulesVersion < 46 ? 3 : 2;
             this.rng = this.seed || 1;
             let dealtRoles;
@@ -265,7 +269,7 @@
             const card = this.cards[id];
             const position = blacks.indexOf(id);
             if (position < 0) return this.cardSummary(id);
-            return '第 ' + (position + 1) + ' 張黑情報【' + (card.probeTitle || card.name) + '】（' + (card.placedBy || card.delivery) + '，共 ' + blacks.length + ' 張）';
+            return '第 ' + (position + 1) + ' 張黑情報【' + (card.advanced || card.probeTitle || card.name) + '】（' + (card.placedBy || card.delivery) + '，共 ' + blacks.length + ' 張）';
         }
 
         cardEffectChoice(key, legacyLabel, score, detail, effect) {
@@ -593,7 +597,7 @@
                 }
             } else if (detail.placing) {
                 const holder = this.players[detail.target], color = this.cards[detail.card].color;
-                text = text.replace(/[。！]$/u, '') + '。' + intelNature(color) + '，' +
+                text = text.replace(/[。！]$/u, '') + '。' + (this.cards[detail.card].advanced ? '' : intelNature(color) + '，') +
                     intelCountChange(holder.hero, this.receiptCount(holder, color, null, false, detail.card)) + '。';
             }
             this.events.push({
@@ -637,7 +641,9 @@
                     const usedTurnSkill = this.usedTurnSkill(p);
                     const collusionLeft = this.rulesVersion >= 88 && usedTurnSkill === '合謀' ? this.collusionLeft(p) : undefined;
                     const usedDisguise = p.originalHero && p.disguiseRound === this.roundNo || undefined;
+                    const named = this.namedRefillSeats(p);
                     if (prior && prior.alive === p.alive && prior.role === role && prior.lured === lured &&
+                        (prior.refilledSeats?.length || 0) === named.length &&
                         (!p.originalHero || (prior.hero === p.hero && prior.usedDisguise === usedDisguise)) &&
                         prior.usedLove === usedLove && prior.usedTurnSkill === usedTurnSkill && prior.collusionLeft === collusionLeft &&
                         prior.perfumeInterferences === p.perfumeInterferences &&
@@ -652,6 +658,7 @@
                         ...(usedLove ? { usedLove } : {}),
                         ...(usedTurnSkill ? { usedTurnSkill } : {}),
                         ...(collusionLeft != null ? { collusionLeft } : {}),
+                        ...(named.length ? { refilledSeats: named.slice() } : {}),
                         ...(p.perfumeInterferences != null ? { perfumeInterferences: p.perfumeInterferences } : {}),
                         ...(p.usedRoundSkill ? { usedRoundSkill: p.usedRoundSkill } : {}),
                         ...(p.usedRoundBurn ? { usedRoundBurn: p.usedRoundBurn } : {}),
@@ -2707,7 +2714,8 @@
                     return [rank(tr ? this.transitColor(tr, null) : null)];
                 } else if (action === '棄卒保帥') {
                     selected = this.refillTargetScore(model, target);
-                    best = Math.max(...this.alivePlayers().map(q => this.refillTargetScore(model, q)));
+                    best = this.refillDrawCount ? Math.max(0, ...this.refillCandidates(actor).map(q => this.refillTargetScore(model, q))) :
+                        Math.max(...this.alivePlayers().map(q => this.refillTargetScore(model, q)));
                 } else if (giving) {
                     selected = this.dispatchTargetScore(model, target);
                     best = Math.max(0, ...this.alivePlayers().filter(q => q.i !== actor.i && this.handSpace(q)).map(q => this.dispatchTargetScore(model, q)));
@@ -3609,11 +3617,17 @@
         }
 
         priceRefillOnSend(sender, outcomes, model, visible, winningSwap, values) {
-            // Only the first outside action pays. Price the best refill after the
-            // send, including Jin's own bonus if he replenishes a teammate.
+            // The send frees one of Jin's own slots before anyone can interfere.
             const space = Math.min(this.handLimit, this.handSpace(sender) + 1);
             let draws = space;
-            for (const q of this.alivePlayers()) {
+            if (this.refillDrawCount) {
+                // From v95 each outside action can pay six cards to a seat not yet named.
+                draws = Math.max(0, ...this.refillCandidates(sender, q => q.hand.length - Number(q === sender)).map(q =>
+                    q === sender ? this.refillCount(space) :
+                    this.ally(sender, q) ? (2 * this.allyProb(sender, q) - 1) * this.refillCount(this.handSpace(q)) : 0));
+                if (!draws) return;
+            } else for (const q of this.alivePlayers()) {
+                // Only the first outside action pays, including Jin's own bonus if he replenishes a teammate.
                 if (q === sender || !this.ally(sender, q)) continue;
                 draws = Math.max(draws, Math.min(space, this.refillBonusCount) +
                     (2 * this.allyProb(sender, q) - 1) * this.handSpace(q));
@@ -4276,8 +4290,13 @@
             return this.rulesVersion >= 49 && this.heroes[p.hero]?.skills.find(skill => blackReceiptSkills.has(skill));
         }
 
+        // 血染玫瑰 intel burns on every second draw. From v95 擊殺 places the same advanced intel.
+        burnsOnSecondDraw(card) {
+            return !!card.advanced || card.placedBy === '血染玫瑰';
+        }
+
         firstRoseIntel(p) {
-            return p.intel.find(id => this.cards[id].placedBy === '血染玫瑰');
+            return p.intel.find(id => this.burnsOnSecondDraw(this.cards[id]));
         }
 
         burnAtTurnStart(p) {
@@ -4290,17 +4309,17 @@
             const burn = id => {
                 if (!this.removeIntelCard(p, id, true, skill)) return;
                 if (id === rose) delete p.roseBurnPending;
-                const kind = id === rose ? '【血染玫瑰】置入的黑情報' : '黑情報';
-                this.event('burn', p, p.hero + '於回合開始以【' + skill + '】自動燒毀' + kind + '【' +
-                    this.cards[id].name + '】。', { skill, card: id, target: p.i });
+                const card = this.cards[id];
+                const kind = card.advanced ? card.name : (id === rose ? '【血染玫瑰】置入的黑情報' : '黑情報') + '【' + card.name + '】';
+                this.event('burn', p, p.hero + '於回合開始以【' + skill + '】自動燒毀' + kind + '。', { skill, card: id, target: p.i });
             };
             if (ordinary != null) burn(ordinary);
             if (rose == null) return;
             if (p.roseBurnPending) burn(rose);
             else {
                 p.roseBurnPending = true;
-                this.event('skillProgress', p, p.hero + '的【' + skill + '】已累計一次，下次摸牌前可燒一張玫瑰黑情報。',
-                    { skill, target: p.i });
+                this.event('skillProgress', p, p.hero + '的【' + skill + '】已累計一次，下次摸牌前可燒一張' +
+                    (this.cards[rose].advanced ? this.cards[rose].name : '玫瑰黑情報') + '。', { skill, target: p.i });
             }
         }
 
@@ -4308,7 +4327,7 @@
             const card = this.cards[id];
             if (skill === '狙擊' && card.sniperCost)
                 return this.hasSkill(actor, skill) && actor.sniperUsesLeft >= card.sniperCost;
-            return !card.protectedIntel || card.removableBy === skill || (this.rulesVersion >= 53 && card.placedBy === '血染玫瑰' &&
+            return !card.protectedIntel || card.removableBy === skill || (this.rulesVersion >= 53 && this.burnsOnSecondDraw(card) &&
                 !!owner?.roseBurnPending && owner.alive && this.turn === owner.i && this.phase === '摸牌' && this.turnBurnSkill(owner) === skill);
         }
 
@@ -4432,6 +4451,7 @@
                 p.usedOnce = {};
                 p.usedTurn = {};
                 p.usedQizu = false;
+                delete p.refilledSeats;
                 delete p.sniperUsesLeft;
                 delete p.roseUsesLeft;
                 delete p.perfumeInterferences;
@@ -4609,7 +4629,7 @@
             if (idx < 0 || !this.canRemoveIntel(id, skill, p, actor)) return false;
             p.intel.splice(idx, 1);
             if (this.rulesVersion >= 82 && p.hero === '大美女' && this.cards[id].color === '黑') this.noteMission(p);
-            if (p.roseBurnPending && this.cards[id].placedBy === '血染玫瑰' && this.firstRoseIntel(p) == null) delete p.roseBurnPending;
+            if (p.roseBurnPending && this.burnsOnSecondDraw(this.cards[id]) && this.firstRoseIntel(p) == null) delete p.roseBurnPending;
             if (toDiscard && !this.cards[id].marker) this.discard.push(this.cards[id].printedId ?? id);
             return true;
         }
@@ -4911,21 +4931,22 @@
             return this.refillBenefit(jin, jin, space, tr, handSize, Math.min(this.refillBonusCount, space));
         }
 
-        refillTargetScore(jin, target, space = this.handSpace(target), benefit = this.refillBenefit(jin, target, space),
-            bonus) {
+        refillTargetScore(jin, target, space = this.handSpace(target), benefit, bonus) {
+            const count = this.refillCount(space);
+            benefit ??= this.refillBenefit(jin, target, space, undefined, undefined, count);
             if (jin.i === target.i) return benefit + (this.rulesVersion >= 70 ? 0 : 0.1);
             const support = this.isBlocker(jin) ? -1 : 2 * this.allyProb(jin, target) - 1;
             // A mistaken refill can hand a rival their last contest card.
-            const risk = this.rulesVersion >= 68 ? this.rivalFinishChance(jin, target) * space : 0;
+            const risk = this.rulesVersion >= 68 ? this.rivalFinishChance(jin, target) * count : 0;
             return support * benefit - risk + (bonus ?? this.refillBonusValue(jin));
         }
 
         refillInterferenceValue(actor, sender, perfumeGain, tr, impact) {
             const beliefs = this.roleProbs(actor);
-            const candidates = this.alivePlayers();
             // Project the card spent on interference and the perfume draw, both resolved before the refill.
             const actorSpace = Math.min(this.handLimit, Math.max(0, this.handSpace(this.players[actor.i]) + 1 - perfumeGain));
             const handSize = q => q.i === actor.i ? this.handLimit - actorSpace : q.hand.length;
+            const candidates = this.refillDrawCount ? this.refillCandidates(sender, handSize) : this.alivePlayers();
             const spaces = candidates.map(q => q.i === actor.i ? actorSpace : this.handSpace(q));
             const utility = role => this.isBlocker(actor) ? -Number(role !== '打醬油') :
                 role === actor.role ? 1 : !this.soyTeam && role === soyRole ? 0 : -1;
@@ -4935,9 +4956,10 @@
                 if (!chance) continue;
                 const jin = this.assumedPlayer(sender, role);
                 const bonus = this.refillBonusValue(jin, tr, handSize);
-                let best = -Infinity, pick = 0, gain = 0;
+                // From v95 Jin may decline when only rivals are left to name.
+                let best = this.refillDrawCount ? 0 : -Infinity, pick = this.refillDrawCount ? -1 : 0, gain = 0;
                 for (const [i, q] of candidates.entries()) {
-                    const benefit = this.refillBenefit(jin, q, spaces[i], tr, handSize);
+                    const benefit = this.refillBenefit(jin, q, spaces[i], tr, handSize, this.refillCount(spaces[i]));
                     const score = this.refillTargetScore(jin, q, spaces[i], benefit, bonus);
                     if (score > best) {
                         best = score;
@@ -4945,6 +4967,7 @@
                         gain = benefit;
                     }
                 }
+                if (pick < 0) continue;
                 const target = candidates[pick];
                 const support = target.i === actor.i ? 1 : target.i === sender.i ? utility(role) :
                     this.factions.reduce((sum, r) => sum + beliefs[target.i][r] * utility(r), 0);
@@ -5503,13 +5526,33 @@
             if (p.lastPerfumeTurn === this.turnNo && this.hasSkill(p, '攻守兼備')) return '攻守兼備';
         }
 
+        // From v95 every interference can name a seat, but each seat only once
+        // per round. Jin has one turn per round, so the list restarts with it.
+        // The named seats are public, so projected seats may use them.
+        namedRefillSeats(jin) {
+            const p = this.players[jin.i];
+            return this.refillDrawCount && p.lastQizuTurn === this.turnNo && p.refilledSeats || [];
+        }
+
+        refillCandidates(jin, handSize = q => q.hand.length) {
+            const named = this.namedRefillSeats(jin);
+            return this.alivePlayers().filter(q => !named.includes(q.i) &&
+                (this.hasSkill(q, '調香') || handSize(q) < this.handLimit));
+        }
+
+        refillCount(space) {
+            return this.refillDrawCount ? Math.min(this.refillDrawCount, space) : space;
+        }
+
         canRefillOnInterference(sender) {
-            return this.hasSkill(sender, '棄卒保帥') && (this.rulesVersion < 46 ||
-                (sender.alive && this.turn === sender.i && sender.lastQizuTurn !== this.turnNo));
+            if (!this.hasSkill(sender, '棄卒保帥')) return false;
+            if (this.rulesVersion < 46) return true;
+            if (!sender.alive || this.turn !== sender.i) return false;
+            return this.rulesVersion >= 95 ? this.refillCandidates(sender).length > 0 : sender.lastQizuTurn !== this.turnNo;
         }
 
         canStealOnInterference(sender, interferer, handSize = interferer?.hand.length) {
-            return this.rulesVersion >= 88 && this.turn === sender.i && sender.lastQizuTurn === this.turnNo &&
+            return this.rulesVersion >= 88 && this.rulesVersion < 95 && this.turn === sender.i && sender.lastQizuTurn === this.turnNo &&
                 this.hasSkill(sender, '棄卒保帥') && this.handSpace(sender) > 0 &&
                 interferer?.alive && interferer.i !== sender.i && handSize > 0;
         }
@@ -5520,7 +5563,39 @@
                 this.refillTargetScore(actor, q), { target: q.i }));
         }
 
+        *nameRefillTarget(actor, reason) {
+            const targets = this.refillCandidates(actor);
+            if (!targets.length) return;
+            // An independent Jin completes his mission by using the skill once.
+            const mission = this.pursuingMission(actor) && !actor.usedQizu ? campProgressValue(true, 0) : 0;
+            const options = targets.map(q => {
+                const count = this.drawableCount(q, this.refillDrawCount);
+                return choice(q.i, q.hero + '（手牌 ' + q.hand.length + '，可摸 ' + count + ' 張）',
+                    this.refillTargetScore(actor, q) + (q.i === actor.i ? mission : 0), { target: q.i, targetHint: '可摸 ' + count + ' 張' });
+            });
+            options.push(choice('pass', '不指定', 0));
+            const key = yield* this.ask(actor, '【棄卒保帥】' + reason + '。可指定一人摸六張牌（可選自己），每人每輪限一次。', options);
+            if (!key || key === 'pass') return;
+            const target = this.players[Number(key)], count = this.drawableCount(target, this.refillDrawCount);
+            this.revealHero(actor, '棄卒保帥');
+            if (target.i !== actor.i && count > 0) {
+                if (actor.ai) this.observeSupport(actor, target, '棄卒保帥');
+                this.publicClues[actor.i].helpful[target.i] += 0.8 * count;
+            }
+            actor.refilledSeats = [...this.namedRefillSeats(actor), target.i];
+            actor.lastQizuTurn = this.turnNo;
+            actor.usedQizu = true;
+            this.noteMission(actor);
+            this.event('skill', actor, actor.hero + '發動【棄卒保帥】，指定' + (target.i === actor.i ? '自己' : target.hero) + '摸六張牌',
+                { skill: '棄卒保帥', target: target.i, targets: [target.i] });
+            yield* this.drawCards(target, this.refillDrawCount);
+        }
+
         *triggerQizu(actor, reason, interferer) {
+            if (this.rulesVersion >= 95) {
+                if (this.canRefillOnInterference(actor)) yield* this.nameRefillTarget(actor, reason);
+                return;
+            }
             if (this.rulesVersion >= 46) {
                 if (this.canStealOnInterference(actor, interferer)) {
                     const key = yield* this.ask(actor, '【棄卒保帥】' + reason + '干擾，可隨機抽取他的一張手牌。', [
@@ -5632,7 +5707,7 @@
         }
 
         perfumeDrawCount(actor) {
-            if (this.rulesVersion >= 78) return D.perfumeDraws.interference[this.players[actor.i].perfumeInterferences] ?? 0;
+            if (this.rulesVersion >= 78) return this.perfumeDraws.interference[this.players[actor.i].perfumeInterferences] ?? 0;
             if (this.rulesVersion >= 72) return this.players[actor.i].lastPerfumeTurn === this.turnNo ? 2 : 3;
             return this.rulesVersion >= 12 && this.rulesVersion < 18 ? 3 : 2;
         }
@@ -6036,7 +6111,7 @@
             const sentIntel = !!resolved || (this.rulesVersion >= 14 && dealtRandomly);
             const fromAnotherPlayer = sender && sender.i !== recipient.i;
             const fromOtherSend = fromAnotherPlayer && (this.rulesVersion < 12 || sentIntel);
-            const text = this.rulesVersion >= 7 ? recipient.hero + '收下' + intelNature(c.color) + '【' + c.name + '】。' +
+            const text = this.rulesVersion >= 7 ? recipient.hero + '收下' + (c.advanced ? c.name : intelNature(c.color) + '【' + c.name + '】') + '。' +
                 intelCountChange(recipient.hero, this.receiptCount(recipient, c.color, null, true, cardId)) + '。' : recipient.hero +
                     '獲得了' +
                     (sender && sender !== recipient ? sender.hero + '傳出的' : '') +
@@ -6297,18 +6372,27 @@
                         const urgency = this.rivalFinishChance(actor, q);
                         score -= reserve * ((isolated ? 0.5 : 0) * (1 - urgency) + removal);
                     }
+                    if (this.rulesVersion >= 95 && kill && score > 0 && q.hero !== '偽造師' && this.intelCount(q, '黑') < 2 &&
+                        this.turnBurnSkill(q)) {
+                        // A self-burner now clears one advanced black on every second draw.
+                        score *= q.roseBurnPending ? 0.25 : 0.6;
+                    }
                     return choice(q.i, q.hero, score, { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, markers[q.i][0]) });
                 });
                 // A second black is a concrete reason for 小馬哥 to use his available burn even on a quiet board.
                 const needsBurn = !kill && !rose && actor.alive && this.intelCount(actor, '黑') === 2 && this.canAutoBurnReceipt(actor);
                 const hold = this.rulesVersion >= 34 && !needsBurn && opts.every(o => o.score <= 0);
                 opts.push(choice('pass', '不置入黑情報', hold ? 1 : 0));
-                const prompt = rose ? '【血染玫瑰】選一名存活角色（可選自己），直接置入一張玫瑰黑情報' +
+                const prompt = rose && this.rulesVersion >= 95 ? '【血染玫瑰】選一人（可選自己），新增一張' + D.advancedBlack +
+                    '，再摸一張牌。本局剩 ' + actor.roseUsesLeft + ' 次。' :
+                    rose ? '【血染玫瑰】選一名存活角色（可選自己），直接置入一張玫瑰黑情報' +
                     (this.rulesVersion >= 72 ? '，再摸一張牌' : '') + '（本局剩 ' + actor.roseUsesLeft + ' 次）。' :
+                    kill && this.rulesVersion >= 95 ? '【擊殺】選一人' + (openingBotKill ? '' : '（可選自己）') + '，新增一張' + D.advancedBlack + '。' :
                     kill && this.rulesVersion >= 89 ? '【擊殺】選一人，在其情報區新增一張黑情報' + (openingBotKill ? '。' : '（可選自己）。') :
                     kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色' + (openingBotKill ? '' : '（可選自己）') + '，置入一張只有【愛情】能燒毀的黑情報。' :
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
+                    this.rulesVersion >= 95 && actor.alive ? '【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌。' :
                     this.rulesVersion >= 88 ? '【英雄本色】' + (actor.alive ? '' : '陣亡時仍可發動。') + '在他人情報區新增一張黑情報。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
                     this.rulesVersion >= 83 ? '【英雄本色】選另一名存活角色放一張黑情報，再摸一張牌。放黑不消耗手牌。' :
@@ -6328,8 +6412,8 @@
                 actor.usedTurn.血染玫瑰 = true;
                 this.revealHero(actor, skill);
             }
-            this.event('skill', actor, actor.hero + '以【' + skill + '】將黑情報置於' + target.hero + '面前' +
-                (rose ? '（本局剩 ' + actor.roseUsesLeft + ' 次）' : ''),
+            this.event('skill', actor, actor.hero + '以【' + skill + '】將' + (this.cards[id].advanced ? D.advancedBlack : '黑情報') +
+                '置於' + target.hero + '面前' + (rose ? '（本局剩 ' + actor.roseUsesLeft + ' 次）' : ''),
                 { skill, target: target.i, targets: [target.i], card: id, placing: true });
             if (this.heroicDrawCount && skill === '英雄本色' && actor.alive) yield* this.drawCards(actor, this.heroicDrawCount);
             if (this.rulesVersion >= 72 && rose) yield* this.drawCards(actor, 1);
@@ -6831,8 +6915,9 @@
             for (const actor of this.orderFrom(recipient.i)) {
                 if (!this.canRemoveIntel(card.id, '狙擊', recipient, actor)) continue;
                 const score = this.sniperCardBurnScore(actor, recipient, card.id, undefined, receipt);
-                const key = yield* this.ask(actor, recipient.hero + '的情報區新增了【' + (card.placedBy || card.name) +
-                    '】的黑情報。要消耗 ' + card.sniperCost + ' 次【狙擊】燒毀它嗎？', [
+                const added = card.advanced ? card.name : '【' + (card.placedBy || card.name) + '】的黑情報';
+                const key = yield* this.ask(actor, recipient.hero + '的情報區新增了' + added +
+                    '。要消耗 ' + card.sniperCost + ' 次【狙擊】燒毀它嗎？', [
                     choice('skill/狙擊', '【狙擊】燒毀這張黑情報（消耗 ' + card.sniperCost + ' 次）', score, { skill: '狙擊' }),
                     choice('pass', '略過，繼續結算', 0)
                 ]);
@@ -7172,7 +7257,7 @@
                     const card = this.cards[id];
                     return choice(
                         String(id),
-                        '燒毀【' + colorLabel(card.color) + '·' + (card.placedBy || card.name) + '】' +
+                        '燒毀【' + (card.advanced ? card.name : colorLabel(card.color) + '·' + (card.placedBy || card.name)) + '】' +
                             (card.sniperCost ? '（消耗 ' + card.sniperCost + ' 次）' : '') + (id === receipt?.card.id ? '（剛收下）' : ''),
                         this.sniperCardBurnScore(actor, target, id, undefined, receipt),
                         { card: id }
@@ -9153,6 +9238,7 @@
                         usedOnce: { ...p.usedOnce },
                         ...(usedTurnSkill ? { usedTurnSkill } : {}),
                         ...(this.rulesVersion >= 88 && usedTurnSkill === '合謀' ? { collusionLeft: this.collusionLeft(p) } : {}),
+                        ...(showHero && this.namedRefillSeats(p).length ? { refilledSeats: this.namedRefillSeats(p).slice() } : {}),
                         ...(showHero && p.perfumeInterferences != null ? { perfumeInterferences: p.perfumeInterferences } : {}),
                         ...(seat === this.turn && p.lastInterrogatedTurn === this.turnNo ? { interrogated: true } : {}),
                         ...(this.turn === p.i && p.usedTurn.愛情 ? { usedLove: true } : {}),

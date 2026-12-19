@@ -22,8 +22,9 @@
         return (roundNo ? '第 ' + roundNo + ' 輪 · ' : '') + '第 ' + turnNo + ' 回合';
     }
 
+    // Before v95 the two skills placed separately counted intel.
     function protectedSource(card) {
-        return card?.protectedIntel ? card.placedBy || card.name : null;
+        return card?.protectedIntel ? card.advanced || card.placedBy || card.name : null;
     }
 
     function protectedCounts(intel, cards) {
@@ -58,7 +59,7 @@
             const marked = Number(source === changed);
             const before = e.placing ? count : removal ? count + marked : count - marked;
             const after = e.placing ? count + marked : count;
-            return '【' + source + '】' + before + ' → ' + after;
+            return (source === D.advancedTag ? source + ' ' : '【' + source + '】') + before + ' → ' + after;
         });
         const breakdown = parts.length ? '，其中' + parts.join('、') : '';
         if (!removal) return breakdown ? action + breakdown + '。' : text;
@@ -204,7 +205,7 @@
 
     function skillStatus(p, name, version) {
         if (name === '易容' && p.usedDisguise) return '本輪已使用';
-        if (p.roseBurnPending && ['英雄', '英雄本色', '陽謀'].includes(name)) return '玫瑰黑 1/2';
+        if (p.roseBurnPending && ['英雄', '英雄本色', '陽謀'].includes(name)) return (version >= 95 ? '進階黑' : '玫瑰黑') + ' 1/2';
         if (p.usedRoundBurn === name) return '本輪自動燒毀已用';
         if (p.usedRoundSkill === name) return '本輪已使用';
         if (version === 60 && p.usedTurnSkill === name && name === '拷問') return '本回合補牌已用';
@@ -214,6 +215,8 @@
         }
         if (name === '攻守兼備' && p.usedTurnSkill === name) return '本回合後續每次摸 2 張';
         if (name === '合謀' && p.collusionLeft) return '本回合剩 ' + p.collusionLeft + ' 次';
+        if (version >= 95 && name === '棄卒保帥')
+            return p.refilledSeats?.length ? '本輪已指定 ' + p.refilledSeats.map(i => i + 1).sort((a, b) => a - b).join('、') + ' 號' : '';
         if (version >= 88 && name === '棄卒保帥' && p.usedTurnSkill === name)
             return p.handCount >= D.handLimit ? '已補牌，手牌已滿' : '再受干擾可抽牌';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
@@ -301,7 +304,18 @@
         偷天: '摸牌前可拿他人一張真情報，或燒自己一張普通黑情報。不能連續兩輪拿同一人的情報。',
         速譯: '私下查看收到或被調包的情報。每回合首次查看時，從手牌至少兩張的人手中隨機抽一張。'
     };
+    const v95Draws = D.perfumeDrawsForVersion(95);
+    const v95Summaries = {
+        狙擊: '每局兩次。燒毀一般情報消耗一次，' + D.advancedBlack + '消耗兩次。',
+        血染玫瑰: '回合開始時，可給任一人一張' + D.advancedBlack + '，再摸一張牌。每局三次。',
+        擊殺: '回合開始時，可給任一人一張' + D.advancedBlack + '。',
+        英雄本色: '收到普通黑情報時，可在他人情報區新增一張黑情報，再摸兩張牌。',
+        攻守兼備: '每輪前兩次成功干擾情報，依序摸 ' + v95Draws.interference[0] + ' 張、' + v95Draws.interference[1] +
+            ' 張。自己的回合開始時重置。',
+        棄卒保帥: '自己回合發報每次受干擾，可讓一人摸六張牌。每人每輪限一次。'
+    };
     function skillSummary(name, version) {
+        if (version >= 95 && v95Summaries[name]) return v95Summaries[name];
         if (version >= 94 && v94Summaries[name]) return v94Summaries[name];
         if (version >= 89 && name === '狙擊') return '每局兩次。燒毀一般情報消耗一次，【擊殺】或【血染玫瑰】的黑情報消耗兩次。';
         if (version >= 89 && name === '擊殺') return '回合開始時，可給任一人一張黑情報。可用【愛情】或兩次【狙擊】燒毀。';
@@ -313,7 +327,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -476,16 +490,18 @@
         const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
             version >= 12 && Object.keys(p.usedOnce || {}).find((name) => p.usedOnce[name]);
-        const refilled = version >= 88 && trackedSkill === '棄卒保帥';
-        const badge = p.roseBurnPending ? '玫瑰黑 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn, version) :
+        const refilled = version >= 88 && version < 95 && trackedSkill === '棄卒保帥';
+        const named = version >= 95 && p.refilledSeats?.length;
+        const badge = p.roseBurnPending ? (version >= 95 ? '進階黑' : '玫瑰黑') + ' 1/2' : p.usedRoundBurn ? skillStatus(p, p.usedRoundBurn, version) :
             p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
             p.collusionLeft != null ? (p.collusionLeft ? '合謀剩 ' + p.collusionLeft + ' 次' : '合謀已用完') :
+            named ? '已指定 ' + named + ' 人' :
             refilled ? (p.handCount >= D.handLimit ? '手牌已滿' : '可抽干擾者') :
             trackedSkill === '攻守兼備' ? '攻守兼備後續 2 張' :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, version) : p.concealed ? '潛伏' : '亮出';
         const available = p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ||
             p.collusionLeft > 0 || (refilled && p.handCount < D.handLimit);
-        return '<span class="stealth-pill' + (available ? ' skill-uses' : trackedSkill ? ' skill-spent' : '') +
+        return '<span class="stealth-pill' + (available ? ' skill-uses' : trackedSkill || named ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') + '">' + esc(badge) + '</span>';
     }
 
@@ -717,13 +733,22 @@
                 $('endDiscardRules').hidden = version < 11;
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
-                $('sniperRules').textContent = version >= 89 ? '閃靈的【狙擊】每局可用兩次。有人收下情報時，可在判定勝負或陣亡前出手。燒毀一般情報消耗一次，燒毀【擊殺】或【血染玫瑰】的黑情報消耗兩次。' :
+                const advanced = version >= 95;
+                $('sniperRules').textContent = version >= 89 ? '閃靈的【狙擊】每局可用兩次。有人收下情報時，可在判定勝負或陣亡前出手。燒毀一般情報消耗一次，燒毀' +
+                    (advanced ? D.advancedBlack : '【擊殺】或【血染玫瑰】的黑情報') + '消耗兩次。' :
                     version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或' + (version >= 43 ? '陣亡' : '瀕死') + '前出手。' + (version >= 49 ? '【擊殺】與【血染玫瑰】置入的黑情報直接結算。' : '【擊殺】置入的黑情報直接結算。') :
                     '閃靈的【狙擊】每局可用三次，座位會顯示剩餘次數。';
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
                 $('turnSkillRules').hidden = version < 88;
+                $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
+                    '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
+                $('advancedBlackRules').hidden = !advanced;
+                $('protectedReceiptRule').textContent = advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報';
+                $('rosePlacementRule').textContent = advanced ?
+                    '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張' + D.advancedBlack + '，每局最多三次。' :
+                    '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張玫瑰黑情報，每局最多三次。';
                 $('drawSupportRules').hidden = version < 94;
                 $('beretRules').textContent = version >= 94 ?
                     '貝雷帽摸牌前可用【妙手】從手牌至少兩張的其他角色手中隨機抽一張，再用【偷天】拿走他人一張真情報或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。' :
@@ -732,15 +757,20 @@
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59;
-                $('heroicDrawRule').textContent = version >= 88 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
+                $('heroicDrawRule').textContent = advanced ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌。因收黑陣亡時仍可新增，但不摸牌。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
+                    version >= 88 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
                     version >= 83 ? '小馬哥以【英雄本色】放黑後摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' :
                     version >= 63 ? '小馬哥以【英雄本色】放黑後摸三張牌。若已陣亡，仍可放黑。' :
                     version >= 61 ? '小馬哥以【英雄本色】放黑後摸兩張牌。若已陣亡，仍可放黑。' :
                     version >= 60 ? '小馬哥存活時，每次以【英雄本色】放黑就摸一張牌。一般發報傳黑不摸牌。' :
                     '小馬哥存活時，每次發報傳黑或以【英雄本色】放黑，都立即摸一張牌。';
-                $('roseBurnRules').textContent = version >= 53 ? D.roseTurnBurnRule : '';
+                $('roseBurnRules').textContent = advanced ? D.advancedTurnBurnRule : version >= 53 ? D.roseTurnBurnRule : '';
                 $('refillRules').hidden = version < 49;
-                $('roseDrawRule').hidden = $('refillBonusRule').hidden = $('perfumeRules').hidden = version < 72;
+                $('refillRule').textContent = advanced ?
+                    '老金在自己的回合傳出情報後，每次受他人干擾，都可用【棄卒保帥】指定一人（可選自己）摸六張牌，也可略過。每名角色每輪只能被指定一次，下次輪到老金時重新計算。手牌已滿的人不能指定。' :
+                    '老金傳出的情報首次受他人干擾時，以【棄卒保帥】指定一人（可選自己）將手牌補至八張。';
+                $('roseDrawRule').hidden = $('perfumeRules').hidden = version < 72;
+                $('refillBonusRule').hidden = version < 72 || advanced;
                 $('refillBonusRule').textContent = version >= 88 ?
                     '老金再摸三張牌。同回合第二次起，可隨機抽取當次干擾者一張手牌。' :
                     version >= 83 ?
@@ -749,7 +779,8 @@
                 $('perfumeRules').textContent = version >= 78 ?
                     '致命香水【攻守兼備】' + this.skillDescriptions.攻守兼備 + '【調香】' + this.skillDescriptions.調香 :
                     '每名玩家的回合內，致命香水首次發動【攻守兼備】摸三張牌，之後每次摸兩張。只有成功干擾情報才算發動。每次摸牌前都可以先用【調香】騰出空位。';
-                $('humanOnlyHeroes').textContent = version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
+                $('humanOnlyHeroes').textContent = advanced ? '四名特殊角色僅供真人選用。' :
+                    version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
                 if (version >= 55) $('humanOnlyHeroes').textContent += D.factionOnlyBotHeroes(version).join('、') + '限紅、藍陣營選用。';
                 $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
@@ -802,7 +833,7 @@
                         '潛伏補給、盤查潛伏只對潛伏戰線生效。軍情補給、盤查軍情只對軍情處生效。補給讓他摸一張牌，盤查由他自選棄一張手牌。' +
                         '只有你知道種類，陣營預測自動確認或排除該陣營。戰報只公開誰試探誰、摸一張、棄一張或沒有反應。' +
                         '陣營不符、打醬油、手滿不能摸或無牌可棄都顯示沒有反應。' +
-                        '【城府】【拷問】【隔牆有耳】不論是否符合條件都照常結算。【隔牆有耳】每次結算都摸一張牌。' +
+                        (advanced ? '' : '【城府】') + '【拷問】【隔牆有耳】不論是否符合條件都照常結算。【隔牆有耳】每次結算都摸一張牌。' +
                         '【重鑄】自己的佈局階段可直接棄掉一張【試探】並摸一張牌，不指定目標、不限次數。這不算使用牌，不觸發任何技能，不能用【退回】重鑄。'
                     : version >= 32
                     ? '【試探】' + D.actionDescriptionsForVersion(version).試探 + (version >= 54 ? '打醬油試探另一名打醬油時，對方摸一張。' : '任一方是打醬油時，目標也要棄牌。') +
@@ -825,7 +856,8 @@
                     : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'
                     : '角色累積 3 張黑情報即暴露陣亡，並公開身分。';
-                if (version >= 89) $('deathRules').textContent += '【擊殺】或【血染玫瑰】剛新增黑情報時，閃靈只能消耗兩次【狙擊】燒毀這一張。';
+                if (advanced) $('deathRules').textContent += D.advancedBlack + '剛新增時，閃靈只能消耗兩次【狙擊】燒毀這一張。';
+                else if (version >= 89) $('deathRules').textContent += '【擊殺】或【血染玫瑰】剛新增黑情報時，閃靈只能消耗兩次【狙擊】燒毀這一張。';
                 else if (version >= 53) $('deathRules').textContent += '【擊殺】或【血染玫瑰】置入第三黑時，收件人直接陣亡。只有【愛情】能燒毀【擊殺】情報。';
                 else if (version >= 49) $('deathRules').textContent += '【擊殺】與【血染玫瑰】置入的黑情報只有【愛情】能燒毀。若這是第三張，收件人直接陣亡。';
                 else if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
@@ -1469,7 +1501,7 @@
             return { ...p, ...state, hero, handCount, skills: state.skills ?? this.heroes[hero]?.skills ?? p.skills,
                 sniperUsesLeft: state.sniperUsesLeft, usedLove: state.usedLove, usedTurnSkill: state.usedTurnSkill,
                 perfumeInterferences: state.perfumeInterferences, collusionLeft: state.collusionLeft,
-                roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
+                refilledSeats: state.refilledSeats, roseUsesLeft: state.roseUsesLeft, usedRose: state.usedRose,
                 usedDisguise: state.usedDisguise, roseBurnPending: state.roseBurnPending,
                 usedRoundSkill: state.usedRoundSkill, usedRoundBurn: state.usedRoundBurn, role, probeResult, camp: D.camps[role] || null, counts };
         }
