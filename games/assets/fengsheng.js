@@ -42,8 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 102;
-    const unyieldingDrawCount = 2;
+    const currentRulesVersion = 103;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -176,6 +175,7 @@
             this.handLimit = D.handLimitForVersion(rulesVersion);
             // Older 英雄本色 pays on placement. 不屈 pays on receipt, independently of that choice.
             this.heroicDrawCount = rulesVersion >= 101 ? 0 : rulesVersion >= 95 ? 2 : rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
+            this.unyieldingDrawCount = rulesVersion >= 103 ? 3 : 2;
             this.heroDrawCount = rulesVersion >= 88 ? 4 : rulesVersion >= 16 ? 3 : 2;
             this.refillBonusCount = rulesVersion === 95 ? 0 : rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
             // From v95 Jin names a seat to draw this many cards, once per seat each round.
@@ -1410,9 +1410,11 @@
                     triggerChance = 1 - (1 - rate) ** hand;
                 } else if ((futureTurn || q === probe) && this.hasSkill(q, '陰謀')) {
                     take = 1;
-                    // Dispatch frees one slot. A second victim increases the
-                    // chance of being picked, never the count taken from us.
-                    if (this.rulesVersion >= 99 && room > (futureTurn ? this.drawPhaseCount(q) : 0)) victims = 2;
+                    // Dispatch frees one slot. With two slots, both cards can now come from us.
+                    if (this.rulesVersion >= 99 && room > (futureTurn ? this.drawPhaseCount(q) : 0)) {
+                        if (this.rulesVersion >= 103 && size >= 2) take = 2;
+                        else victims = 2;
+                    }
                 }
                 // 速譯 and 陽謀 can also trigger out of turn. Allow one recipient per send.
                 const exposure = triggerChance * Math.min(size, take) * (1 - this.contestCardRate) ** Math.max(0, i - 1);
@@ -1837,7 +1839,7 @@
         }
 
         maDraws(player, placed = true) {
-            if (this.hasSkill(player, '不屈')) return this.drawableCount(player, unyieldingDrawCount);
+            if (this.hasSkill(player, '不屈')) return this.drawableCount(player, this.unyieldingDrawCount);
             return placed ? this.drawableCount(player, this.heroicDrawCount) : 0;
         }
 
@@ -6052,23 +6054,36 @@
             });
         }
 
-        *stealFromPair(actor, options) {
-            // Decide on both victims before drawing either card. A BOT compares
-            // the value of the pair with passing, including a possible ally.
+        *chooseConspiracyTargets(actor, options) {
+            // Both selections precede the random draws. Reserve the first card
+            // when checking whether that same hand can supply the second.
+            const flexible = this.rulesVersion >= 103;
+            const secondChoices = first => options.filter(o => o.target !== first ||
+                (flexible && this.players[first].hand.length >= 2));
             const first = options.map(o => ({ ...o,
-                score: o.score + Math.max(...options.filter(other => other !== o).map(other => other.score))
+                score: o.score + Math.max(flexible ? 0 : -Infinity, ...secondChoices(o.target).map(other => other.score))
             }));
             first.push(choice('pass', '略過【陰謀】', 0.5));
+            const prompt = flexible ? '【陰謀】第一張要抽誰？可重複選同一人。' :
+                '【陰謀】選兩名不同的其他角色，各隨機抽一張手牌。請選第一人。';
             while (true) {
-                const key = yield* this.ask(actor, '【陰謀】選兩名不同的其他角色，各隨機抽一張手牌。請選第一人。', first,
-                    { harmfulTarget: true });
+                const key = yield* this.ask(actor, prompt, first, { harmfulTarget: true });
                 if (key == null || key === 'pass') return;
                 const a = this.players[Number(key)];
-                const second = options.filter(o => o.target !== a.i);
-                second.push(choice('cancel', '重選第一人', -Infinity));
-                const other = yield* this.ask(actor, '【陰謀】已選' + a.hero + '，請選第二人。', second, { harmfulTarget: true });
+                const second = secondChoices(a.i);
+                if (flexible) {
+                    const repeat = second.findIndex(o => o.target === a.i);
+                    if (repeat >= 0) second[repeat] = { ...second[repeat], targetHint: '再抽 1 張' };
+                    second.push(choice('one', '只抽一張', 0.5));
+                }
+                second.push(choice('cancel', flexible ? '重新選擇' : '重選第一人', -Infinity));
+                const next = flexible ? '【陰謀】已選' + a.hero + '，第二張要抽誰？' :
+                    '【陰謀】已選' + a.hero + '，請選第二人。';
+                const other = yield* this.ask(actor, next, second, { harmfulTarget: true });
                 if (other === 'cancel') continue;
                 if (other == null) return;
+                if (other === 'one' || other === key)
+                    return this.stealHandCards(actor, a, '陰謀', other === 'one' ? 1 : 2);
                 const b = this.players[Number(other)];
                 this.takeRandomHandCard(actor, a);
                 this.takeRandomHandCard(actor, b);
@@ -6087,8 +6102,9 @@
             if (repeatable) count = 1;
             const opts = this.handTheftOptions(actor, count, skillName);
             if (!opts.length) return;
-            if (this.rulesVersion >= 99 && skillName === '陰謀' && opts.length >= 2 && this.handSpace(actor) >= 2)
-                return yield* this.stealFromPair(actor, opts);
+            if (this.rulesVersion >= 99 && skillName === '陰謀' && this.handSpace(actor) >= 2 &&
+                (opts.length >= 2 || (this.rulesVersion >= 103 && this.players[opts[0].target].hand.length >= 2)))
+                return yield* this.chooseConspiracyTargets(actor, opts);
             if (repeatable) opts.push(choice('cancel', this.collusionLeft(actor) === 3 ? '取消發動' : '稍後再抽', 0));
             else if (active) opts.push(choice('cancel', '取消發動', -Infinity));
             else if (!mandatory) {
@@ -6379,7 +6395,7 @@
             // including 真偽莫辨 and advanced black, before the ordinary reactions.
             const lethal = this.intelCount(recipient, '黑') >= 3;
             if (!lethal && c.color === '黑' && this.hasSkill(recipient, '不屈'))
-                yield* this.drawForSkill(recipient, '不屈', unyieldingDrawCount);
+                yield* this.drawForSkill(recipient, '不屈', this.unyieldingDrawCount);
             if (c.protectedIntel) {
                 if (!protectedBurn) {
                     if (lethal) yield* this.handleDeath(recipient, sender, { protectedIntel: true });
@@ -8720,7 +8736,7 @@
             } else if (this.atMatchPoint(p, p.role)) score += 16;
             if (this.intelCount(p, '黑') >= 2) score -= 18;
             else if (this.hasSkill(p, '不屈'))
-                score += 4 * this.blackRate * Math.min(unyieldingDrawCount, this.handSpace(p) + 1);
+                score += 4 * this.blackRate * Math.min(this.unyieldingDrawCount, this.handSpace(p) + 1);
             for (const q of others) {
                 const ally = blocker ? 0 : odds[q.i][p.role];
                 if (ally && this.atMatchPoint(q, p.role)) score += 12 * ally;

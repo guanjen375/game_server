@@ -414,9 +414,11 @@
     };
     function skillSummary(name, version) {
         if (version >= 102 && name === '英雄本色') return '收普通黑時，可給另一人一張黑情報。';
-        if (version >= 102 && name === '不屈') return '收到黑情報時，摸兩張牌。';
+        if (version >= 103 && name === '不屈') return '收到黑情報時，摸三張牌。';
+        if (version === 102 && name === '不屈') return '收到黑情報時，摸兩張牌。';
         if (version === 101 && name === '英雄本色') return '收普通黑時，可給另一人一張黑情報。陣亡時仍可發動。';
         if (version === 101 && name === '義氣') return '佈局時限一次，指定一人摸兩張牌，可選自己。';
+        if (version >= 103 && name === '陰謀') return '傳出情報時，最多抽兩張手牌，可重複選同一人。';
         if (version >= 99 && name === '陰謀') return '傳出情報時，可選兩名不同的其他角色，各隨機抽一張手牌。';
         if (version >= 99 && name === '精明') return '摸牌階段多摸一張。一般摸三張，空手摸四張。';
         if (version >= 99 && name === '血染玫瑰') return '自己回合開始時限一次。給一人一張進階黑，不消耗手牌，也不額外摸牌。';
@@ -436,7 +438,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -1734,7 +1736,7 @@
                     const count = p.handCount < 2 ? 2 : 1;
                     return p.handCount >= this.handLimit && !p.skills.includes('調香') ? '手牌已滿' : '可摸 ' + count + ' 張';
                 }
-                if (v.rulesVersion >= 88 && /【(?:合謀|妙手|陰謀)】/.test(v.prompt)) return '隨機抽 1 張';
+                if (v.rulesVersion >= 88 && /【(?:合謀|妙手|陰謀)】/.test(v.prompt)) return targetChoice(p.i)?.targetHint || '隨機抽 1 張';
                 if (v.rulesVersion >= 74 && v.prompt?.startsWith('【合謀】'))
                     return '可抽 ' + Math.min(2, p.handCount, this.handLimit - ps[this.seat].handCount) + ' 張';
                 const hint = targetChoice(p.i)?.targetHint;

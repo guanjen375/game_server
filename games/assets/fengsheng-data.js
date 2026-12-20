@@ -207,7 +207,7 @@
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
-        ...[98, 99, 100, 101, 102].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
+        ...[98, 99, 100, 101, 102, 103].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -1198,11 +1198,16 @@
         英雄本色: '收到普通黑情報時，可在另一名存活角色面前新增一張黑情報。即使因此陣亡，仍可發動。' + advancedAutoBurn,
         義氣: '自己的佈局階段，可指定一名存活角色摸兩張牌（可選自己）。每回合限一次。'
     };
-    const skills = {
+    const v102Skills = {
         ...v99Skills,
         英雄本色: '收到普通黑情報時，可給另一名存活角色一張黑情報。陣亡時也可反擊。',
         不屈: '收到黑情報後若仍存活，摸兩張牌。',
         血染玫瑰: '自己回合開始時，可在自己或他人的情報區新增一張' + advancedBlack + '。每回合限一次，不消耗手牌，也不額外摸牌。' + perfumeBurnRule
+    };
+    const skills = {
+        ...v102Skills,
+        不屈: '收到黑情報後若仍存活，自動摸三張牌。',
+        陰謀: '傳出情報時，可從其他存活角色手中隨機抽取至多兩張牌。每張分別選人，可重複選同一人。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -1300,7 +1305,7 @@
             version < 75 ? v74Skills : version < 77 ? v75Skills : version < 78 ? v77Skills : version < 80 ? v78Skills :
             version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : version < 89 ? v88Skills :
             version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : version < 97 ? v96Skills : version < 98 ? v97Skills :
-            version < 99 ? v98Skills : version < 101 ? v99Skills : version === 101 ? v101Skills : skills,
+            version < 99 ? v98Skills : version < 101 ? v99Skills : version === 101 ? v101Skills : version === 102 ? v102Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
