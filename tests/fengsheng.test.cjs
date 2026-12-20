@@ -16809,8 +16809,8 @@ test('v100 the fifth black 調包 can replace a delivery and is only revealed to
     assert.equal(g.intelCount(reader, '黑'), 1);
 });
 
-test('v99 through v105 replays retain their own 調包 deck and shuffled card IDs', () => {
-    for (const version of [99, 100, 101, 102, 103, 104, 105]) {
+test('v99 through v106 replays retain their own 調包 deck and shuffled card IDs', () => {
+    for (const version of [99, 100, 101, 102, 103, 104, 105, 106]) {
         const g = new Match(botSeats(8), 24, version, null);
         for (let i = 0; i < 30 && g.prompt; i++) assert.ok(g.move(g.prompt.seat, g.bot()));
         const replay = Match.replay(g.record());
@@ -17406,4 +17406,148 @@ test('v105 愛情 protects the more useful of two remaining teammates even under
     flash.hand = [15, 16, 17, 18, 19];
     beginEffect(g, g.playLove(beauty));
     assert.equal(g.bot().key, String(flash.i));
+});
+
+test('v106 follows both reported 密電 through the contest from the original turn 3 and 19 positions', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const old = new Match(seats, 3343127858, 105, null, 'missing');
+    assert.ok(old.move(0, { showAllFactions: false }));
+    assert.ok(old.move(0, { hero: '老槍' }));
+    // Preserve the intervening v105 choices, including the original first
+    // receipt, to compare the second decision on exactly the same board.
+    const human = {
+        52: '2', 93: 'reject', 110: 'skill/合謀', 111: '7', 112: '7', 113: '7', 114: 'use/試探/218',
+        115: '3', 116: 'use/試探/73', 117: '6', 119: 'use/試探/217', 120: '4', 122: 'send/51',
+        123: '3', 130: 'swap/57', 178: 'accept', 196: '7', 200: 'reject', 211: 'reject',
+        246: 'intercept/29', 258: 'skill/合謀', 259: '7', 260: '7', 261: '7', 262: 'send/252',
+        263: '3', 306: 'swap/306', 308: 'lure/257/1'
+    };
+    for (let i = 2; i <= 324; i++) {
+        const seat = old.prompt.seat;
+        if (i === 34 || i === 324) {
+            assert.equal(old.bot().key, 'accept');
+            const g = Match.replay({ ...old.record(), rulesVersion: 106 });
+            const [, , , ma, chief, beauty] = g.players;
+            assert.equal(g.turnNo, i === 34 ? 3 : 19);
+            assert.equal(g.prompt.seat, beauty.i);
+            assert.equal(beauty.role, '打醬油');
+            assert.equal(g.transit.sender, ma.i);
+            assert.equal(g.transit.previousHolder, chief.i);
+            assert.equal(g.transitColor(g.transit, beauty.i), null);
+            assert.equal(g.bot().key, 'reject');
+            const id = g.transit.cardId;
+            const turn = g.turnNo;
+            for (let step = 0; g.turnNo === turn && step < 60; step++) assert.ok(g.move(g.prompt.seat, g.bot()));
+            assert.equal(g.turnNo, turn + 1);
+            assert.equal(g.intelCount(beauty, '黑'), 0);
+            assert.ok(ma.intel.includes(id));
+            if (i === 324) assert.equal(chief.alive, false);
+        }
+        assert.ok(old.move(seat, seat ? old.bot() : { key: human[i] || 'pass' }));
+    }
+});
+
+function futureReceiptTable(hero, version = 106) {
+    const g = supportTable(version, '老槍', '黑玫瑰', '刀鋒', '小馬哥', hero, '六姐', '老金', '情報處長');
+    const [red1, red2, , source, holder, next, other] = g.players;
+    g.turn = source.i;
+    source.hand = [11, 12, 13, 14];
+    g.transit = { sender: source.i, holder: holder.i, intended: holder.i, delivery: '密電',
+        cardId: 28, dir: 1, visited: new Set(), knownTo: [source.i], faceUp: false };
+    return { g, red1, red2, source, holder, next, other };
+}
+
+test('v106 weighs the color that would actually win downstream, keeping unknown cards hidden', () => {
+    for (const hero of ['大美女', '老鬼']) {
+        const decide = (intel, cardId, known) => {
+            const { g, source, holder, next } = futureReceiptTable(hero);
+            next.intel = intel;
+            g.lockedSeats.add(next.i);
+            g.transit.cardId = cardId;
+            if (known) g.transit.knownTo.push(holder.i);
+            // Hold the evidence fixed while varying the true face and the seat beyond us.
+            g.hiddenColorWeights = () => [0.31, 0.09, 0.60];
+            beginEffect(g, g.holderDecide(holder, source));
+            return { key: g.bot().key, scores: g.prompt.options.map(o => o.score) };
+        };
+        const ordinary = decide([], 28, false);
+        assert.equal(ordinary.key, 'reject');
+        assert.deepEqual(decide([], 26, false), ordinary);
+        assert.deepEqual(decide([], 27, false), ordinary);
+        assert.equal(decide([3, 4], 28, false).key, 'reject');
+        assert.equal(decide([0, 1], 28, false).key, 'accept');
+        assert.equal(decide([0, 1], 28, true).key, 'reject');
+        assert.equal(decide([], 26, true).key, 'accept');
+    }
+});
+
+test('v106 anticipates 英雄本色 on a return, including the last enemy and a dying shooter', () => {
+    for (const hero of ['大美女', '老鬼']) {
+        const decide = (last, lethal) => {
+            const { g, red1, red2, source, holder, next } = futureReceiptTable(hero);
+            next.intel = [0, 1, 8, 9];
+            if (last) red1.alive = red2.alive = false;
+            if (lethal) source.intel = [7, 10];
+            Object.assign(g.transit, { delivery: '直達', cardId: 6, directTarget: holder.i });
+            g.hiddenColorWeights = () => [0.31, 0.09, 0.60];
+            beginEffect(g, g.holderDecide(holder, source));
+            return g.bot().key;
+        };
+        assert.equal(decide(false, false), 'reject');
+        assert.equal(decide(true, false), 'accept');
+        assert.equal(decide(true, true), 'accept');
+    }
+});
+
+test('v106 prices a winning color with the chance of acceptance by the winning camp', () => {
+    const { g, source, holder, next, other } = futureReceiptTable('大美女');
+    next.intel = [0, 1];
+    g.publicClues[next.i].confirmed = g.publicClues[other.i].confirmed = null;
+    const odds = g.roleProbs(holder)[next.i];
+    assert.equal(odds.潛伏戰線, 0.5);
+    const outcomes = g.routeOutcomes(holder, source, '密電', [next, source], [next.i, source.i]);
+    const first = outcomes.at(-1);
+    assert.ok(first.chance[0] > odds.潛伏戰線 && first.chance[0] < 1);
+    // Half the deals put 六姐 on red. Every such 六姐 takes the third red.
+    // Acceptance in a blue deal can never end the game on red.
+    assert.equal(g.routeValues(holder, source, [first], 0, false, true)[0], -500);
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(outcomes.reduce((s, o) => s + o.chance[i], 0) - 1) < 1e-9);
+});
+
+test('v106 either camp can block a likely winner and pass a visible black on the same route', () => {
+    for (const seat of [5, 6]) {
+        const decide = (ready, known) => {
+            const { g, source } = futureReceiptTable('大美女');
+            const actor = g.players[seat], rival = g.players[seat === 5 ? 6 : 5];
+            const dir = seat === 5 ? 1 : -1;
+            if (ready) rival.intel = seat === 5 ? [3, 4] : [0, 1];
+            Object.assign(g.transit, { holder: actor.i, intended: actor.i, dir });
+            if (known) g.transit.knownTo.push(actor.i);
+            g.lockedSeats.add(rival.i);
+            g.hiddenColorWeights = () => seat === 5 ? [0.1, 0.6, 0.3] : [0.6, 0.1, 0.3];
+            beginEffect(g, g.holderDecide(actor, source));
+            return g.bot().key;
+        };
+        assert.equal(decide(false, false), 'reject');
+        assert.equal(decide(true, false), 'accept');
+        assert.equal(decide(true, true), 'reject');
+    }
+});
+
+test('v106 the black return estimate for 密電 depends on public alternatives and expires on replacement', () => {
+    const weight = (v, { intel = [], locked = false, swapped = false, size = 4 } = {}) => {
+        const { g, source, holder, next } = futureReceiptTable('大美女', v);
+        source.intel = intel;
+        source.hand = new Proxy(Array(size), { get(hand, key) {
+            assert.equal(key, 'length', 'the observer cannot inspect another hand');
+            return hand.length;
+        } });
+        if (swapped) g.transit.swappedBy = next.i;
+        return g.hiddenColorWeights(holder, source, '密電', locked ? next : null, holder)[2];
+    };
+    assert.ok(weight(106) > weight(105));
+    assert.ok(weight(106, { size: 5 }) > weight(106, { size: 2 }));
+    for (const options of [{ intel: [3, 4] }, { intel: [6, 7] }, { locked: true }, { swapped: true }])
+        assert.equal(weight(106, options), weight(105, options));
 });

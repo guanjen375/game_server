@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 105;
+    const currentRulesVersion = 106;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -153,6 +153,7 @@
                 return [delivery, colors.map((color) => group.filter((c) => c.color === color).length / group.length)];
             }));
             this.blackRate = deck.filter((c) => c.color === '黑').length / deck.length;
+            this.cipherRate = deck.filter(c => c.delivery === '密電').length / deck.length;
             this.blackDirectRate = deck.filter(c => c.color === '黑' && c.delivery === '直達').length / deck.length;
             this.massDealRate = deck.filter(c => c.name === '真偽莫辨').length / deck.length;
             this.decryptRate = deck.filter((c) => c.name === '破譯').length / deck.length;
@@ -1793,10 +1794,11 @@
             }
         }
 
-        independentAttackValue(viewer, target, givenRole, protectedIntel, directKill = false) {
+        independentAttackValue(viewer, target, givenRole, protectedIntel, directKill = false, projectHeroic = true) {
             const black = directKill ? 2 : this.intelCount(target, '黑');
             const odds = this.roleProbs(viewer)[target.i];
             const chance = role => givenRole ? Number(givenRole === role) : odds[role];
+            const shoots = !directKill && !protectedIntel && this.canUseReceiptSkill(target, '英雄本色');
             const progress = campRoles.reduce((sum, role) => sum + chance(role) *
                 (this.atMatchPoint(target, role) ? 1 : this.winningProgress(target, role) ? 0.2 : 0), 0);
             let value = progress * (black >= 2 ? 30 : 9);
@@ -1821,18 +1823,24 @@
                     const lead = this.campSurvivors(red) - this.campSurvivors(blue);
                     value += (chance(red) - chance(blue)) * lead * (black ? 6 : 3);
                 }
-                if (!protectedIntel && this.canUseReceiptSkill(target, '英雄本色'))
-                    value -= this.rulesVersion >= 83 ? 2 + this.maDraws(target) : 5;
-                else value -= this.maDraws(target, false);
+                if (!shoots) value -= this.maDraws(target, false);
+                else if (this.rulesVersion < 106) value -= this.rulesVersion >= 83 ? 2 + this.maDraws(target) : 5;
             }
-            return value * (1 - this.turnBurnDiscount(target, black, protectedIntel));
+            value *= 1 - this.turnBurnDiscount(target, black, protectedIntel);
+            // The burn can clear Ma's card, but cannot undo his shot. Predict one
+            // public target for each possible camp, including a shot on death.
+            if (this.rulesVersion >= 106 && projectHeroic && shoots) {
+                for (const role of campRoles) if (chance(role))
+                    value -= chance(role) * this.heroicImpactOnSoy(viewer, target, role, black >= 2);
+            }
+            return value;
         }
 
-        blockerIntelValue(viewer, recipient, color, givenRole, protectedIntel = false) {
+        blockerIntelValue(viewer, recipient, color, givenRole, protectedIntel = false, projectHeroic = true) {
             if (this.specialScoringColor(recipient, color)) return this.specialIntelValue(viewer, recipient, color, givenRole);
             if (this.rulesVersion >= 82) {
                 if (recipient.i === viewer.i) return this.independentReceiptValue(viewer, color, protectedIntel);
-                if (color === '黑') return this.independentAttackValue(viewer, recipient, givenRole, protectedIntel);
+                if (color === '黑') return this.independentAttackValue(viewer, recipient, givenRole, protectedIntel, false, projectHeroic);
                 const camp = campRoles[colors.indexOf(color)];
                 const chance = givenRole ? Number(givenRole === camp) : this.roleProbs(viewer)[recipient.i][camp];
                 const count = this.intelCount(recipient, color);
@@ -1882,7 +1890,9 @@
             const options = this.alivePlayers().filter(q => q.i !== player.i)
                 .map(q => ({ q, score: this.blackPlacementScore(shooter, q) }));
             const best = Math.max(0, ...options.map(o => o.score));
-            const draw = lethal ? 0 : 4 * this.maDraws(player, best > 0);
+            // An independent prices another seat's refill like the other
+            // draws in independentAttackValue. A shot can still end the game.
+            const draw = lethal ? 0 : (this.rulesVersion >= 106 ? 1 : 4) * this.maDraws(player, best > 0);
             if (!best) return draw;
             const likely = options.filter(o => o.score > 0 && o.score >= best - 0.15);
             // Stop after one placement even if 千面人 also has 英雄本色.
@@ -2046,7 +2056,13 @@
             if (this.rulesVersion >= 56 && !protectedIntel && blackBefore < 2) {
                 const capacity = this.blackSupportCapacity(target, blackBefore);
                 const distance = (target.i - this.turn + this.players.length) % this.players.length || this.players.length;
-                return capacity * (0.98 - 0.16 * distance / this.players.length);
+                const discount = capacity * (0.98 - 0.16 * distance / this.players.length);
+                // Spending next turn's 愛情 on this black also gives up its draw.
+                if (this.rulesVersion >= 106 && this.hasSkill(target, '愛情')) {
+                    const draw = 4 * this.drawableCount(this.players[target.i], 1);
+                    return discount * (1 - draw / this.blackIntelHarm(blackBefore, 0));
+                }
+                return discount;
             }
             // The first ordinary black can clear next turn. Another arriving first still brings death closer.
             if (blackBefore || protectedIntel || !this.turnBurnSkill(target)) return 0;
@@ -2056,7 +2072,7 @@
 
         blackReceiptValue(viewer, q, sender, givenRole, protectedIntel = false, { projectHeroic = true } = {}) {
             if (q.hero === '偽造師') return this.specialIntelValue(viewer, q, '黑', givenRole);
-            if (this.isBlocker(viewer)) return this.blockerIntelValue(viewer, q, '黑', givenRole, protectedIntel);
+            if (this.isBlocker(viewer)) return this.blockerIntelValue(viewer, q, '黑', givenRole, protectedIntel, projectHeroic);
             if (givenRole === soyRole && this.rulesVersion >= 15 && this.rulesVersion < 54) return this.rulesVersion >= 47 && !protectedIntel ?
                 this.independentBlackSkillValue(viewer, q) : 0;
             const before = this.intelCount(q, '黑');
@@ -3178,6 +3194,17 @@
                 tr.holder === tr.sender && tr.sender !== viewer.i && viewer.role !== soyRole;
         }
 
+        // Estimate the chance that a sender who profits from a black return
+        // could choose a black cipher, given that they held at least one cipher.
+        blackCipherPreference(sender, locked, size) {
+            const skill = this.turnBurnSkill(sender);
+            if (locked || !skill || !this.canUseReceiptSkill(sender, skill) || this.intelCount(sender, '黑') >= 2) return 0;
+            const n = Math.max(1, size);
+            const cipher = 1 - (1 - this.cipherRate) ** n;
+            const black = 1 - (1 - this.cipherRate * this.colorRates.密電[2]) ** n;
+            return black / cipher;
+        }
+
         // Keep color and the prospective recipient's role joint when pricing a swap.
         // A teammate who accepted after looking can be holding a safe blocking color.
         hiddenColorMass(viewer, sender, delivery, locked, directTarget, tr, recipient) {
@@ -3188,6 +3215,8 @@
             const avoidBlack = this.rulesVersion >= 104 && delivery === '直達' && !swapped && !tr?.blade &&
                 !tr?.faceUp && !tr?.publicColor && !tr?.interceptOnly ?
                 tr?.blackReturnDiscount ?? this.blackReturnDiscount(sender, tr?.lockedAtSend ?? locked) : 0;
+            const preferBlack = this.rulesVersion >= 106 && delivery === '密電' && !swapped && !tr?.faceUp && !tr?.publicColor ?
+                tr?.blackCipherPreference ?? this.blackCipherPreference(sender, tr?.lockedAtSend ?? locked, this.players[sender.i].hand.length) : 0;
             const inference = this.inferRoles(viewer);
             let cache, key;
             if (this.rulesVersion >= 25) {
@@ -3195,7 +3224,7 @@
                 cache = snapshots.get(inference);
                 if (!cache) snapshots.set(inference, cache = new Map());
                 key = [sender.i, sender.hand.length, delivery, target.i, !!locked, recipient?.i, tr?.cardId,
-                    tr?.swappedBy, tr?.blade, tr?.colorClues?.length, !!tr?.choiceEvidence?.policy, returned, avoidBlack].join('/');
+                    tr?.swappedBy, tr?.blade, tr?.colorClues?.length, !!tr?.choiceEvidence?.policy, returned, avoidBlack, preferBlack].join('/');
                 if (cache.has(key)) return cache.get(key);
             }
             const model = tr?.sendModel || [];
@@ -3210,7 +3239,7 @@
             const informed = tr?.choiceEvidence?.policy ? tr.choiceEvidence.rows[0].byRole : null;
             const readerSide = this.factions.indexOf(viewer.role);
             const discount = !swapped && tr?.addressDiscounts?.[readerSide]?.[viewer.i];
-            const winningReturn = avoidBlack && campRoles.map(role => this.atMatchPoint(sender, role));
+            const winningReturn = (avoidBlack || preferBlack) && campRoles.map(role => this.atMatchPoint(sender, role));
             let friendlyReturn;
             for (const { roles, ranks, weight } of inference.weighted) {
                 const own = ranks ? ranks[sender.i] : this.factions.indexOf(roles[sender.i]);
@@ -3250,6 +3279,10 @@
                     // A sender fishing for the winning return prefers that color.
                     const red = winningReturn[own] ? Number(own === 0) : weights[0] / trueMass;
                     weights = [weights[0] + shift * red, weights[1] + shift * (1 - red), weights[2] - shift];
+                }
+                if (preferBlack > weights[2] && !winningReturn[own]) {
+                    const keep = (1 - preferBlack) / (weights[0] + weights[1]);
+                    weights = [weights[0] * keep, weights[1] * keep, preferBlack];
                 }
                 if (cache) {
                     for (let i = 0; i < colors.length; i++) {
@@ -3301,16 +3334,29 @@
             return weights.map((w) => w / total);
         }
 
+        decisiveReceipt(player, color) {
+            if (campRoles.some(role => this.oneFromWin(player, role, color))) return true;
+            if (color !== '黑' || player.hero === '偽造師') return false;
+            if (this.intelCount(player, '黑') >= 2) return true;
+            return this.canUseReceiptSkill(player, '英雄本色') && this.players.some(q =>
+                q.i !== player.i && q.alive && q.hero !== '偽造師' && this.intelCount(q, '黑') >= 2);
+        }
+
         routeValues(viewer, sender, outcomes, extraSteps = 0, knowsColor = true, settled = false) {
             const values = [0, 0, 0];
-            for (const [index, { player, chance }] of outcomes.entries()) {
+            for (const [index, { player, chance, readBy, receiptRoles }] of outcomes.entries()) {
                 // A longer route delays a delivery, but cannot discount a deciding receipt.
                 const discount = settled ? 1 : 0.9 ** (outcomes.length - 1 - index + extraSteps);
                 for (let i = 0; i < colors.length; i++) {
                     if (!chance[i]) continue;
-                    const value = settled ? this.settledIntelValue(viewer, player, colors[i], sender) :
-                        this.recipientOutcomeValue(viewer, player, colors[i], sender);
-                    values[i] += discount * chance[i] * value;
+                    const score = role => settled ? this.settledIntelValue(viewer, player, colors[i], sender, role) :
+                        this.recipientOutcomeValue(viewer, player, colors[i], sender, role);
+                    // Only the observer who predicted the choices can use these
+                    // odds. Other seats in the backward pass have their own reads.
+                    const branches = readBy === viewer.i && receiptRoles?.[i];
+                    const value = branches ? branches.reduce((sum, p, j) => p ? sum + p * score(this.factions[j]) : sum, 0) : score();
+                    const decisive = this.rulesVersion >= 106 && !settled && this.decisiveReceipt(player, colors[i]);
+                    values[i] += (decisive ? 1 : discount) * chance[i] * value;
                 }
             }
             return knowsColor ? this.knownRouteValues(viewer, sender, outcomes, values, settled) : values;
@@ -3599,6 +3645,15 @@
                 const fixedChoice = Math.max(meanValue(prior, take), meanValue(prior, pass));
                 inspect = Math.max(blindTake, blindPass) + (inspect - fixedChoice);
             }
+            if (this.rulesVersion >= 106 && privateInspection && this.isBlocker(holder) && take[2] < 0 && prior[2]) {
+                // Waiting keeps the option to collect a known mission color.
+                // Only the excess chance of progress over a bad receipt justifies
+                // gambling on that private goal. Blocking the route still counts
+                // in full, and a decrypt keeps its informed value above.
+                const progress = prior.reduce((sum, p, i) => sum + (take[i] > 0 ? p : 0), 0);
+                const gain = meanValue(prior, take.map(v => Math.max(0, v)));
+                if (progress) blindTake -= gain * Math.min(1, (1 - progress) / progress);
+            }
             if (this.rulesVersion >= 69 && privateInspection && holder.i !== sender.i && take[2] < 0) {
                 const stakes = Math.max(...take, this.blackIntelHarm(2, 2) + campProgressValue(true, 2));
                 blindTake -= this.blindEliminationCost(holder, prior, outcomes, stakes);
@@ -3625,6 +3680,8 @@
             for (let j = end - 1; j >= 0; j--) {
                 const q = route[j];
                 const chance = [0, 0, 0];
+                const uncertain = this.rulesVersion >= 106 && this.factions.filter(r => beliefs[q.i][r]).length > 1;
+                const receiptRoles = uncertain ? colors.map(() => this.factions.map(() => 0)) : null;
                 const bounce = [0, 0, 0];
                 const returnRate = this.returnRate + (this.canExchangeProbe(q) ? this.probeRate : 0);
                 const canReturn = sendingCipher && j === 0 ? 1 - (1 - returnRate) ** q.hand.length : 0;
@@ -3660,14 +3717,23 @@
                         const informed = takeChance(policy.take[i] - policy.pass[i]);
                         const informedReturn = canReturn && canReturn * takeChance(reverse[i] - 3 - Math.max(policy.take[i], policy.pass[i]));
                         bounce[i] += prob * (inspect * informedReturn + (1 - inspect) * blindReturn);
-                        chance[i] += prob * (inspect * informed * (1 - informedReturn) + (1 - inspect) * blind * (1 - blindReturn));
+                        const took = prob * (inspect * informed * (1 - informedReturn) + (1 - inspect) * blind * (1 - blindReturn));
+                        chance[i] += took;
+                        if (receiptRoles) receiptRoles[i][this.factions.indexOf(role)] = took;
                     }
                 }
                 for (const later of outcomes) {
                     for (let i = 0; i < colors.length; i++) later.chance[i] *= 1 - chance[i] - bounce[i];
                 }
                 for (let i = 0; i < colors.length; i++) outcomes[0].chance[i] += bounce[i];
-                outcomes.push({ player: q, chance });
+                // P(camp | accepted this color). Subsequent changes to reach
+                // scale every camp equally, including bounces to the sender.
+                const outcome = { player: q, chance };
+                if (receiptRoles) {
+                    outcome.readBy = viewer.i;
+                    outcome.receiptRoles = receiptRoles.map((row, i) => chance[i] ? normalize(row) : null);
+                }
+                outcomes.push(outcome);
             }
             if (sendingCipher && outcomes[0].chance[2] < 1) {
                 // Accepted ciphers can still be moved in the contest. Back off a low
@@ -8498,6 +8564,8 @@
                 // Snapshot the public alternatives before 陰謀, 合謀 or any contest draws.
                 if (this.rulesVersion >= 104 && delivery === '直達')
                     tr.blackReturnDiscount = this.blackReturnDiscount(sender, tr.lockedAtSend);
+                if (this.rulesVersion >= 106 && delivery === '密電')
+                    tr.blackCipherPreference = this.blackCipherPreference(sender, tr.lockedAtSend, sender.hand.length + 1);
                 tr.colorClues = [];
                 tr.sendModel = this.factions.flatMap((role, own) => [true, false].map((ally) =>
                     normalize(this.sendColorWeights(sender, target, this.colorRates[delivery], own, ally, tr.lockedAtSend, delivery, sender.hand.length + 1))));
