@@ -188,12 +188,99 @@
         return v.turn.includes(seat) ? '這張牌不符合目前的選擇' : '等候輪到你出牌';
     }
 
-    function agentArt(h) {
+    function agentArt(h, preview = false) {
         if (!h) return '';
-        if (h.special) return '--atlas:var(--role-back-art);--atlas-size:cover;--ax:50%;--ay:50%';
+        const source = h.special ? 'var(--role-back-art)' : 'var(--agent-portraits)';
+        const atlas = '--atlas:' + (preview ? source : 'var(--portrait-' + h.i + ',' + source + ')') + ';';
+        if (h.special) return atlas + '--atlas-size:cover;--ax:50%;--ay:50%';
         const x = ((h.i % 4) * 100) / 3;
         const y = (Math.floor(h.i / 4) * 100) / 3;
-        return '--ax:' + x + '%;--ay:' + y + '%';
+        return atlas + '--ax:' + x + '%;--ay:' + y + '%';
+    }
+
+    // Store by character, independent of seat, match and version. The gallery
+    // always previews its own eight styles, even when a portrait is pinned.
+    function setupArtPicker() {
+        const root = document.documentElement;
+        const baseKey = 'fengsheng-art-style', heroKey = 'fengsheng-art-hero:';
+        const target = $('artTarget'), follow = $('artFollow');
+        const styles = new Map();
+        for (const radio of document.querySelectorAll('#artDialog input[name="fengsheng-art"]')) {
+            const label = radio.labels[0];
+            styles.set(radio.value, { radio, label, name: label.textContent.trim(), preview: label.querySelector('.agent-portrait') });
+        }
+        const options = new Map();
+        for (const hero of D.agents) {
+            const option = new Option(hero.name, hero.name);
+            $(hero.special ? 'artSpecial' : 'artAgents').append(option);
+            options.set(hero.name, option);
+        }
+        let base = 'standard';
+        const pinned = new Map();
+
+        function refresh() {
+            const hero = D.heroes[target.value];
+            const custom = pinned.get(target.value);
+            const selected = styles.get(custom || base);
+            const preview = agentArt(hero || D.agents[0], true);
+            for (const style of styles.values()) style.preview.style.cssText = preview;
+            selected.radio.checked = true;
+            follow.hidden = !hero;
+            follow.disabled = !custom;
+            $('artName').textContent = pinned.size ? '自訂 ' + pinned.size + ' 人' : styles.get(base).name;
+            $('artNote').textContent = hero ?
+                hero.name + (hero.special ? '的牌背' : '') + (custom ? '固定使用' : '跟隨整體畫風') + '「' + selected.name + '」。' :
+                (pinned.size ? '已自訂的 ' + pinned.size + ' 名角色會保留各自的畫風。' : '選擇角色可單獨設定畫風。整體畫風也會套用到牌面和桌布。');
+        }
+
+        function setPortrait(hero, value) {
+            const property = '--portrait-' + hero.i;
+            const style = styles.get(value);
+            if (style) {
+                pinned.set(hero.name, value);
+                const sheet = hero.special ? '--role-back-art' : '--agent-portraits';
+                root.style.setProperty(property, getComputedStyle(style.label).getPropertyValue(sheet));
+            } else {
+                pinned.delete(hero.name);
+                root.style.removeProperty(property);
+            }
+            options.get(hero.name).text = hero.name + (style ? ' ✓' : '');
+        }
+
+        function restore() {
+            try {
+                const saved = localStorage.getItem(baseKey);
+                base = styles.has(saved) ? saved : 'standard';
+                for (const hero of D.agents) setPortrait(hero, localStorage.getItem(heroKey + hero.name));
+            } catch { /* Preferences can still be changed in this tab. */ }
+            root.dataset.fengshengArt = base;
+            refresh();
+        }
+
+        function choose(value) {
+            const hero = D.heroes[target.value];
+            if (hero) setPortrait(hero, value);
+            else root.dataset.fengshengArt = base = value;
+            const key = hero ? heroKey + hero.name : baseKey;
+            try {
+                if (value) localStorage.setItem(key, value);
+                else localStorage.removeItem(key);
+            } catch { /* Storage is optional. */ }
+            refresh();
+        }
+        target.onchange = refresh;
+        follow.onclick = () => choose(null);
+        // Clicking the inherited choice also pins it across later base changes.
+        for (const [value, style] of styles) style.radio.onclick = () => choose(value);
+        window.addEventListener('storage', e => {
+            if (e.key === null || e.key === baseKey || e.key.startsWith(heroKey)) restore();
+        });
+        window.addEventListener('pageshow', e => { if (e.persisted) restore(); });
+        restore();
+        return name => {
+            target.value = name || '';
+            refresh();
+        };
     }
 
     function roleBadge(role, fallback = '未知身分') {
@@ -326,6 +413,10 @@
         速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
     };
     function skillSummary(name, version) {
+        if (version >= 102 && name === '英雄本色') return '收普通黑時，可給另一人一張黑情報。';
+        if (version >= 102 && name === '不屈') return '收到黑情報時，摸兩張牌。';
+        if (version === 101 && name === '英雄本色') return '收普通黑時，可給另一人一張黑情報。陣亡時仍可發動。';
+        if (version === 101 && name === '義氣') return '佈局時限一次，指定一人摸兩張牌，可選自己。';
         if (version >= 99 && name === '陰謀') return '傳出情報時，可選兩名不同的其他角色，各隨機抽一張手牌。';
         if (version >= 99 && name === '精明') return '摸牌階段多摸一張。一般摸三張，空手摸四張。';
         if (version >= 99 && name === '血染玫瑰') return '自己回合開始時限一次。給一人一張進階黑，不消耗手牌，也不額外摸牌。';
@@ -345,7 +436,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -800,7 +891,7 @@
                 $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
                     '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
                 $('advancedBlackRules').hidden = !advanced;
-                $('advancedBlackSource').textContent = version >= 98 ?
+                $('advancedBlackSource').textContent = version >= 102 ? '【血染玫瑰】放置的黑情報（進階）可觸發【不屈】。' : version >= 98 ?
                     '【血染玫瑰】放置的黑情報（進階）即使是第三黑，也不觸發收黑技能。' :
                     '職業殺手的【擊殺】和黑玫瑰的【血染玫瑰】新增的都是黑情報（進階）。';
                 $('scentBurnRule').hidden = version < 97;
@@ -818,7 +909,11 @@
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59;
-                $('heroicDrawRule').textContent = advanced ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌。因收黑陣亡時仍可新增，但不摸牌。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
+                $('heroicDrawRule').textContent = version >= 102 ? '小馬哥【英雄本色】' + this.skillDescriptions.英雄本色 + '【不屈】' + this.skillDescriptions.不屈 +
+                    '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
+                    version === 101 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。自己的佈局階段可用一次【義氣】，指定一人摸兩張牌（可選自己）。' +
+                    '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
+                    advanced ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌。因收黑陣亡時仍可新增，但不摸牌。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
                     version >= 88 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
                     version >= 83 ? '小馬哥以【英雄本色】放黑後摸一張牌。放黑不消耗手牌。若因收黑陣亡，仍可放黑，但不摸牌。' :
                     version >= 63 ? '小馬哥以【英雄本色】放黑後摸三張牌。若已陣亡，仍可放黑。' :
@@ -933,7 +1028,8 @@
                 $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors(deck) +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
                     (version >= 73 ? '【調包】共 ' + swaps.length + ' 張（' + colors(swaps) + '）。' : '') +
-                    (version >= 94 ? '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。' + D.actionDescriptionsForVersion(version).真偽莫辨 : '') +
+                    (version >= 94 ? (version >= 101 ? '【真偽莫辨】共 2 張，紅、藍各 1 張。' : '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。') +
+                        D.actionDescriptionsForVersion(version).真偽莫辨 : '') +
                     (version >= 35 ? '抽完即換上一副洗好的 ' + deck.length + ' 張新牌，棄牌留在棄牌堆。' : '');
             }
             this.pending = false;
@@ -1494,6 +1590,8 @@
             const h = this.heroes[this.hero];
             $('draftPortrait').className = 'large-portrait' + (h ? ' agent-portrait' : '');
             $('draftPortrait').style = h ? agentArt(h) : '';
+            $('draftPortrait').disabled = !h;
+            $('draftPortrait').setAttribute('aria-label', '設定' + (h?.name || '角色') + '的畫風');
             const humanOnly = h && !D.canDraftHero(h, { ai: true, role: '潛伏戰線' }, this.rulesVersion);
             $('heroOrigin').textContent = h ? h.pack + ' · ' + h.gender + (humanOnly ? ' · 真人專用' : '') : '';
             $('heroName').textContent = h?.name || '等候派遣';
@@ -2040,9 +2138,10 @@
             for (const cid of p.intel) gallery.append(cardNode(this.cards[cid]));
             $('detail').innerHTML =
                 '<div class="hero-panel">' +
-                '<div class="large-portrait agent-portrait" style="' +
+                '<button type="button" class="large-portrait agent-portrait" data-portrait="' + esc(h.name) +
+                '" aria-label="設定' + esc(h.name) + '的畫風" aria-haspopup="dialog" aria-controls="artDialog" style="' +
                 agentArt(h) +
-                '"></div>' +
+                '"><span>畫風</span></button>' +
                 '<div><small>' +
                 esc(p.name) +
                 ' · ' +
@@ -2301,12 +2400,17 @@
                 if (b) this.inspectCard(Number(b.dataset.inspectCard));
             };
             $('rulesBtn').onclick = () => this.open('rulesDialog');
-            for (const button of document.querySelectorAll('[data-choose-art]')) {
-                button.onclick = () => {
-                    this.open('artDialog');
-                    $('artDialog').querySelector(':checked').focus();
-                };
-            }
+            const showArt = name => {
+                selectArtTarget(name);
+                this.open('artDialog');
+                $('artDialog').querySelector('input:checked').focus();
+            };
+            for (const button of document.querySelectorAll('[data-choose-art]')) button.onclick = () => showArt();
+            $('draftPortrait').onclick = () => showArt(this.hero);
+            $('detail').addEventListener('click', e => {
+                const portrait = e.target.closest('[data-portrait]');
+                if (portrait) showArt(portrait.dataset.portrait);
+            });
             $('predictionBtn').onclick = () => {
                 this.renderPredictions();
                 this.open('predictionDialog');
@@ -2478,6 +2582,7 @@
         script.onload = script.onerror = () => { script.remove(); done(); };
         document.head.append(script);
     }
+    const selectArtTarget = setupArtPicker();
     if (window.RoomTable) window.game = new Table();
     else loadOpeningPool(() => { window.game = new Table(); });
 })();

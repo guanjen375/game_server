@@ -95,7 +95,7 @@
                                 <div id="roles" class="roles"></div>
                                 <p id="roleGoal"></p>
                                 <div class="hero-panel">
-                                    <div id="draftPortrait" class="large-portrait"></div>
+                                    <button type="button" id="draftPortrait" class="large-portrait" aria-haspopup="dialog" aria-controls="artDialog"><span>畫風</span></button>
                                     <div>
                                         <small id="heroOrigin"></small>
                                         <h3 id="heroName"></h3>
@@ -166,11 +166,20 @@
         </main>
         <dialog id="artDialog" aria-labelledby="artTitle">
             <div class="modal-head">
-                <h2 id="artTitle">風聲版本美術</h2>
+                <h2 id="artTitle">畫風設定</h2>
                 <button type="button" data-close aria-label="關閉">×</button>
             </div>
             <div class="modal-body">
-                <fieldset class="art-choices" aria-labelledby="artTitle" aria-describedby="artNote">
+                <div class="art-target">
+                    <label for="artTarget">套用到</label>
+                    <select id="artTarget">
+                        <option value="">整體畫風</option>
+                        <optgroup id="artAgents" label="個別角色"></optgroup>
+                        <optgroup id="artSpecial" label="特殊角色（牌背）"></optgroup>
+                    </select>
+                    <button type="button" class="quiet" id="artFollow" hidden>跟隨整體</button>
+                </div>
+                <fieldset class="art-choices" aria-labelledby="artTitle artTarget" aria-describedby="artNote">
                     <label class="art-choice" data-fengsheng-art="standard">
                         <span class="agent-portrait" aria-hidden="true"></span>
                         <span><input type="radio" name="fengsheng-art" value="standard" checked />風聲標準版</span>
@@ -204,7 +213,7 @@
                         <span><input type="radio" name="fengsheng-art" value="mansion" />老洋房</span>
                     </label>
                 </fieldset>
-                <p id="artNote" class="art-note">預覽為老鬼。收錄歷代八款出版版本與擴充美術，特殊角色使用所選版本的角色牌背。</p>
+                <p id="artNote" class="art-note" aria-live="polite">選擇角色就能單獨設定畫風。</p>
             </div>
         </dialog>
         <dialog id="rulesDialog">

@@ -42,7 +42,8 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 100;
+    const currentRulesVersion = 102;
+    const unyieldingDrawCount = 2;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -173,7 +174,8 @@
             if (rulesVersion >= 64) this.opening = opening;
             if (rulesVersion >= 65) this.openingStatus = openingStatus;
             this.handLimit = D.handLimitForVersion(rulesVersion);
-            this.heroicDrawCount = rulesVersion >= 95 ? 2 : rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
+            // Older 英雄本色 pays on placement. 不屈 pays on receipt, independently of that choice.
+            this.heroicDrawCount = rulesVersion >= 101 ? 0 : rulesVersion >= 95 ? 2 : rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
             this.heroDrawCount = rulesVersion >= 88 ? 4 : rulesVersion >= 16 ? 3 : 2;
             this.refillBonusCount = rulesVersion === 95 ? 0 : rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
             // From v95 Jin names a seat to draw this many cards, once per seat each round.
@@ -1724,12 +1726,13 @@
                     if (p.hero === '小馬哥') {
                         // Keep the mission premium separate from the cards Ma can actually draw.
                         if (this.rulesVersion < 83) return pursuing ? 16 : 6;
-                        return (pursuing ? 10 : 0) + 2 * this.drawableCount(p, this.heroicDrawCount);
+                        return (pursuing ? 10 : 0) + 2 * this.maDraws(p);
                     }
                     if (p.hero === '怪盜九九') return this.handSpace(p) ? 5 : -2;
                     if (p.hero === '禮服蒙面人') return 2 * this.drawableCount(p, this.heroDrawCount) - 2;
                 }
-                return -this.blackIntelHarm(black, 0) * (1 - this.turnBurnDiscount(p, black, protectedIntel));
+                const draw = black < 2 ? 2 * this.maDraws(p, false) : 0;
+                return draw - this.blackIntelHarm(black, 0) * (1 - this.turnBurnDiscount(p, black, protectedIntel));
             }
             // A projected independent may collect either color. Only the real seat picks a mission color.
             if (p !== this.players[p.i]) return 2;
@@ -1785,7 +1788,8 @@
                     value += (chance(red) - chance(blue)) * lead * (black ? 6 : 3);
                 }
                 if (!protectedIntel && this.canUseReceiptSkill(target, '英雄本色'))
-                    value -= this.rulesVersion >= 83 ? 2 + this.drawableCount(target, this.heroicDrawCount) : 5;
+                    value -= this.rulesVersion >= 83 ? 2 + this.maDraws(target) : 5;
+                else value -= this.maDraws(target, false);
             }
             return value * (1 - this.turnBurnDiscount(target, black, protectedIntel));
         }
@@ -1832,6 +1836,11 @@
             return score;
         }
 
+        maDraws(player, placed = true) {
+            if (this.hasSkill(player, '不屈')) return this.drawableCount(player, unyieldingDrawCount);
+            return placed ? this.drawableCount(player, this.heroicDrawCount) : 0;
+        }
+
         heroicImpactOnSoy(viewer, player, role, lethal) {
             // Predict the shooter's choice without borrowing his private probes.
             // Then value the likely placements from the soy observer's side.
@@ -1839,9 +1848,9 @@
             const options = this.alivePlayers().filter(q => q.i !== player.i)
                 .map(q => ({ q, score: this.blackPlacementScore(shooter, q) }));
             const best = Math.max(0, ...options.map(o => o.score));
-            if (!best) return 0; // Declining the placement also forfeits the draw.
+            const draw = lethal ? 0 : 4 * this.maDraws(player, best > 0);
+            if (!best) return draw;
             const likely = options.filter(o => o.score > 0 && o.score >= best - 0.15);
-            const draw = lethal ? 0 : 4 * this.drawableCount(player, this.heroicDrawCount);
             // Stop after one placement even if 千面人 also has 英雄本色.
             const effect = likely.reduce((sum, { q }) =>
                 sum + this.blackReceiptValue(viewer, q, shooter, undefined, false, { projectHeroic: false }), 0) / likely.length;
@@ -1946,7 +1955,7 @@
             }
             if (this.rulesVersion >= 99 && shoot && role !== viewer.role)
                 best = Math.max(best, this.heroicCasualtyCost(viewer, player, role));
-            if (this.heroicDrawCount && shoot && best > 0 && !lethal) best += 4 * this.drawableCount(player, this.heroicDrawCount);
+            if (shoot && !lethal) best += 4 * this.maDraws(player, best > 0);
             return finish ? finish * factionWinValue + (1 - finish) * best : best;
         }
 
@@ -2050,7 +2059,7 @@
                 if (!roles[role] || (givenRole && givenRole !== role)) continue;
                 const stake = this.rulesVersion >= 54 ? this.winningProgress(q, role) : this.intelCount(q, campColors[role]);
                 const harm = (black) => this.blackIntelHarm(black, stake);
-                let benefit = 0;
+                let benefit = !rewarded && before < 2 ? 4 * this.maDraws(q, false) : 0;
                 let burnsOnUse = false;
                 const finish = rewarded && before < 2 ? this.heroicFinishChance(viewer, q, role) : 0;
                 if (rewarded && (before < 2 || this.rulesVersion >= 56)) {
@@ -2059,7 +2068,7 @@
                         viewer.i === sender?.i && before < 2 && this.canUseReceiptSkill(q, '英雄本色')) {
                         // Choosing to fund a rival's shot is different from letting
                         // an existing return pass. Ma chooses the target and keeps the draw.
-                        const draw = this.drawableCount(q, this.heroicDrawCount);
+                        const draw = this.maDraws(q);
                         benefit = Math.max(benefit, harm(before) * (1 - burnDiscount) + 4 * draw + campProgressValue(true, 0));
                     }
                     burnsOnUse = before < 2 && benefit > 0 && this.canAutoBurnReceipt(q);
@@ -2753,7 +2762,10 @@
         }
 
         loveDrawScore(actor, target) {
-            const count = this.loveDrawCount(target);
+            return this.supportDrawScore(actor, target, this.loveDrawCount(target));
+        }
+
+        supportDrawScore(actor, target, count) {
             let value = this.conspireDrawValue(actor, target, target.hand.length, count);
             if (value <= 0) return -Infinity;
             if (this.rulesVersion >= 70) {
@@ -2840,6 +2852,9 @@
                 } else if (giving) {
                     selected = this.dispatchTargetScore(model, target);
                     best = Math.max(0, ...this.alivePlayers().filter(q => q.i !== actor.i && this.handSpace(q)).map(q => this.dispatchTargetScore(model, q)));
+                } else if (action === '義氣') {
+                    selected = this.supportDrawScore(model, target, 2);
+                    best = Math.max(0, ...this.alivePlayers().map(q => this.supportDrawScore(model, q, 2)));
                 } else if (this.rulesVersion >= 41 && action === '愛情') {
                     const { burn, draw } = this.loveChoices(model);
                     selected = id == null ? draw(target) : burn(target);
@@ -4586,7 +4601,8 @@
                 // Copying the killer again cannot restore this seat's one kill.
                 if (this.rulesVersion >= 98 && target.hero === '職業殺手' &&
                     this.events.some(e => e.seat === p.i && e.kind === 'skill' && e.skill === '擊殺')) p.usedOnce.擊殺 = true;
-                p.usedTurn = {};
+                // Keeping Ma's identity through another 易容 must not grant a second draw this turn.
+                p.usedTurn = target.hero === '小馬哥' && p.usedTurn.義氣 ? { 義氣: true } : {};
                 p.usedQizu = false;
                 delete p.refilledSeats;
                 delete p.sniperUsesLeft;
@@ -5701,6 +5717,7 @@
         }
 
         usedTurnSkill(p) {
+            if (this.turn === p.i && p.usedTurn.義氣) return '義氣';
             if (p.lastCollusionTurn === this.turnNo && this.hasSkill(p, '合謀')) return '合謀';
             const interrogationTurn = this.rulesVersion >= 63 ? p.lastInterrogationTurn : p.lastInterrogationDrawTurn;
             if (interrogationTurn === this.turnNo && this.hasSkill(p, '拷問')) return '拷問';
@@ -6352,21 +6369,27 @@
 
             // A receipt that started at three black cannot also earn an automatic burn after a rescue.
             const blackCount = this.intelCount(recipient, '黑');
+            let protectedBurn = false;
             if (c.protectedIntel) {
                 // A protected placement permits only a response to the new card.
-                if (c.sniperCost && (yield* this.offerProtectedSniper(recipient, c))) {
-                    this.phase = prevPhase;
-                    return;
+                if (c.sniperCost) protectedBurn = yield* this.offerProtectedSniper(recipient, c);
+            } else if (this.rulesVersion >= 42) yield* this.offerReceiptSniper(recipient, c);
+
+            // 狙擊 can save a third-black recipient. 不屈 sees every black receipt,
+            // including 真偽莫辨 and advanced black, before the ordinary reactions.
+            const lethal = this.intelCount(recipient, '黑') >= 3;
+            if (!lethal && c.color === '黑' && this.hasSkill(recipient, '不屈'))
+                yield* this.drawForSkill(recipient, '不屈', unyieldingDrawCount);
+            if (c.protectedIntel) {
+                if (!protectedBurn) {
+                    if (lethal) yield* this.handleDeath(recipient, sender, { protectedIntel: true });
+                    else if (!this.checkVictory() && recipient.hero === '偽造師') this.excludeCompletedGoals(recipient);
                 }
-                if (blackCount >= 3) yield* this.handleDeath(recipient, sender, { protectedIntel: true });
-                else if (!this.checkVictory() && recipient.hero === '偽造師') this.excludeCompletedGoals(recipient);
                 this.phase = prevPhase;
                 return;
             }
-            if (this.rulesVersion >= 42) yield* this.offerReceiptSniper(recipient, c);
             if (this.rulesVersion >= 94 && dealtRandomly) {
-                // 狙擊 may have removed a different card. Recount before resolving this seat.
-                if (this.intelCount(recipient, '黑') >= 3) yield* this.handleDeath(recipient, sender, { skipSkills: true });
+                if (lethal) yield* this.handleDeath(recipient, sender, { skipSkills: true });
                 else if (!this.checkVictory()) this.excludeCompletedGoals(recipient);
                 this.phase = prevPhase;
                 return;
@@ -6679,7 +6702,7 @@
                     kill && this.rulesVersion >= 31 ? '【擊殺】選一名存活角色' + (openingBotKill ? '' : '（可選自己）') + '，置入一張只有【愛情】能燒毀的黑情報。' :
                     kill && this.rulesVersion >= 27 ? '【擊殺】選一名存活角色（可選自己），置入一張無法移除的黑情報。' :
                     kill ? '【擊殺】可將一張黑情報直接放入一名存活角色的情報區（可選自己）。' :
-                    this.rulesVersion >= 95 && actor.alive ? '【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌。' :
+                    this.rulesVersion >= 95 && this.heroicDrawCount && actor.alive ? '【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌。' :
                     this.rulesVersion >= 88 ? '【英雄本色】' + (actor.alive ? '' : '陣亡時仍可發動。') + '在他人情報區新增一張黑情報。' :
                     this.rulesVersion >= 20 && !actor.alive ? '你已陣亡，仍可發動【英雄本色】。選擇一名存活角色，在其面前放一張黑情報。' :
                     this.rulesVersion >= 83 ? '【英雄本色】選另一名存活角色放一張黑情報，再摸一張牌。放黑不消耗手牌。' :
@@ -7187,6 +7210,34 @@
             }
         }
 
+        loyaltyTargets(actor) {
+            if (this.phase !== '佈局' || this.turn !== actor.i || !this.hasSkill(actor, '義氣') || actor.usedTurn.義氣) return [];
+            return this.alivePlayers().filter(q => this.drawableCount(q, 2) > 0);
+        }
+
+        *playLoyalty(actor) {
+            const targets = this.loyaltyTargets(actor);
+            if (!targets.length) return;
+            const options = targets.map(q => choice(String(q.i), q.hero, this.supportDrawScore(actor, q, 2),
+                { target: q.i, targetHint: '可摸 ' + this.drawableCount(q, 2) + ' 張' }));
+            options.push(choice('cancel', '取消發動', -Infinity));
+            const key = yield* this.ask(actor, '【義氣】選一名存活角色摸兩張牌（可選自己）。', options);
+            if (key == null || key === 'cancel') return;
+            yield* this.resolveSupportDraw(actor, this.players[Number(key)], '義氣', 2);
+        }
+
+        *resolveSupportDraw(actor, target, skill, count) {
+            const gain = this.drawableCount(target, count);
+            if (actor.i !== target.i && gain > 0) {
+                if (actor.ai) this.observeSupport(actor, target, skill);
+                this.publicClues[actor.i].helpful[target.i] += 0.8 * gain;
+            }
+            actor.usedTurn[skill] = true;
+            this.event('skill', actor, actor.hero + '發動【' + skill + '】，指定' + target.hero + (count === 1 ? '摸一張牌' : '摸兩張牌'),
+                { skill, target: target.i, targets: [target.i], drawCount: count });
+            yield* this.drawCards(target, count);
+        }
+
         *playLove(actor, grantDraw = false) {
             if (this.phase !== '佈局' || !this.canUseLove(actor)) return;
             if (grantDraw) {
@@ -7195,17 +7246,7 @@
                     '【愛情】指定一人摸一張牌（可選自己）。手牌不足兩張的人改摸兩張。' :
                     '【愛情】指定一名存活角色摸兩張牌（可選自己）。',
                     this.alivePlayers(), q => this.loveDrawScore(actor, q));
-                if (!target) return;
-                const count = this.loveDrawCount(target);
-                const gain = this.drawableCount(target, count);
-                if (actor.i !== target.i && gain > 0) {
-                    if (actor.ai) this.observeSupport(actor, target, '愛情');
-                    this.publicClues[actor.i].helpful[target.i] += 0.8 * gain;
-                }
-                actor.usedTurn.愛情 = true;
-                this.event('skill', actor, actor.hero + '發動【愛情】，指定' + target.hero + (count === 1 ? '摸一張牌' : '摸兩張牌'),
-                    { skill: '愛情', target: target.i, targets: [target.i], drawCount: count });
-                yield* this.drawCards(target, count);
+                if (target) yield* this.resolveSupportDraw(actor, target, '愛情', this.loveDrawCount(target));
                 return;
             }
             const { targets, burn } = this.loveChoices(actor);
@@ -7967,7 +8008,7 @@
 
         *resolveZhenwei(actor, cardId) {
             const effect = '從' + actor.hero + '起逆時針分配情報，每人一張' +
-                (this.rulesVersion >= 94 ? '。只可發動【狙擊】，不觸發其他技能' : '');
+                (this.rulesVersion >= 94 && this.rulesVersion < 101 ? '。只可發動【狙擊】，不觸發其他技能' : '');
             this.event('card', actor, actor.hero + '打出【真偽莫辨】' + (this.rulesVersion >= 7 ? '，' + effect : '！'), {
                 card: cardId, as: '真偽莫辨', ...(this.rulesVersion >= 7 ? { effect } : {})
             });
@@ -8670,8 +8711,7 @@
                     roles[q.i] !== soyRole && this.atMatchPoint(q, roles[q.i])));
                 if (risk >= 0.10) return -Infinity;
             }
-            // Only the rival finish is a veto. Everyone else receives ordinary intel
-            // without on-receipt rewards, so weigh finish chances and lethal blacks.
+            // Only a rival finish is a veto. Random black can pay 不屈 but cannot trigger a counter.
             const blocker = this.isBlocker(p);
             const odds = this.roleProbs(p);
             let score = (bestRawSend < 6 ? 8 : 3) - 0.7 * oppLoss;
@@ -8679,10 +8719,13 @@
                 score += (this.independentReceiptValue(p, '紅', true) + this.independentReceiptValue(p, '藍', true)) / 3 - 6;
             } else if (this.atMatchPoint(p, p.role)) score += 16;
             if (this.intelCount(p, '黑') >= 2) score -= 18;
+            else if (this.hasSkill(p, '不屈'))
+                score += 4 * this.blackRate * Math.min(unyieldingDrawCount, this.handSpace(p) + 1);
             for (const q of others) {
                 const ally = blocker ? 0 : odds[q.i][p.role];
                 if (ally && this.atMatchPoint(q, p.role)) score += 12 * ally;
                 if (this.intelCount(q, '黑') >= 2) score += 8 * (1 - odds[q.i][soyRole] - ally) - 14 * ally;
+                else score += 4 * this.blackRate * this.maDraws(q, false) * (2 * ally + odds[q.i][soyRole] - 1);
                 if (this.hasSkill(q, '狙擊') && q.sniperUsesLeft > 0) score -= 4 * (1 - ally);
             }
             return score;
@@ -8797,7 +8840,8 @@
                     );
                 }
                 if (c.name === '真偽莫辨' && this.rulesVersion >= 94) {
-                    opts.push(choice('use/真偽莫辨/' + id, '【真偽莫辨】每人收一張情報，僅可發動【狙擊】',
+                    opts.push(choice('use/真偽莫辨/' + id, this.rulesVersion >= 101 ? '【真偽莫辨】每人收一張情報' :
+                        '【真偽莫辨】每人收一張情報，僅可發動【狙擊】',
                         this.zhenweiScore(p, others, bestRawSend, oppLoss), { card: id, mode: 'action' }));
                 } else if (c.name === '真偽莫辨') {
                     let zwScore = 2.0;
@@ -8897,6 +8941,11 @@
                         skill: '血染玫瑰'
                     })
                 );
+            }
+            const loyalty = this.loyaltyTargets(p);
+            if (loyalty.length) {
+                const best = Math.max(...loyalty.map(q => this.supportDrawScore(p, q, 2)));
+                opts.push(choice('skill/義氣', '【義氣】指定一人摸兩張牌', best > 0 ? Math.max(8, best) : -Infinity, { skill: '義氣' }));
             }
             if (this.canUseLove(p)) {
                 const { targets, burn, draw, mustBurn } = this.loveChoices(p);
@@ -9253,6 +9302,10 @@
                 }
                 if (ans === 'skill/狙擊') {
                     yield* this.playSniper(p);
+                    continue;
+                }
+                if (ans === 'skill/義氣') {
+                    yield* this.playLoyalty(p);
                     continue;
                 }
                 if (ans === 'skill/愛情' || ans === 'skill/愛情/摸牌') {

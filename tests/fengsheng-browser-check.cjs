@@ -29,8 +29,10 @@ async function expandDraftSkills(page, hero) {
         assert.equal(row.expanded, 'true', row.name);
         assert.equal(row.full, row.rule, row.name);
         if (row.name === '英雄本色') {
-            assert.match(row.brief, /在他人情報區新增一張黑情報，再摸兩張牌/);
-            assert.doesNotMatch(row.brief + row.full, /放黑|不消耗手牌/);
+            assert.match(row.brief, /普通黑.*另一人一張黑情報/);
+            assert.doesNotMatch(row.brief + row.full, /摸兩張/);
+        } else if (row.name === '不屈') {
+            assert.match(row.brief, /收到黑情報.*摸兩張牌/);
         }
     }
 }
@@ -175,13 +177,13 @@ async function checkArtStyles(page) {
     const viewport = page.viewport();
     for (const [width, height] of [[320, 568], [568, 320], [1366, 650]]) {
         await page.setViewport({...viewport, width, height, deviceScaleFactor: 1});
-        await checkViewport(page, ['#artDialog .art-choice', '#artDialog [data-close]', '#artNote']);
+        await checkViewport(page, ['#artTarget', '#artDialog .art-choice', '#artDialog [data-close]', '#artNote']);
     }
     await page.setViewport(viewport);
     for (const [art] of options) {
         await page.click('#artDialog label[data-fengsheng-art="' + art + '"]');
         const result = await page.evaluate(async () => {
-            const root = document.documentElement, checked = document.querySelector('#artDialog :checked');
+            const root = document.documentElement, checked = document.querySelector('#artDialog input:checked');
             const css = getComputedStyle(root);
             const base = document.querySelector('link[href$="fengsheng.css"]').href;
             const files = await Promise.all(['--agent-portraits', '--role-back-art', '--card-art', '--card-back-art', '--table-art'].map(async key => {
@@ -210,8 +212,87 @@ async function checkArtStyles(page) {
         await page.evaluate(value => localStorage.setItem('fengsheng-art-style', value), retired);
         await page.reload();
         assert.equal(await style(), 'standard');
-        assert.equal(await page.$eval('#artDialog :checked', radio => radio.value), 'standard');
+        assert.equal(await page.$eval('#artDialog input:checked', radio => radio.value), 'standard');
     }
+}
+
+async function checkIndividualArt(page) {
+    await page.evaluate(() => window.startSoloFixture(Fengsheng.currentRulesVersion));
+    await revealPage(page, '[data-hero="小馬哥"]');
+    await page.click('[data-hero="小馬哥"]');
+    const draftState = () => page.evaluate(() => [game.hero, game.match.actions.length, game.view.decision]);
+    const before = await draftState();
+    if (await page.$eval('#draftFile', el => el.hasAttribute('popover'))) await page.click('#draftFileBtn');
+    await page.click('#draftPortrait');
+    assert.equal(await page.$eval('#artDialog[open] #artTarget', el => el.value), '小馬哥');
+    const target = name => page.select('#artTarget', name);
+    const select = style => page.click('#artDialog label[data-fengsheng-art="' + style + '"]');
+    const image = selector => page.$eval(selector, el => getComputedStyle(el).backgroundImage);
+    const portrait = name => image('#generals [data-hero="' + name + '"] .agent-portrait');
+    await select('secret');
+    await target('貝雷帽');
+    await select('blacklist');
+    await target('老鬼');
+    await select('standard'); // Pin the current default before changing it.
+    await target('攝影師');
+    await select('ironhouse');
+    const viewport = page.viewport();
+    for (const [width, height] of [[320, 568], [568, 320], [1366, 650]]) {
+        await page.setViewport({...viewport, width, height, deviceScaleFactor: 1});
+        await checkViewport(page, ['#artTarget', '#artFollow', '#artDialog .art-choice', '#artNote']);
+    }
+    await page.setViewport(viewport);
+    await target('');
+    await select('mansion');
+    assert.deepEqual(await draftState(), before);
+    assert.match(await image('#draftPortrait'), /fengsheng-secret-agents\.webp/);
+    assert.equal(await page.$eval('#artName', el => el.textContent), '自訂 4 人');
+    await page.reload();
+    await page.waitForSelector('#generals [data-hero]');
+    assert.match(await portrait('小馬哥'), /fengsheng-secret-agents\.webp/);
+    assert.match(await portrait('貝雷帽'), /fengsheng-blacklist-agents\.webp/);
+    assert.match(await portrait('老鬼'), /fengsheng-agents\.webp/);
+    assert.match(await portrait('攝影師'), /fengsheng-ironhouse-role-back\.webp/);
+    assert.match(await portrait('六姐'), /fengsheng-mansion-agents\.webp/);
+    await page.click('#draft [data-choose-art]');
+    // Each gallery must keep all eight distinct previews even for a customized character.
+    assert.deepEqual(await page.evaluate(() => {
+        const menu = document.getElementById('artTarget');
+        const styles = [...document.querySelectorAll('#artDialog .art-choice')];
+        return FengshengData.agents.filter(hero => {
+            menu.value = hero.name;
+            menu.dispatchEvent(new Event('change'));
+            return menu.value !== hero.name || styles.some(label => {
+                const art = label.dataset.fengshengArt;
+                const file = 'fengsheng-' + (art === 'standard' ? '' : art + '-') + (hero.special ? 'role-back' : 'agents') + '.webp';
+                const css = getComputedStyle(label.querySelector('.agent-portrait'));
+                if (!css.backgroundImage.includes(file)) return true;
+                if (hero.special) return css.backgroundSize !== 'cover';
+                return Math.round(parseFloat(css.backgroundPositionX) * 3 / 100) !== hero.i % 4 ||
+                    Math.round(parseFloat(css.backgroundPositionY) * 3 / 100) !== Math.floor(hero.i / 4);
+            });
+        }).map(hero => hero.name);
+    }), []);
+    await page.click('#artDialog [data-close]');
+    await page.evaluate(() => {
+        window.startSoloFixture(Fengsheng.currentRulesVersion);
+        game.match.move(0, {hero: '小馬哥'});
+        game.refresh(game.match.view(0), true);
+        game.detail(0);
+    });
+    assert.match(await image('#self .agent-portrait'), /fengsheng-secret-agents\.webp/);
+    await page.click('#detail [data-portrait]');
+    assert.equal(await page.$eval('#artDialog[open] #artTarget', el => el.value), '小馬哥');
+    await page.click('#artFollow');
+    assert.match(await image('#detail [data-portrait]'), /fengsheng-mansion-agents\.webp/);
+    assert.match(await image('#self .agent-portrait'), /fengsheng-mansion-agents\.webp/);
+    for (const name of ['貝雷帽', '老鬼', '攝影師']) {
+        await target(name);
+        await page.click('#artFollow:enabled');
+    }
+    await target('');
+    await select('standard');
+    assert.equal(await page.$eval('#artName', el => el.textContent), '風聲標準版');
 }
 
 async function checkRivals(frame, columns) {
@@ -732,7 +813,7 @@ async function checkBeret(page) {
     // Ordinary deal after the pool has been unloaded. The only true intel is
     // blue, on a teammate. Seat 2 has hand cards but no intel.
     await page.evaluate(() => {
-        game.start(2523);
+        game.start(70);
         const g = game.match;
         g.move(0, { hero: '貝雷帽' });
         // Return seat 7's blue direct unchanged.
@@ -2088,18 +2169,45 @@ async function checkMourningRefill(page) {
     assert.deepEqual(result, { filled: 8, target: 1 });
 }
 
+async function checkLoyalty(page) {
+    // Saved v101 turns retain the former active skill and its undo path.
+    await page.evaluate(() => {
+        window.startSoloFixture(101, 464);
+        game.choose({ hero: '小馬哥' });
+        game.clearPlayback();
+        game.refresh(game.match.view(0), true);
+    });
+    const skill = '#actions [data-choice="skill/義氣"]';
+    const counts = () => page.evaluate(() => game.view.players.slice(0, 2).map(p => p.handCount));
+    await page.click(skill);
+    await checkViewport(page, ['#self .seat.target', '#rivals .seat.target[data-seat="1"]', '#actions [data-choice="cancel"]']);
+    await page.click('#actions [data-choice="cancel"]');
+    assert.deepEqual(await counts(), [5, 3]);
+    for (const [selector, expected] of [['#self .seat.target', [7, 3]], ['#rivals .seat.target[data-seat="1"]', [5, 5]]]) {
+        await page.click(skill);
+        await page.click(selector);
+        await page.waitForFunction(() => !game.running && game.view.players[0].usedTurnSkill === '義氣');
+        assert.deepEqual(await counts(), expected);
+        assert.equal(await page.$(skill), null);
+        await page.evaluate(() => game.undo());
+        await page.waitForSelector(skill);
+        assert.deepEqual(await counts(), [5, 3]);
+    }
+}
+
 async function checkZhenwei(page) {
     // This ordinary deal gives black to the sender, 禮服蒙面人 and 小馬哥.
     const hands = await page.evaluate(() => {
-        window.startSoloFixture(undefined, 22340);
+        window.startSoloFixture(undefined, 5086);
         game.choose({ hero: '怪盜九九' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
         return game.view.players.map(p => p.handCount);
     });
-    const use = '#actions [data-choice="use/真偽莫辨/62"]';
-    await page.click('#hand [data-card="62"]');
-    await checkViewport(page, [use, '#actions [data-choice="send/62"]']);
+    const use = '#actions [data-choice="use/真偽莫辨/61"]';
+    await page.click('#hand [data-card="61"]');
+    await checkViewport(page, [use, '#actions [data-choice="send/61"]']);
+    assert.doesNotMatch(await page.$eval(use, el => el.textContent), /狙擊/);
     // Eight separate receipt animations can outlast the browser's default wait.
     const fast = await page.evaluate(() => game.fastForward);
     if (!fast) await page.click('#fastForwardBtn');
@@ -2108,15 +2216,20 @@ async function checkZhenwei(page) {
     if (!fast) await page.click('#fastForwardBtn');
     const result = await page.evaluate(() => ({
         hands: game.view.players.map(p => p.handCount),
+        ma: game.view.players.find(p => p.hero === '小馬哥').i,
+        skills: game.view.events.filter(e => e.kind === 'skill').map(e => e.skill),
         black: game.view.players.filter(p => game.cards[p.intel[0]].color === '黑').map(p => p.hero),
         announcement: game.view.events.find(e => e.as === '真偽莫辨').text
     }));
-    assert.deepEqual(result.hands, [hands[0] - 1, ...hands.slice(1)]);
-    assert.deepEqual(result.black, ['怪盜九九', '禮服蒙面人', '老金', '貝雷帽', '小馬哥']);
-    assert.match(result.announcement, /只可發動【狙擊】/);
+    assert.deepEqual(result.hands, hands.map((n, i) => i === 0 ? n - 1 : i === result.ma ? n + 2 : n));
+    assert.deepEqual(result.skills, ['不屈']);
+    assert.deepEqual(result.black, ['怪盜九九', '小馬哥', '黑玫瑰', '禮服蒙面人', '大美女']);
+    assert.match(result.announcement, /逆時針分配情報，每人一張/);
+    assert.doesNotMatch(result.announcement, /狙擊/);
     await undoFromMenu(page);
-    await page.waitForSelector('#hand [data-card="62"]');
+    await page.waitForSelector('#hand [data-card="61"]');
     assert.ok(await page.evaluate(() => game.view.players.every(p => !p.intel.length)));
+    assert.deepEqual(await page.evaluate(() => game.view.players.map(p => p.handCount)), hands);
 }
 
 async function checkJinRefill(page) {
@@ -2820,7 +2933,7 @@ async function checkCardFaces(frame, regularColumns) {
                     p = await ctx.newPage();
                 // Keep the human in the first seat with the current deck and ordinary dealer.
                 await p.evaluateOnNewDocument(() => {
-                    window.startSoloFixture = (version, seed = version < 83 ? 619 : version < 94 ? 3104 : version < 100 ? 464 : 22) => {
+                    window.startSoloFixture = (version, seed = version < 83 ? 619 : version < 94 ? 3104 : version === 100 ? 22 : 464) => {
                         if (!version) return game.start(seed);
                         game.reset();
                         game.seat = 0;
@@ -2848,12 +2961,14 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(await b.$eval('.playback-tools', el => el.getClientRects().length), 0);
         assert.equal(await b.$eval('#fastForwardBtn', el => el.getClientRects().length), 0);
         await checkArtStyles(b);
+        await checkIndividualArt(b);
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
         await b.click('#rulesBtn');
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 68 張（密電 28、直達 23、文本 17，紅 21、藍 21、黑 26）.*20 張【試探】/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調包】共 11 張（紅 3、藍 3、黑 5）/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【真偽莫辨】共 3 張.*只可發動【狙擊】.*一副洗好的 68 張新牌/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 69 張（密電 28、直達 25、文本 16，紅 22、藍 22、黑 25）.*20 張【試探】/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調包】共 13 張（紅 4、藍 4、黑 5）/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【真偽莫辨】共 2 張，紅、藍各 1 張。.*一副洗好的 69 張新牌/);
+        assert.doesNotMatch(await b.$eval('#deckRules', el => el.textContent), /狙擊/);
         assert.match(await b.$eval('#deathRules', el => el.textContent), /【狙擊】.*仍有三張黑情報.*直接陣亡/);
         assert.match(await b.$eval('#handLimitRule', el => el.textContent), /上限八張/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
@@ -2862,10 +2977,10 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /【拷問】.*再摸兩張牌。每回合對每人限一次。/);
         assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /共 20 張，全部為密電.*各 5 張（紅 2、藍 2、黑 1）/);
         assert.doesNotMatch(await b.$eval('#privateProbeRules', el => el.textContent), /城府/);
-        assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌.*陣亡.*不摸牌.*【英雄】.*摸四張牌/);
+        assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】.*陣亡時也可反擊.*【不屈】.*摸兩張牌.*【英雄】.*摸四張牌/);
         assert.match(await b.$eval('#turnSkillRules:not([hidden])', el => el.textContent), /妙手.*偷天.*不能燒毀黑情報（進階）.*合謀.*三次.*刀鋒.*精明.*多摸一張.*空手.*四張/);
         assert.match(await b.$eval('#advancedBlackRules:not([hidden])', el => el.textContent),
-            /【血染玫瑰】.*黑情報（進階）.*第三黑.*不觸發收黑技能.*【愛情】一次.*【狙擊】要消耗兩次.*【偷天】不能燒毀.*累計兩次摸牌/);
+            /【血染玫瑰】.*黑情報（進階）.*可觸發【不屈】.*【愛情】一次.*【狙擊】要消耗兩次.*【偷天】不能燒毀.*累計兩次摸牌/);
         assert.match(await b.$eval('#scentBurnRule:not([hidden])', el => el.textContent), /陣亡時也可用【餘香】/);
         assert.match(await b.$eval('#blackPlacementRules:not([hidden])', el => el.innerText), /【血染玫瑰】.*新增一張黑情報（進階）.*每回合限一次.*不消耗手牌.*不額外摸牌/);
         assert.match(await b.$eval('#drawSupportRules:not([hidden])', el => el.textContent), /手牌仍為零.*至少摸三張.*精明.*四張.*愛情.*摸一張.*摸兩張/);
@@ -2963,7 +3078,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#detailDialog [data-close]');
         await b.evaluate(() => game.start(1));
         for (const [hero, rule] of [
-            ['小馬哥', /英雄本色.*新增一張黑情報，再摸兩張牌.*陣亡時仍可新增，但不摸牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次.*黑情報（進階）需消耗兩次/],
+            ['小馬哥', /英雄本色.*普通黑情報.*陣亡時也可反擊.*不屈.*收到黑情報.*摸兩張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次.*黑情報（進階）需消耗兩次/],
             ['黑玫瑰', /血染玫瑰.*回合開始.*新增一張黑情報（進階）.*每回合限一次.*不消耗手牌.*不額外摸牌/], ['怪盜九九', /陰謀.*傳出情報.*兩名不同.*各隨機抽取一張.*陽謀.*收到普通黑情報/],
             ['老鬼', /鬼手.*結算時發動【狙擊】/],
             ['禮服蒙面人', /英雄.*普通黑情報.*摸四張牌.*包含自己.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
@@ -2985,7 +3100,7 @@ async function checkCardFaces(frame, regularColumns) {
             assert.equal(origin.includes('真人專用'), false, hero);
             assert.doesNotMatch(detail, /城府|玫瑰黑/, hero);
             if (hero === '職業殺手') assert.doesNotMatch(detail, /第一輪|盲打|BOT/);
-            if (['小馬哥', '怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /收到普通黑情報.*摸牌前，自動燒毀一張普通黑情報/);
+            if (['怪盜九九', '禮服蒙面人'].includes(hero)) assert.match(detail, /收到普通黑情報.*摸牌前，自動燒毀一張普通黑情報/);
         }
         await revealPage(b, '[data-hero="譯電員"]');
         await b.click('[data-hero="譯電員"]');
@@ -3005,7 +3120,7 @@ async function checkCardFaces(frame, regularColumns) {
                 JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
         }));
         // Ordinary deal with Perfume, a BOT 職業殺手 and one more faction-only rival below.
-        await b.evaluate(() => window.startSoloFixture(undefined, 2923));
+        await b.evaluate(() => window.startSoloFixture(undefined, 1708));
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.
@@ -3091,6 +3206,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkHeroDraw(b);
         await checkMourningRefill(b);
         await checkLingeringScent(b);
+        await checkLoyalty(b);
         await checkZhenwei(b);
         await checkJinRefill(b);
         await checkJinGift(b);
@@ -3155,8 +3271,13 @@ async function checkCardFaces(frame, regularColumns) {
 
         await guest.click('#draft [data-choose-art]');
         await guest.click('#artDialog [value="return"]');
+        await guest.select('#artTarget', '黑玫瑰');
+        await guest.click('#artDialog [value="collector"]');
         await guest.click('#artDialog [data-close]');
         assert.equal(await host.evaluate(() => document.documentElement.dataset.fengshengArt), 'standard');
+        const roseArt = frame => frame.$eval('[data-hero="黑玫瑰"] .agent-portrait', el => getComputedStyle(el).backgroundImage);
+        assert.match(await roseArt(host), /fengsheng-agents\.webp/);
+        assert.match(await roseArt(guest), /fengsheng-collector-agents\.webp/);
         await b.waitForSelector('.room-cover img[src="/assets/fengsheng-return-table.webp"]');
         assert.equal(await host.evaluate(() => game.view.active), null);
         assert.equal(await guest.evaluate(() => game.view.active), null);
@@ -3194,6 +3315,8 @@ async function checkCardFaces(frame, regularColumns) {
             assert.ok(image.includes('fengsheng-blacklist-' + (action === '直達情報' ? 'back' : 'cards') + '.webp'));
         }
         assert.match(await guest.$eval('#self .agent-portrait', el => getComputedStyle(el).backgroundImage), /fengsheng-return-agents\.webp/);
+        assert.match(await guest.$eval('#rivals [data-seat="0"] .agent-portrait', el => getComputedStyle(el).backgroundImage), /fengsheng-collector-agents\.webp/);
+        assert.match(await host.$eval('#self .agent-portrait', el => getComputedStyle(el).backgroundImage), /fengsheng-blacklist-agents\.webp/);
 
         for (const [page, frame] of [[a, host], [b, guest]]) {
             await frame.waitForFunction(() => document.querySelectorAll('.seat').length === 8);
