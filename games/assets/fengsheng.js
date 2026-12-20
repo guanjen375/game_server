@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 104;
+    const currentRulesVersion = 105;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -1648,15 +1648,47 @@
             const cards = 1 - (1 - this.contestCardRate - this.swapRate) ** size;
             const proven = this.publicClues[p.i].interceptedTrue;
             let skill = 0;
-            if (this.hasSkill(p, '狙擊')) skill = Math.min(1, p.sniperUsesLeft || 0);
+            if (this.hasSkill(p, '狙擊')) skill = Math.min(this.rulesVersion >= 105 ? 2 : 1, p.sniperUsesLeft || 0);
             else if (this.hasSkill(p, '鬼手')) skill = Number(!p.usedOnce.鬼手 && size > 0);
-            else if (this.hasSkill(p, '擊殺')) skill = Number(!p.usedOnce.擊殺);
+            else if (this.hasSkill(p, '擊殺')) skill = Number(!p.usedOnce.擊殺) * (this.rulesVersion >= 105 ? 2 : 1);
             else if (this.hasSkill(p, '血染玫瑰')) skill = this.protectedPlacementChance(p);
             else if (this.canUseReceiptSkill(p, '英雄本色') || this.hasSkill(p, '偷天') ||
                 this.hasSkill(p, '愛情') || this.hasSkill(p, '密令')) skill = 1;
             else if (this.hasSkill(p, '速譯') || this.hasSkill(p, '拷問') || this.hasSkill(p, '棄卒保帥') ||
                 this.hasSkill(p, '攻守兼備') || this.hasSkill(p, '合謀')) skill = 0.5;
-            return (proven ? 0.65 : 0.5) * cards + 0.35 * skill;
+            else if (this.rulesVersion >= 105 && (this.hasSkill(p, '陰謀') || this.hasSkill(p, '調度') ||
+                this.hasSkill(p, '悼亡') || this.hasSkill(p, '易容') || (this.hasSkill(p, '復寫') && !p.usedOnce.復寫))) skill = 0.5;
+            return Math.min(1, (proven ? 0.65 : 0.5) * cards + 0.35 * skill);
+        }
+
+        // Extra cost of losing a seat beyond its own intel. Condition on the
+        // casualty's camp before asking who would still be able to respond.
+        lineupLoss(viewer, target, role, { condition, skillValue = 0 } = {}) {
+            if (this.rulesVersion < 105 || role === soyRole || viewer.role === soyRole) return skillValue;
+            const left = this.campSurvivors(role) - 1;
+            if (left <= 0) return skillValue; // The existing elimination score already prices the whole game.
+            const { probs, weighted } = this.inferRoles(viewer);
+            if (!probs[target.i][role]) return skillValue;
+            const support = this.players.map(p => {
+                if (!p.alive || p.i === target.i || !probs[p.i][role]) return 0;
+                const exposed = p.hero !== '偽造師' && this.intelCount(p, '黑') >= 2;
+                const strength = this.atMatchPoint(p, role) ? 1 : this.publicDefense(p);
+                return exposed ? strength / 2 : strength;
+            });
+            let uncovered = 0, chance = 0;
+            for (const { roles, weight } of weighted) {
+                if (roles[target.i] !== role || (condition && !condition(roles))) continue;
+                chance += weight;
+                let cover = 0;
+                for (let i = 0; i < roles.length; i++) if (roles[i] === role) cover += support[i];
+                uncovered += weight * Math.max(0, 1 - cover);
+            }
+            if (!chance) return skillValue;
+            // Specific skills can be worth more than the generic estimate.
+            // The lack of another defender is a separate cost in either case.
+            const contribution = Math.max(skillValue, campProgressValue(true, 2) * this.publicDefense(target));
+            const risk = left === 1 ? this.blackIntelHarm(1, 0) : campProgressValue(true, 0);
+            return contribution + risk * uncovered / chance;
         }
 
         // A neutral interceptor buys time for a trailing faction without
@@ -1872,7 +1904,10 @@
                 if (!q.alive || q.i === player.i || q.hero === '偽造師' || this.intelCount(q, '黑') < 2) continue;
                 const odds = probs[q.i];
                 if (!odds[viewer.role] && !odds[soyRole]) continue;
-                const ally = this.blackIntelHarm(2, this.winningProgress(q, viewer.role));
+                // In the branch where Ma fires for the rival camp, he cannot
+                // also be one of our remaining defenders.
+                const ally = this.blackIntelHarm(2, this.winningProgress(q, viewer.role)) +
+                    this.lineupLoss(viewer, q, viewer.role, { condition: roles => roles[player.i] === role });
                 const neutral = odds[soyRole] ? this.independentDefenseValue(viewer, q) : 0;
                 if (odds[viewer.role] || neutral) exposed.push({ i: q.i, ally, neutral });
             }
@@ -2085,6 +2120,7 @@
                 // A win ends the game. Charge the extra black and the risk to
                 // the team's only collector only on the non-winning branch.
                 let cost = roles[role] * (harm(before) * (1 - burnDiscount) * (1 - finish) - benefit);
+                if (before >= 2) cost += roles[role] * this.lineupLoss(viewer, q, role);
                 if (this.rulesVersion >= 34 && before >= 2 && q.i !== viewer.i && role === viewer.role) {
                     // A weak faction read is a poor reason to risk eliminating an ally.
                     // Only the ambiguous probability mass is charged. A verified target adds no uncertainty.
@@ -2685,6 +2721,10 @@
                     }
                     if (this.hasSkill(q, '密令') && q.hand.length)
                         future += campProgressValue(true, 0) / 2 * confidence(readyAlly(false));
+                    // A burn buys one more safe receipt. Count overlapping skill
+                    // benefits only once when valuing the seat it protects.
+                    if (this.rulesVersion >= 105 && b === 2)
+                        future = this.lineupLoss(actor, q, actor.role, { skillValue: 2 * future }) / 2;
                     // Once recognized, rank teammates mainly by what the burn preserves.
                     let prevention = this.rulesVersion >= 53 ? this.lovePreventionValue(actor, q) : 0;
                     if (this.rulesVersion >= 104 && b === 2) {
@@ -3686,7 +3726,13 @@
             const odds = this.roleProbs(viewer)[target.i];
             const rival = this.blackOpponentChance(viewer.role, odds);
             if (rival <= 0.5 || this.blackPlacementScore(viewer, target) <= 0) return 0;
-            return rival - odds[viewer.role];
+            const confidence = rival - odds[viewer.role];
+            if (this.rulesVersion >= 105 && this.canUseReceiptSkill(target, '英雄本色')) {
+                // A marginal trade cannot earn the full bonus for a clean kill.
+                const net = this.blackReceiptValue(viewer, target);
+                return confidence * Math.max(0, Math.min(1, net / this.blackIntelHarm(2, 0)));
+            }
+            return confidence;
         }
 
         heroicRelayPriority(viewer, shooter) {
@@ -7414,15 +7460,18 @@
             // Losing a possible ally costs a whole seat. Saving a rival costs the
             // progress they can still convert, up to a win by their last survivor.
             const ghost = this.hasSkill(target, '鬼手') && !target.usedOnce.鬼手 && target.hand.length;
-            const stake = progress => this.blackIntelHarm(2, progress) +
-                (ghost ? campProgressValue(true, progress + 1) : 0);
-            let value = odds[actor.role] * stake(this.winningProgress(target, actor.role));
+            const stake = role => {
+                const progress = this.winningProgress(target, role);
+                const scale = role === actor.role ? 1 : Math.min(1, 0.5 + 0.25 * progress);
+                const skillValue = ghost ? campProgressValue(true, progress + 1) * scale : 0;
+                return this.blackIntelHarm(2, progress) * scale + this.lineupLoss(actor, target, role, { skillValue });
+            };
+            let value = odds[actor.role] * stake(actor.role);
             if (this.rulesVersion >= 99 && actor.role !== soyRole && odds[soyRole])
                 value += odds[soyRole] * this.independentDefenseValue(actor, target);
             for (const role of campRoles) {
                 if (role === actor.role || !odds[role]) continue;
-                const progress = this.winningProgress(target, role);
-                const cost = stake(progress) * Math.min(1, 0.5 + 0.25 * progress);
+                const cost = stake(role);
                 value -= odds[role] * cost;
                 if (this.players.filter(p => !p.alive).length >= 2) {
                     const last = this.jointProb(actor, roles => roles[target.i] === role &&

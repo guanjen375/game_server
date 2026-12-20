@@ -16809,8 +16809,8 @@ test('v100 the fifth black 調包 can replace a delivery and is only revealed to
     assert.equal(g.intelCount(reader, '黑'), 1);
 });
 
-test('v99 through v104 replays retain their own 調包 deck and shuffled card IDs', () => {
-    for (const version of [99, 100, 101, 102, 103, 104]) {
+test('v99 through v105 replays retain their own 調包 deck and shuffled card IDs', () => {
+    for (const version of [99, 100, 101, 102, 103, 104, 105]) {
         const g = new Match(botSeats(8), 24, version, null);
         for (let i = 0; i < 30 && g.prompt; i++) assert.ok(g.move(g.prompt.seat, g.bot()));
         const replay = Match.replay(g.record());
@@ -17277,4 +17277,133 @@ test('v104 reads two-black return risk from the original unlocked direct and pub
     assert.ok(prior(104) < prior(103));
     for (const options of [{ remaining: 0 }, { locked: true }, { black: 1 }])
         assert.equal(prior(104, options), prior(103, options));
+});
+
+test('v105 values the two 狙擊 on turn 10 and keeps 刀鋒 alive on the reported turn 14', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const [old, g] = [104, 105].map(v => new Match(seats, 940088570, v, null, 'missing'));
+    for (const game of [old, g]) {
+        assert.ok(game.move(0, { showAllFactions: false }));
+        assert.ok(game.move(0, { hero: '小馬哥' }));
+    }
+    // Human inputs plus the recorded 老鬼 send at 207. Preserve the original
+    // kill and both rescues so the second comparison sees exactly the same board.
+    const moves = {
+        7: 'accept', 17: '7', 25: 'accept', 112: 'accept', 121: '7', 134: 'intercept/33',
+        141: 'send/8', 142: '7', 148: 'swap/51', 156: 'discard/47', 163: 'lure/16/3',
+        177: 'accept', 207: 'send/53', 234: 'accept', 241: '7'
+    };
+    const [ma, flash, killer, mask, , , , blade] = g.players;
+    for (let i = 2; i < 248; i++) {
+        const seat = old.prompt.seat;
+        if (i === 172) {
+            assert.equal(g.turnNo, 10);
+            assert.equal(seat, killer.i);
+            assert.equal(flash.sniperUsesLeft, 2);
+            assert.equal(old.bot().key, String(mask.i));
+            assert.equal(g.bot().key, String(flash.i));
+        }
+        const move = seat && !moves[i] ? old.bot() : { key: moves[i] || 'pass' };
+        for (const game of [old, g]) assert.ok(game.move(seat, move), 'decision ' + i);
+    }
+    assert.equal(g.turnNo, 14);
+    assert.equal(flash.sniperUsesLeft, 0);
+    assert.equal(flash.hand.length, 0);
+    assert.equal(g.intelCount(blade, '黑'), 2);
+    assert.equal(g.intelCount(ma, '黑'), 2);
+    assert.equal(old.bot().key, 'send/58');
+    choose(old, blade, 'send/58');
+    assert.equal(old.bot().key, String(ma.i));
+    choose(old, blade, ma.i);
+    assert.equal(old.bot().key, 'seal');
+    assert.equal(g.blackFinishPriority(blade, ma), 0);
+    assert.equal(g.bot().key, 'sendDirect/286');
+    choose(g, blade, g.bot().key);
+    assert.equal(g.bot().key, String(flash.i));
+    for (let n = 0; g.turnNo === 14 && n < 15; n++) assert.ok(g.move(g.prompt.seat, g.bot()));
+    assert.equal(g.turnNo, 15);
+    assert.ok(blade.alive && flash.alive);
+    assert.equal(g.intelCount(flash, '紅'), 2);
+});
+
+test('v105 擊殺 distinguishes remaining shots, a stronger hand and an immediate winning threat', () => {
+    const g = supportTable(105, '職業殺手', '老鬼', '閃靈', '禮服蒙面人', '譯電員', '老槍', '六姐', '大美女');
+    const [killer, , flash, mask, , , six] = g.players;
+    g.roundNo = 2;
+    flash.intel = [4, 7];
+    flash.hand = [8];
+    mask.intel = [5];
+    mask.hand = [0, 1, 2, 3];
+    six.hand = [6, 9];
+    const pick = (shots, expected) => {
+        flash.sniperUsesLeft = shots;
+        beginEffect(g, g.useKill(killer));
+        assert.equal(g.bot().key, String(expected.i));
+        const value = g.prompt.options.find(o => o.target === flash.i).score;
+        choose(g, killer, 'pass');
+        return value;
+    };
+    const full = pick(2, flash), one = pick(1, mask), spent = pick(0, mask);
+    assert.ok(full > one && one > spent);
+    six.intel = [14, 15];
+    pick(2, six);
+    flash.alive = mask.alive = false;
+    six.intel = [];
+    beginEffect(g, g.useKill(killer));
+    assert.equal(g.bot().key, String(six.i));
+    assert.equal(g.prompt.options.find(o => o.target === six.i).score, 1000);
+});
+
+test('v105 the cost of trading with 小馬哥 depends on the remaining defender, with a winning trade still available', () => {
+    const g = supportTable(105, '刀鋒', '閃靈', '小馬哥', '職業殺手', '譯電員', '禮服蒙面人', '六姐', '老鬼');
+    const [blade, flash, ma, killer, , fallen, six] = g.players;
+    fallen.alive = false;
+    blade.intel = [3, 7, 8];
+    blade.hand = [58, 24, 26];
+    flash.intel = [1, 10];
+    flash.sniperUsesLeft = 0;
+    ma.intel = [4, 6, 9];
+    ma.hand = [11, 12, 13, 14, 15, 16];
+    killer.intel = [5];
+    killer.hand = [17, 18];
+    killer.usedOnce.擊殺 = true;
+    six.hand = [19, 20, 22, 23, 25, 27, 28];
+    const trade = () => g.blackReceiptValue(blade, ma, blade);
+    const exposed = trade();
+    assert.ok(exposed < 0);
+    assert.equal(g.blackFinishPriority(blade, ma), 0);
+    flash.hand = new Proxy(Array(5), { get(hand, key) {
+        assert.equal(key, 'length', 'another hand stays private');
+        return hand.length;
+    } });
+    const armed = trade();
+    flash.sniperUsesLeft = 2;
+    assert.ok(exposed < armed && armed < trade() && trade() > 0);
+    assert.ok(g.blackFinishPriority(blade, ma) > 0 && g.blackFinishPriority(blade, ma) < 1);
+    flash.hand = [];
+    flash.sniperUsesLeft = 0;
+    killer.alive = six.alive = false;
+    assert.ok(trade() > 800);
+    assert.equal(g.blackFinishPriority(blade, ma), 1);
+});
+
+test('v105 愛情 protects the more useful of two remaining teammates even under focused attacks', () => {
+    const g = supportTable(105, '大美女', '閃靈', '黑玫瑰', '小馬哥', '譯電員', '老鬼', '刀鋒', '六姐');
+    const [beauty, flash, rose, ma, , ghost, blade] = g.players;
+    ghost.alive = false;
+    beauty.intel = [6, 7];
+    beauty.hand = [11, 12, 13, 14];
+    flash.intel = [8, 9, 0];
+    for (const enemy of [rose, ma, blade]) g.publicClues[enemy.i].hostile[flash.i] = 4;
+    for (const shots of [0, 1]) {
+        flash.sniperUsesLeft = shots;
+        beginEffect(g, g.playLove(beauty));
+        assert.equal(g.bot().key, String(beauty.i));
+        choose(g, beauty, 'cancel');
+    }
+    flash.sniperUsesLeft = 2;
+    flash.hand = [15, 16, 17, 18, 19];
+    beginEffect(g, g.playLove(beauty));
+    assert.equal(g.bot().key, String(flash.i));
 });

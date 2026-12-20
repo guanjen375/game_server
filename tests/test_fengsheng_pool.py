@@ -29,7 +29,9 @@ class OpeningPoolTest(unittest.TestCase):
         version = int(re.search(r"const currentRulesVersion = (\d+);", rules)[1]) + 1
         engine.write_text(re.sub(r"const currentRulesVersion = \d+;", f"const currentRulesVersion = {version};", rules))
         pool = assets / f"fengsheng-openings-v{version}.js"
-        sample = ["2", "2", "50", "100003"]
+        # Keep the monitor test small. With the v105 BOT both of these
+        # consecutive seeds pass the normal hand limits in two games.
+        sample = ["2", "2", "50", "100033"]
         spawn = subprocess.Popen
 
         def update(server):
