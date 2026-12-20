@@ -16809,8 +16809,8 @@ test('v100 the fifth black 調包 can replace a delivery and is only revealed to
     assert.equal(g.intelCount(reader, '黑'), 1);
 });
 
-test('v99 through v103 replays retain their own 調包 deck and shuffled card IDs', () => {
-    for (const version of [99, 100, 101, 102, 103]) {
+test('v99 through v104 replays retain their own 調包 deck and shuffled card IDs', () => {
+    for (const version of [99, 100, 101, 102, 103, 104]) {
         const g = new Match(botSeats(8), 24, version, null);
         for (let i = 0; i < 30 && g.prompt; i++) assert.ok(g.move(g.prompt.seat, g.bot()));
         const replay = Match.replay(g.record());
@@ -17117,4 +17117,164 @@ test('v103 陰謀 also works with a single target, one remaining card, or one fr
         assert.equal(thief.hand.length, 8 - room + count);
         assert.equal(target.hand.length, size - count);
     }
+});
+
+test('v104 老槍 keeps both 截獲 after declining a blind direct, but contests a replacement', () => {
+    for (const [version, swap] of [[103, false], [104, false], [104, true]]) {
+        const g = supportTable(version, '老槍', '老鬼', '六姐', '禮服蒙面人', '大美女', '情報處長', '刀鋒', '怪盜九九');
+        const [gun, , sender] = g.players;
+        for (const clue of g.publicClues) delete clue.confirmed;
+        gun.ai = true;
+        gun.hand = [28, 29];
+        gun.intel = [1, 2, 7, 8];
+        sender.hand = [0, swap ? 46 : 3, 4];
+        g.turn = sender.i;
+        beginEffect(g, g.transmitIntel(sender, 0, gun.i));
+        assert.equal(g.bot().key, 'reject');
+        choose(g, gun, 'reject');
+        if (swap) choose(g, sender, 'swap/46');
+        assert.equal(g.prompt.seat, gun.i);
+        assert.equal(g.transit.holder, sender.i);
+        assert.equal(g.transitColor(g.transit, gun.i), null);
+        assert.equal(g.prompt.options.filter(o => o.key.startsWith('intercept/')).length, 2);
+        if (version === 103 || swap) assert.match(g.bot().key, /^intercept\//);
+        else {
+            assert.equal(g.bot().key, 'pass');
+            choose(g, gun, 'pass');
+            assert.deepEqual(gun.hand, [28, 29]);
+            assert.deepEqual(sender.intel, [0]);
+        }
+    }
+});
+
+test('v104 a 棄卒保帥 refill cannot buy back a blind direct just refused, even with no-cost passes in between', () => {
+    const g = balanceTable(104, '六姐', '老金', '禮服蒙面人');
+    const [viewer, jin, other] = g.players;
+    jin.hand = [0, 4];
+    jin.intel = [1, 2];
+    other.ai = false;
+    other.hand = [27];
+    viewer.hand = [28];
+    g.turn = jin.i;
+    beginEffect(g, g.transmitIntel(jin, 0, viewer.i));
+    choose(g, viewer, 'reject');
+    choose(g, other, 'pass');
+    assert.equal(g.prompt.seat, viewer.i);
+    assert.ok(g.interferenceDrawValue(viewer, g.transit, '截獲', 0) > 0);
+    assert.equal(g.bot().key, 'pass');
+    // The human's legal response is unchanged.
+    choose(g, viewer, 'intercept/28');
+    assert.equal(g.transit.holder, viewer.i);
+});
+
+test('v104 blind receipt and interception charge the same black swap risk without reading other hands', () => {
+    const g = balanceTable(104, '六姐', '老槍', '老鬼', '禮服蒙面人');
+    const [viewer, holder, sender, rival] = g.players;
+    viewer.hand = [28];
+    rival.hand = new Proxy(Array(8), { get(hand, key) {
+        assert.equal(key, 'length');
+        return hand.length;
+    } });
+    const tr = g.transit = { sender: sender.i, holder: holder.i, intended: holder.i, directTarget: holder.i,
+        cardId: 0, delivery: '直達', knownTo: [sender.i], visited: new Set() };
+    const risk = () => g.blindPoisonChance(viewer, sender, tr.delivery);
+    const ordinary = risk();
+    assert.ok(ordinary > 0 && ordinary < 0.1);
+    for (const intel of [[], [1, 2], [1, 2, 6, 7]]) {
+        viewer.intel = intel;
+        if (intel.length) assert.ok(risk() > ordinary);
+        const take = ['紅', '藍', '黑'].map(color => g.settledIntelValue(viewer, viewer, color, sender));
+        const prior = g.hiddenColorWeights(viewer, sender, tr.delivery, null, holder);
+        const accept = () => g.blindReceiptValue(viewer, sender, tr.delivery, take, prior);
+        const intercept = () => g.transitActionValue(viewer, viewer, '截獲');
+        const exposed = [accept(), intercept()];
+        tr.protectedFromSwap = true;
+        assert.equal(risk(), 0);
+        const loss = accept() - exposed[0];
+        assert.ok(loss > 0);
+        assert.ok(Math.abs(intercept() - exposed[1] - loss) < 1e-8);
+        delete tr.protectedFromSwap;
+    }
+    tr.swappedBy = rival.i;
+    assert.equal(risk(), 0);
+    delete tr.swappedBy;
+    for (const card of D.cardsForVersion(104).filter(c => c.name === '調包' && c.color === '黑'))
+        g.events.push({ kind: 'card', card: card.id });
+    assert.equal(risk(), 0);
+});
+
+test('v104 愛情 prices redirected attacks and its next use, but still saves a winning teammate', () => {
+    for (const [version, progress, shots, seat] of [[103, 0, 0, 1], [104, 0, 0, 0], [104, 1, 0, 0], [104, 2, 2, 1]]) {
+        const g = supportTable(version, '大美女', '閃靈', '黑玫瑰', '小馬哥', '譯電員', '老鬼', '刀鋒', '六姐');
+        const [beauty, flash] = g.players;
+        beauty.intel = [6, 7];
+        flash.intel = [8, 9, ...[0, 1].slice(0, progress)];
+        flash.sniperUsesLeft = shots;
+        for (const enemy of g.players.filter(p => p.role === '軍情處')) {
+            g.publicClues[enemy.i].hostile[flash.i] = 3;
+            g.publicClues[enemy.i].blackAttacks = { [flash.i]: 1 };
+            enemy.hand = D.cards.slice(10 + 4 * enemy.i, 14 + 4 * enemy.i).map(c => c.id);
+        }
+        if (version === 104) assert.ok(g.lovePreventionValue(beauty, beauty, flash) > g.lovePreventionValue(beauty, beauty));
+        beginEffect(g, g.playLove(beauty));
+        assert.equal(g.bot().key, String(seat));
+        choose(g, beauty, g.bot().key);
+        choose(g, beauty, g.bot().key);
+        assert.equal(g.intelCount(g.players[seat], '黑'), 1);
+        assert.equal(g.intelCount(g.players[1 - seat], '黑'), 2);
+    }
+});
+
+test('v104 調虎離山 avoids betting on a lethal black return to 六姐 while preserving a known kill', () => {
+    for (const version of [103, 104]) {
+        const g = supportTable(version, '六姐', '老鬼', '禮服蒙面人', '老槍', '怪盜九九', '大美女', '刀鋒', '閃靈');
+        const [sender, , viewer, , thief] = g.players;
+        sender.ai = true;
+        g.players[1].alive = g.players[5].alive = false;
+        sender.intel = [1, 2, 6, 7];
+        sender.hand = [0, 3, 4, 5, 21];
+        viewer.hand = [12];
+        beginEffect(g, g.transmitIntel(sender, 0, thief.i));
+        choose(g, thief, 'accept');
+        const tr = g.transit;
+        assert.equal(g.prompt.seat, viewer.i);
+        assert.ok(tr.choiceEvidence.policy);
+        const weights = () => g.hiddenColorWeights(viewer, sender, '直達', null, thief);
+        const [red, , black] = weights();
+        if (version === 103) {
+            assert.ok(black > red);
+            assert.match(g.bot().key, /^lure\//);
+            continue;
+        }
+        assert.ok(black > 0 && black < 0.05 && red > black);
+        assert.equal(g.bot().key, 'pass');
+        const risk = g.transitActionValue(viewer, viewer, '調虎離山');
+        tr.cardId = 8;
+        assert.equal(g.transitActionValue(viewer, viewer, '調虎離山'), risk);
+        tr.knownTo.push(viewer.i);
+        assert.ok(g.transitActionValue(viewer, viewer, '調虎離山') > 0);
+        tr.cardId = 0;
+        assert.ok(g.transitActionValue(viewer, viewer, '調虎離山') < 0);
+    }
+});
+
+test('v104 reads two-black return risk from the original unlocked direct and public alternatives at send time', () => {
+    function prior(version, { remaining = 4, locked = false, black = 2 } = {}) {
+        const g = balanceTable(version, '六姐', '老鬼', '禮服蒙面人', '老槍', '怪盜九九');
+        const [sender, , viewer, , target] = g.players;
+        sender.ai = true;
+        sender.intel = [1, ...[6, 7].slice(0, black)];
+        sender.hand = [0, ...[3, 4, 5, 21].slice(0, remaining)];
+        viewer.hand = [28];
+        if (locked) g.lockedSeats.add(target.i);
+        beginEffect(g, g.transmitIntel(sender, 0, target.i));
+        const weights = () => g.hiddenColorWeights(viewer, sender, '直達', locked ? target : null, target);
+        const original = weights();
+        sender.hand = remaining ? [] : [3, 4];
+        assert.deepEqual(weights(), original);
+        return original[2];
+    }
+    assert.ok(prior(104) < prior(103));
+    for (const options of [{ remaining: 0 }, { locked: true }, { black: 1 }])
+        assert.equal(prior(104, options), prior(103, options));
 });
