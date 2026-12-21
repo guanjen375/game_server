@@ -413,6 +413,8 @@
         速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
     };
     function skillSummary(name, version) {
+        if (version >= 107 && name === '搜取') return '他人陣亡時，可選一人新增一張任意顏色的情報。';
+        if (version >= 107 && name === '愛情') return '佈局限一次，替一人燒一張黑情報或讓他摸三張。';
         if (version >= 102 && name === '英雄本色') return '收普通黑時，可給另一人一張黑情報。';
         if (version >= 103 && name === '不屈') return '收到黑情報時，摸三張牌。';
         if (version === 102 && name === '不屈') return '收到黑情報時，摸兩張牌。';
@@ -438,7 +440,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -904,6 +906,8 @@
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張' + D.advancedBlack + '，每局最多三次。' :
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張玫瑰黑情報，每局最多三次。';
                 $('drawSupportRules').hidden = version < 94;
+                $('loveDrawRule').textContent = version >= 107 ? '大美女的【愛情】可讓一人摸三張牌。' :
+                    '大美女的【愛情】可讓一人摸一張牌，手牌不足兩張的人改摸兩張。';
                 $('beretRules').textContent = version >= 94 ?
                     '貝雷帽摸牌前可用【妙手】從手牌至少兩張的其他角色手中隨機抽一張，再用【偷天】拿走他人一張真情報或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。' :
                     '貝雷帽摸牌前可用【妙手】隨機抽取他人一張手牌，再用【偷天】將他人的一張真情報收入手牌，或燒毀自己的一張普通黑情報。';
@@ -1003,7 +1007,8 @@
                     : eight
                     ? '【試探】的條件和結果只有出牌者看得到。未命中只排除牌面指定的陣營。拒收或攔截情報也只是線索。'
                     : '打出【試探】時，全桌都知道誰試探誰。只有出牌者看得到牌面條件和查到的陣營。手牌張數照常公開。';
-                if (version >= 80) $('privateProbeRules').textContent += '六姐【探底】' + this.skillDescriptions.探底 + '【拷問】' + this.skillDescriptions.拷問;
+                if (version >= 107) $('privateProbeRules').textContent += '六姐【拷問】' + this.skillDescriptions.拷問;
+                else if (version >= 80) $('privateProbeRules').textContent += '六姐【探底】' + this.skillDescriptions.探底 + '【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 61) $('privateProbeRules').textContent += '六姐可用【探底】互換【試探】和【退回】。【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 59) $('privateProbeRules').textContent += '六姐【拷問】' + this.skillDescriptions.拷問;
                 else if (version >= 27) $('privateProbeRules').textContent += '六姐用【探底】可直接查明一人的陣營，結果只有六姐看得到。';
@@ -1023,6 +1028,7 @@
                 else if (version >= 27) $('deathRules').textContent += '若第三張黑情報由職業殺手用【擊殺】置入，收件人直接陣亡。';
                 if (version >= 98) $('deathRules').textContent += '職業殺手【擊殺】' + this.skillDescriptions.擊殺;
                 const deck = D.cardsForVersion(version);
+                if (version >= 107) $('deathRules').textContent += '六姐【搜取】' + this.skillDescriptions.搜取;
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
                 const colors = cards => ['紅', '藍', '黑'].map(color => color + ' ' + cards.filter(c => c.color === color).length).join('、');
@@ -1030,7 +1036,8 @@
                 $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors(deck) +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
                     (version >= 73 ? '【調包】共 ' + swaps.length + ' 張（' + colors(swaps) + '）。' : '') +
-                    (version >= 94 ? (version >= 101 ? '【真偽莫辨】共 2 張，紅、藍各 1 張。' : '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。') +
+                    (version >= 94 ? (version >= 107 ? '【真偽莫辨】共 1 張，黑色。' :
+                        version >= 101 ? '【真偽莫辨】共 2 張，紅、藍各 1 張。' : '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。') +
                         D.actionDescriptionsForVersion(version).真偽莫辨 : '') +
                     (version >= 35 ? '抽完即換上一副洗好的 ' + deck.length + ' 張新牌，棄牌留在棄牌堆。' : '');
             }
@@ -1733,7 +1740,8 @@
                     return '消耗 ' + [...new Set(costs)].sort().join(' 或 ') + ' 次';
                 }
                 if (v.rulesVersion >= 94 && v.prompt?.startsWith('【愛情】指定一人摸')) {
-                    const count = p.handCount < 2 ? 2 : 1;
+                    const count = v.rulesVersion >= 107 ? (p.skills.includes('調香') ? 3 : Math.min(3, this.handLimit - p.handCount)) :
+                        p.handCount < 2 ? 2 : 1;
                     return p.handCount >= this.handLimit && !p.skills.includes('調香') ? '手牌已滿' : '可摸 ' + count + ' 張';
                 }
                 if (v.rulesVersion >= 88 && /【(?:合謀|妙手|陰謀)】/.test(v.prompt)) return targetChoice(p.i)?.targetHint || '隨機抽 1 張';
@@ -2249,7 +2257,8 @@
             const reading = this.campReadingAtEvent();
             const { probs } = reading;
             if (!probs) return;
-            const privateClues = this.rulesVersion >= 80 ? '、你的【試探】【探底】【速譯】結果' :
+            const privateClues = this.rulesVersion >= 107 ? '、你的【試探】【速譯】結果' :
+                this.rulesVersion >= 80 ? '、你的【試探】【探底】【速譯】結果' :
                 this.rulesVersion >= 27 && this.rulesVersion < 59 ? '、你用【試探】、【探底】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 22 ? '、你用【試探】或【速譯】取得的私人線索' :
                 this.rulesVersion >= 13 ? '、你私下試探或破譯所得的線索' :

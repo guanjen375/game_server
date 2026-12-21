@@ -17551,3 +17551,174 @@ test('v106 the black return estimate for 密電 depends on public alternatives a
     for (const options of [{ intel: [3, 4] }, { intel: [6, 7] }, { locked: true }, { swapped: true }])
         assert.equal(weight(106, options), weight(105, options));
 });
+
+test('v107 deals only black 真偽莫辨 and six black 調包 on every deck, keeping older faces stable', () => {
+    const old = D.cardsForVersion(106);
+    assert.deepEqual(old.filter(c => c.name === '真偽莫辨').map(c => c.color), ['紅', '藍']);
+    assert.equal(old.filter(c => c.name === '調包' && c.color === '黑').length, 5);
+    const g = new Match([{ ai: false, name: '玩家' }, ...botSeats(7)], 464, 107, null);
+    assert.deepEqual([g.blackRate, g.swapRate, g.massDealRate], [27 / 69, 14 / 69, 1 / 69]);
+    assert.deepEqual(g.swapColorRates, [4 / 14, 4 / 14, 6 / 14]);
+    for (const fresh of [false, true]) {
+        if (fresh) g.openFreshDeck();
+        const deck = g.pile.map(id => g.cards[id]);
+        const counts = name => ['紅', '黑', '藍'].map(color => deck.filter(c => c.name === name && c.color === color).length);
+        assert.equal(new Set(g.pile).size, 69);
+        assert.deepEqual(counts('調包'), [4, 6, 4]);
+        assert.deepEqual(counts('真偽莫辨'), [0, 1, 0]);
+        for (const c of deck.filter(c => c.name === '調包' && c.color === '黑'))
+            assert.equal(g.cards[c.roseId].printedId, c.id);
+    }
+});
+
+function searchTable(...others) {
+    const g = supportTable(107, ...new Set(['六姐', '老金', '老槍', ...others, '老鬼', '情報處長', '譯電員', '刀鋒', '大美女']));
+    for (const p of g.players) p.hand = [];
+    return g;
+}
+
+test('v107 搜取 replaces 探底, can pass both choices and never triggers on the owner’s own death', () => {
+    const g = searchTable(), [six, ally, enemy, other] = g.players;
+    assert.deepEqual(D.heroesForVersion(106).六姐.skills, ['探底', '拷問']);
+    assert.deepEqual(g.heroes.六姐.skills, ['搜取', '拷問']);
+    assert.equal(g.canExchangeProbe(six), false);
+    beginEffect(g, g.handleDeath(enemy, ally, { directKill: true }));
+    assert.match(g.prompt.text, /搜取/);
+    assert.equal(g.move(six.i, { key: String(enemy.i) }), false);
+    choose(g, six, 'pass');
+    beginEffect(g, g.handleDeath(other, ally, { directKill: true }));
+    choose(g, six, six.i);
+    choose(g, six, 'pass');
+    assert.equal(g.intelCopies?.length ?? 0, 0);
+    assert.equal(g.events.filter(e => e.skill === '搜取').length, 0);
+    beginEffect(g, g.handleDeath(six, ally, { directKill: true }));
+    assert.equal(g.prompt, null);
+    assert.equal(g.pendingDeathSkills, 0);
+});
+
+test('v107 搜取 works empty-handed on 真偽莫辨 deaths, with no 悼亡, and can complete a winning color', () => {
+    const g = searchTable('禮服蒙面人'), [six, , victim] = g.players;
+    victim.intel = [6, 7];
+    six.intel = [0, 1];
+    g.pile = [3, 4, 5];
+    beginEffect(g, g.receiveIntel(victim, 8, six, { dealtRandomly: true }));
+    assert.equal(victim.alive, false);
+    assert.equal(g.prompt.seat, six.i);
+    assert.equal(g.bot().key, String(six.i));
+    choose(g, six, six.i);
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['紅', '藍', '黑', 'pass']);
+    assert.equal(g.bot().key, '紅');
+    choose(g, six, '紅');
+    assert.deepEqual(six.hand, []);
+    assert.deepEqual(g.pile, [3, 4, 5]);
+    assert.equal(g.intelCount(six, '紅'), 3);
+    assert.equal(g.winner, six.role);
+    assert.equal(g.events.some(e => e.skill === '悼亡'), false);
+});
+
+test('v107 搜取 can trigger another 搜取 on a new death and can give true intel to another seat', () => {
+    const g = searchTable(), [six, ally, first, second] = g.players;
+    six.hand = [13, 14];
+    second.intel = [6, 7];
+    beginEffect(g, g.handleDeath(first, ally, { directKill: true }));
+    choose(g, six, second.i);
+    choose(g, six, '黑');
+    assert.equal(second.alive, false);
+    assert.match(g.prompt.text, /搜取/);
+    choose(g, six, ally.i);
+    choose(g, six, '藍');
+    assert.equal(g.intelCount(ally, '藍'), 1);
+    assert.deepEqual(six.hand, [13, 14]);
+    assert.equal(g.events.filter(e => e.skill === '搜取').length, 2);
+    assert.equal(g.pendingDeathSkills, 0);
+    assert.equal(g.prompt, null);
+});
+
+test('v107 狙擊 can remove 搜取 before victory and the next receipt is ordinary black', () => {
+    const g = searchTable('閃靈', '小馬哥'), [six, ally, victim, sniper, ma, other] = g.players;
+    ally.intel = [0, 1];
+    sniper.sniperUsesLeft = 1;
+    beginEffect(g, g.handleDeath(victim, null, { directKill: true }));
+    choose(g, six, ally.i);
+    choose(g, six, '紅');
+    const added = ally.intel.at(-1);
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, ally.i);
+    choose(g, sniper, added);
+    assert.equal(g.intelCount(ally, '紅'), 2);
+    assert.ok(!g.winner);
+    g.pile = [3, 4, 5];
+    beginEffect(g, g.handleDeath(other, null, { directKill: true }));
+    choose(g, six, ma.i);
+    choose(g, six, '黑');
+    assert.equal(ma.hand.length, 3);
+    assert.match(g.prompt.text, /英雄本色/);
+    choose(g, ma, 'pass');
+});
+
+test('v107 愛情 draws three regardless of hand size, shares the once-per-turn burn and respects the hand limit', () => {
+    for (const [seat, size] of [[0, 0], [1, 1], [1, 3], [0, 7]]) {
+        const g = supportTable(107, '大美女', '老鬼', '老槍', '老金', '六姐', '刀鋒', '情報處長', '譯電員');
+        const beauty = g.players[0], target = g.players[seat];
+        target.hand = Array.from({ length: size }, (_, i) => 10 + i);
+        g.pile = [0, 1, 2, 3];
+        beginEffect(g, g.playLove(beauty, true));
+        assert.match(g.prompt.text, /摸三張/);
+        choose(g, beauty, seat);
+        assert.equal(target.hand.length, Math.min(8, size + 3));
+        assert.equal(g.events.find(e => e.skill === '愛情').drawCount, 3);
+        assert.equal(g.canUseLove(beauty), false);
+    }
+    const g = supportTable(107, '大美女', '老鬼', '老槍', '老金', '六姐', '刀鋒', '情報處長', '譯電員'), [beauty, ally] = g.players;
+    ally.intel = [0, 6, D.roseMarkers[ally.i][0]];
+    beginEffect(g, g.playLove(beauty));
+    choose(g, beauty, ally.i);
+    assert.equal(g.move(beauty.i, { key: '0' }), false);
+    choose(g, beauty, ally.intel.at(-1));
+    assert.deepEqual(ally.intel, [0, 6]);
+    assert.equal(g.canUseLove(beauty), false);
+});
+
+test('v107 老金 can pass with only an enemy eligible and use 6/3 on a later interference', () => {
+    const g = jinTable(107, '老鬼'), [jin, ally, enemy] = g.players;
+    jin.hand = [];
+    for (const p of g.players.slice(1)) p.hand = p === enemy ? [] : [0, 1, 2, 3, 4, 5, 6, 7];
+    g.pile = D.cards.slice(20, 40).map(c => c.id);
+    const trigger = () => beginEffect(g, g.afterInterference(enemy, { sender: jin.i }, '調包'));
+    trigger();
+    assert.deepEqual(g.prompt.options.map(o => o.key), [String(enemy.i), 'pass']);
+    assert.equal(g.bot().key, 'pass');
+    choose(g, jin, 'pass');
+    assert.deepEqual([jin.hand.length, enemy.hand.length, jin.usedQizu], [0, 0, false]);
+    assert.deepEqual(g.namedRefillSeats(jin), []);
+    ally.hand = [];
+    trigger();
+    choose(g, jin, ally.i);
+    assert.deepEqual([jin.hand.length, ally.hand.length], [3, 6]);
+});
+
+test('v107 room 搜取 keeps the unfinished target choice private and replays the free intel', t => {
+    t.mock.method(Math, 'random', () => 2 / 2 ** 32);
+    const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
+    let state = table.start();
+    const move = (seat, move) => {
+        state = table.command({ action: 'move', seat, decision: state.views[seat].decision, move });
+    };
+    ['職業殺手', '六姐', '老金'].forEach((hero, seat) => move(seat, { hero }));
+    move(0, { key: '2' });
+    const before = state.views[0], hand = state.views[1].players[1].hand;
+    assert.match(state.views[1].prompt, /搜取/);
+    move(1, { key: '0' });
+    assert.deepEqual(state.views[0], before);
+    move(1, { key: '藍' });
+    assert.deepEqual(state.views[1].players[1].hand, hand);
+    const replay = Match.replay(state.record);
+    const id = replay.players[0].intel[0];
+    assert.equal(replay.cards[id].color, '藍');
+    for (const view of state.views.slice(0, 3)) {
+        assert.deepEqual(view.players[0].intel, [id]);
+        assert.equal(view.events.find(e => e.skill === '搜取').card, id);
+        assert.deepEqual(view.intelCopies, replay.intelCopies);
+    }
+    assert.equal(state.views[0].players[1].hand, undefined);
+});

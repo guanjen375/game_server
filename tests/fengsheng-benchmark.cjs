@@ -160,6 +160,19 @@ function summarize(rows, target = TARGET) {
     };
 }
 
+function timing(elapsedMs, completed, target) {
+    const remainingMs = completed === target ? 0 : completed && elapsedMs ?
+        Math.round(elapsedMs * (target - completed) / completed) : null;
+    return { elapsedMs, remainingMs };
+}
+
+function duration(ms) {
+    if (ms == null) return '估算中';
+    const seconds = Math.round(ms / 1000);
+    const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+    return (hours ? hours + ' 小時 ' : '') + (hours || minutes ? minutes + ' 分 ' : '') + seconds % 60 + ' 秒';
+}
+
 function render(r) {
     const { colors, totals, types } = r.deckComposition;
     const pct = x => x == null ? '—' : (x * 100).toFixed(2) + '%';
@@ -169,6 +182,7 @@ function render(r) {
         '風聲 v' + r.version + '　｜　八人暗身分局　角色勝率',
         (r.status === 'complete' ? '正式結果' : '評測中，暫列結果') + '　' + r.completed + ' / ' + r.target +
             ' 局　　更新時間 ' + r.updatedAt,
+        '已進行 ' + duration(r.elapsedMs) + '　　預估剩餘 ' + duration(r.remainingMs),
         '全 BOT 隨機選角，不做勝率配平',
         '', '牌庫配置　｜　共 ' + r.deckSize + ' 張　｜　' + colors.join('／') + '　' + totals.join('／')
     ];
@@ -236,14 +250,15 @@ function loadRows(file) {
     });
 }
 
-function publish(rows, context) {
+function publish(rows, context, elapsedMs) {
     const summary = summarize(rows);
     if (summary.completed > TARGET) throw Error('評測局數超過上限');
     if (openingSourceHash() !== sourceHash || digest(fs.readFileSync(__filename)) !== methodHash)
         throw Error('評測期間規則、BOT 或評測程式有變動，保留原版本進度');
     const report = {
         version, sourceHash, methodHash, sample: SAMPLE, maxSteps: MAX_STEPS, ...deck,
-        ...context, updatedAt: new Date().toISOString(), resultsHash: digest(JSON.stringify(rows)), ...summary
+        ...context, updatedAt: new Date().toISOString(), resultsHash: digest(JSON.stringify(rows)), ...summary,
+        ...timing(elapsedMs, summary.completed, TARGET)
     };
     const data = JSON.stringify(report, null, 2) + '\n';
     atomic(path.join(runDir, 'report.json'), data);
@@ -307,7 +322,11 @@ function ensure() {
             atomic(meta, JSON.stringify({ commit, node: process.version, startedAt: new Date().toISOString(), key }));
         }
         const context = JSON.parse(fs.readFileSync(meta, 'utf8'));
-        let { completed } = publish(rows, context);
+        // Resume the active time saved at the last report, excluding downtime.
+        const previous = path.join(runDir, 'report.json');
+        const savedMs = fs.existsSync(previous) ? JSON.parse(fs.readFileSync(previous, 'utf8')).elapsedMs ?? 0 : 0;
+        let { completed } = publish(rows, context, savedMs);
+        const started = performance.now();
         console.log('風聲 v' + version + ' 角色評測 ' + completed + ' / ' + TARGET);
         let attempts = rows.length, consecutiveErrors = 0;
         while (completed < TARGET) {
@@ -317,7 +336,8 @@ function ensure() {
             if (row.winner) completed++;
             consecutiveErrors = row.error ? consecutiveErrors + 1 : 0;
             // Save every game, and refresh the human and machine reports in batches.
-            if (row.error || attempts === 1 || attempts % 10 === 0 || completed === TARGET) publish(rows, context);
+            if (row.error || attempts === 1 || attempts % 10 === 0 || completed === TARGET)
+                publish(rows, context, savedMs + Math.round(performance.now() - started));
             // Avoid a tight loop if every game fails. The next maintenance tick
             // resumes after the recorded failures, never on the same game.
             if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS)
@@ -349,5 +369,5 @@ function main() {
     }
 }
 
-module.exports = { TARGET, MAX_STEPS, trial, simulate, summarize, describeDeck, render, loadRows, acquire };
+module.exports = { TARGET, MAX_STEPS, trial, simulate, summarize, describeDeck, timing, render, loadRows, acquire };
 if (require.main === module) main();

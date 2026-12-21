@@ -72,6 +72,8 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
             self.assertNotEqual(failed.returncode, 0)
             partial = json.loads((reports / 'latest.json').read_text())
             self.assertEqual(partial['completed'], 0)
+            self.assertIsNone(partial['remainingMs'])
+            self.assertGreater(partial['elapsedMs'], 0)
             self.assertEqual(partial['skipped'], [1, 2, 3, 4, 5])
             self.assertFalse((reports / 'worker.pid').exists())
             subprocess.run(['node', script, '--ensure'], cwd=root, check=True, capture_output=True, timeout=60)
@@ -79,6 +81,8 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
             self.assertEqual((final['completed'], final['attempts']), (1, 6))
             self.assertEqual(final['errors'], partial['errors'])
             self.assertEqual(final['skipped'], partial['skipped'])
+            self.assertGreater(final['elapsedMs'], partial['elapsedMs'])
+            self.assertEqual(final['remainingMs'], 0)
 
     def test_restart_and_same_version_bot_change(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -103,6 +107,8 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
                 self.assertEqual(sum(h['wins'] for h in result['rankings']), 6)
                 text = public.read_text()
                 self.assertIn('正式結果', text)
+                self.assertIn('已進行', text)
+                self.assertIn('預估剩餘 0 秒', text)
                 deck = result['deckComposition']
                 self.assertEqual(sum(deck['totals']), result['deckSize'])
                 self.assertIn('／'.join(map(str, deck['totals'])), text)

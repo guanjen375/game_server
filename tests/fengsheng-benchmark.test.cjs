@@ -7,7 +7,20 @@ const os = require('node:os');
 const path = require('node:path');
 const D = require('../games/assets/fengsheng-data.js');
 const { currentRulesVersion } = require('../games/assets/fengsheng.js');
-const { TARGET, MAX_STEPS, trial, summarize, describeDeck, render, acquire, loadRows } = require('./fengsheng-benchmark.cjs');
+const { TARGET, MAX_STEPS, trial, summarize, describeDeck, timing, render, acquire, loadRows } = require('./fengsheng-benchmark.cjs');
+
+test('v107 reports the live deck, elapsed time and ETA based on completed games', () => {
+    const deck = describeDeck(D.cardsForVersion(107));
+    assert.deepEqual(deck.deckComposition.totals, [21, 27, 21]);
+    assert.deepEqual(deck.swaps, [4, 6, 4]);
+    assert.deepEqual(deck.deckComposition.types.find(t => t.name === '真偽莫辨').counts, [0, 1, 0]);
+    const report = { version: 107, ...deck, ...summarize([]) };
+    assert.match(render({ ...report, ...timing(0, 0, TARGET) }), /已進行 0 秒.*預估剩餘 估算中/);
+    const progress = timing(3600000, 10000, TARGET);
+    assert.deepEqual(progress, { elapsedMs: 3600000, remainingMs: 14400000 });
+    assert.match(render({ ...report, ...progress }), /已進行 1 小時 0 分 0 秒.*預估剩餘 4 小時 0 分 0 秒/);
+    assert.equal(timing(9999, TARGET, TARGET).remainingMs, 0);
+});
 
 test('v106 reports all 69 cards by name in red, black, blue order, combining every 試探', () => {
     const deck = describeDeck(D.cardsForVersion(106));
