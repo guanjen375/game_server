@@ -11,7 +11,7 @@ const { Match, currentRulesVersion: version, openingSourceHash } = require('../g
 const D = require('../games/assets/fengsheng-data.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const TARGET = 10000;
+const TARGET = 50000;
 const MAX_STEPS = 10000;
 const MAX_CONSECUTIVE_ERRORS = 5;
 const SAMPLE = 'fengsheng-eight-v1';

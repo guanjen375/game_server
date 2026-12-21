@@ -21,8 +21,8 @@ class BenchmarkTest(unittest.TestCase):
         script = root / 'tests/fengsheng-benchmark.cjs'
         script.parent.mkdir()
         original = (open_server.BASE_DIR / 'tests' / script.name).read_text()
-        self.assertIn('const TARGET = 10000;', original)
-        script.write_text(original.replace('const TARGET = 10000;', f'const TARGET = {target};'))
+        self.assertIn('const TARGET = 50000;', original)
+        script.write_text(original.replace('const TARGET = 50000;', f'const TARGET = {target};'))
         return script, assets, root / 'reports/fengsheng/benchmark'
 
     def test_engine_error_skips_only_that_game(self):

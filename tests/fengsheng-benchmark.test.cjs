@@ -34,7 +34,8 @@ test('the complete benchmark schedule has distinct seeds and legal, reproducible
     const seeds = new Set(), lineups = new Set(), heroes = new Set();
     const first = new Array(8).fill(0), independent = new Array(8).fill(0);
     const names = D.heroesForVersion(currentRulesVersion);
-    assert.equal(TARGET, 10000);
+    assert.equal(TARGET, 50000);
+    assert.equal(MAX_STEPS, 10000);
     assert.equal(trial(1).seed, 3316924980);
     assert.deepEqual(trial(100), trial(100));
     for (let n = 1; n <= TARGET; n++) {
@@ -55,8 +56,8 @@ test('the complete benchmark schedule has distinct seeds and legal, reproducible
     assert.equal(seeds.size, TARGET);
     assert.equal(lineups.size, TARGET);
     assert.equal(heroes.size, 16);
-    assert.ok(first.every(n => n > 1000 && n < 1500));
-    assert.ok(independent.every(n => n > 2200 && n < 2800));
+    assert.ok(first.every(n => n / TARGET > .10 && n / TARGET < .15));
+    assert.ok(independent.every(n => n / TARGET > .22 && n / TARGET < .28));
 });
 
 function row(number, winner) {
