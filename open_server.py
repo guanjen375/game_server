@@ -1274,6 +1274,8 @@ class GameServer(ThreadingHTTPServer):
         self.history = llm_history.ChatHistory(Path(os.environ.get("LOCAL_LLM_DATA") or BASE_DIR / "llm_data").expanduser())
         self.opening_worker = None
         self.opening_files = None
+        self.benchmark_worker = None
+        self.benchmark_files = None
         super().__init__(*args, **kwargs)
         host, port = self.server_address[:2]
         self.rooms = rooms.Rooms(f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{port}")
@@ -1331,19 +1333,47 @@ class GameServer(ThreadingHTTPServer):
             self.opening_files = []  # Retry on the next maintenance tick.
             print(f"風聲開局池自動更新無法啟動，{error}", flush=True)
 
+    def check_fengsheng_benchmark(self):
+        """Monitor the independent win-rate sample, even while the opening pool is being built."""
+        if self.benchmark_worker:
+            result = self.benchmark_worker.poll()
+            if result is None:
+                return
+            self.benchmark_worker = None
+            if result:
+                self.benchmark_files = []
+                if result != 75:  # Another process already holds the benchmark lock.
+                    print(f"風聲角色評測結束碼 {result}，重新檢查進度", flush=True)
+        generator = BASE_DIR / "tests" / "fengsheng-benchmark.cjs"
+        try:
+            paths = [generator, *fengsheng_sources()]
+            files = [(path, path.stat().st_mtime_ns) for path in paths]
+            if (files == self.benchmark_files and (ASSETS_DIR / "fengsheng-benchmark.txt").is_file()
+                    and (BASE_DIR / "reports/fengsheng/benchmark/latest.json").is_file()):
+                return
+            self.benchmark_worker = subprocess.Popen(["node", str(generator), "--ensure"], cwd=BASE_DIR,
+                                                     stdin=subprocess.DEVNULL)
+            self.benchmark_files = files
+        except OSError as error:
+            self.benchmark_files = []
+            print(f"風聲角色評測無法啟動，{error}", flush=True)
+
     def service_actions(self):
         if time.monotonic() >= self.next_reap:
             self.rooms.reap()
             self.llm.reap()
             if self.opening_files is not None:
                 self.check_opening_pool()
+            if self.benchmark_files is not None:
+                self.check_fengsheng_benchmark()
             self.next_reap = time.monotonic() + 60
 
     def server_close(self):
         self.llm.close()
-        if self.opening_worker and self.opening_worker.poll() is None:
-            self.opening_worker.terminate()
-            self.opening_worker.wait()
+        for worker in (self.opening_worker, self.benchmark_worker):
+            if worker and worker.poll() is None:
+                worker.terminate()
+                worker.wait()
         self.rooms.reap(closing=True)
         super().server_close()
 
@@ -1484,6 +1514,7 @@ def run(host, port, data_dir=DATA_DIR, model_dir=None):
         if server.llm.visible and server.llm.preheat:
             threading.Thread(target=server.warm_llm, name="llm-warmup", daemon=True).start()
         server.check_opening_pool()
+        server.check_fengsheng_benchmark()
         server.serve_forever()
     except KeyboardInterrupt:
         pass

@@ -18,7 +18,7 @@
 | 誰是牛頭王 | `/paipaizhan` | 4 | 同時蓋牌、依序排入四列，牛頭罰分最少者勝。舊名「排排站」仍可作為入口 |
 | 三國殺 | `/sanguosha` | 4 | 明身分軍爭桌，共 68 名武將，含華雄、標袁術及劉焉 |
 | 三國殺 OL | `/sanguosha-ol` | 4 | 591 個身分局武將版本，點將臺顯示本局 BOT 允許武將 |
-| 風聲 | `/fengsheng` | 1–6 位真人，補滿 8 席 | [暗身分情報傳遞](reports/fengsheng/guide.md) |
+| 風聲 | `/fengsheng` | 1–6 位真人，補滿 8 席 | [暗身分情報傳遞](reports/fengsheng/guide.md) · [一萬局角色勝率評測](reports/fengsheng/guide.md#一萬局角色勝率評測) |
 | 犯人在跳舞 | `/criminal-dance` | 4 | 私下換牌、追查犯人，開局時空位由 BOT 自動補齊 |
 | 月下情書 | `/love-letter` | 4 | 原創角色推理遊戲，1～4 位真人，空位由 BOT 補齊 |
 | 璀璨寶石 | `/splendor` | 2–4 | 購買發展牌、爭取貴族，有人達 15 聲望後打完當輪決勝 |

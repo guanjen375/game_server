@@ -6,6 +6,11 @@ server.pid
 # 自動記錄的對局資料（裡面有連線裝置的 IP，不要傳上去）
 gaming_data/
 
+# 風聲背景評測的逐局紀錄、報告與唯讀摘要
+/reports/fengsheng/benchmark/
+/games/assets/fengsheng-benchmark.txt
+/games/assets/fengsheng-benchmark.txt.*.tmp
+
 # LOCAL LLM 各帳號的對話、搜尋來源及 SQLite 暫存檔
 llm_data/
 
