@@ -4,7 +4,7 @@
 .simulations h1 { margin: 20px 0 8px; font: 900 clamp(28px, 4vw, 36px)/1.3 var(--serif); }
 .simulations p, #version { color: var(--pencil); }
 #version { font: 600 16px var(--sans); }
-.jobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 20px; margin: 28px 0; }
+.jobs { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 20px; margin: 28px 0; }
 .jobs section {
     display: flex; flex-direction: column; gap: 16px; align-items: stretch;
     padding: clamp(18px, 3vw, 30px); border-radius: 16px; border: 1px solid var(--rule); background: var(--card);
@@ -12,7 +12,8 @@
 .jobs header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .jobs h2 { font: 850 22px var(--serif); }
 .jobs span { border-radius: 6px; padding: 4px 10px; background: var(--wash); font-size: 14px; }
-.jobs [data-state="running"] span, .jobs [data-state="paused"] span { background: #efd196; color: #283323; }
+.jobs [data-state="running"] span, .jobs [data-state="pausing"] span { background: #efd196; color: #283323; }
+.jobs [data-state="paused"] span { color: var(--brand); border: 1px solid var(--brand); }
 .jobs p { font-size: 15px; line-height: 1.7; }
 .jobs .result { margin-top: 6px; display: flex; flex-direction: column; min-height: 82px; }
 .jobs strong { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
@@ -22,3 +23,10 @@
 .jobs button:enabled:hover { filter: brightness(1.12); }
 .jobs button:disabled { cursor: default; color: var(--pencil); background: var(--wash); }
 .jobs a { align-self: center; }
+.pool-count { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
+#poolPercent { color: var(--brand); font-variant-numeric: tabular-nums; }
+#poolTime { font-size: 13px; margin-top: -4px; }
+.pool-effect { padding-top: 15px; border-top: 1px solid var(--rule); }
+.pool-effect h3 { font-size: 16px; }
+.pool-effect p { font-size: 14px; margin-top: 8px; }
+.pool-effect b { color: var(--letter); }

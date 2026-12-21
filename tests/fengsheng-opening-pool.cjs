@@ -204,15 +204,47 @@ async function main() {
     // Below ten trials all games must finish, so an odd sample cannot split exactly 50/50.
     if (!Number.isSafeInteger(games) || games < 1 || games > 2 ** 31 ||
         (!verify && games < 10 && games % 2 && tolerance * games < 50)) throw Error('Invalid or infeasible sample size');
-    const results = [];
-    let next = 0;
+    // Dashboard runs checkpoint a contiguous prefix of seeds. A faster worker
+    // can finish first, but it must never make a slower candidate disappear.
+    const folder = ensure && process.env.FENGSHENG_POOL_DIR;
+    const checkpoint = folder && path.join(folder, 'progress.json');
+    const pause = folder && path.join(folder, 'pause');
+    const settings = { version, sourceHash, goal: count, games, tolerance, firstSeed };
+    let previous;
+    if (checkpoint && fs.existsSync(checkpoint)) {
+        previous = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
+        if (previous.state === 'complete') previous = null;
+        else if (!Object.entries(settings).every(([key, value]) => previous[key] === value) ||
+            !Number.isSafeInteger(previous.tested) || previous.tested < 0 ||
+            !Array.isArray(previous.rows) || previous.rows.length !== previous.completed ||
+            previous.rows.some((row, i) => row.seed < firstSeed || row.seed >= firstSeed + previous.tested ||
+                (i && row.seed <= previous.rows[i - 1].seed))) throw Error('無法核對開局池進度');
+    }
+    const results = previous?.rows ?? [];
+    let next = previous?.tested ?? 0, tested = next;
+    const finished = new Map();
     const start = performance.now();
     const concurrency = Math.min(workers, count);
+    let lastWrite = -Infinity;
+    function save(state) {
+        if (!checkpoint) return;
+        const now = performance.now();
+        if (state === 'running' && now - lastWrite < 5000) return;
+        const snapshot = { ...settings, state, tested, completed: results.length,
+            workers: state === 'running' ? concurrency : 0, updatedAt: new Date().toISOString(),
+            elapsedMs: (previous?.elapsedMs ?? 0) + Math.round(now - start), rows: results };
+        const temp = checkpoint + '.' + process.pid + '.tmp';
+        fs.writeFileSync(temp, JSON.stringify(snapshot));
+        fs.renameSync(temp, checkpoint);
+        lastWrite = now;
+    }
+    save('running');
     console.log('v' + version + '，每個陣容 ' + games + ' 局，' + concurrency + ' workers');
     async function runWorker() {
         const worker = new Worker(__filename, { workerData: { games, version, verify, tolerance } });
         try {
             while (verify ? next < count : results.length < count) {
+                if (pause && fs.existsSync(pause)) break;
                 const original = pool?.openings[next];
                 const seed = verify ? original.seed : firstSeed + next;
                 if (seed >= 2 ** 32) break;
@@ -225,7 +257,21 @@ async function main() {
                     if (!r || r.firstSeat !== original.firstSeat || r.roles.some((role, i) => role !== original.roles[i] ||
                         r.heroes[i] !== original.heroes[i])) throw Error('Opening changed at seed ' + seed);
                     if (!r.games) throw Error('No games completed at seed ' + seed);
-                } else if (!r || r.games * 10 < games * 9 || Math.abs(100 * r.redWins - 50 * r.games) > tolerance * r.games) continue;
+                }
+                const accepted = verify || (r && r.games * 10 >= games * 9 &&
+                    Math.abs(100 * r.redWins - 50 * r.games) <= tolerance * r.games);
+                if (checkpoint) {
+                    finished.set(seed, accepted ? r : null);
+                    while (finished.has(firstSeed + tested) && results.length < count) {
+                        const candidate = finished.get(firstSeed + tested);
+                        finished.delete(firstSeed + tested);
+                        tested++;
+                        if (candidate) results.push(candidate);
+                    }
+                    save('running');
+                    continue;
+                }
+                if (!accepted) continue;
                 results.push(r);
                 if (results.length <= count && results.length % 20 === 0) console.log(results.length + ' / ' + count);
             }
@@ -234,6 +280,11 @@ async function main() {
         }
     }
     await Promise.all(Array.from({ length: concurrency }, runWorker));
+    if (results.length < count && pause && fs.existsSync(pause)) {
+        save('paused');
+        console.log('開局池已暫停，入選 ' + results.length + ' / ' + count + ' 組');
+        return;
+    }
     if (results.length < count) throw Error('Ran out of seeds');
     // Finish all in-flight seeds, then use exactly the prefix through the Nth success.
     results.sort((a, b) => a.seed - b.seed);
@@ -258,6 +309,7 @@ async function main() {
 })();
 `);
         fs.renameSync(temporary, file);
+        save('complete');
         console.log('通過率 ' + rate + '，已寫入 ' + file);
     }
     console.log('耗時 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');

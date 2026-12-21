@@ -690,7 +690,7 @@ def fengsheng_benchmark_page():
 <main class="shell simulations" id="main">
   <a href="/fengsheng">← 回風聲大廳</a>
   <h1>風聲評測 <span id="version"></span></h1>
-  <p>兩項模擬都需要手動啟動。開始後會使用伺服器的 CPU，關閉分頁仍會繼續執行。</p>
+  <p>兩項模擬都需要手動啟動。執行時會使用伺服器的 CPU，關閉分頁仍會繼續。</p>
   <div class="jobs">
     <section id="benchmark">
       <header><h2>角色評測</h2><span role="status">讀取中</span></header>
@@ -705,13 +705,19 @@ def fengsheng_benchmark_page():
     </section>
     <section id="pool">
       <header><h2>平衡開局池</h2><span role="status">讀取中</span></header>
-      <p>每組陣容模擬 100 局，篩選出 1,000 組勝率接近的開局。這項工作較耗 CPU。</p>
+      <p>每組陣容最多模擬 100 局，篩選紅方勝率在 45% 到 55% 之間的開局。</p>
       <div class="result">
-        <strong></strong>
-        <progress aria-label="開局池建立進度" hidden></progress>
+        <div class="pool-count"><strong></strong><b id="poolPercent"></b></div>
+        <progress aria-label="開局池建立進度" value="0" max="1000"></progress>
         <p class="detail"></p>
       </div>
       <button type="button" disabled>建立開局池</button>
+      <p id="poolTime" hidden></p>
+      <div class="pool-effect">
+        <h3 id="poolMode">開局池如何影響對局</h3>
+        <p><b>未建立、建立中或暫停時</b>，照常開桌，依角色強度搭配 BOT 陣容。</p>
+        <p><b>建立完成後</b>，新對局會優先從池中挑選符合真人選角的陣容，找不到合適的就用一般配平。進行中的對局不變。</p>
+      </div>
     </section>
   </div>
   <p id="error" role="alert"></p>
@@ -895,7 +901,7 @@ class GameHandler(BaseHTTPRequestHandler):
                 if self.headers.get_content_type() != "application/json" or len(body) > 512:
                     raise ValueError
                 start = json.loads(body, parse_constant=reject_constant)
-                if not isinstance(start, dict) or set(start) != {"job", "key", "goal"}:
+                if not isinstance(start, dict) or set(start) not in ({"job", "key", "goal"}, {"job", "key", "goal", "action"}):
                     raise ValueError
             except (ValueError, RecursionError):
                 return self.send_json(HTTPStatus.BAD_REQUEST, {"error": "請確認評測項目與批次。"})

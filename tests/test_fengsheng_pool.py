@@ -1,9 +1,12 @@
 """Run the manual pool job against a tiny copy, never the published pool."""
+import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +16,107 @@ import open_server
 
 
 class OpeningPoolTest(unittest.TestCase):
+    def test_pause_saves_a_prefix_and_manual_resume_reproduces_the_same_pool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets, scripts = root / 'games/assets', root / 'tests'
+            assets.mkdir(parents=True)
+            scripts.mkdir()
+            for path in open_server.fengsheng_sources():
+                shutil.copy(path, assets)
+            for name in ['fengsheng-benchmark.cjs', 'fengsheng-opening-pool.cjs']:
+                shutil.copy(open_server.BASE_DIR / 'tests' / name, scripts)
+            script = scripts / 'fengsheng-opening-pool.cjs'
+            # Report every candidate for this small sample.
+            script.write_text(script.read_text().replace('now - lastWrite < 5000', 'false'))
+            version = re.search(r'const currentRulesVersion = (\d+);', (assets / 'fengsheng.js').read_text())[1]
+            sample = ['4', '2', '50', '100057', version, '2']
+            spawn = subprocess.Popen
+
+            def small_pool(command, **kwargs):
+                self.assertEqual(command, ['node', str(script), '--ensure'])
+                return spawn(command + sample, **kwargs)
+
+            def action(jobs, name):
+                status = jobs.request()[1]
+                args = dict(job='pool', action=name, key=status['key'], goal=status['pool']['goal'])
+                return jobs.request(args)
+
+            with patch.multiple(open_server, BASE_DIR=root, ASSETS_DIR=assets):
+                with patch.object(subprocess, 'Popen', small_pool):
+                    with open_server.GameServer(('127.0.0.1', 0), open_server.GameHandler) as server:
+                        jobs = server.fengsheng_jobs
+                        self.assertEqual(action(jobs, 'resume')[0], 409)
+                        self.assertEqual(action(jobs, 'pause')[0], 409)
+                        self.assertEqual(action(jobs, 'start')[0], 202)
+                        end = time.monotonic() + 20
+                        while jobs.request()[1]['pool']['completed'] < 1:
+                            self.assertLess(time.monotonic(), end)
+                            self.assertIn('pool', jobs.workers)
+                            time.sleep(0.02)
+                        self.assertEqual(action(jobs, 'pause')[1]['pool']['state'], 'pausing')
+                        self.assertEqual(jobs.workers['pool'].wait(timeout=30), 0)
+                        paused = jobs.request()[1]['pool']
+                        self.assertEqual(paused['state'], 'paused')
+                        self.assertEqual(paused['workers'], 0)
+                        self.assertLess(paused['completed'], paused['goal'])
+                        self.assertGreaterEqual(paused['tested'], paused['completed'])
+                        self.assertNotIn('rows', paused)
+                        self.assertFalse(list(assets.glob('fengsheng-openings-*.js')))
+                    with open_server.GameServer(('127.0.0.1', 0), open_server.GameHandler) as server:
+                        jobs = server.fengsheng_jobs
+                        self.assertEqual(jobs.request()[1]['pool'], paused)
+                        self.assertFalse(jobs.workers)
+                        self.assertEqual(action(jobs, 'start')[0], 409)
+                        self.assertEqual(action(jobs, 'resume')[0], 202)
+                        self.assertEqual(action(jobs, 'resume')[0], 409)
+                        self.assertEqual(jobs.workers['pool'].wait(timeout=30), 0)
+                        final = jobs.request()[1]
+                        self.assertEqual(final['pool']['state'], 'complete')
+                        self.assertEqual(final['pool']['completed'], 4)
+                        self.assertEqual(final['benchmark']['state'], 'idle')
+                pool, = assets.glob('fengsheng-openings-*.js')
+                actual = pool.read_bytes()
+                subprocess.run(['node', script, *sample], cwd=root, timeout=30, check=True)
+                self.assertEqual(actual, pool.read_bytes())
+
+    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'Linux worker handoff')
+    def test_in_memory_handoff_only_controls_the_registered_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / 'tests'
+            scripts.mkdir()
+            script = scripts / 'fengsheng-opening-pool.cjs'
+            script.write_text("console.log('40 / 1000'); setInterval(() => {}, 60000);")
+            jobs = open_server.FengshengJobs(root, open_server.ASSETS_DIR, open_server.fengsheng_source_hash)
+            jobs.pool_folder = root
+            log = root / 'log'
+            with log.open('wb') as output:
+                output.write(b'800 / 1000\n')
+                output.flush()
+                offset = output.tell()
+                worker = subprocess.Popen(['node', str(script), '--ensure'], stdout=output)
+                try:
+                    end = time.monotonic() + 10
+                    while log.stat().st_size == offset:
+                        self.assertLess(time.monotonic(), end)
+                        time.sleep(0.02)
+                    ticks = int(Path(f'/proc/{worker.pid}/stat').read_text().split()[21])
+                    handoff = dict(pid=worker.pid, workers=1, startTicks=ticks - 1, offset=offset)
+                    path = root / 'handoff.json'
+                    path.write_text(json.dumps(handoff))
+                    self.assertIsNone(jobs._legacy_pool('pause'))
+                    handoff['startTicks'] = ticks
+                    path.write_text(json.dumps(handoff))
+                    self.assertEqual(jobs._legacy_pool()['completed'], 40)
+                    self.assertEqual(jobs._legacy_pool('pause')['state'], 'paused')
+                    os.waitpid(worker.pid, os.WUNTRACED)
+                    self.assertEqual(jobs._legacy_pool()['state'], 'paused')
+                    self.assertEqual(jobs._legacy_pool('resume')['state'], 'running')
+                finally:
+                    worker.kill()
+                    worker.wait()
+
     def test_missing_and_stale_pools_wait_for_a_manual_start(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -31,9 +135,8 @@ class OpeningPoolTest(unittest.TestCase):
         version = int(re.search(r"const currentRulesVersion = (\d+);", rules)[1]) + 1
         engine.write_text(re.sub(r"const currentRulesVersion = \d+;", f"const currentRulesVersion = {version};", rules))
         pool = assets / f"fengsheng-openings-v{version}.js"
-        # Keep the monitor test small. With the v105 BOT both of these
-        # consecutive seeds pass the normal hand limits in two games.
-        sample = ["2", "2", "50", "100033"]
+        # These two seeds pass the normal hand limits with the v111 BOT.
+        sample = ["2", "2", "50", "100059"]
         spawn = subprocess.Popen
 
         def check_idle(server, expected):

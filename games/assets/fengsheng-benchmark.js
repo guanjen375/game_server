@@ -3,42 +3,73 @@
     const endpoint = '/api/fengsheng-benchmark';
     const error = document.getElementById('error');
     const format = n => n.toLocaleString('zh-TW');
-    const labels = { idle: '未啟動', stale: '待更新', running: '執行中', paused: '已暫停',
+    const labels = { idle: '未啟動', stale: '待更新', running: '執行中', pausing: '正在暫停', paused: '已暫停',
         stopped: '已停止', failed: '執行失敗', complete: '已完成' };
     let timer, pending = false;
 
+    function renderPool(pool, key) {
+        const { state, goal, completed = 0, tested, workers, updatedAt, interval } = pool;
+        const panel = document.getElementById('pool');
+        const button = panel.querySelector('button'), bar = panel.querySelector('progress');
+        const done = state === 'complete', running = state === 'running', paused = state === 'paused';
+        const pausing = state === 'pausing';
+        const action = running ? 'pause' : paused ? 'resume' : 'start';
+        panel.dataset.state = state;
+        panel.querySelector('[role="status"]').textContent = labels[state];
+        const count = format(completed) + ' / ' + format(goal) + ' 組';
+        panel.querySelector('strong').textContent = '入選 ' + count;
+        document.getElementById('poolPercent').textContent = format(100 * completed / goal) + '%';
+        bar.max = goal;
+        bar.value = completed;
+        bar.setAttribute('aria-valuetext', '已入選 ' + count);
+        const detail = [];
+        if (tested) detail.push('已測 ' + format(tested) + ' 組', '通過率 ' + (100 * completed / tested).toFixed(1) + '%');
+        if (running && workers) detail.push(workers + ' 條執行緒');
+        if (running && !detail.length) detail.push('正在準備模擬…');
+        if (pausing) detail.push('正在保存進度，完成後停止運算。');
+        if (paused) detail.push(pool.inMemory ? '本批進度保留在記憶體，重開機會遺失。' : '進度已儲存，按「繼續」即可接著篩選。');
+        if (done && !detail.length) detail.push('已完成篩選，可供新對局使用。');
+        if (state === 'failed') detail.push('建立失敗，請查看伺服器紀錄後再試。');
+        if (!detail.length) detail.push('可選擇不建立。建立時較耗 CPU，隨時可暫停。');
+        panel.querySelector('.detail').textContent = detail.join(' · ');
+        const time = document.getElementById('poolTime');
+        time.hidden = !updatedAt;
+        if (updatedAt) {
+            const taipei = new Date(Date.parse(updatedAt) + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+            time.textContent = '更新時間 ' + taipei + '（UTC+8）' +
+                (interval > 1 && !done ? ' · 每 ' + interval + ' 組回報' : '');
+        }
+        document.getElementById('poolMode').textContent = done ? '新對局優先使用開局池' : '目前使用一般配平';
+        button.disabled = done || pausing;
+        button.textContent = done ? '已建立開局池' : pausing ? '正在暫停…' : running ? '暫停' :
+            paused ? '繼續' : state === 'failed' ? '重試' : '建立開局池';
+        button.onclick = () => request({ job: 'pool', key, goal, action });
+    }
+
     function render(data) {
         document.getElementById('version').textContent = 'v' + data.version;
-        for (const job of ['benchmark', 'pool']) {
-            const panel = document.getElementById(job);
-            const { state, goal, completed, target, workers, reportVersion, current } = data[job];
-            const running = state === 'running', done = state === 'complete';
-            panel.dataset.state = state;
-            panel.querySelector('[role="status"]').textContent = labels[state];
-            const button = panel.querySelector('button'), bar = panel.querySelector('progress');
-            const result = panel.querySelector('strong'), detail = panel.querySelector('.detail');
-            button.disabled = running || done;
-            button.onclick = () => request({ job, key: data.key, goal });
-            if (job === 'benchmark') {
-                result.textContent = format(completed) + ' / ' + format(target) + ' 局';
-                bar.max = target;
-                bar.value = completed;
-                detail.textContent = done ? '已完成全部評測。' : state === 'paused' ?
-                    '本批已儲存。是否繼續評測到 ' + format(goal) + ' 局？' :
-                    '本批目標 ' + format(goal) + ' 局' + (workers ? ' · ' + workers + ' 條執行緒' : '');
-                button.textContent = done ? '評測完成' : running ? '評測中…' : state === 'paused' ?
-                    '繼續至 ' + format(goal) + ' 局' : completed ? '繼續本批評測' : '開始角色評測';
-                const link = panel.querySelector('a');
-                link.hidden = !reportVersion;
-                link.textContent = (current ? '查看本次報告' : '查看上次報告') + '（v' + reportVersion + '）';
-            } else {
-                bar.hidden = !running;
-                result.textContent = done ? '平衡開局池已就緒' : running ? '正在篩選陣容…' : '目前使用一般配平';
-                detail.textContent = done ? '新對局會優先配對開局池。' : '建立完成前仍可正常開局。';
-                button.textContent = done ? '已建立開局池' : running ? '建立中…' : '建立開局池';
-            }
-            if (state === 'failed') detail.textContent = '請查看伺服器紀錄後再試。';
-        }
+        const panel = document.getElementById('benchmark');
+        const { state, goal, completed, target, workers, reportVersion, current } = data.benchmark;
+        const running = state === 'running', done = state === 'complete';
+        panel.dataset.state = state;
+        panel.querySelector('[role="status"]').textContent = labels[state];
+        const button = panel.querySelector('button'), bar = panel.querySelector('progress');
+        const result = panel.querySelector('strong'), detail = panel.querySelector('.detail');
+        button.disabled = running || done;
+        button.onclick = () => request({ job: 'benchmark', key: data.key, goal });
+        result.textContent = format(completed) + ' / ' + format(target) + ' 局';
+        bar.max = target;
+        bar.value = completed;
+        detail.textContent = done ? '已完成全部評測。' : state === 'paused' ?
+            '本批已儲存。是否繼續評測到 ' + format(goal) + ' 局？' :
+            '本批目標 ' + format(goal) + ' 局' + (workers ? ' · ' + workers + ' 條執行緒' : '');
+        button.textContent = done ? '評測完成' : running ? '評測中…' : state === 'paused' ?
+            '繼續至 ' + format(goal) + ' 局' : completed ? '繼續本批評測' : '開始角色評測';
+        const link = panel.querySelector('a');
+        link.hidden = !reportVersion;
+        link.textContent = (current ? '查看本次報告' : '查看上次報告') + '（v' + reportVersion + '）';
+        if (state === 'failed') detail.textContent = '請查看伺服器紀錄後再試。';
+        renderPool(data.pool, data.key);
     }
 
     async function request(start) {
@@ -56,6 +87,7 @@
             render(data);
             error.textContent = '';
             if (data.benchmark.state === 'running' || data.pool.state === 'running') delay = 5000;
+            if (data.pool.state === 'pausing') delay = 1000;
         } catch (e) {
             error.textContent = e.message || '讀取失敗，稍後會重新整理。';
             delay = start ? 1500 : 10000;

@@ -8,6 +8,7 @@ gaming_data/
 
 # 風聲背景評測的逐局紀錄、報告與唯讀摘要
 /reports/fengsheng/benchmark/
+/reports/fengsheng/opening-pool/
 /games/assets/fengsheng-benchmark.txt
 /games/assets/fengsheng-benchmark.txt.*.tmp
 
