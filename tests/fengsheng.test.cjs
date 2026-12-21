@@ -17697,7 +17697,7 @@ test('v107 老金 can pass with only an enemy eligible and use 6/3 on a later in
     assert.deepEqual([jin.hand.length, ally.hand.length], [3, 6]);
 });
 
-test('v107 room 搜取 keeps the unfinished target choice private and replays the free intel', t => {
+test('v108 room 搜取 keeps the unfinished target choice private and replays the spent use', t => {
     t.mock.method(Math, 'random', () => 2 / 2 ** 32);
     const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
     let state = table.start();
@@ -17710,15 +17710,85 @@ test('v107 room 搜取 keeps the unfinished target choice private and replays th
     assert.match(state.views[1].prompt, /搜取/);
     move(1, { key: '0' });
     assert.deepEqual(state.views[0], before);
+    assert.ok(!state.views[1].players[1].usedOnce.搜取);
     move(1, { key: '藍' });
     assert.deepEqual(state.views[1].players[1].hand, hand);
     const replay = Match.replay(state.record);
     const id = replay.players[0].intel[0];
     assert.equal(replay.cards[id].color, '藍');
+    assert.equal(replay.players[1].usedOnce.搜取, true);
     for (const view of state.views.slice(0, 3)) {
+        assert.equal(view.players[1].usedOnce.搜取, true);
         assert.deepEqual(view.players[0].intel, [id]);
         assert.equal(view.events.find(e => e.skill === '搜取').card, id);
         assert.deepEqual(view.intelCopies, replay.intelCopies);
     }
     assert.equal(state.views[0].players[1].hand, undefined);
+});
+
+test('v108 搜取 can pass either decision and spends its one use before a chain death', () => {
+    assert.doesNotMatch(D.skillsForVersion(107).搜取, /每局限一次/);
+    assert.match(D.skillsForVersion(108).搜取, /每局限一次/);
+    const g = supportTable(108, '六姐', '老金', '老槍', '老鬼', '情報處長', '譯電員', '刀鋒', '大美女');
+    const [six, ally, first, second, victim, later, , target] = g.players;
+    g.turn = ally.i;
+    const kill = p => beginEffect(g, g.handleDeath(p, ally, { directKill: true }));
+    kill(first);
+    choose(g, six, 'pass');
+    kill(second);
+    choose(g, six, ally.i);
+    choose(g, six, 'pass');
+    assert.ok(!six.usedOnce.搜取);
+    victim.intel = [6, 7];
+    target.intel = [9, 10];
+    beginEffect(g, g.receiveIntel(victim, 8, ally, { dealtRandomly: true }));
+    choose(g, six, target.i);
+    choose(g, six, '黑');
+    assert.equal(target.alive, false);
+    assert.equal(g.prompt, null);
+    assert.equal(g.pendingDeathSkills, 0);
+    g.roundNo++;
+    g.turnNo++;
+    kill(later);
+    assert.equal(g.prompt, null);
+    assert.equal(g.events.filter(e => e.skill === '搜取').length, 1);
+});
+
+test('v108 burning 搜取 with 狙擊 does not refund it', () => {
+    const g = supportTable(108, '六姐', '老金', '老槍', '閃靈', '老鬼', '譯電員', '刀鋒', '大美女');
+    const [six, ally, first, sniper, second] = g.players;
+    sniper.sniperUsesLeft = 1;
+    beginEffect(g, g.handleDeath(first, ally, { directKill: true }));
+    choose(g, six, six.i);
+    choose(g, six, '紅');
+    assert.equal(six.usedOnce.搜取, true);
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, six.i);
+    choose(g, sniper, six.intel[0]);
+    assert.deepEqual(six.intel, []);
+    beginEffect(g, g.handleDeath(second, ally, { directKill: true }));
+    assert.equal(g.prompt, null);
+});
+
+test('v108 易容 cannot refresh 搜取 or consume the original 六姐 use', () => {
+    const g = supportTable(108, '千面人', '六姐', '老槍', '老金', '老鬼', '譯電員', '刀鋒', '大美女');
+    const [copy, six, victim, other] = g.players;
+    const disguise = () => {
+        g.roundNo++;
+        g.turnNo++;
+        beginEffect(g, g.playSpecialSkill(copy, '易容'));
+        choose(g, copy, six.i);
+    };
+    disguise();
+    beginEffect(g, g.handleDeath(victim, null, { directKill: true }));
+    choose(g, copy, copy.i);
+    choose(g, copy, '紅');
+    choose(g, six, 'pass');
+    disguise();
+    assert.equal(copy.usedOnce.搜取, true);
+    beginEffect(g, g.handleDeath(other, null, { directKill: true }));
+    assert.equal(g.prompt.seat, six.i);
+    choose(g, six, six.i);
+    choose(g, six, '紅');
+    assert.equal(g.prompt, null);
 });

@@ -413,6 +413,7 @@
         速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
     };
     function skillSummary(name, version) {
+        if (version >= 108 && name === '搜取') return '每局限一次。他人陣亡時，可給一人一張任意顏色的情報。';
         if (version >= 107 && name === '搜取') return '他人陣亡時，可選一人新增一張任意顏色的情報。';
         if (version >= 107 && name === '愛情') return '佈局限一次，替一人燒一張黑情報或讓他摸三張。';
         if (version >= 102 && name === '英雄本色') return '收普通黑時，可給另一人一張黑情報。';
@@ -440,7 +441,7 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;

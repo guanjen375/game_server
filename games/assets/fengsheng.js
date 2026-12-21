@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 107;
+    const currentRulesVersion = 108;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -4786,6 +4786,8 @@
                 // Copying the killer again cannot restore this seat's one kill.
                 if (this.rulesVersion >= 98 && target.hero === '職業殺手' &&
                     this.events.some(e => e.seat === p.i && e.kind === 'skill' && e.skill === '擊殺')) p.usedOnce.擊殺 = true;
+                if (this.rulesVersion >= 108 && target.hero === '六姐' &&
+                    this.events.some(e => e.seat === p.i && e.kind === 'skill' && e.skill === '搜取')) p.usedOnce.搜取 = true;
                 // Keeping Ma's identity through another 易容 must not grant a second draw this turn.
                 p.usedTurn = target.hero === '小馬哥' && p.usedTurn.義氣 ? { 義氣: true } : {};
                 p.usedQizu = false;
@@ -7786,6 +7788,8 @@
         }
 
         *playSearch(actor, victim) {
+            const limited = this.rulesVersion >= 108;
+            if (limited && actor.usedOnce.搜取) return;
             // Create an ordinary intel copy only after both choices. Like 鬼手,
             // it can be sniped, trigger receipt skills or be taken by 偷天.
             const faces = colors.map(color => this.cards.find(c => c.name === '直達情報' && c.color === color));
@@ -7794,7 +7798,8 @@
                 return choice(q.i, q.hero, Math.max(...scores), { target: q.i });
             });
             options.push(choice('pass', '略過【搜取】', 0));
-            const key = yield* this.ask(actor, '【搜取】' + victim.hero + '陣亡，選一人新增情報（可選自己）。', options);
+            const key = yield* this.ask(actor, '【搜取】' + (limited ? '每局限一次。' : '') +
+                victim.hero + '陣亡，選一人新增情報（可選自己）。', options);
             if (!key || key === 'pass') return;
             const target = this.players[Number(key)];
             const choices = faces.map(c => choice(c.color, colorLabel(c.color), this.ghostCardValue(actor, target, c.id, false),
@@ -7803,6 +7808,8 @@
             const color = yield* this.ask(actor, '【搜取】選擇放在' + target.hero + '面前的情報顏色。', choices);
             if (!color || color === 'pass') return;
             const id = this.copyCard(faces.find(c => c.color === color).id);
+            // Spend the use before 狙擊 or a third black can trigger another death.
+            if (limited) actor.usedOnce.搜取 = true;
             this.event('skill', actor, actor.hero + '發動【搜取】，在' + target.hero + '面前新增一張情報',
                 { skill: '搜取', target: target.i, targets: [target.i], card: id, placing: true });
             this.recordDirectedIntel(actor.i, target.i, color);

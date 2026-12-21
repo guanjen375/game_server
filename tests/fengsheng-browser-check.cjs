@@ -1598,7 +1598,7 @@ async function checkSearch(page) {
         game.refresh(g.view(0), true);
         return g.players[0].hand.slice();
     });
-    assert.match(await page.$eval('#decision', el => el.textContent), /搜取.*陣亡/);
+    assert.match(await page.$eval('#decision', el => el.textContent), /搜取.*每局限一次.*陣亡/);
     assert.equal(await page.$('#rivals .seat.target[data-seat="1"]'), null);
     assert.ok(await page.$('#actions [data-choice="pass"]'));
     await page.click('#self .seat.target');
@@ -1608,6 +1608,7 @@ async function checkSearch(page) {
     await page.waitForFunction(() => !game.running && game.view.players[0].intel.length === 1);
     assert.deepEqual(await page.evaluate(() => game.match.players[0].hand), before);
     assert.equal(await page.evaluate(() => game.cards[game.view.players[0].intel[0]].color), '紅');
+    assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /搜取已使用/);
 }
 
 async function checkLove(page) {
@@ -3121,7 +3122,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['禮服蒙面人', /英雄.*普通黑情報.*摸四張牌.*包含自己.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
             ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
             ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張.*餘香.*陣亡時.*存活角色.*一張情報.*黑情報（進階）/],
-            ['六姐', /搜取.*其他角色陣亡.*顏色.*不消耗手牌.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次/],
+            ['六姐', /搜取.*每局限一次.*其他角色陣亡.*顏色.*不消耗手牌.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次/],
             ['職業殺手', /擊殺.*每局限一次.*直接陣亡.*不能用【狙擊】救援.*陣亡技能照常結算/],
             ['老槍', /自己的回合.*一張手牌.*最多三次.*重複選同一人/], ['大美女', /愛情.*每回合.*自己或他人.*燒毀.*摸三張牌/],
             ['貝雷帽', /妙手.*至少兩張.*隨機抽取.*一張手牌.*偷天.*一張真情報.*燒毀自己.*不能連續兩輪.*不能燒毀黑情報（進階）/],
