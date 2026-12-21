@@ -369,6 +369,25 @@ async function checkPredictions(frame) {
     ]);
 }
 
+async function checkFlashProbe(page) {
+    const odds = await page.evaluate(() => {
+        window.startSoloFixture(112, 46);
+        const g = game.match;
+        for (const action of [{ showAllFactions: false }, { hero: '老槍' }, { key: 'pass' },
+            { key: 'use/試探/217' }, { key: '6' }]) {
+            if (!g.move(0, action)) throw Error('試探 failed');
+        }
+        game.refresh(g.view(0), true);
+        return game.predictionsAtEvent()[6];
+    });
+    assert.equal(odds.潛伏戰線, 0);
+    assert.ok(odds.軍情處 > 0 && odds.打醬油 > 0);
+    assert.equal(await page.$eval('#rivals [data-mark-seat="6"]', el => el.textContent), '私查排除紅方・偏藍 60%');
+    await page.click('#rivals [data-seat="6"] .seat-title');
+    assert.match(await page.$eval('#detail .secret-mission', el => el.textContent), /紅方.*全員陣亡.*各 2 張/);
+    await page.click('#detailDialog [data-close]');
+}
+
 async function checkCampMarks(page) {
     const marker = i => '#rivals [data-mark-seat="' + i + '"]';
     const pick = async (seat, role) => {
@@ -1605,7 +1624,7 @@ async function checkMultiInterrogation(page) {
 async function checkSearch(page) {
     const action = '#actions [data-choice="skill/搜取"]';
     await page.evaluate(() => {
-        window.startSoloFixture(Fengsheng.currentRulesVersion, 1412);
+        window.startSoloFixture(Fengsheng.currentRulesVersion, 5);
         game.choose({ hero: '六姐' });
         game.clearPlayback();
         const g = game.match;
@@ -1620,7 +1639,7 @@ async function checkSearch(page) {
     if (!fast) await page.click('#fastForwardBtn');
     await page.click('#hand [data-card="62"]');
     await page.click('#actions [data-choice="use/真偽莫辨/62"]');
-    await page.waitForFunction(() => !game.running && !game.view.players[1].alive);
+    await page.waitForFunction(() => !game.running && !game.items.length && !game.view.players[1].alive);
     await checkViewport(page, [action]);
     await page.click(action);
     assert.match(await page.$eval('#decision', el => el.textContent), /搜取.*存活角色/);
@@ -2025,17 +2044,18 @@ async function checkThiefPair(page, version = currentRulesVersion) {
     const first = '.seat.target[data-seat="1"]', second = '.seat.target[data-seat="2"]';
     const one = '#actions [data-choice="one"]', cancel = '#actions [data-choice="cancel"]';
     const before = await page.evaluate(() => game.view.players.map(p => p.handCount));
+    const firstHero = await page.evaluate(() => game.view.players[1].hero);
     assert.ok(await page.$('#actions [data-choice="pass"]'));
     await page.click(first);
     if (version >= 103) {
         await checkViewport(page, [first, second, one, cancel]);
         assert.match(await page.$eval(first, el => el.textContent), /再抽 1 張/);
-        assert.match(await page.$eval('#decision', el => el.textContent), /已選小馬哥.*第二張/);
     } else {
         assert.equal(await page.$(first), null);
         assert.equal(await page.$(one), null);
-        assert.match(await page.$eval('#decision', el => el.textContent), /已選小馬哥.*請選第二人/);
     }
+    const next = version >= 103 ? '第二張要抽誰？' : '請選第二人。';
+    assert.equal(await page.$eval('#decision', el => el.textContent), '【陰謀】已選' + firstHero + '，' + next);
     assert.deepEqual(await page.evaluate(() => game.view.players.map(p => p.handCount)), before);
     await page.click(cancel);
     for (const pick of version >= 103 ? [first, one, second] : [second]) {
@@ -2306,9 +2326,9 @@ async function checkLoyalty(page) {
 }
 
 async function checkZhenwei(page) {
-    // This ordinary deal gives black to the sender, 六姐 and 小馬哥.
+    // This ordinary deal gives black to the sender, 小馬哥 and 譯電員.
     const hands = await page.evaluate(() => {
-        window.startSoloFixture(undefined, 2348);
+        window.startSoloFixture(undefined, 668);
         game.choose({ hero: '怪盜九九' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
@@ -2333,7 +2353,7 @@ async function checkZhenwei(page) {
     }));
     assert.deepEqual(result.hands, hands.map((n, i) => i === 0 ? n - 1 : i === result.ma ? n + 2 : n));
     assert.deepEqual(result.skills, ['不屈']);
-    assert.deepEqual(result.black, ['怪盜九九', '小馬哥', '六姐']);
+    assert.deepEqual(result.black, ['怪盜九九', '小馬哥', '譯電員']);
     assert.match(result.announcement, /逆時針分配情報，每人一張/);
     assert.doesNotMatch(result.announcement, /狙擊/);
     await undoFromMenu(page);
@@ -2345,7 +2365,7 @@ async function checkZhenwei(page) {
 async function checkJinRefill(page) {
     await page.evaluate(() => {
         // Neither interfering seat has 攻守兼備, which would draw before 棄卒保帥.
-        window.startSoloFixture(undefined, 1412);
+        window.startSoloFixture(undefined, 46);
         game.choose({ hero: '老金' });
         game.clearPlayback();
         const g = game.match, [jin, ally, other, full] = g.players;
@@ -3119,9 +3139,12 @@ async function checkCardFaces(frame, regularColumns) {
             /自己回合摸牌前.*一張普通黑情報.*面前有黑情報（進階），累計一次。每滿兩次.*普通或進階黑情報.*英雄.*英雄本色.*陽謀/);
         assert.match(await b.$eval('#mourningRule', el => el.textContent), /有人陣亡.*禮服蒙面人自己.*悼亡.*補至八張.*可選自己/);
         assert.match(await b.$eval('#roseBurnRules', el => el.textContent), /每滿兩次/);
+        assert.match(await b.$eval('#rosePlacementRule', el => el.textContent), /打醬油的黑玫瑰只能對自己或已確認的另一名打醬油/);
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前.*一般情報消耗一次，燒毀黑情報（進階）消耗兩次/);
+        assert.match(await b.$eval('#sniperRules', el => el.textContent), /打醬油的閃靈不能燒毀紅藍角色的任何情報/);
+        assert.match(await b.$eval('#winRules', el => el.textContent), /打醬油不能對紅方或藍方使用角色技能.*一般發報與出牌照常/);
         assert.match(await b.$eval('#deathRules', el => el.textContent), /收到進階黑時也可選擇燒毀其他情報。燒毀進階黑仍消耗兩次【狙擊】。.*【擊殺】每局限一次.*直接陣亡.*陣亡技能照常結算/);
-        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '四名特殊角色僅供真人選用。閃靈、貝雷帽、黑玫瑰、致命香水、職業殺手限紅、藍陣營選用。');
+        assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '四名特殊角色僅供真人選用。紅方、藍方和打醬油 BOT 都能選用 16 名經典角色。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
         await b.select('#majorActionSeconds', '5');
@@ -3242,7 +3265,8 @@ async function checkCardFaces(frame, regularColumns) {
             return record.opening?.firstSeat === first && game.view.players.every(p => p.role) &&
                 JSON.stringify(replay.view(0)) === JSON.stringify(game.match.view(0));
         }));
-        // Ordinary deal with Perfume, a BOT 職業殺手 and one more faction-only rival below.
+        await checkFlashProbe(b);
+        // Ordinary deal with Perfume and a BOT 職業殺手.
         await b.evaluate(() => window.startSoloFixture(undefined, 1708));
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
@@ -3262,17 +3286,17 @@ async function checkCardFaces(frame, regularColumns) {
         await b.setViewport(portrait);
         await b.waitForFunction(() => !game.running && game.view.phase === '佈局' && game.view.turn.includes(0));
         assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-        // Three of the five remaining red/blue seats oppose us. Four seats can hold the two soy BOTs.
+        // Every BOT can be one of the three opponents, two allies or two independents.
         const openingBadges = await b.$$eval('#rivals .seat', seats => seats.map(el => ({
             hero: game.view.players[Number(el.dataset.seat)].hero, badge: el.querySelector('.identity').textContent
         })));
         assert.equal(openingBadges.length, 7);
         const opposing = myDealtRole === '潛伏戰線' ? '偏藍 ' : '偏紅 ';
-        const factionOnly = openingBadges.filter(p => ['閃靈', '貝雷帽', '黑玫瑰', '致命香水', '職業殺手'].includes(p.hero));
-        assert.deepEqual(factionOnly.map(p => p.hero).sort(), ['閃靈', '職業殺手', '致命香水'].sort());
-        for (const p of openingBadges) {
-            assert.equal(p.badge, factionOnly.includes(p) ? opposing + '60%' : '偏打醬油 50%');
-        }
+        assert.ok(openingBadges.some(p => p.hero === '職業殺手'));
+        for (const p of openingBadges) assert.equal(p.badge, opposing + '42.86%');
+        await b.evaluate(() => game.detail(game.view.players.find(p => p.hero === '黑玫瑰').i));
+        assert.match(await b.$eval('#detail .secret-mission', el => el.textContent), /技能只能在原有目標中選自己或已確認的另一名打醬油/);
+        await b.click('#detailDialog [data-close]');
         const perfume = await b.evaluate(() => game.view.players.find(p => p.hero === '致命香水').i);
         assert.match(await b.$eval('#rivals [data-seat="' + perfume + '"] .perfume-status', el => el.textContent), /補牌剩 2 次.*下次摸 4 張/);
         await b.click('#rivals [data-mark-seat="' + perfume + '"]');

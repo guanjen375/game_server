@@ -207,7 +207,7 @@
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
-        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
+        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -713,6 +713,8 @@
 
     const soloMissions = {
         ...secretMissions,
+        閃靈: '潛伏戰線（紅方）全員陣亡，或面前集齊紅、藍情報各 2 張。',
+        職業殺手: '由你淘汰一名其他角色，包含使用【擊殺】。',
         禮服蒙面人: '自己存活，且場上累計有 2 名以上其他角色陣亡。',
         大美女: '面前紅藍情報合計至少 3 張，兩色各至少 1 張，且黑情報不超過 1 張。',
         老金: '發動【棄卒保帥】後存活且面前紅、藍情報各至少 1 張，或集齊紅、藍情報各 2 張。',
@@ -806,6 +808,7 @@
     }
 
     function factionOnlyBotHeroes(version = Infinity) {
+        if (version >= 112) return [];
         if (version >= 95) return ['閃靈', '貝雷帽', '黑玫瑰', '致命香水', '職業殺手'];
         if (version >= 76) return ['閃靈', '貝雷帽', '黑玫瑰', '致命香水'];
         if (version >= 63) return ['閃靈', '貝雷帽', '黑玫瑰'];

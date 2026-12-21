@@ -356,7 +356,13 @@
         });
         const facts = game.policyDeals ||= new Map();
         if (!facts.has(code)) {
-            const legal = rosters.filter(({ ranks }) => ranks.every((r, i) => masks[i] & (1 << r)));
+            // If the skill user is independent, each restricted public target must be independent too.
+            const legal = rosters.filter(({ ranks }) => ranks.every((r, i) => {
+                if (!(masks[i] & (1 << r))) return false;
+                const targets = game.publicClues[i].skillTargets;
+                if (r === 2 && targets) for (const target of targets) if (ranks[target] !== 2) return false;
+                return true;
+            }));
             facts.set(code, { legal, prior: priorRows(legal) });
         }
         const { legal, prior } = facts.get(code);

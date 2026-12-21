@@ -7855,6 +7855,72 @@ for (const { version, restricted, seed, previousSoy } of [
     assert.deepEqual(replay.events, old.events);
 });
 
+test('v112 uses the same sixteen classics for all three BOT roles and keeps specials human-only', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new OpeningDeal(seats, 1, 112, null);
+    const classics = Object.values(g.heroes).filter(h => !h.special).map(h => h.name);
+    assert.equal(classics.length, 16);
+    assert.equal(g.available(g.players[0]).heroes.length, 20);
+    assert.deepEqual(D.factionOnlyBotHeroes(112), []);
+    for (const role of new Set(D.roles)) assert.deepEqual(g.available({ ai: true, role }).heroes, classics);
+    for (const name of Object.keys(g.heroes)) {
+        assert.equal(!!D.missionForHero(name, 112), classics.includes(name), name);
+        assert.equal(!!D.missionForHero(name, 111), independentHeroes.includes(name), name);
+    }
+    const seen = new Set();
+    for (let seed = 1; seed <= 64; seed++) {
+        const deal = new OpeningDeal(botSeats(8), seed, 112, null);
+        assert.equal(new Set(deal.players.map(p => p.hero)).size, 8);
+        for (const p of deal.players) if (p.role === '打醬油') seen.add(p.hero);
+    }
+    assert.deepEqual(seen, new Set(classics));
+
+    const row = { ...poolRow, heroes: poolRow.heroes.slice() };
+    row.heroes[0] = '職業殺手';
+    row.heroes[4] = '致命香水';
+    const pool = { ...testPool, rulesVersion: 112, openings: [row] };
+    const room = draftWithPool(pool, ['貝雷帽', '閃靈', '黑玫瑰'], 1, 112);
+    assert.equal(room.openingStatus, 'pool');
+    assert.deepEqual(room.players.filter(p => p.role === '打醬油').map(p => p.hero).sort(), ['職業殺手', '致命香水'].sort());
+    assert.deepEqual(Match.replay(room.record()).view(1), room.view(1));
+});
+
+test('v112 a failed red probe on 閃靈 leaves blue and independent possible, whichever was dealt', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    for (const [seed, card, seat, role] of [[5, 64, 4, '軍情處'], [46, 217, 6, '打醬油']]) {
+        const g = new Match(seats, seed, 112, null);
+        assert.ok(g.move(0, { showAllFactions: false }));
+        assert.ok(g.move(0, { hero: '老槍' }));
+        const [gun] = g.players, flash = g.players[seat];
+        assert.equal(flash.hero, '閃靈');
+        assert.equal(flash.role, role);
+        assert.ok(Math.abs(g.view(0).roleProbs[seat].打醬油 - 2 / 7) < 1e-10);
+        choose(g, gun, 'pass');
+        choose(g, gun, 'use/試探/' + card);
+        choose(g, gun, seat);
+        const view = g.view(0), odds = view.roleProbs[seat];
+        assert.equal(view.players[seat].role, null);
+        assert.deepEqual(view.players[seat].probeResult.excluded, ['潛伏戰線']);
+        assert.equal(g.view(1).players[seat].probeResult, undefined);
+        assert.equal(odds.潛伏戰線, 0);
+        assert.ok(Math.abs(odds.軍情處 - 0.6) < 1e-10 && Math.abs(odds.打醬油 - 0.4) < 1e-10);
+        assert.deepEqual(new Set(view.roleDeals.map(([code]) => code[seat])), new Set(['1', '2']));
+        assert.deepEqual(Match.replay(g.record()).view(0), view);
+    }
+});
+
+test('v112 BOT deductions about 閃靈 follow the draft rules of the recorded version', () => {
+    for (const version of [111, 112]) {
+        const g = probeTable80('老槍', version), flash = g.players[4], bot = g.players[6];
+        g.setActiveHero(flash, '閃靈');
+        g.rememberProbeClue(bot, flash, null, '潛伏戰線');
+        assert.equal(g.knownRoleOf(bot, flash), version === 111 ? '軍情處' : null);
+        assert.equal(g.roleProbs(bot)[flash.i].打醬油 > 0, version === 112);
+    }
+});
+
 test('v45 a human can open as 職業殺手 and use 擊殺; room draft validates player order and uniqueness', () => {
     const seats = botSeats(8);
     seats[0].ai = false;
@@ -13043,6 +13109,42 @@ test('v82 through v84 keep the eleven eligible heroes and preserve historical mi
     assert.match(D.missionForHero('怪盜九九', 82), /紅藍情報合計至少 4 張/);
 });
 
+test('v112 the five newly eligible independents pursue and finish their private missions without ending play', () => {
+    for (const [hero, last] of [['閃靈', 4], ['致命香水', 6]]) {
+        const g = missionTable(hero, 112), p = g.players[4];
+        p.intel = [0, 1, 3];
+        assert.ok(g.pursuingMission(p));
+        assert.ok(g.selfIntelValue(p, g.cards[last].color) > 0);
+        p.intel.push(last);
+        const before = g.view(0);
+        assert.equal(g.checkVictory(), false);
+        assert.ok(g.completedMissions.has(p.i));
+        assert.deepEqual(g.view(0), before);
+    }
+    for (const steal of [true, false]) {
+        const g = missionTable('貝雷帽', 112), p = g.players[4];
+        p.hand = [0, 1, 3, 6];
+        assert.ok(g.pursuingMission(p));
+        if (steal) assert.ok(g.moveToHand(p, [4], 4));
+        else {
+            g.pile = [4];
+            g.draw(p, 1, true);
+        }
+        assert.ok(g.discardHandCard(p, 4));
+        assert.ok(g.completedMissions.has(p.i));
+        assert.equal(g.winner, null);
+    }
+    const g = missionTable('職業殺手', 112), killer = g.players[4], rose = g.players[7];
+    g.setActiveHero(rose, '黑玫瑰');
+    beginEffect(g, g.useKill(killer));
+    choose(g, killer, 1);
+    assert.ok(g.completedMissions.has(killer.i));
+    assert.ok(g.pursuingMission(rose));
+    beginEffect(g, g.handleDeath(g.players[2], killer));
+    assert.ok(g.completedMissions.has(rose.i));
+    assert.equal(g.winner, null);
+});
+
 test('v82 private collection goals finish silently, persist through loss of intel and never count as camp wins', () => {
     for (const [hero, ids] of [
         ['老鬼', [0, 1, 3, 4]], ['老槍', [0, 1, 2]], ['譯電員', [3, 4, 5]],
@@ -16509,6 +16611,289 @@ test('v99 血染玫瑰 works empty-handed every own turn, even after three uses,
     assert.deepEqual(g.discard, []);
 });
 
+function roseOpening(seed, version = 113) {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, seed, version, null);
+    assert.ok(g.move(0, { showAllFactions: false }));
+    assert.ok(g.move(0, { hero: '老槍' }));
+    assert.equal(g.players[g.turn].hero, '黑玫瑰');
+    return g;
+}
+
+test('v113 an independent Rose cannot place black on either faction or identify the other independent by the menu', () => {
+    const g = roseOpening(45), rose = g.players[1];
+    assert.equal(rose.role, '打醬油');
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['1', 'pass']);
+    assert.equal(g.bot().key, 'pass');
+    for (const p of g.players) if (p !== rose) assert.equal(g.move(rose.i, { key: String(p.i) }), false);
+    assert.equal(g.resolveBlackPlacement(rose, '血染玫瑰', g.players[0], D.roseMarkers[0][0]).next().value, false);
+    assert.ok(!rose.usedTurn.血染玫瑰 && rose.concealed);
+    choose(g, rose, 'pass');
+    assert.ok(g.players.every(p => !p.intel.length));
+    assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+
+    const old = roseOpening(45, 112);
+    choose(old, old.players[1], 0);
+    assert.deepEqual(old.players[0].intel, [D.roseMarkers[0][0]]);
+    assert.ok(old.view(0).roleProbs[1].打醬油 > 0);
+    assert.deepEqual(Match.replay(old.record()).view(0), old.view(0));
+});
+
+test('v113 Rose can place on herself or a confirmed independent, keeping the probe private', () => {
+    for (const seat of [1, 6]) {
+        const g = roseOpening(45), rose = g.players[1], other = g.players[6];
+        assert.equal(other.role, '打醬油');
+        g.rememberProbeClue(rose, other, null, '潛伏戰線');
+        assert.equal(g.canTargetWithSkill(rose, other, '血染玫瑰'), false);
+        g.rememberProbeClue(rose, other, null, '軍情處');
+        beginEffect(g, g.placeBlackIntel(rose, '血染玫瑰'));
+        assert.deepEqual(g.prompt.options.map(o => o.key), ['1', '6', 'pass']);
+        choose(g, rose, seat);
+        assert.deepEqual(g.players[seat].intel, [D.roseMarkers[seat][0]]);
+        assert.ok(rose.usedTurn.血染玫瑰);
+        const view = g.view(0);
+        assert.equal(view.players[other.i].probeResult, undefined);
+        assert.ok(view.roleProbs[rose.i].打醬油 > 0);
+        assert.ok(view.roleProbs[other.i].打醬油 < 1);
+    }
+});
+
+test('v113 red and blue Rose retain all targets and only public placements constrain possible deals', () => {
+    for (const [seed, role, seat] of [[15, '潛伏戰線', 0], [38, '軍情處', 1]]) {
+        const g = roseOpening(seed), rose = g.players[g.turn], target = g.players[seat];
+        assert.equal(rose.role, role);
+        assert.equal(g.prompt.options.filter(o => o.target != null).length, 8);
+        assert.ok(g.roleProbs(target)[rose.i].打醬油 > 0);
+        choose(g, rose, seat);
+        assert.equal(g.roleProbs(target)[rose.i].打醬油, 0);
+        const view = g.view(0);
+        assert.ok(view.roleDeals.every(([code]) => code[rose.i] !== '2' || code[seat] === '2'));
+        assert.equal(view.roleProbs[rose.i].打醬油 > 0, seat !== 0);
+        assert.deepEqual(Match.replay(g.record()).view(0), view);
+    }
+});
+
+test('v113 愛情 distinguishes an independent Rose’s ordinary black send from a forbidden placement', () => {
+    for (const version of [112, 113]) {
+        const g = missionTable('黑玫瑰', version), [ally, beauty] = g.players;
+        ally.intel = [6, 7];
+        g.blackDirectRate = g.swapRate = g.massDealRate = 0;
+        assert.equal(g.lovePreventionValue(beauty, ally) > 0, version === 112);
+        g.blackDirectRate = 1;
+        assert.ok(g.lovePreventionValue(beauty, ally) > 0);
+    }
+});
+
+function reportedSniperDeal(version = 114) {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 977353165, version, null);
+    assert.ok(g.move(0, { showAllFactions: false }));
+    assert.ok(g.move(0, { hero: '小馬哥' }));
+    assert.equal(g.players[7].hero, '閃靈');
+    assert.equal(g.players[7].role, '打醬油');
+    return g;
+}
+
+test('v114 independent 閃靈 cannot block the reported blue victory or rescue the third black', () => {
+    // Use the original printed faces of the second and third decks in turns 13 and 31.
+    for (const [seat, pair, third] of [[5, [52, 54], 22], [6, [17, 57], 56]]) {
+        const g = reportedSniperDeal(), flash = g.players[7], target = g.players[seat];
+        assert.equal(target.role, '軍情處');
+        target.intel = pair;
+        if (seat === 6) {
+            flash.sniperUsesLeft = 1;
+            g.rememberProbeClue(flash, target, target.role);
+        }
+        const shots = flash.sniperUsesLeft;
+        assert.equal(g.knownRoleOf(flash, target), seat === 5 ? null : target.role);
+        assert.equal(g.burnWithSniper(flash, target, pair[0]), false);
+        assert.equal(g.sniperCardBurnScore(flash, target, third), -Infinity);
+        beginEffect(g, g.receiveIntel(target, third, g.players[0], { dealtRandomly: seat === 5 }));
+        assert.equal(flash.sniperUsesLeft, shots);
+        assert.ok(flash.concealed);
+        assert.ok(target.intel.includes(third));
+        if (seat === 5) assert.equal(g.winner, '軍情處');
+        else assert.equal(target.alive, false);
+    }
+    for (const version of [112, 113]) {
+        const g = reportedSniperDeal(version);
+        g.players[5].intel = [52, 54];
+        beginEffect(g, g.receiveIntel(g.players[5], 22, g.players[0], { dealtRandomly: true }));
+        assert.equal(g.bot().key, 'skill/狙擊');
+        assert.ok(g.sniperTargets(g.players[7]).includes(g.players[5]));
+    }
+});
+
+test('v114 independent skill menus hide unknown seats and preserve private probes and self rescue', () => {
+    const g = reportedSniperDeal(), [red, , , , other, blue, , flash] = g.players;
+    for (const p of [red, other, blue, flash]) p.intel = [6 + p.i % 6];
+    const targets = () => g.sniperTargets(flash).map(p => p.i);
+    assert.deepEqual(targets(), [7]);
+    g.rememberProbeClue(flash, other, null, '潛伏戰線');
+    assert.deepEqual(targets(), [7]);
+    g.rememberProbeClue(flash, other, null, '軍情處');
+    assert.deepEqual(targets(), [4, 7]);
+    g.turn = flash.i;
+    g.phase = '佈局';
+    beginEffect(g, g.playSniper(flash));
+    for (const q of [red, blue]) assert.equal(g.move(flash.i, { key: String(q.i) }), false);
+    choose(g, flash, other.i);
+    choose(g, flash, other.intel[0]);
+    assert.deepEqual(other.intel, []);
+    const view = g.view(red.i);
+    assert.equal(view.players[other.i].probeResult, undefined);
+    assert.ok(view.roleProbs[flash.i].打醬油 > 0 && view.roleProbs[other.i].打醬油 < 1);
+    assert.ok(view.roleDeals.every(([code]) => code[flash.i] !== '2' || code[other.i] === '2'));
+    flash.intel = [6, 7];
+    beginEffect(g, g.receiveIntel(flash, 8, red));
+    assert.equal(g.bot().key, 'skill/狙擊');
+    choose(g, flash, 'skill/狙擊');
+    choose(g, flash, flash.i);
+    choose(g, flash, 8);
+    assert.equal(flash.sniperUsesLeft, 0);
+    assert.ok(flash.alive);
+});
+
+test('v114 all sixteen independent heroes keep their own skill limits on living and posthumous targets', () => {
+    const classics = Object.values(D.heroesForVersion(114)).filter(h => !h.special);
+    assert.equal(classics.length, 16);
+    const cases = [
+        ['老鬼', g => g.playGhostHand(g.players[4]), [4, 7]],
+        ['六姐', g => g.playGhostHand(g.players[4]), [4, 7]],
+        ['黑玫瑰', g => g.placeBlackIntel(g.players[4], '血染玫瑰'), [4, 7]],
+        ['職業殺手', g => g.useKill(g.players[4]), [4, 7]],
+        ['小馬哥', g => g.placeBlackIntel(g.players[4], '英雄本色'), [7]],
+        ['小馬哥', g => g.placeBlackIntel(g.players[4], '英雄本色'), [7], true],
+        ['禮服蒙面人', g => g.grantDraw(g.players[4], '英雄'), [4, 7]],
+        ['禮服蒙面人', g => g.mourn(g.players[4], g.players[4]), [7], true],
+        ['大美女', g => g.playLove(g.players[4]), [4, 7]],
+        ['大美女', g => g.playLove(g.players[4], true), [7]],
+        ['貝雷帽', g => g.takeTableIntel(g.players[4]), [4, 7]],
+        ['致命香水', g => g.lingeringScent(g.players[4]), [7], true],
+        ['老金', g => g.triggerQizu(g.players[4], '調包'), [7]],
+        ['譯電員', g => g.passQuickDecrypt(g.players[4]), [7], true]
+    ];
+    for (const [hero, effect, expected, dead] of cases) {
+        const g = missionTable(hero, 114), actor = g.players[4];
+        assert.equal(actor.hero, hero);
+        g.roundNo = 2;
+        g.players[3].alive = false;
+        for (const p of g.players) p.intel = [0, 6];
+        actor.hand = [3, 4, 5];
+        if (dead) actor.alive = false;
+        beginEffect(g, effect(g));
+        const targets = g.prompt.options.filter(o => o.target != null).map(o => o.target).sort();
+        assert.deepEqual(targets, expected, hero + ' ' + g.prompt.text);
+        for (const p of g.players.filter(p => p.role !== '打醬油'))
+            assert.equal(g.move(actor.i, { key: String(p.i) }), false, g.prompt.text);
+    }
+    for (const hero of classics) {
+        const g = missionTable(hero.name, 114), actor = g.players[4];
+        assert.equal(actor.hero, hero.name);
+        assert.deepEqual(g.skillTargets(actor).map(q => q.i), [4, 7]);
+        for (const p of [g.players[0], g.players[2]]) assert.equal(g.skillTargets(p).length, 8);
+    }
+});
+
+test('v114 every hand theft skips faction seats, including forced 速譯 and the second 陰謀 pick', () => {
+    for (const [hero, skill] of [['老槍', '合謀'], ['怪盜九九', '陰謀'], ['怪盜九九', '陽謀'],
+        ['譯電員', '速譯'], ['貝雷帽', '妙手'], ['六姐', '拷問']]) {
+        const g = missionTable(hero, 114), actor = g.players[4], other = g.players[7];
+        for (const p of g.players) p.hand = [p.i, p.i + 10];
+        for (const q of [g.players[0], g.players[2]]) {
+            assert.equal(g.stealHandCards(actor, q, skill, 1), false);
+            assert.deepEqual(q.hand, [q.i, q.i + 10]);
+        }
+        assert.deepEqual(g.handTheftOptions(actor, 1, skill).map(o => o.target), [7]);
+        if (skill === '陰謀') {
+            beginEffect(g, g.stealRandomHand(actor, skill));
+            choose(g, actor, 7);
+            assert.deepEqual(g.prompt.options.map(o => o.key), ['7', 'one', 'cancel']);
+            choose(g, actor, 7);
+            assert.equal(other.hand.length, 0);
+        } else if (skill === '拷問') {
+            assert.ok(!g.canInterrogate(actor, g.players[0]));
+            assert.ok(g.canInterrogate(actor, other));
+        }
+        other.alive = false;
+        const hands = g.players.map(p => p.hand.slice());
+        if (skill === '速譯') {
+            const tr = { holder: actor.i, knownTo: [], cardId: 3 };
+            assert.ok(g.autoQuickDecrypt(actor, tr).next().done);
+            assert.ok(tr.knownTo.includes(actor.i) && tr.suyiUsed);
+        } else assert.ok(g.stealRandomHand(actor, skill).next().done, skill);
+        assert.deepEqual(g.players.map(p => p.hand), hands);
+    }
+});
+
+test('v114 no target skips dispatch, refill and death skills without consuming or revealing them', () => {
+    for (const hero of ['情報處長', '老金', '大美女', '小馬哥', '致命香水', '譯電員', '禮服蒙面人']) {
+        const g = missionTable(hero, 114), actor = g.players[4], other = g.players[7];
+        actor.hand = [0, 1, 2];
+        g.players[1].intel = [6];
+        g.players[2].intel = [7];
+        if (hero === '情報處長' || hero === '大美女')
+            assert.ok(g.buildPlayOptions(actor).some(o => o.key === (hero === '大美女' ? 'skill/愛情/調度' : 'skill/調度')));
+        other.alive = false;
+        if (hero === '情報處長' || hero === '大美女') {
+            assert.ok(!g.buildPlayOptions(actor).some(o => ['愛情', '調度'].includes(o.skill)));
+        } else if (hero === '老金') {
+            assert.ok(g.triggerQizu(actor, '調包').next().done);
+            assert.ok(!actor.usedQizu);
+        } else {
+            actor.alive = false;
+            const effects = {
+                小馬哥: () => g.placeBlackIntel(actor, '英雄本色'),
+                致命香水: () => g.lingeringScent(actor),
+                譯電員: () => g.passQuickDecrypt(actor),
+                禮服蒙面人: () => g.mourn(actor, actor)
+            };
+            assert.ok(effects[hero]().next().done, hero);
+        }
+        assert.deepEqual(actor.hand, [0, 1, 2]);
+        assert.ok(!g.events.some(e => e.kind === 'skill' && e.seat === actor.i));
+    }
+});
+
+test('v114 independent 刀鋒 can still send a normal direct to a faction but cannot seal it', () => {
+    for (const seat of [1, 2, 7]) {
+        const g = missionTable('刀鋒', 114), blade = g.players[4], target = g.players[seat];
+        blade.hand = [0];
+        const { open, sealed } = g.directSendScores(blade, target, 0, new Map());
+        assert.ok(Number.isFinite(open));
+        assert.equal(Number.isFinite(sealed), seat === 7);
+        beginEffect(g, g.transmitIntel(blade, 0, seat));
+        if (seat === 7) choose(g, blade, 'seal');
+        else {
+            assert.equal(g.move(blade.i, { key: 'seal' }), false);
+            assert.ok(g.prompt.options.some(o => o.key === 'reject'));
+        }
+        const send = g.events.find(e => e.kind === 'transmit');
+        assert.equal(send.target, seat);
+        assert.equal(!!send.interceptOnly, seat === 7);
+        assert.deepEqual([...(g.publicClues[blade.i].skillTargets || [])], seat === 7 ? [7] : []);
+    }
+});
+
+test('v114 only actual skill targets constrain a public deal and the third black preview protects private clues', () => {
+    const g = reportedSniperDeal(), [human, mask, , , other, , , flash] = g.players;
+    assert.ok(g.roleProbs(human)[mask.i].打醬油 > 0);
+    beginEffect(g, g.grantDraw(mask, '英雄'));
+    choose(g, mask, human.i);
+    assert.equal(g.roleProbs(human)[mask.i].打醬油, 0);
+    assert.ok(g.roleProbs(human)[mask.i].軍情處 > 0);
+    flash.sniperUsesLeft = 1;
+    other.intel = [6, 7];
+    const preview = () => g.receiptCount(other, '黑', human.i, false, D.roseMarkers[other.i][0]);
+    const before = preview();
+    assert.equal(g.burnableIntel(other, '黑', '狙擊', flash).length, 0);
+    g.rememberProbeClue(flash, other, '打醬油');
+    assert.deepEqual(g.burnableIntel(other, '黑', '狙擊', flash), [6, 7]);
+    assert.deepEqual(preview(), before);
+});
+
 test('v99 a free third rose still costs two 狙擊 and suppresses 英雄本色 even on death', () => {
     for (const save of [false, true]) {
         const g = supportTable(99, '黑玫瑰', '大美女', '小馬哥', '閃靈', '六姐', '譯電員', '老鬼', '老槍');
@@ -17055,7 +17440,8 @@ test('v110 room draws two for 不屈 on 血染玫瑰 before a private choice of 
         assert.equal(view.events.find(e => e.skill === '不屈').seat, 1);
         assert.ok(!view.events.some(e => e.skill === '英雄本色'));
     }
-    const old = Match.replay({ ...state.record, rulesVersion: 109 });
+    // Replay the three picks and Rose's placement. Only the v112 lineup has a sniper response.
+    const old = Match.replay({ ...state.record, rulesVersion: 109, actions: state.record.actions.slice(0, 4) });
     assert.equal(old.players[1].hand.length, 6);
     assert.equal(old.prompt.seat, 0);
     move(1, { key: '2' });

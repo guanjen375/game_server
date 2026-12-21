@@ -63,7 +63,7 @@ test('v106 reports all 69 cards by name in red, black, blue order, combining eve
 });
 
 test('the complete benchmark schedule has distinct seeds and legal, reproducible eight-seat openings', () => {
-    const seeds = new Set(), lineups = new Set(), heroes = new Set();
+    const seeds = new Set(), lineups = new Set(), heroes = new Set(), soyHeroes = new Set();
     const first = new Array(8).fill(0), independent = new Array(8).fill(0);
     const names = D.heroesForVersion(currentRulesVersion);
     assert.equal(TARGET, 50000);
@@ -81,13 +81,16 @@ test('the complete benchmark schedule has distinct seeds and legal, reproducible
         opening.heroes.forEach((name, i) => {
             const role = opening.roles[i];
             assert.ok(D.canDraftHero(names[name], { ai: true, role }, currentRulesVersion));
-            if (role === '打醬油') independent[i]++;
-            else heroes.add(name);
+            if (role === '打醬油') {
+                independent[i]++;
+                soyHeroes.add(name);
+            } else heroes.add(name);
         });
     }
     assert.equal(seeds.size, TARGET);
     assert.equal(lineups.size, TARGET);
     assert.equal(heroes.size, 16);
+    assert.deepEqual(soyHeroes, heroes);
     assert.ok(first.every(n => n / TARGET > .10 && n / TARGET < .15));
     assert.ok(independent.every(n => n / TARGET > .22 && n / TARGET < .28));
 });

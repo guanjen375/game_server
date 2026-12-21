@@ -14,6 +14,8 @@
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const useEvents = new Set(['card', 'response', 'transmit', 'swap']);
     const draftPacks = ['所有角色'];
+    const independentRoseRule = '打醬油的黑玫瑰只能對自己或已確認的另一名打醬油使用【血染玫瑰】。';
+    const independentSkillRule = '打醬油不能對紅方或藍方使用角色技能。技能只能在原有目標中選自己或已確認的另一名打醬油。';
     const predictionPercent = new Intl.NumberFormat('zh-TW', { style: 'percent', maximumFractionDigits: 2 });
     const immediateResults = { 截獲: 'intercept', 調虎離山: 'lure', 退回: 'redirect', 破譯: 'decrypt' };
 
@@ -453,6 +455,8 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
+        if (mission && rulesVersion >= 114) mission += independentSkillRule;
+        else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
         const summaryRules = D.skillsForVersion([110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
@@ -898,6 +902,7 @@
                     (advanced ? D.advancedBlack : '【擊殺】或【血染玫瑰】的黑情報') + '消耗兩次。' :
                     version >= 42 ? '閃靈的【狙擊】每局可用兩次。任何回合收下情報時，閃靈可在判定勝負或' + (version >= 43 ? '陣亡' : '瀕死') + '前出手。' + (version >= 49 ? '【擊殺】與【血染玫瑰】置入的黑情報直接結算。' : '【擊殺】置入的黑情報直接結算。') :
                     '閃靈的【狙擊】每局可用三次，座位會顯示剩餘次數。';
+                if (version >= 114) $('sniperRules').textContent += '打醬油的閃靈不能燒毀紅藍角色的任何情報，包括致勝情報和第三張黑情報。';
                 $('roundSkillRules').hidden = version !== 27;
                 $('roundBurnRules').hidden = version < 28 || version >= 49;
                 $('turnBurnRules').hidden = version < 49;
@@ -924,6 +929,7 @@
                     '黑玫瑰在自己回合開始時，可用【血染玫瑰】將一張自己的黑色手牌轉為黑情報（進階），放到自己或他人面前。每回合限一次。' : advanced ?
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張' + D.advancedBlack + '，每局最多三次。' :
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張玫瑰黑情報，每局最多三次。';
+                if (version >= 113) $('rosePlacementRule').textContent += independentRoseRule;
                 $('drawSupportRules').hidden = version < 94;
                 $('loveDrawRule').textContent = version >= 110 ? '大美女【愛情】' + this.skillDescriptions.愛情 :
                     version >= 107 ? '大美女的【愛情】可讓一人摸三張牌。' :
@@ -967,7 +973,11 @@
                 $('humanOnlyHeroes').textContent = advanced ? '四名特殊角色僅供真人選用。' :
                     version >= 33 ? D.humanOnlyClassicHeroes(version).join('、') + '與四名特殊角色僅供真人選用。' :
                     version >= 16 ? '黑玫瑰僅供真人選用，其餘特工皆可由 BOT 擔任。' : '黑玫瑰與六姐僅供真人選用。';
-                if (version >= 55) $('humanOnlyHeroes').textContent += D.factionOnlyBotHeroes(version).join('、') + '限紅、藍陣營選用。';
+                if (version >= 55) {
+                    const restricted = D.factionOnlyBotHeroes(version);
+                    $('humanOnlyHeroes').textContent += restricted.length ? restricted.join('、') + '限紅、藍陣營選用。' :
+                        '紅方、藍方和打醬油 BOT 都能選用 16 名經典角色。';
+                }
                 $('agentRosterTitle').textContent = version >= 33 ? '特工檔案' : '特工檔案（經典黑名單 16 員）';
                 $('specialRules').hidden = version < 33;
                 $('courierGoal').textContent = version >= 35 ? '三' : '兩';
@@ -1004,6 +1014,7 @@
                     ? '五人各自暗發身分，兩名潛伏戰線、兩名軍情處與一名打醬油。'
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
                 this.soyRule = version >= 82 ? D.soyMissionRule : version >= 54 ? D.soyTeamRule : '';
+                if (version >= 114) this.soyRule += independentSkillRule + '自行摸牌、看牌、一般發報與出牌照常。';
                 $('winRules').textContent = version >= 54 ? this.soyRule +
                     (version >= 84 ? '開局後可在特工檔案查看角色擔任打醬油時的任務。' :
                         version >= 82 ? '選角或查看特工檔案時，可讀到角色擔任打醬油的任務。' : '') +
