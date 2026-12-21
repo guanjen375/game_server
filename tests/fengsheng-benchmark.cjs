@@ -13,6 +13,7 @@ const D = require('../games/assets/fengsheng-data.js');
 const ROOT = path.resolve(__dirname, '..');
 const TARGET = 10000;
 const MAX_STEPS = 10000;
+const MAX_CONSECUTIVE_ERRORS = 5;
 const SAMPLE = 'fengsheng-eight-v1';
 const seats = D.roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
 const heroes = Object.values(D.heroesForVersion(version));
@@ -22,8 +23,28 @@ const independents = eligible('打醬油');
 const digest = input => createHash('sha256').update(input).digest('hex');
 const sourceHash = openingSourceHash();
 const methodHash = digest(fs.readFileSync(__filename));
-const deck = D.cardsForVersion(version);
-const swaps = ['紅', '黑', '藍'].map(color => deck.filter(c => c.name === '調包' && c.color === color).length);
+const deck = describeDeck(D.cardsForVersion(version));
+
+function describeDeck(cards) {
+    const colors = ['紅', '黑', '藍'];
+    const totals = colors.map(() => 0);
+    const groups = new Map();
+    // Group printed names so all 試探 conditions and delivery methods share one row.
+    for (const { name, color } of cards) {
+        const i = colors.indexOf(color);
+        if (i < 0) throw Error('未知的牌色 ' + color);
+        if (!groups.has(name)) groups.set(name, { name, counts: colors.map(() => 0), total: 0 });
+        const group = groups.get(name);
+        group.counts[i]++;
+        group.total++;
+        totals[i]++;
+    }
+    const types = [...groups.values()].sort((a, b) => b.total - a.total);
+    return {
+        deckSize: cards.length, swaps: groups.get('調包')?.counts ?? [0, 0, 0],
+        deckComposition: { colors, totals, types }
+    };
+}
 
 // The seat plan and the game RNG use separate words. A deck size change must
 // not silently change the heroes or the starting seat of the same trial.
@@ -53,8 +74,7 @@ class BenchmarkMatch extends Match {
     recordSeatReports() {}
 }
 
-function simulate(number) {
-    const { seed, opening } = trial(number);
+function simulate(number, { seed, opening } = trial(number)) {
     const game = new BenchmarkMatch(seats, seed, version, opening);
     const roles = opening.roles.map(role => D.campColors[role] || '醬');
     while (!game.winner && game.prompt && game.actions.length < MAX_STEPS) {
@@ -71,6 +91,23 @@ function simulate(number) {
     };
 }
 
+// Only isolate a game in batch mode. Invalid schedules, I/O and publication
+// errors must still stop the worker. --game keeps the original stack trace.
+function attempt(number) {
+    const plan = trial(number);
+    try {
+        return simulate(number, plan);
+    } catch (error) {
+        const { seed, opening } = plan;
+        const message = String(error).slice(0, 500) || '未知錯誤';
+        console.error('風聲評測略過局號 ' + number + '，seed ' + seed + '，' + message);
+        return {
+            number, seed, first: opening.firstSeat, heroes: opening.heroes,
+            roles: opening.roles.map(role => D.campColors[role] || '醬'), winner: null, error: message
+        };
+    }
+}
+
 function score(wins, games) {
     if (!games) return { games, wins, rate: null, interval: null };
     const z = 1.959963984540054, z2 = z * z;
@@ -82,10 +119,11 @@ function score(wins, games) {
 function summarize(rows, target = TARGET) {
     const byHero = new Map(roster.map(name => [name, { 紅: 0, 藍: 0, 醬: 0, red: 0, blue: 0, missions: 0 }]));
     let completed = 0, red = 0, elimination = 0, turns = 0, rounds = 0, deaths = 0, losses = 0, recoveries = 0;
-    const skipped = [];
+    const skipped = [], errors = [];
     for (const row of rows) {
         if (!row.winner) {
             skipped.push(row.number);
+            if (row.error) errors.push({ number: row.number, seed: row.seed, message: row.error });
             continue;
         }
         completed++;
@@ -113,7 +151,7 @@ function summarize(rows, target = TARGET) {
     const rated = rankings.filter(h => h.games);
     const mean = n => completed ? n / completed : null;
     return {
-        status: completed === target ? 'complete' : 'partial', completed, target, skipped, attempts: rows.length,
+        status: completed === target ? 'complete' : 'partial', completed, target, skipped, errors, attempts: rows.length,
         red: score(red, completed), blue: score(completed - red, completed), elimination: score(elimination, completed),
         comeback: score(recoveries, losses), meanTurns: mean(turns), meanRounds: mean(rounds), meanDeaths: mean(deaths),
         spread: rated.length === roster.length ? rated[0].rate - rated.at(-1).rate : null,
@@ -123,6 +161,7 @@ function summarize(rows, target = TARGET) {
 }
 
 function render(r) {
+    const { colors, totals, types } = r.deckComposition;
     const pct = x => x == null ? '—' : (x * 100).toFixed(2) + '%';
     const points = x => x == null ? '—' : (x * 100).toFixed(2) + ' 個百分點';
     const stat = x => x.games ? pct(x.rate) + ' (' + x.wins + '/' + x.games + ')' : '—';
@@ -130,11 +169,14 @@ function render(r) {
         '風聲 v' + r.version + '　｜　八人暗身分局　角色勝率',
         (r.status === 'complete' ? '正式結果' : '評測中，暫列結果') + '　' + r.completed + ' / ' + r.target +
             ' 局　　更新時間 ' + r.updatedAt,
-        '牌庫 ' + r.deckSize + ' 張　　調包（紅／黑／藍） ' + r.swaps.join('／') +
-            '　　全 BOT 隨機選角，不做勝率配平',
-        '', '陣營勝率　｜　勝場 / 出場　　含已陣亡但隊伍獲勝的角色',
-        '排名　角色　　　　勝率　　　勝場 / 出場　　　95% 區間　　　　　紅方　　　藍方'
+        '全 BOT 隨機選角，不做勝率配平',
+        '', '牌庫配置　｜　共 ' + r.deckSize + ' 張　｜　' + colors.join('／') + '　' + totals.join('／')
     ];
+    const entries = types.map(t => t.name.padEnd(4, '　') + ' ' + t.counts.join('／') +
+        '（' + String(t.total).padStart(2) + ' 張）');
+    for (let i = 0; i < entries.length; i += 2) lines.push(entries.slice(i, i + 2).join('　　　'));
+    lines.push('', '陣營勝率　｜　勝場 / 出場　　含已陣亡但隊伍獲勝的角色',
+        '排名　角色　　　　勝率　　　勝場 / 出場　　　95% 區間　　　　　紅方　　　藍方');
     let rank = 0;
     r.rankings.forEach((h, i) => {
         if (!i || h.rate !== r.rankings[i - 1].rate) rank = i + 1;
@@ -152,7 +194,8 @@ function render(r) {
     for (const h of r.rankings) if (h.independent.games) lines.push(h.name.padEnd(6, '　') + stat(h.independent));
     lines.push('', '每局三紅、三藍、兩名打醬油。排除小馬哥和黑玫瑰在同一紅藍陣營的組合。',
         '區間採 Wilson 法。逆轉率只計紅藍曾有角色陣亡的對局，依陣亡先後判定。',
-        '達到步數上限且未完賽 ' + r.skipped.length + ' 局，依固定順序補足。', '',
+        '達步數上限未完賽 ' + (r.skipped.length - r.errors.length) + ' 局，執行出錯 ' + r.errors.length +
+            ' 局，皆不計入勝率，依固定順序補足。', '',
         '開局序列 ' + r.sample + '　　每局上限 ' + r.maxSteps + ' 步',
         '引擎 ' + r.sourceHash, '評測 ' + r.methodHash, '結果 ' + r.resultsHash);
     return lines.join('\n') + '\n';
@@ -181,10 +224,13 @@ function loadRows(file) {
     return data.subarray(0, end - 1).toString().split('\n').map((line, i) => {
         const row = JSON.parse(line);
         const { seed, opening } = trial(i + 1);
+        const validResult = Object.hasOwn(row, 'error')
+            ? row.winner === null && typeof row.error === 'string' && row.error.length > 0
+            : row.winner === '紅' || row.winner === '藍' || (row.winner === null && row.steps === MAX_STEPS);
         if (row.number !== i + 1 || row.seed !== seed || row.first !== opening.firstSeat ||
             row.heroes.length !== seats.length || row.roles.length !== seats.length ||
             opening.heroes.some((hero, j) => row.heroes[j] !== hero || row.roles[j] !== (D.campColors[opening.roles[j]] || '醬')) ||
-            !(row.winner === '紅' || row.winner === '藍' || (row.winner === null && row.steps === MAX_STEPS)))
+            !validResult)
             throw Error('評測紀錄無法核對，局號 ' + (i + 1));
         return row;
     });
@@ -196,7 +242,7 @@ function publish(rows, context) {
     if (openingSourceHash() !== sourceHash || digest(fs.readFileSync(__filename)) !== methodHash)
         throw Error('評測期間規則、BOT 或評測程式有變動，保留原版本進度');
     const report = {
-        version, sourceHash, methodHash, sample: SAMPLE, maxSteps: MAX_STEPS, deckSize: deck.length, swaps,
+        version, sourceHash, methodHash, sample: SAMPLE, maxSteps: MAX_STEPS, ...deck,
         ...context, updatedAt: new Date().toISOString(), resultsHash: digest(JSON.stringify(rows)), ...summary
     };
     const data = JSON.stringify(report, null, 2) + '\n';
@@ -263,14 +309,19 @@ function ensure() {
         const context = JSON.parse(fs.readFileSync(meta, 'utf8'));
         let { completed } = publish(rows, context);
         console.log('風聲 v' + version + ' 角色評測 ' + completed + ' / ' + TARGET);
-        let attempts = rows.length;
+        let attempts = rows.length, consecutiveErrors = 0;
         while (completed < TARGET) {
-            const row = simulate(++attempts);
+            const row = attempt(++attempts);
             fs.appendFileSync(record, JSON.stringify(row) + '\n');
             rows.push(row);
             if (row.winner) completed++;
+            consecutiveErrors = row.error ? consecutiveErrors + 1 : 0;
             // Save every game, and refresh the human and machine reports in batches.
-            if (attempts === 1 || attempts % 10 === 0 || completed === TARGET) publish(rows, context);
+            if (row.error || attempts === 1 || attempts % 10 === 0 || completed === TARGET) publish(rows, context);
+            // Avoid a tight loop if every game fails. The next maintenance tick
+            // resumes after the recorded failures, never on the same game.
+            if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS)
+                throw Error('風聲評測連續 ' + consecutiveErrors + ' 局出錯，已保存進度');
             if (attempts % 500 === 0 || completed === TARGET)
                 console.log('風聲 v' + version + ' 角色評測 ' + completed + ' / ' + TARGET);
         }
@@ -298,5 +349,5 @@ function main() {
     }
 }
 
-module.exports = { TARGET, MAX_STEPS, trial, simulate, summarize, render, loadRows, acquire };
+module.exports = { TARGET, MAX_STEPS, trial, simulate, summarize, describeDeck, render, loadRows, acquire };
 if (require.main === module) main();

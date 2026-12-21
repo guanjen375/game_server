@@ -13,19 +13,77 @@ import open_server
 
 
 class BenchmarkTest(unittest.TestCase):
+    def install(self, root, target):
+        assets = root / 'games/assets'
+        assets.mkdir(parents=True)
+        for path in open_server.fengsheng_sources():
+            shutil.copy(path, assets)
+        script = root / 'tests/fengsheng-benchmark.cjs'
+        script.parent.mkdir()
+        original = (open_server.BASE_DIR / 'tests' / script.name).read_text()
+        self.assertIn('const TARGET = 10000;', original)
+        script.write_text(original.replace('const TARGET = 10000;', f'const TARGET = {target};'))
+        return script, assets, root / 'reports/fengsheng/benchmark'
+
+    def test_engine_error_skips_only_that_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script, assets, reports = self.install(root, 1)
+            fault = root / 'fault.cjs'
+            fault.write_text("""
+const { Match } = require('./games/assets/fengsheng.js');
+const bot = Match.prototype.bot;
+Match.prototype.bot = function (...args) {
+    if (this.seed === 3316924980) throw Error('injected engine failure');
+    return bot.apply(this, args);
+};
+""")
+            command = ['node', '-r', fault, script]
+            subprocess.run([*command, '--ensure'], cwd=root, check=True, capture_output=True, timeout=60)
+            report = json.loads((reports / 'latest.json').read_text())
+            self.assertEqual((report['completed'], report['attempts'], report['skipped']), (1, 2, [1]))
+            self.assertEqual(report['errors'], [
+                {'number': 1, 'seed': 3316924980, 'message': 'Error: injected engine failure'}])
+            self.assertEqual(sum(h['games'] for h in report['rankings']), 6)
+            self.assertEqual(sum(h['independent']['games'] for h in report['rankings']), 2)
+            public = (assets / 'fengsheng-benchmark.txt').read_text()
+            self.assertIn('執行出錯 1 局', public)
+            self.assertNotIn('injected engine failure', public)
+            ledger = reports / report['key'] / 'matches.ndjson'
+            rows = ledger.read_text().splitlines(keepends=True)
+            self.assertEqual(json.loads(rows[1])['number'], 2)
+            # Explicit replay exposes the original error without changing the saved attempt.
+            replay = subprocess.run([*command, '--game', '1'], cwd=root, capture_output=True, timeout=60)
+            self.assertNotEqual(replay.returncode, 0)
+            self.assertIn(b'injected engine failure', replay.stderr)
+            self.assertEqual(ledger.read_text(), ''.join(rows))
+
+    def test_consecutive_errors_pause_then_resume_after_last_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script, _, reports = self.install(root, 1)
+            fault = root / 'fault.cjs'
+            fault.write_text("""
+const { Match } = require('./games/assets/fengsheng.js');
+Match.prototype.bot = function () { throw Error('all games fail'); };
+""")
+            failed = subprocess.run(['node', '-r', fault, script, '--ensure'], cwd=root,
+                                    capture_output=True, timeout=60)
+            self.assertNotEqual(failed.returncode, 0)
+            partial = json.loads((reports / 'latest.json').read_text())
+            self.assertEqual(partial['completed'], 0)
+            self.assertEqual(partial['skipped'], [1, 2, 3, 4, 5])
+            self.assertFalse((reports / 'worker.pid').exists())
+            subprocess.run(['node', script, '--ensure'], cwd=root, check=True, capture_output=True, timeout=60)
+            final = json.loads((reports / 'latest.json').read_text())
+            self.assertEqual((final['completed'], final['attempts']), (1, 6))
+            self.assertEqual(final['errors'], partial['errors'])
+            self.assertEqual(final['skipped'], partial['skipped'])
+
     def test_restart_and_same_version_bot_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            assets = root / 'games/assets'
-            assets.mkdir(parents=True)
-            for path in open_server.fengsheng_sources():
-                shutil.copy(path, assets)
-            script = root / 'tests/fengsheng-benchmark.cjs'
-            script.parent.mkdir()
-            original = (open_server.BASE_DIR / 'tests' / script.name).read_text()
-            self.assertIn('const TARGET = 10000;', original)
-            script.write_text(original.replace('const TARGET = 10000;', 'const TARGET = 2;'))
-            reports = root / 'reports/fengsheng/benchmark'
+            script, assets, reports = self.install(root, 2)
             latest = reports / 'latest.json'
             public = assets / 'fengsheng-benchmark.txt'
 
@@ -43,7 +101,13 @@ class BenchmarkTest(unittest.TestCase):
                 self.assertEqual(result['completed'], 2)
                 self.assertEqual(sum(h['games'] for h in result['rankings']), 12)
                 self.assertEqual(sum(h['wins'] for h in result['rankings']), 6)
-                self.assertIn('正式結果', public.read_text())
+                text = public.read_text()
+                self.assertIn('正式結果', text)
+                deck = result['deckComposition']
+                self.assertEqual(sum(deck['totals']), result['deckSize'])
+                self.assertIn('／'.join(map(str, deck['totals'])), text)
+                for group in deck['types']:
+                    self.assertIn(group['name'], text)
                 return result
 
             with patch.multiple(open_server, BASE_DIR=root, ASSETS_DIR=assets), \

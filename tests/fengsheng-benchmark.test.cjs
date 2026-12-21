@@ -7,7 +7,28 @@ const os = require('node:os');
 const path = require('node:path');
 const D = require('../games/assets/fengsheng-data.js');
 const { currentRulesVersion } = require('../games/assets/fengsheng.js');
-const { TARGET, MAX_STEPS, trial, summarize, acquire, loadRows } = require('./fengsheng-benchmark.cjs');
+const { TARGET, MAX_STEPS, trial, summarize, describeDeck, render, acquire, loadRows } = require('./fengsheng-benchmark.cjs');
+
+test('v106 reports all 69 cards by name in red, black, blue order, combining every 試探', () => {
+    const deck = describeDeck(D.cardsForVersion(106));
+    const { colors, totals, types } = deck.deckComposition;
+    assert.equal(deck.deckSize, 69);
+    assert.deepEqual(deck.swaps, [4, 5, 4]);
+    assert.deepEqual(colors, ['紅', '黑', '藍']);
+    assert.deepEqual(totals, [22, 25, 22]);
+    assert.equal(types.length, 7);
+    assert.deepEqual(Object.fromEntries(types.map(t => [t.name, t.counts])), {
+        試探: [8, 4, 8], 調包: [4, 5, 4], 直達情報: [3, 6, 3], 退回: [3, 2, 3],
+        截獲: [1, 6, 1], 調虎離山: [2, 2, 2], 真偽莫辨: [1, 0, 1]
+    });
+    const text = render({ version: 106, ...deck, ...summarize([]) });
+    assert.match(text, /紅／黑／藍\s+22／25／22/);
+    for (const { name, counts, total } of types) {
+        assert.equal(total, counts.reduce((a, b) => a + b));
+        assert.equal(text.split(name).length, 2);
+        assert.ok(text.replace(/\s/g, '').includes(name + counts.join('／') + '（' + total + '張）'));
+    }
+});
 
 test('the complete benchmark schedule has distinct seeds and legal, reproducible eight-seat openings', () => {
     const seeds = new Set(), lineups = new Set(), heroes = new Set();
@@ -88,4 +109,10 @@ test('one writer, safe tail recovery and no duplicate or changed openings on res
     assert.throws(() => loadRows(file), /無法核對/);
     fs.writeFileSync(file, JSON.stringify({ ...one, first: -1 }) + '\n');
     assert.throws(() => loadRows(file), /無法核對/);
+    // Only an explicit failure or reaching the step limit permits a missing winner.
+    const unfinished = { ...one, winner: null };
+    for (const bad of [unfinished, { ...unfinished, error: '' }, { ...one, error: 'failed' }]) {
+        fs.writeFileSync(file, JSON.stringify(bad) + '\n');
+        assert.throws(() => loadRows(file), /無法核對/);
+    }
 });
