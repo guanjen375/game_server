@@ -572,8 +572,15 @@ test('v64 uses the same seed reproducibly and replays both selected and fallback
     }
 });
 
-test('the current opening pool matches the rules, BOT and published admission criteria', () => {
-    const pool = require('../games/assets/fengsheng-openings-v' + currentRulesVersion + '.js');
+test('the optional opening pool must meet admission criteria or fall back to the ordinary dealer', () => {
+    const file = __dirname + '/../games/assets/fengsheng-openings-v' + currentRulesVersion + '.js';
+    const pool = require('node:fs').existsSync(file) ? require(file) : null;
+    if (!pool || pool.sourceHash !== openingSourceHash()) {
+        const g = new Match(botSeats(8), 42, currentRulesVersion);
+        assert.equal(g.openingStatus, pool ? 'stale' : 'missing');
+        assert.ok(!g.opening);
+        return;
+    }
     assert.equal(pool.rulesVersion, currentRulesVersion);
     assert.equal(pool.sourceHash, openingSourceHash(), 'Run node tests/fengsheng-opening-pool.cjs --ensure');
     assert.equal(pool.openings.length, 1000);
@@ -18187,4 +18194,178 @@ test('v110 room 傳譯 lets the fallen player choose, updates the recipient’s 
         assert.deepEqual(history.find(e => e.id === event.id).skills, v.players[2].skills);
     }
     assert.deepEqual(Match.replay(state.record).view(2).players, state.views[2].players);
+});
+
+function hiddenSwapTable({ version = 111, ready = false, hostile = true, jin = false, mine = false } = {}) {
+    const g = supportTable(version, '六姐', '老槍', '老鬼', '情報處長', '刀鋒', jin ? '老金' : '大美女', '譯電員', '閃靈');
+    const [me, ally, holder, rival, , sender] = g.players;
+    const swapper = hostile ? ally : rival;
+    g.turn = sender.i;
+    if (ready) holder.intel = [3, 4];
+    if (mine) me.intel = [0, 1];
+    g.phase = '爭奪';
+    me.hand = [26, 12];
+    const tr = g.transit = { sender: sender.i, holder: holder.i, intended: holder.i, directTarget: holder.i,
+        cardId: 51, delivery: '直達', dir: 1, knownTo: [swapper.i], visited: new Set(), faceUp: false,
+        swappedBy: swapper.i, swapTarget: holder.i, previousColor: '黑' };
+    const moves = () => g.responseOptions(me, [{ actor: holder, label: '收件' }], tr);
+    const weights = () => g.hiddenColorWeights(me, sender, tr.delivery, null, holder);
+    return { g, me, holder, sender, swapper, moves, weights, tr };
+}
+
+test('v111 prices the original swap address without peeking and passes both blind claims even on a personal third', () => {
+    const old = hiddenSwapTable({ version: 110, mine: true });
+    assert.equal(old.weights()[2], 6 / 14);
+    assert.ok(old.moves().some(o => o.score > 0));
+    const { g, me, holder, swapper, moves, weights, tr } = hiddenSwapTable({ mine: true });
+    assert.ok(weights()[2] > 0.85 && weights()[2] < 1);
+    const unseen = moves();
+    assert.deepEqual(unseen.map(o => o.key.split('/')[0]), ['intercept', 'lure']);
+    assert.ok(unseen.every(o => o.score < 0));
+    for (const p of g.players) if (p !== me) {
+        p.hand = new Proxy([66, 67], { get: (cards, key) => {
+            assert.equal(key, 'length', 'only public hand counts');
+            return cards.length;
+        } });
+    }
+    for (const id of [46, 51, 56]) {
+        tr.cardId = id;
+        assert.deepEqual(moves(), unseen);
+    }
+    const prior = weights();
+    tr.holder = me.i;
+    delete tr.previousColor;
+    assert.deepEqual(weights(), prior);
+    assert.equal(tr.swapTarget, holder.i);
+    // With no faction clues, swapping the actual hidden roles cannot affect this read.
+    for (const c of g.publicClues) c.confirmed = null;
+    g.policyRevision++;
+    const unknown = weights();
+    assert.ok(unknown[2] < prior[2] && unknown[2] > 6 / 14);
+    [swapper.role, holder.role] = [holder.role, swapper.role];
+    g.policyRevision++;
+    assert.deepEqual(weights(), unknown);
+});
+
+test('v111 only spends on plausible rival winners, preserving Jin and visible same-color replacements', () => {
+    const feed = hiddenSwapTable({ ready: true, hostile: false });
+    assert.ok(feed.moves().every(o => o.score > 0));
+    feed.tr.colorClues = [{ seat: feed.holder.i, byRole: [[1, 0, 1], [1, 0, 1], [1, 0, 1]] }];
+    assert.ok(feed.moves().every(o => o.score < 0), 'the winning blue is excluded');
+    const attack = hiddenSwapTable({ ready: true });
+    assert.ok(attack.moves().every(o => o.score < 0), 'leave a teammate’s likely black in place');
+    attack.tr.previousColor = '藍';
+    attack.tr.knownTo.push(attack.me.i);
+    assert.ok(attack.moves().every(o => o.score > 0), 'a seen winning blue still needs stopping');
+    const jin = hiddenSwapTable({ jin: true, mine: true });
+    assert.equal(jin.weights()[2], 6 / 14);
+    assert.ok(jin.moves().some(o => o.score > 0));
+});
+
+test('v111 real swap records who the replacement was meant for and keeps its face private', () => {
+    const { g, me, holder, swapper, tr, moves } = hiddenSwapTable({ mine: true });
+    delete tr.swappedBy;
+    delete tr.swapTarget;
+    tr.cardId = 10;
+    swapper.hand = [56];
+    passOptionalSkills(g.swapIntel(swapper, 56, tr));
+    assert.equal(tr.swapTarget, holder.i);
+    assert.equal(g.transitColor(tr, swapper.i), '黑');
+    assert.equal(g.transitColor(tr, me.i), null);
+    assert.ok(moves().every(o => o.score < 0));
+});
+
+function receiptTable(hero, before, mine, ready, version = 111, delivery = '直達') {
+    const g = supportTable(version, '老槍', '六姐', hero, '老鬼', '刀鋒', '情報處長', '大美女', '譯電員');
+    const [mate, holder, sender] = g.players;
+    g.turn = sender.i;
+    holder.intel = [6, 7].slice(0, mine);
+    sender.intel = [8, 9].slice(0, before);
+    if (ready) mate.intel = [0, 1];
+    const cardId = delivery === '文本' ? 16 : 10;
+    const deck = D.cards.filter(c => c.id >= 12 && c.id !== cardId && c.name !== '退回' && c.name !== '調包').map(c => c.id);
+    for (const p of g.players) p.hand = deck.splice(0, 3);
+    g.pile = deck;
+    g.phase = '傳遞';
+    g.transit = { sender: sender.i, holder: holder.i, intended: holder.i, cardId, delivery, dir: 1,
+        directTarget: delivery === '直達' ? holder.i : null, knownTo: [holder.i, sender.i],
+        visited: new Set(), faceUp: delivery === '文本' };
+    beginEffect(g, g.holderDecide(holder, sender));
+    return { g, holder, sender };
+}
+
+function skillContest(hero, black, ready, cardId, version = 111) {
+    const g = supportTable(version, '六姐', '老槍', hero, '情報處長', '刀鋒', '大美女', '譯電員', '老鬼');
+    const [rival, , holder, ally, , sender] = g.players;
+    g.turn = sender.i;
+    holder.intel = [6, 7].slice(0, black);
+    if (ready) holder.intel.push(3, 4);
+    holder.hand = [66, 67];
+    ally.hand = [26, 12, 47];
+    rival.hand = [56, 46];
+    g.phase = '爭奪';
+    const tr = g.transit = { sender: sender.i, holder: holder.i, intended: holder.i, directTarget: holder.i, cardId,
+        delivery: '直達', dir: 1, knownTo: [sender.i, ally.i, rival.i], visited: new Set(), faceUp: false };
+    const moves = p => g.responseOptions(p, [{ actor: holder, label: '收件' }], tr);
+    return { g, holder, ally, rival, tr, moves };
+}
+test('v111 refusing black leaves the sender exposed until their next live turn', () => {
+    assert.equal(receiptTable('小馬哥', 0, 0, false, 110).g.bot().key, 'accept');
+    for (const hero of ['小馬哥', '禮服蒙面人']) {
+        const { g, sender } = receiptTable(hero, 0, 0, false);
+        assert.equal(g.bot().key, 'reject');
+        assert.equal(g.turnBurnDiscount(sender, 0, false), 1 / 8);
+        g.players[3].alive = g.players[4].alive = false;
+        assert.ok(Math.abs(g.turnBurnDiscount(sender, 0, false) - 1 / 6) < 1e-9);
+        g.turn = sender.i - 1;
+        assert.equal(g.turnBurnDiscount(sender, 0, false), 1);
+        assert.equal(g.turnBurnDiscount(sender, 2, false), 0);
+        assert.equal(g.turnBurnDiscount(sender, 0, true), 0);
+        assert.equal(receiptTable(hero, 0, 0, true).g.bot().key, 'accept', 'deny a fresh defense against our collector');
+        assert.equal(receiptTable(hero, 1, 1, true).g.bot().key, 'reject');
+        assert.equal(receiptTable(hero, 2, 0, true).g.bot().key, 'reject', 'return a lethal third');
+        assert.equal(receiptTable(hero, 0, 2, true).g.bot().key, 'reject', 'do not take our own third');
+    }
+    assert.equal(receiptTable('禮服蒙面人', 0, 1, true).g.bot().key, 'reject');
+});
+
+test('v111 the last recipient of open black text weighs the sender’s black count against a rival refill', () => {
+    for (const hero of ['小馬哥', '禮服蒙面人']) {
+        for (const [before, ready, action] of [[0, false, 'reject'], [0, true, 'accept'], [2, true, 'reject']]) {
+            const { g, holder, sender } = receiptTable(hero, before, 0, ready, 111, '文本');
+            assert.equal(g.transitColor(g.transit, holder.i), '黑');
+            assert.equal(g.prompt.options.find(o => o.key === 'reject').nextRecipient, sender.i);
+            assert.equal(g.bot().key, action);
+        }
+    }
+});
+
+test('v111 avoid funding rival receipt skills, but still stop a possible win and prefer a safe replacement', () => {
+    for (const hero of ['小馬哥', '禮服蒙面人', '怪盜九九']) for (const black of [0, 1]) {
+        for (const [ready, card] of [[false, 5], [true, 2]]) {
+            const { moves, rival } = skillContest(hero, black, ready, card);
+            assert.ok(moves(rival).find(o => o.card === 56).score < 0, 'no black against a non-winning receipt');
+        }
+        const { g, moves, rival, tr } = skillContest(hero, black, true, 5);
+        const [poison, safe] = moves(rival);
+        assert.ok(poison.score > 0 && safe.score > poison.score, hero);
+        tr.knownTo = [tr.sender];
+        const blind = moves(rival);
+        tr.cardId = 8;
+        assert.deepEqual(moves(rival), blind);
+        assert.ok(g.canBlockWinningIntel(rival, tr));
+    }
+});
+
+test('v111 leave useful black with teammates, but a third black can still justify an attack or a rescue', () => {
+    for (const hero of ['小馬哥', '禮服蒙面人', '怪盜九九']) {
+        for (const black of [0, 1]) {
+            const { moves, ally } = skillContest(hero, black, true, 8);
+            assert.ok(moves(ally).every(o => o.score < 0), hero);
+        }
+        const save = skillContest(hero, 2, false, 8);
+        assert.ok(save.moves(save.ally).find(o => o.card === 26).score > 0);
+        const kill = skillContest(hero, 2, false, 5);
+        assert.ok(kill.moves(kill.rival).find(o => o.card === 56).score > 0);
+    }
 });

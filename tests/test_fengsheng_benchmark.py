@@ -1,5 +1,7 @@
-"""Small, isolated production-monitor run. Never touch the server's actual sample."""
+"""Small, isolated manual benchmark run. Never touch the server's actual sample."""
 import json
+import threading
+from http.client import HTTPConnection
 import shutil
 import subprocess
 import sys
@@ -160,6 +162,62 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
             self.assertGreater(final['elapsedMs'], partial['elapsedMs'])
             self.assertEqual(final['remainingMs'], 0)
 
+    def test_dashboard_only_starts_the_requested_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, assets, reports = self.install(root, 4, batch=2)
+            with patch.multiple(open_server, BASE_DIR=root, ASSETS_DIR=assets), \
+                    open_server.GameServer(('127.0.0.1', 0), open_server.GameHandler) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+
+                def request(data=None, path='/api/fengsheng-benchmark', origin=None):
+                    conn = HTTPConnection(*server.server_address, timeout=10)
+                    headers = {'Content-Type': 'application/json'}
+                    if origin:
+                        headers['Origin'] = origin
+                    conn.request('POST' if data else 'GET', path, json.dumps(data) if data else None, headers)
+                    response = conn.getresponse()
+                    body = response.read().decode()
+                    conn.close()
+                    return response.status, json.loads(body) if response.getheader('Content-Type').startswith('application/json') else body
+
+                try:
+                    _, page = request(path='/fengsheng-benchmark')
+                    self.assertIn('開始角色評測', page)
+                    self.assertIn('建立開局池', page)
+                    code, status = request()
+                    self.assertEqual(code, 200)
+                    self.assertEqual([status[j]['state'] for j in ('benchmark', 'pool')], ['idle', 'idle'])
+                    first = dict(key=status['key'], job='benchmark', goal=status['benchmark']['goal'])
+                    self.assertEqual(request(first, origin='https://example.org')[0], 403)
+                    self.assertEqual(request(dict(first, job='anything'))[0], 400)
+                    self.assertEqual(request(dict(first, goal=50000))[0], 409)
+                    self.assertEqual(request(dict(first, args=['--continue', '4']))[0], 400)
+                    self.assertFalse(server.fengsheng_jobs.workers)
+                    self.assertFalse(reports.exists())
+                    self.assertEqual(request(first)[0], 202)
+                    self.assertEqual(request(first)[0], 409)
+                    self.assertEqual(set(server.fengsheng_jobs.workers), {'benchmark'})
+                    self.assertEqual(server.fengsheng_jobs.workers['benchmark'].wait(timeout=60), 0)
+                    _, status = request()
+                    self.assertEqual(status['benchmark']['state'], 'paused')
+                    self.assertEqual(status['benchmark']['completed'], 2)
+                    self.assertEqual(status['pool']['state'], 'idle')
+                    self.assertEqual(request(first)[0], 409)
+                    self.assertFalse(server.fengsheng_jobs.workers)
+                    second = dict(first, goal=status['benchmark']['goal'])
+                    self.assertEqual(request(second)[0], 202)
+                    self.assertEqual(server.fengsheng_jobs.workers['benchmark'].wait(timeout=60), 0)
+                    _, final = request()
+                    self.assertEqual(final['benchmark']['state'], 'complete')
+                    self.assertEqual(final['benchmark']['completed'], 4)
+                    self.assertEqual(request(second)[0], 409)
+                    self.assertFalse(server.fengsheng_jobs.workers)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_restart_and_same_version_bot_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -171,10 +229,17 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
                 server.next_reap = 0
                 server.service_actions()
 
+            def start(server):
+                code, status = server.fengsheng_jobs.request()
+                self.assertEqual(code, 200)
+                code, _ = server.fengsheng_jobs.request(dict(job="benchmark", key=status["key"],
+                                                             goal=status["benchmark"]["goal"]))
+                self.assertEqual(code, 202)
+
             def finish(server):
-                self.assertEqual(server.benchmark_worker.wait(timeout=90), 0)
+                self.assertEqual(server.fengsheng_jobs.workers['benchmark'].wait(timeout=90), 0)
                 tick(server)
-                self.assertIsNone(server.benchmark_worker)
+                self.assertFalse(server.fengsheng_jobs.workers)
                 result = json.loads(latest.read_text())
                 self.assertEqual(result['sourceHash'], open_server.fengsheng_source_hash())
                 self.assertEqual(result['status'], 'complete')
@@ -197,7 +262,8 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
                 # A server created by tests or a player request never launches a simulation.
                 tick(server)
                 self.assertFalse(latest.exists())
-                server.check_fengsheng_benchmark()
+                self.assertFalse(server.fengsheng_jobs.workers)
+                start(server)
                 first = finish(server)
                 ledger = reports / first['key'] / 'matches.ndjson'
                 rows = ledger.read_text().splitlines(keepends=True)
@@ -208,6 +274,9 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
                 ledger.write_text(rows[0] + '{"number":')
                 public.unlink()
                 tick(server)
+                self.assertFalse(server.fengsheng_jobs.workers)
+                self.assertFalse(public.exists())
+                start(server)
                 again = finish(server)
                 self.assertEqual(first['resultsHash'], again['resultsHash'])
                 self.assertEqual(ledger.read_text(), ''.join(rows))
@@ -215,12 +284,17 @@ Match.prototype.bot = function () { throw Error('all games fail'); };
                 # Opening-pool publication must not invalidate the independent sample.
                 (assets / 'fengsheng-openings-v999.js').write_text('// different pool')
                 tick(server)
-                self.assertIsNone(server.benchmark_worker)
+                self.assertFalse(server.fengsheng_jobs.workers)
                 with (assets / 'fengsheng-policy.js').open('a') as policy:
                     policy.write('\n// same version, new source\n')
                 stale = subprocess.run(['node', script, '--check'], cwd=root, capture_output=True)
                 self.assertNotEqual(stale.returncode, 0)
                 tick(server)
+                self.assertFalse(server.fengsheng_jobs.workers)
+                _, status = server.fengsheng_jobs.request()
+                self.assertEqual(status['benchmark']['completed'], 0)
+                self.assertFalse(status['benchmark']['current'])
+                start(server)
                 new = finish(server)
                 self.assertEqual(new['version'], first['version'])
                 self.assertNotEqual(new['key'], first['key'])

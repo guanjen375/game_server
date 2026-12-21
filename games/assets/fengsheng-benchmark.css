@@ -1,0 +1,24 @@
+.simulations { max-width: 900px; padding: clamp(24px, 6vw, 68px) 0; }
+.simulations a { font-size: 14px; font-weight: 650; color: var(--brand); }
+.simulations a:hover { text-decoration: underline; }
+.simulations h1 { margin: 20px 0 8px; font: 900 clamp(28px, 4vw, 36px)/1.3 var(--serif); }
+.simulations p, #version { color: var(--pencil); }
+#version { font: 600 16px var(--sans); }
+.jobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 20px; margin: 28px 0; }
+.jobs section {
+    display: flex; flex-direction: column; gap: 16px; align-items: stretch;
+    padding: clamp(18px, 3vw, 30px); border-radius: 16px; border: 1px solid var(--rule); background: var(--card);
+}
+.jobs header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.jobs h2 { font: 850 22px var(--serif); }
+.jobs span { border-radius: 6px; padding: 4px 10px; background: var(--wash); font-size: 14px; }
+.jobs [data-state="running"] span, .jobs [data-state="paused"] span { background: #efd196; color: #283323; }
+.jobs p { font-size: 15px; line-height: 1.7; }
+.jobs .result { margin-top: 6px; display: flex; flex-direction: column; min-height: 82px; }
+.jobs strong { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
+.jobs progress { width: 100%; height: 12px; margin-top: 8px; accent-color: var(--brand); }
+.jobs .detail { margin-top: auto; padding-top: 6px; font-size: 14px; }
+.jobs button { margin-top: 8px; padding: 12px; border-radius: 9px; border: 0; color: var(--brand-text); background: var(--brand); font-weight: 700; }
+.jobs button:enabled:hover { filter: brightness(1.12); }
+.jobs button:disabled { cursor: default; color: var(--pencil); background: var(--wash); }
+.jobs a { align-self: center; }

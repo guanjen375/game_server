@@ -102,6 +102,9 @@ body.native-room { overflow: hidden; }
 .native-room #roomError:not(:empty) { position: fixed; z-index: 1; bottom: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; box-shadow: 0 3px 14px #0003; }
 
 /* Eight seats and the start controls share the Fengsheng waiting room. */
+.simulation-link { float: right; padding: 6px 0; color: var(--brand); font-size: 14px; font-weight: 650; }
+.simulation-link:hover { text-decoration: underline; }
+.room-content:has(.roster) .simulation-link { display: none; }
 .room-main[data-game="fengsheng"]:has(.roster) { max-width: 1080px; padding-block: clamp(8px, 2.5vh, 24px); }
 .room-main[data-game="fengsheng"] .room-card:has(.roster) { grid-template-columns: minmax(140px, .38fr) minmax(0, 1fr); }
 .room-main[data-game="fengsheng"] .room-content:has(.roster) { padding: clamp(12px, 2.4vw, 28px); }

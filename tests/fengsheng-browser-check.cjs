@@ -5,9 +5,24 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
-const { currentRulesVersion } = require('../games/assets/fengsheng.js');
+const { currentRulesVersion, openingSourceHash } = require('../games/assets/fengsheng.js');
 const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
 const root = path.resolve(__dirname, '..');
+const poolFile = 'fengsheng-openings-v' + currentRulesVersion + '.js';
+const published = require('node:fs').existsSync(path.join(root, 'games/assets', poolFile)) ?
+    require('../games/assets/' + poolFile) : null;
+const fallback = !published ? 'missing' : published.sourceHash !== openingSourceHash() ? 'stale' : null;
+
+// Exercise both the optional pool and the ordinary dealer without running a simulation.
+// Only the test browser receives this existing, legal lineup.
+async function mockPoolDownload(page) {
+    const opening = require('../games/assets/fengsheng-openings-v97.js').openings.find(r => r.heroes.includes('黑玫瑰'));
+    const fixture = { rulesVersion: currentRulesVersion, sourceHash: openingSourceHash(), openings: [opening] };
+    await page.setRequestInterception(true);
+    page.on('request', req => new URL(req.url()).pathname === '/assets/' + poolFile ?
+        req.respond({ contentType: 'text/javascript', body: 'window.FengshengOpeningsV' + currentRulesVersion +
+            ' = ' + JSON.stringify(fixture) }) : req.continue());
+}
 
 async function expandDraftSkills(page, hero) {
     const { names, rows } = await page.$eval('#heroDetail', (el, hero) => {
@@ -3045,11 +3060,24 @@ async function checkCardFaces(frame, regularColumns) {
         );
         const errors = [];
         [a, b].forEach((p) => p.on('pageerror', (e) => errors.push(String(e))));
+        if (fallback) await mockPoolDownload(b);
 
         // 1. Check Lobby entry & cover art
         await a.goto(base + '/');
         await a.waitForSelector('a.game-card[href="/fengsheng"] img[src="/assets/fengsheng.webp"]');
         assert.match(await a.$eval('a.game-card[href="/fengsheng"]', el => el.textContent), /各自執行機密任務.*只有紅、藍方能獲勝/);
+        const starts = [];
+        a.on('request', req => {
+            if (req.method() === 'POST' && req.url() === base + '/api/fengsheng-benchmark') starts.push(req.postData());
+        });
+        await a.goto(base + '/fengsheng');
+        await Promise.all([a.waitForNavigation(), a.click('a[href="/fengsheng-benchmark"]')]);
+        await a.waitForSelector('#benchmark[data-state] button');
+        assert.equal(await a.$$eval('.jobs button', buttons => buttons.length), 2);
+        assert.equal(await a.$eval('#version', el => el.textContent), 'v' + currentRulesVersion);
+        await a.reload();
+        await a.waitForSelector('#pool[data-state] button');
+        assert.deepEqual(starts, []);
 
         // 2. Solo eight-seat mode + mobile layout + hidden identities + direct card-play flow
         await b.goto(base + '/fengsheng?solo=1');
@@ -3133,10 +3161,10 @@ async function checkCardFaces(frame, regularColumns) {
         await b.evaluate(() => game.start(1));
         assert.match(await b.$eval('#draftStatus', (el) => el.textContent), /選角完成後決定 BOT 陣營與先手/);
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '待配對');
-        assert.ok(await b.evaluate(() => {
+        assert.ok(await b.evaluate(count => {
             const pool = window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
-            return pool.openings.length === 1000 && pool.sourceHash && pool.sourceHash === window.FengshengOpeningHash;
-        }));
+            return pool.openings.length === count && pool.sourceHash && pool.sourceHash === window.FengshengOpeningHash;
+        }, fallback ? 1 : 1000));
         // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => window.startSoloFixture());
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), true);
@@ -3328,6 +3356,10 @@ async function checkCardFaces(frame, regularColumns) {
 
         // 3. Eight-seat room (2 humans + 6 BOTs) with hidden identities and free character choice
         await a.goto(base + '/fengsheng?solo=1');
+        if (fallback) {
+            await a.waitForFunction(status => window.game?.view?.openingStatus === status, {}, fallback);
+            await mockPoolDownload(a);
+        }
         // The new-round button can pick up a pool that was built while the page was open.
         await a.evaluate(() => {
             delete window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
@@ -3394,7 +3426,8 @@ async function checkCardFaces(frame, regularColumns) {
         await guest.waitForFunction(() => game.view.events.some((e) => e.kind === 'turn'));
         const starter = await guest.evaluate(() => game.view.events.find(e => e.kind === 'deal').seat);
         const mode = await guest.evaluate(() => game.view.openingStatus);
-        assert.ok(['pool', 'adapted'].includes(mode));
+        if (fallback) assert.equal(mode, fallback);
+        else assert.ok(['pool', 'adapted'].includes(mode));
         await Promise.all([a.reload(), b.reload()]);
         [host, guest] = await Promise.all([a, b].map(roomFrame));
         assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => p.role)));

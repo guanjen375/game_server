@@ -56,6 +56,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import llm_history
 import local_llm
 import rooms
+from fengsheng_jobs import FengshengJobs
 
 try:
     import model_bot
@@ -665,12 +666,14 @@ def room_page(game, code=""):
     sizes = ",".join(str(n) for n in rooms.CAPACITIES[slug])
     art = "sanguosha" if slug == "sanguosha-ol" else slug
     editions = '<p><a href="/sanguosha-ol">三國殺 OL · 591 個武將版本</a></p>' if slug == "sanguosha" and not code else ""
+    benchmark = ('<a class="simulation-link" href="/fengsheng-benchmark">角色評測與平衡開局池 →</a>'
+                 if slug == "fengsheng" and not code else "")
     body = f"""<link rel="stylesheet" href="/assets/room.css">
 <main class="shell room-main" id="main" data-game="{slug}" data-code="{code}" data-sizes="{sizes}"
       data-min-bots="{rooms.MIN_BOTS.get(slug, 0)}" data-auto-fill="{int(slug in rooms.AUTO_FILL)}">
   <section class="room-card" id="roomCard">
     <div class="room-cover"><img src="/assets/{art}.webp" alt=""></div>
-    <div class="room-content"><h1>{html.escape(game["name"])}</h1>
+    <div class="room-content">{benchmark}<h1>{html.escape(game["name"])}</h1>
       <div id="roomPanel"></div>{editions}
     </div>
   </section>
@@ -680,6 +683,40 @@ def room_page(game, code=""):
   <noscript>請開啟 JavaScript 以安排座位並加入對局。</noscript>
 </main><script src="/assets/room.js"></script>"""
     return page_shell(game["name"], body)
+
+
+def fengsheng_benchmark_page():
+    return page_shell("風聲評測", """<link rel="stylesheet" href="/assets/fengsheng-benchmark.css">
+<main class="shell simulations" id="main">
+  <a href="/fengsheng">← 回風聲大廳</a>
+  <h1>風聲評測 <span id="version"></span></h1>
+  <p>兩項模擬都需要手動啟動。開始後會使用伺服器的 CPU，關閉分頁仍會繼續執行。</p>
+  <div class="jobs">
+    <section id="benchmark">
+      <header><h2>角色評測</h2><span role="status">讀取中</span></header>
+      <p>用隨機陣容統計角色勝率。每 10,000 局會儲存並暫停，確認後才跑下一批。</p>
+      <div class="result">
+        <strong></strong>
+        <progress aria-label="角色評測進度" value="0" max="50000"></progress>
+        <p class="detail"></p>
+      </div>
+      <button type="button" disabled>開始角色評測</button>
+      <a href="/assets/fengsheng-benchmark.txt" target="_blank" rel="noopener" hidden>查看報告</a>
+    </section>
+    <section id="pool">
+      <header><h2>平衡開局池</h2><span role="status">讀取中</span></header>
+      <p>每組陣容模擬 100 局，篩選出 1,000 組勝率接近的開局。這項工作較耗 CPU。</p>
+      <div class="result">
+        <strong></strong>
+        <progress aria-label="開局池建立進度" hidden></progress>
+        <p class="detail"></p>
+      </div>
+      <button type="button" disabled>建立開局池</button>
+    </section>
+  </div>
+  <p id="error" role="alert"></p>
+  <noscript>請開啟 JavaScript 以查看進度與啟動模擬。</noscript>
+</main><script src="/assets/fengsheng-benchmark.js"></script>""")
 
 
 def not_found_page():
@@ -834,6 +871,8 @@ class GameHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = unquote(urlsplit(self.path).path)
+        if path == "/api/fengsheng-benchmark":
+            return self.fengsheng_request(write=True)
         if path in ("/api/local-llm/chat", "/api/local-llm/warmup", "/api/local-llm/history"):
             return self.llm_chat(path.rsplit("/", 1)[-1])
         if path == "/api/rooms" or path.startswith("/api/rooms/"):
@@ -845,6 +884,27 @@ class GameHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/bot/"):
             return self.bot_play(path[len("/api/bot/"):])
         self.send_text(HTTPStatus.NOT_FOUND, "not found")
+
+    def fengsheng_request(self, write=False, send_body=True):
+        start = None
+        if write:
+            body = self.read_body()
+            if body is None:
+                return
+            try:
+                if self.headers.get_content_type() != "application/json" or len(body) > 512:
+                    raise ValueError
+                start = json.loads(body, parse_constant=reject_constant)
+                if not isinstance(start, dict) or set(start) != {"job", "key", "goal"}:
+                    raise ValueError
+            except (ValueError, RecursionError):
+                return self.send_json(HTTPStatus.BAD_REQUEST, {"error": "請確認評測項目與批次。"})
+        try:
+            status, data = self.server.fengsheng_jobs.request(start)
+        except (OSError, ValueError) as error:
+            print(f"風聲評測無法執行，{error}", flush=True)
+            status, data = HTTPStatus.SERVICE_UNAVAILABLE, {"error": "無法讀取或啟動評測，請查看伺服器紀錄。"}
+        return self.send_json(status, data, send_body)
 
     def llm_chat(self, action):
         body = self.read_body()
@@ -1173,6 +1233,10 @@ class GameHandler(BaseHTTPRequestHandler):
     def respond(self, send_body):
         path = unquote(urlsplit(self.path).path)
         query = parse_qs(urlsplit(self.path).query)
+        if path == "/fengsheng-benchmark":
+            return self.send_page(HTTPStatus.OK, fengsheng_benchmark_page(), send_body)
+        if path == "/api/fengsheng-benchmark":
+            return self.fengsheng_request(send_body=send_body)
         if path == "/api/local-llm/models":
             return self.send_json(HTTPStatus.OK, self.server.llm.info(), send_body)
         if path.startswith("/api/rooms/"):
@@ -1272,10 +1336,7 @@ class GameServer(ThreadingHTTPServer):
         self.next_reap = time.monotonic() + 60
         self.llm = local_llm.LocalLLM()
         self.history = llm_history.ChatHistory(Path(os.environ.get("LOCAL_LLM_DATA") or BASE_DIR / "llm_data").expanduser())
-        self.opening_worker = None
-        self.opening_files = None
-        self.benchmark_worker = None
-        self.benchmark_files = None
+        self.fengsheng_jobs = FengshengJobs(BASE_DIR, ASSETS_DIR, fengsheng_source_hash)
         self.rooms = None  # 綁定位址失敗時，父類別會在取得實際連接埠前呼叫 server_close()
         super().__init__(*args, **kwargs)
         host, port = self.server_address[:2]
@@ -1311,70 +1372,16 @@ class GameServer(ThreadingHTTPServer):
         except local_llm.ChatError as error:
             print(f"[{now()}] LOCAL LLM 預熱失敗，{error}", flush=True)
 
-    def check_opening_pool(self):
-        """Only the production server starts the offline simulator, never a player request."""
-        if self.opening_worker:
-            result = self.opening_worker.poll()
-            if result is None:
-                return
-            if result:
-                print(f"風聲開局池更新失敗，結束碼 {result}，重新檢查中", flush=True)
-                self.opening_files = None
-            self.opening_worker = None
-        generator = BASE_DIR / "tests" / "fengsheng-opening-pool.cjs"
-        try:
-            paths = [generator, *fengsheng_sources(), *sorted(ASSETS_DIR.glob("fengsheng-openings-v*.js"))]
-            files = [(path, path.stat().st_mtime_ns) for path in paths]
-            if files == self.opening_files:
-                return
-            self.opening_worker = subprocess.Popen(["node", str(generator), "--ensure"], cwd=BASE_DIR,
-                                                   stdin=subprocess.DEVNULL)
-            self.opening_files = files
-        except OSError as error:
-            self.opening_files = []  # Retry on the next maintenance tick.
-            print(f"風聲開局池自動更新無法啟動，{error}", flush=True)
-
-    def check_fengsheng_benchmark(self):
-        """Monitor the independent win-rate sample, even while the opening pool is being built."""
-        if self.benchmark_worker:
-            result = self.benchmark_worker.poll()
-            if result is None:
-                return
-            self.benchmark_worker = None
-            if result:
-                self.benchmark_files = []
-                if result != 75:  # Another process already holds the benchmark lock.
-                    print(f"風聲角色評測結束碼 {result}，重新檢查進度", flush=True)
-        generator = BASE_DIR / "tests" / "fengsheng-benchmark.cjs"
-        try:
-            paths = [generator, *fengsheng_sources()]
-            files = [(path, path.stat().st_mtime_ns) for path in paths]
-            if (files == self.benchmark_files and (ASSETS_DIR / "fengsheng-benchmark.txt").is_file()
-                    and (BASE_DIR / "reports/fengsheng/benchmark/latest.json").is_file()):
-                return
-            self.benchmark_worker = subprocess.Popen(["node", str(generator), "--ensure"], cwd=BASE_DIR,
-                                                     stdin=subprocess.DEVNULL)
-            self.benchmark_files = files
-        except OSError as error:
-            self.benchmark_files = []
-            print(f"風聲角色評測無法啟動，{error}", flush=True)
-
     def service_actions(self):
         if time.monotonic() >= self.next_reap:
             self.rooms.reap()
             self.llm.reap()
-            if self.opening_files is not None:
-                self.check_opening_pool()
-            if self.benchmark_files is not None:
-                self.check_fengsheng_benchmark()
+            self.fengsheng_jobs.reap()
             self.next_reap = time.monotonic() + 60
 
     def server_close(self):
         self.llm.close()
-        for worker in (self.opening_worker, self.benchmark_worker):
-            if worker and worker.poll() is None:
-                worker.terminate()
-                worker.wait()
+        self.fengsheng_jobs.close()
         if self.rooms is not None:
             self.rooms.reap(closing=True)
         super().server_close()
@@ -1518,8 +1525,6 @@ def run(host, port, data_dir=DATA_DIR, model_dir=None):
                 print(f"[{now()}] 無法建立 llm_data，請檢查目錄權限。", flush=True)
         if server.llm.visible and server.llm.preheat:
             threading.Thread(target=server.warm_llm, name="llm-warmup", daemon=True).start()
-        server.check_opening_pool()
-        server.check_fengsheng_benchmark()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
