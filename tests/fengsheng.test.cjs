@@ -17697,7 +17697,7 @@ test('v107 老金 can pass with only an enemy eligible and use 6/3 on a later in
     assert.deepEqual([jin.hand.length, ally.hand.length], [3, 6]);
 });
 
-test('v108 room 搜取 keeps the unfinished target choice private and replays the spent use', t => {
+test('v109 room 搜取 waits until 六姐’s turn, keeps the target private and replays the actual hand card', t => {
     t.mock.method(Math, 'random', () => 2 / 2 ** 32);
     const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
     let state = table.start();
@@ -17706,16 +17706,26 @@ test('v108 room 搜取 keeps the unfinished target choice private and replays th
     };
     ['職業殺手', '六姐', '老金'].forEach((hero, seat) => move(seat, { hero }));
     move(0, { key: '2' });
+    assert.equal(state.views[0].players[2].alive, false);
+    assert.match(state.views[0].prompt, /佈局/);
+    move(0, { key: 'send/7' });
+    move(0, { key: '4' });
+    for (const seat of [0, 1, 0]) move(seat, { key: 'pass' });
+    move(1, { key: 'skill/搜取' });
     const before = state.views[0], hand = state.views[1].players[1].hand;
     assert.match(state.views[1].prompt, /搜取/);
+    assert.ok(!state.views[1].options.some(o => o.target === 2));
     move(1, { key: '0' });
     assert.deepEqual(state.views[0], before);
     assert.ok(!state.views[1].players[1].usedOnce.搜取);
-    move(1, { key: '藍' });
-    assert.deepEqual(state.views[1].players[1].hand, hand);
+    assert.deepEqual(state.views[1].options.filter(o => o.placeAt === 0).map(o => o.card), hand);
+    const pending = Match.replay(state.record);
+    assert.deepEqual(pending.view(1).options, state.views[1].options);
+    const id = hand.find(id => pending.cards[id].color === '藍');
+    move(1, { key: String(id) });
+    assert.deepEqual(state.views[1].players[1].hand, hand.filter(card => card !== id));
     const replay = Match.replay(state.record);
-    const id = replay.players[0].intel[0];
-    assert.equal(replay.cards[id].color, '藍');
+    assert.deepEqual(replay.players[0].intel, [id]);
     assert.equal(replay.players[1].usedOnce.搜取, true);
     for (const view of state.views.slice(0, 3)) {
         assert.equal(view.players[1].usedOnce.搜取, true);
@@ -17724,6 +17734,92 @@ test('v108 room 搜取 keeps the unfinished target choice private and replays th
         assert.deepEqual(view.intelCopies, replay.intelCopies);
     }
     assert.equal(state.views[0].players[1].hand, undefined);
+});
+
+test('v109 搜取 unlocks only after death and can be cancelled at either step without spending a card', () => {
+    assert.match(D.skillsForVersion(108).搜取, /不消耗手牌/);
+    assert.match(D.skillsForVersion(109).搜取, /每局限一次.*有人陣亡後.*佈局.*一張手牌/);
+    const g = supportTable(109, '六姐', '老鬼', '老槍', '老金', '情報處長', '譯電員', '刀鋒', '大美女');
+    const [six, ghost, victim] = g.players;
+    six.hand = [0, 3];
+    const offered = () => g.buildPlayOptions(six).some(o => o.key === 'skill/搜取');
+    assert.equal(g.placementSkill(ghost), '鬼手');
+    assert.equal(offered(), false);
+    const defense = g.publicDefense(six);
+    beginEffect(g, g.handleDeath(victim, ghost, { directKill: true }));
+    assert.equal(g.prompt, null);
+    assert.ok(g.publicDefense(six) > defense);
+    g.turn = ghost.i;
+    assert.equal(offered(), false);
+    g.turn = six.i;
+    g.phase = '結算';
+    assert.equal(offered(), false);
+    g.phase = '佈局';
+    six.hand = [];
+    assert.equal(offered(), false);
+    six.hand = [0, 3];
+    for (const pickTarget of [false, true]) {
+        assert.equal(offered(), true);
+        beginEffect(g, g.playGhostHand(six));
+        assert.equal(g.move(six.i, { key: String(victim.i) }), false);
+        if (pickTarget) {
+            choose(g, six, ghost.i);
+            assert.equal(g.move(six.i, { key: '黑' }), false);
+            assert.equal(g.move(six.i, { key: '6' }), false);
+        }
+        choose(g, six, 'cancel');
+        assert.deepEqual(six.hand, [0, 3]);
+        assert.ok(!six.usedOnce.搜取);
+    }
+    assert.equal(offered(), true);
+});
+
+test('v109 搜取 can win from hand in the same play phase as a 真偽莫辨 death', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 1412, 109, null);
+    assert.ok(g.move(0, { hero: '六姐' }));
+    const [six, victim] = g.players;
+    six.hand = [62, 0, 4];
+    six.intel = [23, 69];
+    victim.intel = [6, 7];
+    g.pile = g.pile.filter(id => g.cards[id].color === '黑' && id !== 62 && id > 7);
+    startPlay(g, 'use/真偽莫辨/62');
+    assert.equal(victim.alive, false);
+    assert.equal(g.phase, '佈局');
+    for (const key of ['skill/搜取', String(six.i), '4']) {
+        assert.equal(g.bot().key, key);
+        choose(g, six, key);
+    }
+    assert.deepEqual(six.hand, [0]);
+    assert.equal(six.intel.at(-1), 4);
+    assert.equal(six.usedOnce.搜取, true);
+    assert.ok(!six.usedOnce.鬼手);
+    assert.equal(g.winner, six.role);
+});
+
+test('v109 搜取 spends the original card even after 狙擊 and later deaths do not recharge it', () => {
+    const g = supportTable(109, '六姐', '閃靈', '老槍', '老金', '老鬼', '譯電員', '刀鋒', '大美女');
+    const [six, sniper, victim, target] = g.players;
+    six.hand = [0, 6];
+    sniper.sniperUsesLeft = 1;
+    beginEffect(g, g.handleDeath(victim, null, { directKill: true }));
+    beginEffect(g, g.playGhostHand(six));
+    choose(g, six, target.i);
+    choose(g, six, 6);
+    assert.deepEqual(target.intel, [6]);
+    assert.deepEqual(six.hand, [0]);
+    assert.equal(six.usedOnce.搜取, true);
+    choose(g, sniper, 'skill/狙擊');
+    choose(g, sniper, target.i);
+    choose(g, sniper, 6);
+    assert.deepEqual(target.intel, []);
+    assert.ok(g.discard.includes(6));
+    g.roundNo++;
+    beginEffect(g, g.handleDeath(target, null, { directKill: true }));
+    assert.equal(g.prompt, null);
+    assert.equal(g.placementSkill(six), null);
+    assert.ok(!g.buildPlayOptions(six).some(o => o.skill === '搜取'));
 });
 
 test('v108 搜取 can pass either decision and spends its one use before a chain death', () => {
@@ -17791,4 +17887,27 @@ test('v108 易容 cannot refresh 搜取 or consume the original 六姐 use', () 
     choose(g, six, six.i);
     choose(g, six, '紅');
     assert.equal(g.prompt, null);
+});
+
+test('v109 易容 after the first death grants a separate 搜取 without refreshing it on a later copy', () => {
+    const g = supportTable(109, '千面人', '六姐', '老槍', '老金', '老鬼', '譯電員', '刀鋒', '大美女');
+    const [copy, six, victim, target] = g.players;
+    copy.hand = [0, 6];
+    target.intel = [7, 8];
+    const disguise = () => {
+        beginEffect(g, g.playSpecialSkill(copy, '易容'));
+        choose(g, copy, six.i);
+    };
+    beginEffect(g, g.handleDeath(victim, null, { directKill: true }));
+    disguise();
+    beginEffect(g, g.playGhostHand(copy));
+    choose(g, copy, target.i);
+    choose(g, copy, 6);
+    assert.equal(target.alive, false);
+    assert.equal(g.prompt, null);
+    g.roundNo++;
+    g.turnNo++;
+    disguise();
+    assert.equal(g.placementSkill(copy), null);
+    assert.equal(g.placementSkill(six), '搜取');
 });

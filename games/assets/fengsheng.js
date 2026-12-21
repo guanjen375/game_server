@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 108;
+    const currentRulesVersion = 109;
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -1651,6 +1651,7 @@
             let skill = 0;
             if (this.hasSkill(p, '狙擊')) skill = Math.min(this.rulesVersion >= 105 ? 2 : 1, p.sniperUsesLeft || 0);
             else if (this.hasSkill(p, '鬼手')) skill = Number(!p.usedOnce.鬼手 && size > 0);
+            else if (size && this.placementSkill(p) === '搜取') skill = 1;
             else if (this.hasSkill(p, '擊殺')) skill = Number(!p.usedOnce.擊殺) * (this.rulesVersion >= 105 ? 2 : 1);
             else if (this.hasSkill(p, '血染玫瑰')) skill = this.protectedPlacementChance(p);
             else if (this.canUseReceiptSkill(p, '英雄本色') || this.hasSkill(p, '偷天') ||
@@ -1870,8 +1871,8 @@
                 if (!pursuing && hostile <= 2 * odds[actor.role] &&
                     (this.rulesVersion < 93 || !this.interceptorEliminationValue(actor, q, odds))) score = 0;
                 else if (this.rulesVersion >= 90 && !kill && actor.hero === '小馬哥' && hostile > 0.5 &&
-                    this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手) {
-                    // Each black is one of three needed to deny a likely rival a free placement.
+                    this.placementSkill(q)) {
+                    // Each black is one of three needed to deny a likely rival a direct placement.
                     score += hostile * campProgressValue(true, this.winningProgress(q, rival)) / 3;
                 }
             }
@@ -2720,7 +2721,7 @@
                     .filter(p => (includeSelf || p.i !== q.i) && this.atMatchPoint(p, actor.role))
                     .map(p => this.allyProb(actor, p)));
                 const confidence = probability => this.rulesVersion >= 69 ? probability : Number(probability >= 0.6);
-                if (this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手 && q.hand.length)
+                if (this.placementSkill(q) && q.hand.length)
                     future += campProgressValue(true, 0) * confidence(readyAlly(true));
                 if (this.rulesVersion >= 47) {
                     // A forger uses black toward victory and cannot die from it. Help another ally first.
@@ -2784,7 +2785,7 @@
             const ally = this.allyProb(actor, q);
             if (this.rulesVersion >= 69) {
                 const need = q.hand.length < 3 ? 4 : this.handSpace(q) === 1 ? -3 : 0;
-                const finish = (this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手) || this.atMatchPoint(q, actor.role);
+                const finish = this.placementSkill(q) || this.atMatchPoint(q, actor.role);
                 if (this.rulesVersion >= 70) {
                     const useful = this.usefulDraws(actor, q, 1);
                     return (6 + need + 4 * useful) * this.supportMargin(actor, q) +
@@ -2808,13 +2809,13 @@
                 const base = this.dispatchTargetScore(actor, q);
                 const support = this.supportMargin(actor, q);
                 const ready = this.atMatchPoint(q, actor.role);
-                const ghost = this.hasSkill(q, '鬼手') && !q.usedOnce.鬼手;
+                const placement = this.placementSkill(q);
                 const scores = actor.hand.map((id, i) => {
                     const c = this.cards[id];
                     const fit = this.advancesFaction(q, actor.role, c.color);
                     const winning = ready && this.oneFromWin(q, actor.role, c.color);
                     let use = fit ? 2 : 0;
-                    if (ghost && fit) use += winning ? 24 : 6;
+                    if (placement && fit) use += winning ? 24 : 6;
                     if (c.name === '調包' && winning) use += 18;
                     if (c.name === '截獲' && ready && this.intelCount(q, '黑') < 2) use += 6;
                     if (this.hasSkill(q, '亮劍') && actor.role !== soyRole && (c.name === '試探' || c.name === '退回')) use += 5;
@@ -2849,8 +2850,7 @@
                 const gain = Math.min(count, this.handSpace(target));
                 if (gain) value *= this.usefulDraws(actor, target, gain) / gain;
                 const odds = this.allyProb(actor, target);
-                if (this.atMatchPoint(target, actor.role) ||
-                    (this.hasSkill(target, '鬼手') && !target.usedOnce.鬼手))
+                if (this.atMatchPoint(target, actor.role) || this.placementSkill(target))
                     value += odds * campProgressValue(true, 1) * ((1 - this.swapRate) ** target.hand.length -
                         (1 - this.swapRate) ** (target.hand.length + gain));
             }
@@ -4689,7 +4689,17 @@
             return this.alivePlayers().filter(q => this.burnableIntel(q, '黑', skill).length);
         }
 
+        // Public availability for support and threat estimates, independent of whose turn it is.
+        placementSkill(p) {
+            if (this.hasSkill(p, '鬼手') && !p.usedOnce.鬼手) return '鬼手';
+            if (this.rulesVersion >= 109 && this.hasSkill(p, '搜取') && !p.usedOnce.搜取 &&
+                this.players.some(q => !q.alive)) return '搜取';
+            return null;
+        }
+
         canUseLimited(p, skill, receipt) {
+            if (skill === '鬼手' || skill === '搜取') return this.turn === p.i && p.hand.length > 0 &&
+                (this.rulesVersion < 109 || this.phase === '佈局') && this.placementSkill(p) === skill;
             const receiptWindow = receipt && this.rulesVersion >= 42 && skill === '狙擊' && this.phase === '結算';
             if (!this.hasSkill(p, skill) || (this.turn !== p.i && !receiptWindow)) return false;
             return skill === '狙擊' && this.rulesVersion >= 18 ? p.sniperUsesLeft > 0 : !p.usedOnce[skill];
@@ -5232,7 +5242,7 @@
             const ready = this.atMatchPoint(target, jin.role);
             const teamReady = ready || seats.some(q => this.atMatchPoint(q, jin.role) && this.ally(jin, q));
             const progress = campProgressValue(true, teamReady ? 2 : 0) / 3;
-            if (this.hasSkill(target, '鬼手') && !target.usedOnce.鬼手) {
+            if (this.placementSkill(target)) {
                 // A matching placement can close the game without a contest.
                 value += progress * find((1 - this.blackRate) / 2, afterDraw);
             }
@@ -7227,7 +7237,7 @@
                 this.pendingDeathSkills++;
                 try {
                     if (skipSkills) {
-                        // 真偽莫辨 suppresses the usual death reactions, but every death can trigger 搜取.
+                        // 真偽莫辨 still counts as a death for 搜取.
                         this.discard.push(...victim.hand.splice(0));
                     } else {
                         const skills = this.heroes[victim.hero].skills;
@@ -7249,9 +7259,9 @@
                             if (this.rulesVersion < 16 && this.hasSkill(killer, '偷天')) yield* this.stealTrueIntel(killer, victim);
                         }
                     }
-                    if (this.rulesVersion >= 107) {
+                    if (this.rulesVersion >= 107 && this.rulesVersion < 109) {
                         for (const p of this.orderFrom(victim.i, 1)) {
-                            if (this.hasSkill(p, '搜取')) yield* this.playSearch(p, victim);
+                            if (this.hasSkill(p, '搜取')) yield* this.playLegacySearch(p, victim);
                         }
                     }
                 } finally {
@@ -7534,11 +7544,11 @@
             const odds = this.roleProbs(actor)[target.i];
             // Losing a possible ally costs a whole seat. Saving a rival costs the
             // progress they can still convert, up to a win by their last survivor.
-            const ghost = this.hasSkill(target, '鬼手') && !target.usedOnce.鬼手 && target.hand.length;
+            const placement = this.placementSkill(target) && target.hand.length;
             const stake = role => {
                 const progress = this.winningProgress(target, role);
                 const scale = role === actor.role ? 1 : Math.min(1, 0.5 + 0.25 * progress);
-                const skillValue = ghost ? campProgressValue(true, progress + 1) * scale : 0;
+                const skillValue = placement ? campProgressValue(true, progress + 1) * scale : 0;
                 return this.blackIntelHarm(2, progress) * scale + this.lineupLoss(actor, target, role, { skillValue });
             };
             let value = odds[actor.role] * stake(actor.role);
@@ -7787,7 +7797,7 @@
             return fromHand ? value - this.handKeepValue(actor, id, true) * 0.4 : value;
         }
 
-        *playSearch(actor, victim) {
+        *playLegacySearch(actor, victim) {
             const limited = this.rulesVersion >= 108;
             if (limited && actor.usedOnce.搜取) return;
             // Create an ordinary intel copy only after both choices. Like 鬼手,
@@ -7817,9 +7827,10 @@
         }
 
         *playGhostHand(actor) {
-            if (!this.canUseLimited(actor, '鬼手') || !actor.hand.length) return;
+            const skill = this.placementSkill(actor);
+            if (!skill || !this.canUseLimited(actor, skill)) return;
             const targets = this.alivePlayers().filter((q) => this.rulesVersion >= 16 || q !== actor);
-            const prompt = this.rulesVersion >= 16 ? '【鬼手】選擇接收情報的存活角色（可選自己）。' : '【鬼手】請選擇接收情報的其他存活角色';
+            const prompt = this.rulesVersion >= 16 ? '【' + skill + '】選擇接收情報的存活角色（可選自己）。' : '【鬼手】請選擇接收情報的其他存活角色';
             const target = yield* this.chooseTargetFor(actor, prompt, targets,
                 (q) => Math.max(...actor.hand.map((id) => this.ghostCardValue(actor, q, id))), {
                     blackAttack: true,
@@ -7830,14 +7841,14 @@
             const opts = actor.hand.map((id) => choice(id, this.cardSummary(id), this.ghostCardValue(actor, target, id),
                 { card: id, placeAt: target.i }));
             opts.push(choice('cancel', '取消發動', -100));
-            const key = yield* this.ask(actor, '【鬼手】選一張手牌直接置入' + target.hero + '的情報區', opts);
+            const key = yield* this.ask(actor, '【' + skill + '】選一張手牌直接置入' + target.hero + '的情報區', opts);
             if (!key || key === 'cancel') return;
             const id = Number(key);
-            actor.usedOnce.鬼手 = true;
+            actor.usedOnce[skill] = true;
             actor.hand.splice(actor.hand.indexOf(id), 1);
-            this.revealHero(actor, '鬼手');
-            this.event('skill', actor, actor.hero + '以【鬼手】將' + this.cardSummary(id) + '置於' + target.hero + '面前',
-                { skill: '鬼手', target: target.i, targets: [target.i], card: id, placing: true });
+            this.revealHero(actor, skill);
+            this.event('skill', actor, actor.hero + '以【' + skill + '】將' + this.cardSummary(id) + '置於' + target.hero + '面前',
+                { skill, target: target.i, targets: [target.i], card: id, placing: true });
             this.recordDirectedIntel(actor.i, target.i, this.cards[id].color);
             yield* this.receiveIntel(target, id, actor);
         }
@@ -9155,16 +9166,17 @@
 
             // 2. Active character skills in Play Phase
             if (this.rulesVersion >= 33) opts.push(...this.specialTurnOptions(p, '佈局'));
-            if (this.canUseLimited(p, '鬼手') && p.hand.length && (this.rulesVersion >= 16 || others.length)) {
+            const placement = this.placementSkill(p);
+            if (placement && this.canUseLimited(p, placement) && (this.rulesVersion >= 16 || others.length)) {
                 const targets = this.rulesVersion >= 16 ? [p, ...others] : others;
                 const best = Math.max(...targets.flatMap((q) => p.hand.map((id) => this.ghostCardValue(p, q, id))));
                 // Save the placement for a third intel or a decisive black.
                 let score = best - 3;
                 if (this.rulesVersion >= 23 && !this.isBlocker(p)) {
-                    const reserve = this.rulesVersion >= 69 ? this.limitedSkillReserve(p, '鬼手') : 24;
+                    const reserve = this.rulesVersion >= 69 ? this.limitedSkillReserve(p, placement) : 24;
                     score = best > reserve ? best - reserve : -Infinity;
                 }
-                opts.push(choice('skill/鬼手', '限定技 · 【鬼手】直接置入一張手牌', score, { skill: '鬼手' }));
+                opts.push(choice('skill/' + placement, '限定技 · 【' + placement + '】直接置入一張手牌', score, { skill: placement }));
             }
             const snipe = this.sniperOption(p);
             if (snipe) opts.push(snipe);
@@ -9541,7 +9553,7 @@
                     yield* this.playSpecialSkill(p, ans.slice(6));
                     continue;
                 }
-                if (ans === 'skill/鬼手') {
+                if (ans === 'skill/鬼手' || ans === 'skill/搜取') {
                     yield* this.playGhostHand(p);
                     continue;
                 }

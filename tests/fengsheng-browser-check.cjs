@@ -1588,27 +1588,39 @@ async function checkMultiInterrogation(page) {
 }
 
 async function checkSearch(page) {
-    const before = await page.evaluate(() => {
-        window.startSoloFixture(undefined, 1412);
+    const action = '#actions [data-choice="skill/搜取"]';
+    await page.evaluate(() => {
+        window.startSoloFixture(Fengsheng.currentRulesVersion, 1412);
         game.choose({ hero: '六姐' });
         game.clearPlayback();
         const g = game.match;
-        g.driver = g.handleDeath(g.players[1], g.players[3], { directKill: true });
-        g.resume();
+        g.players[0].hand = [62, 0, 4];
+        g.players[1].intel = [6, 7];
+        g.pile = g.pile.filter(id => g.cards[id].color === '黑' && id !== 62 && id > 7);
+        g.prompt.options = g.buildPlayOptions(g.players[0]);
         game.refresh(g.view(0), true);
-        return g.players[0].hand.slice();
     });
-    assert.match(await page.$eval('#decision', el => el.textContent), /搜取.*每局限一次.*陣亡/);
+    assert.equal(await page.$(action), null);
+    const fast = await page.evaluate(() => game.fastForward);
+    if (!fast) await page.click('#fastForwardBtn');
+    await page.click('#hand [data-card="62"]');
+    await page.click('#actions [data-choice="use/真偽莫辨/62"]');
+    await page.waitForFunction(() => !game.running && !game.view.players[1].alive);
+    await checkViewport(page, [action]);
+    await page.click(action);
+    assert.match(await page.$eval('#decision', el => el.textContent), /搜取.*存活角色/);
     assert.equal(await page.$('#rivals .seat.target[data-seat="1"]'), null);
-    assert.ok(await page.$('#actions [data-choice="pass"]'));
+    assert.ok(await page.$('#actions [data-choice="cancel"]'));
     await page.click('#self .seat.target');
-    const keys = ['紅', '藍', '黑', 'pass'].map(key => '#actions [data-choice="' + key + '"]');
-    await checkViewport(page, keys);
-    await page.click(keys[0]);
-    await page.waitForFunction(() => !game.running && game.view.players[0].intel.length === 1);
-    assert.deepEqual(await page.evaluate(() => game.match.players[0].hand), before);
-    assert.equal(await page.evaluate(() => game.cards[game.view.players[0].intel[0]].color), '紅');
+    assert.match(await page.$eval('#decision', el => el.textContent), /搜取.*手牌/);
+    await page.click('#hand [data-card="0"]');
+    await checkViewport(page, ['#actions [data-choice="0"]']);
+    await page.click('#actions [data-choice="0"]');
+    await page.waitForFunction(() => !game.running && game.view.players[0].intel.includes(0));
+    assert.deepEqual(await page.evaluate(() => game.match.players[0].hand), [4]);
+    assert.equal(await page.$(action), null);
     assert.match(await page.$eval('#self .skill-spent', el => el.textContent), /搜取已使用/);
+    if (!fast) await page.click('#fastForwardBtn');
 }
 
 async function checkLove(page) {
@@ -3122,7 +3134,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['禮服蒙面人', /英雄.*普通黑情報.*摸四張牌.*包含自己.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
             ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
             ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張.*餘香.*陣亡時.*存活角色.*一張情報.*黑情報（進階）/],
-            ['六姐', /搜取.*每局限一次.*其他角色陣亡.*顏色.*不消耗手牌.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次/],
+            ['六姐', /搜取.*每局限一次.*有人陣亡後.*佈局.*一張手牌.*自己或其他存活角色.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌，再摸兩張牌。每回合對每人限一次/],
             ['職業殺手', /擊殺.*每局限一次.*直接陣亡.*不能用【狙擊】救援.*陣亡技能照常結算/],
             ['老槍', /自己的回合.*一張手牌.*最多三次.*重複選同一人/], ['大美女', /愛情.*每回合.*自己或他人.*燒毀.*摸三張牌/],
             ['貝雷帽', /妙手.*至少兩張.*隨機抽取.*一張手牌.*偷天.*一張真情報.*燒毀自己.*不能連續兩輪.*不能燒毀黑情報（進階）/],
