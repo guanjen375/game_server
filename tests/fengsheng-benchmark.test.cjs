@@ -7,7 +7,26 @@ const os = require('node:os');
 const path = require('node:path');
 const D = require('../games/assets/fengsheng-data.js');
 const { currentRulesVersion } = require('../games/assets/fengsheng.js');
-const { TARGET, MAX_STEPS, trial, summarize, describeDeck, timing, render, acquire, loadRows } = require('./fengsheng-benchmark.cjs');
+const { TARGET, BATCH, MAX_STEPS, trial, summarize, describeDeck, timing, render, acquire, loadRows,
+    workerBudget } = require('./fengsheng-benchmark.cjs');
+
+test('the public benchmark shows UTC+8 to the second, including midnight rollover', () => {
+    const report = { version: currentRulesVersion, ...describeDeck(D.cardsForVersion(currentRulesVersion)),
+        ...summarize([]), ...timing(0, 0, TARGET) };
+    const show = updatedAt => render({ ...report, updatedAt }).split('\n')[1];
+    assert.match(show('2026-12-21T13:17:31.597Z'), /更新時間 2026-12-21 21:17:31（UTC\+8）$/);
+    assert.match(show('2026-12-31T16:00:00.999Z'), /更新時間 2027-01-01 00:00:00（UTC\+8）$/);
+    assert.equal(BATCH, 10000);
+});
+
+test('simulation parallelism scales with available CPUs and backs off under load', () => {
+    assert.equal(workerBudget(1, 1), 1);
+    assert.equal(workerBudget(4, 1), 2);
+    assert.equal(workerBudget(12, 1), 4);
+    assert.equal(workerBudget(60, 1), 20);
+    assert.equal(workerBudget(60, 0.4), 12);
+    assert.equal(workerBudget(60, 0), 1);
+});
 
 test('v107 reports the live deck, elapsed time and ETA based on completed games', () => {
     const deck = describeDeck(D.cardsForVersion(107));

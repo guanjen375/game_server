@@ -39,7 +39,7 @@
     function blackIntelReport(view, cards, e, text) {
         const receipt = e.kind === 'intel';
         const rescue = e.kind === 'skill' && e.skill === '救美';
-        const love = e.kind === 'skill' && e.skill === '愛情' && !e.drawCount;
+        const love = e.kind === 'skill' && e.skill === '愛情' && !e.drawCount && !e.giftCount;
         const autoBurn = e.kind === 'receiptResult' && e.burned;
         const removal = e.kind === 'burn' || love || rescue || autoBurn;
         const card = cards[e.card];
@@ -412,7 +412,18 @@
         棄卒保帥: '自己回合發報受干擾，可讓另一人摸六張，自己再摸三張。每人每輪限指定一次。',
         速譯: '私下看牌，每回合首次從手牌至少兩張的他人手中隨機抽一張。主動收下後被他人【調包】，可改為拒收。'
     };
+    const v110Summaries = {
+        拷問: '試探後可隨機抽對方至多兩張手牌。每回合對每人限一次。',
+        血染玫瑰: '回合開始可給一人一張進階黑，照常觸發收黑技能。每回合一次。',
+        英雄本色: '收黑時可給另一人一張黑情報，陣亡也可反擊。',
+        不屈: '收到黑情報後存活，摸兩張牌。',
+        陽謀: '收黑時可隨機抽取他人一張手牌。',
+        英雄: '收黑後存活，可自己摸三張或讓另一人摸六張。',
+        傳譯: '陣亡時可把【速譯】交給一人，轉交後不能抽取手牌。',
+        愛情: '佈局限一次，可燒一張黑情報，或交給他人三張手牌後自己摸三張。'
+    };
     function skillSummary(name, version) {
+        if (version >= 110 && v110Summaries[name]) return v110Summaries[name];
         if (version >= 109 && name === '搜取') return '有人陣亡後，佈局時可將一張手牌放入任一人的情報區。每局一次。';
         if (version >= 108 && name === '搜取') return '每局限一次。他人陣亡時，可給一人一張任意顏色的情報。';
         if (version >= 107 && name === '搜取') return '他人陣亡時，可選一人新增一張任意顏色的情報。';
@@ -442,12 +453,14 @@
     }
 
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
-        const summaryRules = D.skillsForVersion([109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
                 const status = skillStatus(player, k, rulesVersion);
                 const label = '<b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>';
+                if (rulesVersion >= 110 && k === '速譯' && !names.includes('傳譯'))
+                    return '<p><b>速譯（傳譯）</b>' + esc(D.inheritedQuickDecryptRule) + '</p>';
                 const full = skillDescriptions[k];
                 const brief = skillSummary(k, rulesVersion);
                 if (rulesVersion < 78 || !brief || full !== summaryRules[k])
@@ -897,18 +910,23 @@
                 $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
                     '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
                 $('advancedBlackRules').hidden = !advanced;
-                $('advancedBlackSource').textContent = version >= 102 ? '【血染玫瑰】放置的黑情報（進階）可觸發【不屈】。' : version >= 98 ?
+                $('advancedBlackSource').textContent = version >= 110 ? '【血染玫瑰】放置的黑情報（進階）照常觸發收黑技能。' :
+                    version >= 102 ? '【血染玫瑰】放置的黑情報（進階）可觸發【不屈】。' : version >= 98 ?
                     '【血染玫瑰】放置的黑情報（進階）即使是第三黑，也不觸發收黑技能。' :
                     '職業殺手的【擊殺】和黑玫瑰的【血染玫瑰】新增的都是黑情報（進階）。';
                 $('scentBurnRule').hidden = version < 97;
-                $('protectedReceiptRule').textContent = advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報';
+                $('protectedReceiptRule').textContent = version >= 110 ?
+                    '三人收到普通或進階黑情報時，可各自發動【英雄】、【英雄本色】或【陽謀】' :
+                    '三人每次收到普通黑情報，仍可各自發動【英雄】、【英雄本色】或【陽謀】。' +
+                    (advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報') + '略過這三個收黑效果';
                 $('rosePlacementRule').textContent = version >= 99 ?
                     '黑玫瑰在自己回合開始時，可用【血染玫瑰】在自己或他人的情報區新增一張黑情報（進階）。每回合限一次，不消耗手牌，也不額外摸牌。' : version === 98 ?
                     '黑玫瑰在自己回合開始時，可用【血染玫瑰】將一張自己的黑色手牌轉為黑情報（進階），放到自己或他人面前。每回合限一次。' : advanced ?
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張' + D.advancedBlack + '，每局最多三次。' :
                     '黑玫瑰在自己的回合開始時，可用【血染玫瑰】在任一人的情報區新增一張玫瑰黑情報，每局最多三次。';
                 $('drawSupportRules').hidden = version < 94;
-                $('loveDrawRule').textContent = version >= 107 ? '大美女的【愛情】可讓一人摸三張牌。' :
+                $('loveDrawRule').textContent = version >= 110 ? '大美女【愛情】' + this.skillDescriptions.愛情 :
+                    version >= 107 ? '大美女的【愛情】可讓一人摸三張牌。' :
                     '大美女的【愛情】可讓一人摸一張牌，手牌不足兩張的人改摸兩張。';
                 $('beretRules').textContent = version >= 94 ?
                     '貝雷帽摸牌前可用【妙手】從手牌至少兩張的其他角色手中隨機抽一張，再用【偷天】拿走他人一張真情報或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。' :
@@ -918,7 +936,8 @@
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59;
                 $('heroicDrawRule').textContent = version >= 102 ? '小馬哥【英雄本色】' + this.skillDescriptions.英雄本色 + '【不屈】' + this.skillDescriptions.不屈 +
-                    '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
+                    (version >= 110 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，或讓另一人摸六張牌。' :
+                        '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。') :
                     version === 101 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。自己的佈局階段可用一次【義氣】，指定一人摸兩張牌（可選自己）。' +
                     '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
                     advanced ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，再摸兩張牌。因收黑陣亡時仍可新增，但不摸牌。禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。' :
@@ -965,6 +984,7 @@
                     version >= 45 ? '譯電員會自動發動【速譯】私下查看這張情報並摸兩張牌。' :
                     version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
                     '【破譯】讓你私下看牌，再決定收下或拒收。';
+                if (version >= 110) $('inspectIntelRule').textContent += '【傳譯】' + this.skillDescriptions.傳譯;
                 $('privateProbeRules').hidden = version < 9;
                 $('briefReceiptTiming').textContent = version >= 7 ? '進入爭奪的提示' : '強制收下';
                 const eight = version >= 15;
@@ -1023,7 +1043,8 @@
                     : version >= 8
                     ? '收到第三張黑情報時先求援。若【救美】未發動，從瀕死者的下一家起，其他存活者可依序打出一張【燒毀】，移除剛收到的黑情報，使其以兩黑存活。無人救援才陣亡並公開身分。'
                     : '角色累積 3 張黑情報即暴露陣亡，並公開身分。';
-                if (advanced) $('deathRules').textContent += D.advancedBlack + '剛新增時，閃靈只能消耗兩次【狙擊】燒毀這一張。';
+                if (version >= 110) $('deathRules').textContent += '收到進階黑時也可選擇燒毀其他情報。燒毀進階黑仍消耗兩次【狙擊】。';
+                else if (advanced) $('deathRules').textContent += D.advancedBlack + '剛新增時，閃靈只能消耗兩次【狙擊】燒毀這一張。';
                 else if (version >= 89) $('deathRules').textContent += '【擊殺】或【血染玫瑰】剛新增黑情報時，閃靈只能消耗兩次【狙擊】燒毀這一張。';
                 else if (version >= 53) $('deathRules').textContent += '【擊殺】或【血染玫瑰】置入第三黑時，收件人直接陣亡。只有【愛情】能燒毀【擊殺】情報。';
                 else if (version >= 49) $('deathRules').textContent += '【擊殺】與【血染玫瑰】置入的黑情報只有【愛情】能燒毀。若這是第三張，收件人直接陣亡。';
@@ -1031,6 +1052,7 @@
                 if (version >= 98) $('deathRules').textContent += '職業殺手【擊殺】' + this.skillDescriptions.擊殺;
                 const deck = D.cardsForVersion(version);
                 if (version >= 107) $('deathRules').textContent += '六姐【搜取】' + this.skillDescriptions.搜取;
+                if (version >= 110) $('deathRules').textContent += '【真偽莫辨】分牌時只觸發【狙擊】和【不屈】，陣亡仍會解鎖【搜取】。';
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
                 const colors = cards => ['紅', '藍', '黑'].map(color => color + ' ' + cards.filter(c => c.color === color).length).join('、');
@@ -2090,7 +2112,8 @@
             } else if (opts.some((o) => o.target != null && o.key === String(o.target))) {
                 // Target step: seats glow on board, including skills used during discard.
                 opts = opts.filter((o) => o.target == null || o.key !== String(o.target));
-            } else if (v.phase === '棄牌' || (me.skills?.includes('調香') && opts.some(o => o.mode === 'discard'))) {
+            } else if ((v.rulesVersion >= 110 && opts.some(o => o.mode === 'gift')) ||
+                v.phase === '棄牌' || (me.skills?.includes('調香') && opts.some(o => o.mode === 'discard'))) {
                 opts = opts.filter((o) => o.card == null);
             } else if (v.phase === '佈局' && opts.some((o) => o.mode === 'send')) {
                 // Keep only character active skills in the bar until a hand card is clicked
@@ -2493,6 +2516,7 @@
                 if (this.showingEvent || this.pending) return this.inspectCard(id);
                 const uses = this.view.options.filter((o) => o.card === id);
                 if (uses.length) {
+                    if (this.rulesVersion >= 110 && uses[0].mode === 'gift') return this.choose({ key: uses[0].key });
                     if (this.selected === id) {
                         if (uses.length === 1 && !uses[0].directTargets?.length) {
                             return this.choose({ key: uses[0].key });

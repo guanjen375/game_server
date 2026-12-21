@@ -1,17 +1,20 @@
 'use strict';
 
-// node tests/fengsheng-benchmark.cjs --ensure | --check | --game 1
-// One low-priority process. No pool, player data or live room enters this sample.
+// node tests/fengsheng-benchmark.cjs --ensure | --continue 20000 | --check | --game 1
+// One low-priority writer, independent simulations. No player data or live room enters this sample.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const { setTimeout: wait } = require('node:timers/promises');
 const { Match, currentRulesVersion: version, openingSourceHash } = require('../games/assets/fengsheng.js');
 const D = require('../games/assets/fengsheng-data.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const TARGET = 50000;
+const BATCH = 10000;
 const MAX_STEPS = 10000;
 const MAX_CONSECUTIVE_ERRORS = 5;
 const SAMPLE = 'fengsheng-eight-v1';
@@ -116,15 +119,21 @@ function score(wins, games) {
     return { games, wins, rate: wins / games, interval: [(a - b) / (games + z2), (a + b) / (games + z2)] };
 }
 
-function summarize(rows, target = TARGET) {
+// Replay the ledger once at startup. Each publication then needs only the
+// new games and a copy of the hash of the JSON array up to its final bracket.
+function tally(rows) {
+    const results = createHash('sha256').update('[');
+    let attempts = 0;
     const byHero = new Map(roster.map(name => [name, { 紅: 0, 藍: 0, 醬: 0, red: 0, blue: 0, missions: 0 }]));
     let completed = 0, red = 0, elimination = 0, turns = 0, rounds = 0, deaths = 0, losses = 0, recoveries = 0;
     const skipped = [], errors = [];
-    for (const row of rows) {
+    function add(row, encoded = JSON.stringify(row)) {
+        if (attempts++) results.update(',');
+        results.update(encoded);
         if (!row.winner) {
             skipped.push(row.number);
             if (row.error) errors.push({ number: row.number, seed: row.seed, message: row.error });
-            continue;
+            return;
         }
         completed++;
         red += Number(row.winner === '紅');
@@ -144,20 +153,34 @@ function summarize(rows, target = TARGET) {
             else if (role === row.winner) h[role === '紅' ? 'red' : 'blue']++;
         });
     }
-    const rankings = [...byHero].map(([name, h]) => ({
-        name, ...score(h.red + h.blue, h.紅 + h.藍), red: score(h.red, h.紅), blue: score(h.blue, h.藍),
-        independent: score(h.missions, h.醬)
-    })).sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
-    const rated = rankings.filter(h => h.games);
-    const mean = n => completed ? n / completed : null;
+    function snapshot(target = TARGET) {
+        const rankings = [...byHero].map(([name, h]) => ({
+            name, ...score(h.red + h.blue, h.紅 + h.藍), red: score(h.red, h.紅), blue: score(h.blue, h.藍),
+            independent: score(h.missions, h.醬)
+        })).sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
+        const rated = rankings.filter(h => h.games);
+        const mean = n => completed ? n / completed : null;
+        return {
+            status: completed === target ? 'complete' : 'partial', completed, target, attempts,
+            skipped: skipped.slice(), errors: errors.slice(),
+            red: score(red, completed), blue: score(completed - red, completed), elimination: score(elimination, completed),
+            comeback: score(recoveries, losses), meanTurns: mean(turns), meanRounds: mean(rounds), meanDeaths: mean(deaths),
+            spread: rated.length === roster.length ? rated[0].rate - rated.at(-1).rate : null,
+            meanDeviation: rated.length === roster.length ? rated.reduce((s, h) => s + Math.abs(h.rate - .5), 0) / rated.length : null,
+            rankings
+        };
+    }
+    for (const row of rows) add(row);
     return {
-        status: completed === target ? 'complete' : 'partial', completed, target, skipped, errors, attempts: rows.length,
-        red: score(red, completed), blue: score(completed - red, completed), elimination: score(elimination, completed),
-        comeback: score(recoveries, losses), meanTurns: mean(turns), meanRounds: mean(rounds), meanDeaths: mean(deaths),
-        spread: rated.length === roster.length ? rated[0].rate - rated.at(-1).rate : null,
-        meanDeviation: rated.length === roster.length ? rated.reduce((s, h) => s + Math.abs(h.rate - .5), 0) / rated.length : null,
-        rankings
+        add, snapshot,
+        get attempts() { return attempts; },
+        get completed() { return completed; },
+        resultsHash: () => results.copy().update(']').digest('hex')
     };
+}
+
+function summarize(rows, target = TARGET) {
+    return tally(rows).snapshot(target);
 }
 
 function timing(elapsedMs, completed, target) {
@@ -173,19 +196,37 @@ function duration(ms) {
     return (hours ? hours + ' 小時 ' : '') + (hours || minutes ? minutes + ' 分 ' : '') + seconds % 60 + ' 秒';
 }
 
+function localTime(timestamp) {
+    if (!timestamp) return '—';
+    const local = new Date(Date.parse(timestamp) + 8 * 60 * 60 * 1000);
+    return local.toISOString().slice(0, 19).replace('T', ' ') + '（UTC+8）';
+}
+
+function question(report) {
+    return '已儲存 ' + report.completed + ' 局。是否繼續評測到 ' + report.nextTarget + ' 局？';
+}
+
 function render(r) {
     const { colors, totals, types } = r.deckComposition;
     const pct = x => x == null ? '—' : (x * 100).toFixed(2) + '%';
     const points = x => x == null ? '—' : (x * 100).toFixed(2) + ' 個百分點';
     const stat = x => x.games ? pct(x.rate) + ' (' + x.wins + '/' + x.games + ')' : '—';
+    const paused = r.status === 'paused';
     const lines = [
         '風聲 v' + r.version + '　｜　八人暗身分局　角色勝率',
-        (r.status === 'complete' ? '正式結果' : '評測中，暫列結果') + '　' + r.completed + ' / ' + r.target +
-            ' 局　　更新時間 ' + r.updatedAt,
-        '已進行 ' + duration(r.elapsedMs) + '　　預估剩餘 ' + duration(r.remainingMs),
-        '全 BOT 隨機選角，不做勝率配平',
-        '', '牌庫配置　｜　共 ' + r.deckSize + ' 張　｜　' + colors.join('／') + '　' + totals.join('／')
+        (r.status === 'complete' ? '正式結果' : paused ? '已暫停，階段結果' : '評測中，暫列結果') +
+            '　' + r.completed + ' / ' + r.target + ' 局　　更新時間 ' + localTime(r.updatedAt),
+        '已進行 ' + duration(r.elapsedMs) + '　　預估剩餘 ' + duration(r.remainingMs)
     ];
+    if (paused) {
+        lines.push(question(r) + ' 未確認前不會自動續跑。',
+            '如要繼續，請在伺服器執行 node tests/fengsheng-benchmark.cjs --continue ' + r.nextTarget);
+    } else if (r.status === 'partial' && r.batchTarget) {
+        lines.push('本批到 ' + r.batchTarget + ' 局' + (r.batchTarget === r.target ? '結束' : '暫停') +
+            '　　預估本批剩餘 ' + duration(r.batchRemainingMs) + '　　使用 ' + r.workers + ' 條評測執行緒');
+    }
+    lines.push('全 BOT 隨機選角，不做勝率配平',
+        '', '牌庫配置　｜　共 ' + r.deckSize + ' 張　｜　' + colors.join('／') + '　' + totals.join('／'));
     const entries = types.map(t => t.name.padEnd(4, '　') + ' ' + t.counts.join('／') +
         '（' + String(t.total).padStart(2) + ' 張）');
     for (let i = 0; i < entries.length; i += 2) lines.push(entries.slice(i, i + 2).join('　　　'));
@@ -250,20 +291,31 @@ function loadRows(file) {
     });
 }
 
-function publish(rows, context, elapsedMs) {
-    const summary = summarize(rows);
-    if (summary.completed > TARGET) throw Error('評測局數超過上限');
+function publish(sample, context, elapsedMs, workers, batchRemainingMs, updatedAt = new Date().toISOString()) {
+    const summary = sample.snapshot();
+    if (summary.completed > context.batchTarget) throw Error('評測局數超過本批上限');
+    const atLimit = summary.completed === context.batchTarget;
+    if (atLimit && summary.completed < TARGET) {
+        summary.status = 'paused';
+        summary.nextTarget = Math.min(TARGET, summary.completed + BATCH);
+    }
     if (openingSourceHash() !== sourceHash || digest(fs.readFileSync(__filename)) !== methodHash)
         throw Error('評測期間規則、BOT 或評測程式有變動，保留原版本進度');
     const report = {
         version, sourceHash, methodHash, sample: SAMPLE, maxSteps: MAX_STEPS, ...deck,
-        ...context, updatedAt: new Date().toISOString(), resultsHash: digest(JSON.stringify(rows)), ...summary,
+        ...context, updatedAt, resultsHash: sample.resultsHash(), ...summary,
+        workers: atLimit ? 0 : workers, batchRemainingMs: atLimit ? 0 : batchRemainingMs,
         ...timing(elapsedMs, summary.completed, TARGET)
     };
-    const data = JSON.stringify(report, null, 2) + '\n';
+    const data = JSON.stringify(report, null, 2) + '\n', text = render(report);
+    if (atLimit) {
+        const checkpoint = path.join(runDir, 'checkpoint-' + summary.completed);
+        atomic(checkpoint + '.json', data);
+        atomic(checkpoint + '.txt', text);
+    }
     atomic(path.join(runDir, 'report.json'), data);
     atomic(latest, data);
-    atomic(publicReport, render(report));
+    atomic(publicReport, text);
     return report;
 }
 
@@ -305,53 +357,143 @@ function acquire(lock) {
     }
 }
 
-function ensure() {
+// Leave headroom for live rooms and the separate opening-pool generator.
+function workerBudget(cpus, idleFraction) {
+    return Math.max(1, Math.min(Math.ceil(cpus / 3), Math.round(cpus * idleFraction / 2)));
+}
+
+function cpuTimes() {
+    let total = 0, idle = 0;
+    for (const { times } of os.cpus()) {
+        for (const value of Object.values(times)) total += value;
+        idle += times.idle;
+    }
+    return { total, idle };
+}
+
+async function availableWorkers(remaining) {
+    const cpus = os.availableParallelism?.() ?? os.cpus().length;
+    if (cpus <= 1 || remaining <= 1) return 1;
+    const before = cpuTimes();
+    await wait(350);
+    const after = cpuTimes();
+    const idle = (after.idle - before.idle) / Math.max(1, after.total - before.total);
+    return Math.min(remaining, workerBudget(cpus, idle));
+}
+
+// Reserve one possible win per issued game. Even out-of-order results cannot
+// cross the approved limit. Skips free a slot only once committed in sequence.
+async function runBatch(first, remaining, count, commit) {
+    const workers = [], idle = [], pending = new Map();
+    let issued = first, next = first, stopped = false;
+    try {
+        await new Promise((resolve, reject) => {
+            function dispatch() {
+                while (idle.length && issued - next < Math.min(remaining, count * 4)) {
+                    idle.pop().postMessage(issued++);
+                }
+            }
+            for (let i = 0; i < count; i++) {
+                const worker = new Worker(__filename, { workerData: { sourceHash, methodHash } });
+                workers.push(worker);
+                idle.push(worker);
+                worker.once('error', reject);
+                worker.once('exit', code => {
+                    if (!stopped) reject(Error('評測執行緒提前結束，結束碼 ' + code));
+                });
+                worker.on('message', row => {
+                    if (stopped) return;
+                    try {
+                        idle.push(worker);
+                        pending.set(row.number, row);
+                        while (pending.has(next)) {
+                            const result = pending.get(next);
+                            pending.delete(next++);
+                            commit(result);
+                            if (result.winner) remaining--;
+                        }
+                        if (!remaining) resolve();
+                        else dispatch();
+                    } catch (error) {
+                        reject(error);
+                    }
+                });
+            }
+            dispatch();
+        });
+    } finally {
+        stopped = true;
+        await Promise.all(workers.map(worker => worker.terminate()));
+    }
+}
+
+async function ensure(continueTo) {
     fs.mkdirSync(runDir, { recursive: true });
     const lock = path.join(folder, 'worker.pid');
-    if (!acquire(lock)) return false;
+    if (!acquire(lock)) return null;
     try {
-        const rows = loadRows(record);
+        const sample = tally(loadRows(record));
         const meta = path.join(runDir, 'context.json');
         if (!fs.existsSync(meta)) {
+            if (continueTo != null) throw Error('尚無已暫停的評測');
             let commit = null;
             try {
                 commit = execFileSync('git', ['rev-parse', 'HEAD'], {
                     cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
                 }).trim();
             } catch {} // The engine fingerprint also works in release archives.
-            atomic(meta, JSON.stringify({ commit, node: process.version, startedAt: new Date().toISOString(), key }));
+            atomic(meta, JSON.stringify({ commit, node: process.version, startedAt: new Date().toISOString(), key,
+                batchTarget: Math.min(BATCH, TARGET) }));
         }
         const context = JSON.parse(fs.readFileSync(meta, 'utf8'));
-        // Resume the active time saved at the last report, excluding downtime.
         const previous = path.join(runDir, 'report.json');
-        const savedMs = fs.existsSync(previous) ? JSON.parse(fs.readFileSync(previous, 'utf8')).elapsedMs ?? 0 : 0;
-        let { completed } = publish(rows, context, savedMs);
+        const saved = fs.existsSync(previous) ? JSON.parse(fs.readFileSync(previous, 'utf8')) : {};
+        const savedMs = saved.elapsedMs ?? 0;
+        const initial = sample.completed;
+        if (context.key !== key || !Number.isSafeInteger(context.batchTarget) || context.batchTarget < 1 ||
+            context.batchTarget > TARGET || (context.batchTarget !== TARGET && context.batchTarget % BATCH) ||
+            sample.completed > context.batchTarget) throw Error('無法核對本批評測進度');
+        // Persist approval separately from the latest report. A restart between
+        // the final append and publication must still pause at the same boundary.
+        if (sample.completed === context.batchTarget) {
+            const report = publish(sample, context, savedMs, 0, 0, saved.attempts === sample.attempts ? saved.updatedAt : undefined);
+            if (continueTo == null) return report;
+            if (report.status !== 'paused' || report.nextTarget !== continueTo)
+                throw Error('只能從已暫停的進度繼續下一批');
+            context.batchTarget = continueTo;
+            atomic(meta, JSON.stringify(context));
+        } else if (continueTo != null) {
+            throw Error('本批尚未完成，無需核准下一批');
+        }
+        const limit = context.batchTarget;
+        const workers = await availableWorkers(limit - sample.completed);
+        let report = publish(sample, context, savedMs, workers, null);
         const started = performance.now();
-        console.log('風聲 v' + version + ' 角色評測 ' + completed + ' / ' + TARGET);
-        let attempts = rows.length, consecutiveErrors = 0;
-        while (completed < TARGET) {
-            const row = attempt(++attempts);
-            fs.appendFileSync(record, JSON.stringify(row) + '\n');
-            rows.push(row);
-            if (row.winner) completed++;
+        const logProgress = () => console.log('風聲 v' + version + ' 角色評測 ' + sample.completed + ' / ' + TARGET +
+            '，本批到 ' + limit + ' 局，' + workers + ' 條評測執行緒');
+        logProgress();
+        let consecutiveErrors = 0;
+        await runBatch(sample.attempts + 1, limit - sample.completed, workers, row => {
+            const encoded = JSON.stringify(row);
+            fs.appendFileSync(record, encoded + '\n');
+            sample.add(row, encoded);
             consecutiveErrors = row.error ? consecutiveErrors + 1 : 0;
-            // Save every game, and refresh the human and machine reports in batches.
-            if (row.error || attempts === 1 || attempts % 10 === 0 || completed === TARGET)
-                publish(rows, context, savedMs + Math.round(performance.now() - started));
-            // Avoid a tight loop if every game fails. The next maintenance tick
-            // resumes after the recorded failures, never on the same game.
+            if (row.error || sample.attempts === 1 || sample.attempts % 10 === 0 || sample.completed === limit) {
+                const elapsed = Math.round(performance.now() - started);
+                report = publish(sample, context, savedMs + elapsed, workers,
+                    timing(elapsed, sample.completed - initial, limit - initial).remainingMs);
+            }
             if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS)
                 throw Error('風聲評測連續 ' + consecutiveErrors + ' 局出錯，已保存進度');
-            if (attempts % 500 === 0 || completed === TARGET)
-                console.log('風聲 v' + version + ' 角色評測 ' + completed + ' / ' + TARGET);
-        }
-        return true;
+            if (sample.attempts % 500 === 0 || sample.completed === limit) logProgress();
+        });
+        return report;
     } finally {
         fs.unlinkSync(lock);
     }
 }
 
-function main() {
+async function main() {
     const [mode, arg] = process.argv.slice(2);
     if (mode === '--game' && process.argv.length === 4) {
         console.log(JSON.stringify(simulate(Number(arg))));
@@ -361,13 +503,41 @@ function main() {
             report.completed !== TARGET || report.status !== 'complete' || !fs.existsSync(publicReport))
             throw Error('風聲目前版本尚未完成 ' + TARGET + ' 局評測');
         console.log('風聲 v' + version + ' 角色評測已完成 ' + report.completed + ' 局');
-    } else if (mode === '--ensure' && !arg) {
+    } else if ((mode === '--ensure' && process.argv.length === 3) ||
+        (mode === '--continue' && process.argv.length === 4 && /^[1-9]\d*$/.test(arg))) {
         os.setPriority(10);
-        if (!ensure()) process.exitCode = 75; // Already running, check again next maintenance tick.
+        let goal = mode === '--continue' ? Number(arg) : undefined;
+        while (true) {
+            const report = await ensure(goal);
+            if (!report) {
+                process.exitCode = 75;
+                return;
+            }
+            if (report.status !== 'paused') return;
+            if (!process.stdin.isTTY) {
+                console.log(question(report) + ' 如要繼續，請執行 node tests/fengsheng-benchmark.cjs --continue ' + report.nextTarget);
+                return;
+            }
+            const rl = require('node:readline/promises').createInterface({ input: process.stdin, output: process.stdout });
+            try {
+                const answer = await rl.question(question(report) + ' [y/N] ');
+                if (!/^(y|yes|是|繼續)$/i.test(answer.trim())) return;
+                goal = report.nextTarget;
+            } finally {
+                rl.close();
+            }
+        }
     } else {
-        throw Error('Usage: node tests/fengsheng-benchmark.cjs --ensure | --check | --game number');
+        throw Error('Usage: node tests/fengsheng-benchmark.cjs --ensure | --continue nextTarget | --check | --game number');
     }
 }
 
-module.exports = { TARGET, MAX_STEPS, trial, simulate, summarize, describeDeck, timing, render, loadRows, acquire };
-if (require.main === module) main();
+module.exports = { TARGET, BATCH, MAX_STEPS, trial, simulate, summarize, describeDeck, timing, render, loadRows, acquire, workerBudget };
+if (require.main === module) {
+    if (isMainThread) main().catch(error => { console.error(error); process.exitCode = 1; });
+    else {
+        if (workerData.sourceHash !== sourceHash || workerData.methodHash !== methodHash)
+            throw Error('啟動評測時版本已變動');
+        parentPort.on('message', number => parentPort.postMessage(attempt(number)));
+    }
+}

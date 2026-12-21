@@ -13,7 +13,7 @@ import open_server
 
 
 class BenchmarkTest(unittest.TestCase):
-    def install(self, root, target):
+    def install(self, root, target, batch=10000):
         assets = root / 'games/assets'
         assets.mkdir(parents=True)
         for path in open_server.fengsheng_sources():
@@ -22,8 +22,84 @@ class BenchmarkTest(unittest.TestCase):
         script.parent.mkdir()
         original = (open_server.BASE_DIR / 'tests' / script.name).read_text()
         self.assertIn('const TARGET = 50000;', original)
-        script.write_text(original.replace('const TARGET = 50000;', f'const TARGET = {target};'))
+        script.write_text(original.replace('const TARGET = 50000;', f'const TARGET = {target};')
+                          .replace('const BATCH = 10000;', f'const BATCH = {batch};'))
         return script, assets, root / 'reports/fengsheng/benchmark'
+
+    def test_parallel_batches_wait_for_one_explicit_confirmation_each(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script, assets, reports = self.install(root, 7, batch=3)
+            fixture = root / 'parallel.cjs'
+            fixture.write_text("""
+const os = require('node:os');
+os.availableParallelism = () => 12;
+let idle = 0;
+os.cpus = () => [{ times: { idle: ++idle, user: 0 } }];
+const { Match } = require('./games/assets/fengsheng.js');
+const bot = Match.prototype.bot;
+Match.prototype.bot = function (...args) {
+    if (this.seed === 3316924980) throw Error('skip first');
+    return bot.apply(this, args);
+};
+""")
+
+            def run(*args, success=True):
+                result = subprocess.run(['node', '-r', fixture, script, *args], cwd=root,
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertFalse((reports / 'worker.pid').exists())
+                return result.stdout
+
+            def latest():
+                return json.loads((reports / 'latest.json').read_text())
+
+            log = run('--ensure')
+            self.assertIn('3 條評測執行緒', log)
+            self.assertIn('是否繼續評測到 6 局', log)
+            first = latest()
+            self.assertEqual((first['status'], first['completed'], first['workers']), ('paused', 3, 0))
+            self.assertEqual(first['skipped'], [1])
+            self.assertEqual((first['batchTarget'], first['nextTarget']), (3, 6))
+            folder = reports / first['key']
+            ledger = folder / 'matches.ndjson'
+            public = assets / 'fengsheng-benchmark.txt'
+            snapshot = (folder / 'checkpoint-3.txt').read_text()
+            self.assertEqual(public.read_text(), snapshot)
+            self.assertIn('已暫停', snapshot)
+            self.assertIn('--continue 6', snapshot)
+            self.assertEqual(json.loads((folder / 'checkpoint-3.json').read_text()), first)
+            self.assertEqual(len(ledger.read_text().splitlines()), 4)
+            # Server recovery and a stale or premature approval must never start another batch.
+            public.unlink()
+            run('--ensure')
+            self.assertEqual(public.read_text(), snapshot)
+            self.assertEqual(latest(), first)
+            run('--continue', '7', success=False)
+            self.assertEqual(len(ledger.read_text().splitlines()), 4)
+            run('--continue', '6')
+            second = latest()
+            self.assertEqual((second['status'], second['completed'], second['nextTarget']), ('paused', 6, 7))
+            self.assertGreater(second['elapsedMs'], first['elapsedMs'])
+            self.assertEqual((folder / 'checkpoint-3.txt').read_text(), snapshot)
+            run('--continue', '6', success=False)
+            run('--ensure')
+            self.assertEqual(latest(), second)
+            run('--continue', '7')
+            self.assertEqual((latest()['status'], latest()['completed']), ('complete', 7))
+            self.assertNotIn('是否繼續', public.read_text())
+            self.assertEqual((folder / 'checkpoint-7.txt').read_text(), public.read_text())
+            run('--check')
+            rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+            self.assertEqual([r['number'] for r in rows], list(range(1, 9)))
+            # Parallel scheduling preserves the fixed single-game replay for every successful row.
+            subprocess.run(['node', '-e', """
+const { simulate } = require('./tests/fengsheng-benchmark.cjs');
+const rows = require('node:fs').readFileSync(process.argv[1], 'utf8').trim().split('\\n').map(JSON.parse);
+const hash = require('node:crypto').createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+require('node:assert/strict').equal(hash, require('./reports/fengsheng/benchmark/latest.json').resultsHash);
+for (const row of rows.slice(1)) require('node:assert/strict').deepEqual(simulate(row.number), row);
+""", ledger], cwd=root, check=True, timeout=60)
 
     def test_engine_error_skips_only_that_game(self):
         with tempfile.TemporaryDirectory() as tmp:
