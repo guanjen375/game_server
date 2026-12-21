@@ -1276,6 +1276,7 @@ class GameServer(ThreadingHTTPServer):
         self.opening_files = None
         self.benchmark_worker = None
         self.benchmark_files = None
+        self.rooms = None  # 綁定位址失敗時，父類別會在取得實際連接埠前呼叫 server_close()
         super().__init__(*args, **kwargs)
         host, port = self.server_address[:2]
         self.rooms = rooms.Rooms(f"http://{host if host != '0.0.0.0' else '127.0.0.1'}:{port}")
@@ -1374,7 +1375,8 @@ class GameServer(ThreadingHTTPServer):
             if worker and worker.poll() is None:
                 worker.terminate()
                 worker.wait()
-        self.rooms.reap(closing=True)
+        if self.rooms is not None:
+            self.rooms.reap(closing=True)
         super().server_close()
 
     def handle_error(self, request, client_address):
@@ -1468,9 +1470,11 @@ def rotate_log():
         pass
 
 
-def log_tail(lines=10):
+def log_tail(lines=10, *, offset=0):
     try:
-        return "\n".join(LOG_FILE.read_text(errors="replace").splitlines()[-lines:])
+        with LOG_FILE.open("rb") as log:
+            log.seek(offset)
+            return "\n".join(log.read().decode(errors="replace").splitlines()[-lines:])
     except OSError:
         return ""
 
@@ -1488,7 +1492,8 @@ def run(host, port, data_dir=DATA_DIR, model_dir=None):
                 time.sleep(2)  # 剛開機時 Tailscale 可能還沒拿到 IP，等一下再試
                 continue
             if e.errno == errno.EADDRINUSE:
-                print(f"port {port} 已被占用。伺服器可能已經在執行，用 `python3 {SCRIPT_PATH.name} status` 查看。", flush=True)
+                print(f"port {port} 已被占用。請用 `python3 {SCRIPT_PATH.name} status` 查看伺服器狀態，"
+                      f"或用 `ss -ltnp 'sport = :{port}'` 查詢占用的程序。", flush=True)
             elif e.errno == errno.EADDRNOTAVAIL:
                 print(f"這台沒有 {host} 這個位址，請確認 Tailscale 已連線（tailscale status）。", flush=True)
             else:
@@ -1539,6 +1544,7 @@ def start(host, port, data_dir=DATA_DIR, model_dir=None):
 
     rotate_log()
     with LOG_FILE.open("ab") as log:
+        log_start = log.tell()
         proc = subprocess.Popen(
             [sys.executable, "-u", str(SCRIPT_PATH), "run", "--host", host, "--port", str(port),
              "--data-dir", str(data_dir), *(["--model-dir", str(model_dir)] if model_dir else [])],
@@ -1550,7 +1556,7 @@ def start(host, port, data_dir=DATA_DIR, model_dir=None):
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             print("遊戲伺服器啟動失敗：")
-            print(log_tail())
+            print(log_tail(offset=log_start))
             return 1
         running = read_pid_file()
         if running and running[0] == proc.pid:

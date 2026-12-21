@@ -226,9 +226,10 @@ class LocalLLMTest(unittest.TestCase):
         self.assertEqual(llm_gguf.model_sizes([path]), (5, 5))
 
     def test_lobby_tool_is_independent_of_rooms_recordings_and_bots(self):
+        game_count = len(open_server.find_games(include_tools=False))
         lobby = self.request("/")[1]
-        self.assertIn('14 款遊戲 · 1 項工具', lobby)
-        self.assertEqual(lobby.count('class="game-card"'), 15)
+        self.assertIn(f'{game_count} 款遊戲 · 1 項工具', lobby)
+        self.assertEqual(lobby.count('class="game-card"'), game_count + 1)
         self.assertIn('data-category="工具" href="/local-llm"', lobby)
         self.assertTrue(lobby.rfind('href="/local-llm"') > lobby.rfind('href="/splendor"'))
         page = self.request("/local-llm/")[1]
@@ -240,6 +241,7 @@ class LocalLLMTest(unittest.TestCase):
         self.assertNotIn("local-llm", open_server.rooms.CAPACITIES)
 
     def test_absent_broken_disabled_or_no_models_leaves_the_games_alone(self):
+        game_count = len(open_server.find_games(include_tools=False))
         for change in ("off", "missing", "broken", "empty"):
             with self.subTest(change):
                 if change == "missing":
@@ -253,7 +255,7 @@ class LocalLLMTest(unittest.TestCase):
                 with patch.dict(os.environ, LOCAL_LLM="off" if change == "off" else "auto"):
                     self.server.llm = local_llm.LocalLLM()
                     lobby = self.request("/")[1]
-                    self.assertEqual(lobby.count('class="game-card"'), 14)
+                    self.assertEqual(lobby.count('class="game-card"'), game_count)
                     self.assertNotIn('data-category="工具"', lobby)
                     self.assertNotIn('href="/local-llm"', lobby)
                     self.assertIn("roomPanel", self.request("/banqi")[1])
