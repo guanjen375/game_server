@@ -207,7 +207,7 @@
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
-        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
+        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -1258,11 +1258,15 @@
         傳譯: '陣亡時，可將【速譯】交給一名存活角色。他能私下看牌，主動收下後被他人【調包】也可改為拒收，但不能抽取手牌。',
         愛情: '每回合佈局時限一次。可替自己或他人燒毀一張黑情報（含進階），或選三張手牌交給一名能收下三張的其他存活角色，再自己摸三張牌。'
     };
-    const skills = {
+    const v116Skills = {
         ...v110Skills,
         擊殺: '每當有人收到普通或進階黑情報並存活，你可在該角色面前追加一張普通黑情報。' + killAdditionRule,
         血染玫瑰: v110Skills.血染玫瑰.replace(perfumeBurnRule, v116AdvancedRemoval),
         餘香: '當你陣亡時，可燒毀任一存活角色面前的一張情報。不能燒毀' + advancedBlack + '。'
+    };
+    const skills = {
+        ...v116Skills,
+        鬼手: '每局限一次。自己的佈局階段，可將一張手牌直接放入一名其他存活角色的情報區。閃靈可在結算時發動【狙擊】。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -1362,7 +1366,7 @@
             version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : version < 97 ? v96Skills : version < 98 ? v97Skills :
             version < 99 ? v98Skills : version < 101 ? v99Skills : version === 101 ? v101Skills : version === 102 ? v102Skills :
             version < 107 ? v103Skills : version === 107 ? v107Skills : version === 108 ? v108Skills : version === 109 ? v109Skills :
-            version < 116 ? v110Skills : skills,
+            version < 116 ? v110Skills : version < 117 ? v116Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

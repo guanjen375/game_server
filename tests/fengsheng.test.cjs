@@ -15484,7 +15484,7 @@ test('v95 老鬼 has 鬼手 alone, so a probe no longer draws two cards for her'
     assert.deepEqual(D.heroes.老鬼, { ...D.heroesForVersion(94).老鬼, skills: ['鬼手'] });
     assert.ok(D.skillsForVersion(94).城府);
     assert.equal(D.skills.城府, undefined);
-    assert.equal(D.skills.鬼手, D.skillsForVersion(94).鬼手);
+    assert.equal(D.skillsForVersion(95).鬼手, D.skillsForVersion(94).鬼手);
     assert.ok(Object.values(D.heroes).every(h => !h.skills.includes('城府')));
     for (const [version, drawn] of [[94, 2], [95, 0]]) {
         const g = probeTable80('小馬哥', version), [ma, , , , , , ghost] = g.players;
@@ -16918,6 +16918,158 @@ test('v116 removes the start-of-turn kill without changing v115 direct-kill repl
         }
         assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
     }
+});
+
+test('v117 room 鬼手 excludes self from choices, rejects a forged self choice and replays an actual placement', t => {
+    useOrdinaryRoomDeal(t);
+    const table = startTable('fengsheng', ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot']);
+    let state = table.start();
+    const move = (seat, move) => {
+        state = table.command({ action: 'move', seat, decision: state.views[seat].decision, move });
+    };
+    ['老鬼', '六姐', '攝影師'].forEach((hero, i) => move(i, { hero }));
+    const hand = state.views[0].players[0].hand;
+    const id = hand.find(id => D.facesForVersion(117)[id].color !== '黑');
+    move(0, { key: 'skill/鬼手' });
+    assert.match(state.views[0].prompt, /其他存活角色/);
+    assert.deepEqual(state.views[0].options.map(o => o.key), ['1', '2', '3', '4', '5', '6', '7', 'cancel']);
+    assert.throws(() => move(0, { key: '0' }));
+    move(0, { key: '1' });
+    assert.equal(state.views[0].options.find(o => o.card === id).preview.holder, 1);
+    move(0, { key: 'cancel' });
+    assert.deepEqual(state.views[0].players[0].hand, hand);
+    move(0, { key: 'skill/鬼手' });
+    move(0, { key: '1' });
+    move(0, { key: String(id) });
+    for (const view of state.views.slice(0, 3)) {
+        assert.deepEqual(view.players[0].intel, []);
+        assert.deepEqual(view.players[1].intel, [id]);
+        assert.equal(view.players[0].usedOnce.鬼手, true);
+    }
+    assert.deepEqual(Match.replay(state.record).players[1].intel, [id]);
+});
+
+test('v117 鬼手 cannot finish on self, but BOT can still win through another living ally', () => {
+    for (const version of [116, 117]) {
+        const g = supportTable(version, '老鬼', '老槍', '譯電員', '六姐', '老金', '刀鋒', '情報處長', '貝雷帽');
+        const [ghost, ally, dead] = g.players;
+        dead.alive = false;
+        ghost.hand = [0];
+        ghost.intel = [1, 2];
+        const score = () => g.buildPlayOptions(ghost).find(o => o.key === 'skill/鬼手').score;
+        assert.equal(score() > 100, version === 116);
+        if (version === 117) ally.intel = [12, 13];
+        assert.ok(score() > 100);
+        beginEffect(g, g.playGhostHand(ghost));
+        assert.equal(g.prompt.options.some(o => o.target === dead.i), false);
+        if (version === 117) assert.equal(g.move(ghost.i, { key: '0' }), false);
+        assert.equal(g.bot().key, version === 116 ? '0' : '1');
+        choose(g, ghost, g.bot().key);
+        choose(g, ghost, 0);
+        assert.equal(g.winner, ghost.role);
+    }
+});
+
+test('v117 allies build a second intel for another collector and still send a winning third to 老鬼', () => {
+    for (const count of [1, 2]) {
+        const g = supportTable(117, '六姐', '老鬼', '譯電員', '老金', '貝雷帽', '情報處長', '大美女', '老槍');
+        const [six, ghost, , , , collector] = g.players;
+        ghost.intel = [12, 13].slice(0, count);
+        collector.intel = [18];
+        six.hand = [0, 1];
+        g.pile = [3, 4];
+        beginEffect(g, g.runTurn(six));
+        choose(g, six, 'send/0');
+        const expected = count === 1 ? collector : ghost;
+        assert.equal(g.bot().key, String(expected.i));
+        choose(g, six, expected.i);
+        assert.equal(g.bot().key, 'accept');
+    }
+});
+
+test('v117 老鬼 lets an ally collect the second intel, but takes her own win and stops deferring after 鬼手', () => {
+    for (const [version, count, spent, decision] of [[116, 1, false, 'accept'], [117, 1, false, 'reject'],
+        [117, 2, false, 'accept'], [117, 1, true, 'accept']]) {
+        const g = supportTable(version, '六姐', '老鬼', '譯電員', '老金', '貝雷帽', '情報處長', '大美女', '老槍');
+        const [six, ghost] = g.players;
+        six.intel = [18];
+        six.hand = [0];
+        ghost.intel = [12, 13].slice(0, count);
+        ghost.hand = [5];
+        ghost.usedOnce.鬼手 = spent;
+        beginEffect(g, g.transmitIntel(six, 0, ghost.i));
+        assert.equal(g.prompt.seat, ghost.i);
+        assert.equal(g.bot().key, decision);
+    }
+});
+
+test('v117 刀鋒 never passes a winning text by counting 密令 and 鬼手 as two separate finishes', () => {
+    const g = supportTable(117, '六姐', '老鬼', '譯電員', '老金', '貝雷帽', '刀鋒', '大美女', '老槍');
+    const [six, , , , , blade] = g.players;
+    six.intel = [12];
+    blade.intel = [13, 18];
+    const policy = g.receiptPolicy(blade, six, '文本', [{ player: six, chance: [1, 1, 1] }]);
+    assert.ok(policy.take[0] > policy.pass[0]);
+});
+
+test('v117 collector preference uses evidence and an available 鬼手, never hidden roles or hand colors', () => {
+    const g = supportTable(117, '六姐', '老鬼', '譯電員', '老金', '貝雷帽', '情報處長', '大美女', '老槍');
+    const [six, ghost, rival, , , collector] = g.players;
+    collector.intel = [12];
+    ghost.intel = [13];
+    const score = () => g.recipientOutcomeValue(six, collector, '紅', six);
+    const base = g.recipientOutcomeValue(six, ghost, '紅', six);
+    ghost.hand = [0];
+    const supported = score();
+    assert.ok(supported > base);
+    ghost.hand = [6];
+    assert.equal(score(), supported);
+    ghost.alive = false;
+    assert.equal(score(), base);
+    ghost.alive = true;
+    g.publicClues[ghost.i].confirmed = g.publicClues[rival.i].confirmed = null;
+    g._inferCacheKey = '';
+    assert.equal(score(), base);
+    [ghost.role, rival.role] = [rival.role, ghost.role];
+    g._inferCacheKey = '';
+    assert.equal(score(), base);
+});
+
+test('v117 independent 鬼手 needs a confirmed other independent, while 搜取 can still target self', () => {
+    const g = missionTable('老鬼', 117);
+    const ghost = g.players[4], other = g.players[7];
+    ghost.hand = [0];
+    const offered = () => g.buildPlayOptions(ghost).some(o => o.key === 'skill/鬼手');
+    assert.ok(offered());
+    beginEffect(g, g.playGhostHand(ghost));
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['7', 'cancel']);
+    choose(g, ghost, 'cancel');
+    other.alive = false;
+    assert.ok(!offered());
+    assert.ok(g.playGhostHand(ghost).next().done);
+    other.alive = true;
+    for (const q of g.players) g.publicClues[q.i].confirmed = null;
+    g._inferCacheKey = '';
+    assert.ok(!offered());
+    const h = missionTable('六姐', 117), six = h.players[4];
+    h.players[1].alive = false;
+    six.hand = [0];
+    beginEffect(h, h.playGhostHand(six));
+    choose(h, six, six.i);
+    choose(h, six, 0);
+    assert.deepEqual(six.intel, [0]);
+});
+
+test('v117 keeps v116 鬼手 self-placement replays and skill descriptions intact', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const g = new Match(seats, 464, 116, null);
+    assert.ok(g.move(0, { hero: '老鬼' }));
+    const ghost = g.players[0], id = ghost.hand.find(id => g.cards[id].color !== '黑');
+    for (const key of ['skill/鬼手', '0', id]) choose(g, ghost, key);
+    assert.deepEqual(Match.replay(g.record()).players[0].intel, [id]);
+    assert.match(D.skillsForVersion(116).鬼手, /自己或他人/);
+    assert.match(D.skills.鬼手, /其他存活角色/);
 });
 
 test('v99 血染玫瑰 works empty-handed every own turn, even after three uses, without changing the normal draw', () => {

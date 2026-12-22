@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 116;
+    const currentRulesVersion = 117;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -1937,7 +1937,7 @@
                 else if (this.rulesVersion >= 90 && !kill && actor.hero === '小馬哥' && hostile > 0.5 &&
                     this.placementSkill(q)) {
                     // Each black is one of three needed to deny a likely rival a direct placement.
-                    score += hostile * campProgressValue(true, this.winningProgress(q, rival)) / 3;
+                    score += hostile * campProgressValue(true, this.placementProgress(actor, q, rival)) / 3;
                 }
             }
             return score;
@@ -2391,13 +2391,32 @@
             return (givenRole ? 1 : ally) * confidence * (remaining === 2 ? 9 : 6.75);
         }
 
+        // Only a transmission can set up a later 鬼手. A placement spends the skill itself.
+        deliverySetupValue(viewer, target, color, sender, givenRole) {
+            const blade = this.bladeSetupValue(viewer, target, color, givenRole);
+            const role = viewer.role;
+            if (this.rulesVersion < 117 || !sender || color === '黑' || role === soyRole ||
+                (givenRole && givenRole !== role) || !this.advancesFaction(target, role, color)) return blade;
+            const count = this.winningProgress(target, role);
+            if (count >= this.victoryThreshold(target) - 1) return blade;
+            let support = 0;
+            for (const ghost of this.players) {
+                if (ghost.i === target.i || !this.hasSkill(ghost, '鬼手') || ghost.usedOnce.鬼手) continue;
+                if (this.credibleWinningAlly(viewer, ghost)) support = Math.max(support, this.allyProb(viewer, ghost));
+            }
+            if (!support || !this.credibleWinningAlly(viewer, target)) return blade;
+            // 密令 and 鬼手 are two ways to deliver the same final intel.
+            const gain = campProgressValue(true, count + 1) - campProgressValue(true, count);
+            return Math.max(blade, gain * support * (givenRole ? 1 : this.allyProb(viewer, target)));
+        }
+
         recipientOutcomeValue(viewer, q, color, sender, givenRole) {
             if (this.specialScoringColor(q, color))
-                return this.specialIntelValue(viewer, q, color, givenRole) + this.bladeSetupValue(viewer, q, color, givenRole);
+                return this.specialIntelValue(viewer, q, color, givenRole) + this.deliverySetupValue(viewer, q, color, sender, givenRole);
             if (this.isBlocker(viewer)) return this.blockerIntelValue(viewer, q, color, givenRole);
             if (this.rulesVersion >= 3 && color === '黑') return this.blackReceiptValue(viewer, q, sender, givenRole);
             if (q.i === viewer.i) {
-                const value = this.selfIntelValue(viewer, color);
+                const value = this.selfIntelValue(viewer, color) + this.deliverySetupValue(viewer, q, color, sender, givenRole);
                 if (sender && sender.i !== viewer.i && color === '黑' && this.intelCount(viewer, '黑') === 0 &&
                     (this.canUseReceiptSkill(viewer, '英雄本色') || this.canUseReceiptSkill(viewer, '陽謀'))) return value + 6.5;
                 return value;
@@ -2415,7 +2434,7 @@
             if (this.rulesVersion >= 54) {
                 const fit = givenRole ? Number(givenRole === camp) : pr[camp];
                 const soy = givenRole ? Number(givenRole === soyRole) : pr[soyRole];
-                return this.factionTrueIntelValue(viewer, q, color, fit, soy) + this.bladeSetupValue(viewer, q, color, givenRole);
+                return this.factionTrueIntelValue(viewer, q, color, fit, soy) + this.deliverySetupValue(viewer, q, color, sender, givenRole);
             }
             const count = this.intelCount(q, color);
             const progress = campProgressValue(!this.doesCampWinBeatViewer(viewer, q, camp), count);
@@ -2831,8 +2850,9 @@
                     .filter(p => (includeSelf || p.i !== q.i) && this.atMatchPoint(p, actor.role))
                     .map(p => this.allyProb(actor, p)));
                 const confidence = probability => this.rulesVersion >= 69 ? probability : Number(probability >= 0.6);
-                if (this.placementSkill(q) && q.hand.length)
-                    future += campProgressValue(true, 0) * confidence(readyAlly(true));
+                const handPlacement = this.placementSkill(q);
+                if (handPlacement && q.hand.length)
+                    future += campProgressValue(true, 0) * confidence(readyAlly(this.canPlaceOnSelf(handPlacement)));
                 if (this.rulesVersion >= 47) {
                     // A forger uses black toward victory and cannot die from it. Help another ally first.
                     if (q.hero === '偽造師') return 0;
@@ -2925,7 +2945,11 @@
                     const fit = this.advancesFaction(q, actor.role, c.color);
                     const winning = ready && this.oneFromWin(q, actor.role, c.color);
                     let use = fit ? 2 : 0;
-                    if (placement && fit) use += winning ? 24 : 6;
+                    if (placement && fit) {
+                        const canFinish = this.canPlaceOnSelf(placement) ? winning : this.alivePlayers().some(p =>
+                            p.i !== q.i && this.oneFromWin(p, actor.role, c.color) && this.credibleWinningAlly(actor, p));
+                        use += canFinish ? 24 : 6;
+                    }
                     if (c.name === '調包' && winning) use += 18;
                     if (c.name === '截獲' && ready && this.intelCount(q, '黑') < 2) use += 6;
                     if (this.hasSkill(q, '亮劍') && actor.role !== soyRole && (c.name === '試探' || c.name === '退回')) use += 5;
@@ -4785,9 +4809,10 @@
         }
 
         canTargetWithSkill(actor, target, skill) {
+            if (actor.i === target.i) return this.canPlaceOnSelf(skill);
             // Use only this seat's conclusive evidence, never a guess or the target's hidden role.
             return !this.restrictsIndependentSkill(skill) || actor.role !== soyRole ||
-                actor.i === target.i || this.knownRoleOf(actor, target) === soyRole;
+                this.knownRoleOf(actor, target) === soyRole;
         }
 
         skillTargets(actor, skill) {
@@ -4890,6 +4915,18 @@
             return this.alivePlayers().filter(q => this.burnableIntel(q, '黑', skill, actor).length);
         }
 
+        // 鬼手 and 搜取 share the placement flow, but only 鬼手 lost self-targeting.
+        canPlaceOnSelf(skill) {
+            return skill !== '鬼手' || (this.rulesVersion >= 16 && this.rulesVersion < 117);
+        }
+
+        placementProgress(viewer, actor, role) {
+            if (this.canPlaceOnSelf(this.placementSkill(actor))) return this.winningProgress(actor, role);
+            const odds = this.roleProbs(viewer);
+            return Math.max(0, ...this.players.filter(p => p.alive && p.i !== actor.i && odds[p.i][role] >= 0.65)
+                .map(p => this.winningProgress(p, role)));
+        }
+
         // Public availability for support and threat estimates, independent of whose turn it is.
         placementSkill(p) {
             if (this.hasSkill(p, '鬼手') && !p.usedOnce.鬼手) return '鬼手';
@@ -4900,7 +4937,8 @@
 
         canUseLimited(p, skill, receipt) {
             if (skill === '鬼手' || skill === '搜取') return this.turn === p.i && p.hand.length > 0 &&
-                (this.rulesVersion < 109 || this.phase === '佈局') && this.placementSkill(p) === skill;
+                (this.rulesVersion < 109 || this.phase === '佈局') && this.placementSkill(p) === skill &&
+                (this.canPlaceOnSelf(skill) || this.players.some(q => q.alive && this.canTargetWithSkill(p, q, skill)));
             const receiptWindow = receipt && this.rulesVersion >= 42 && skill === '狙擊' && this.phase === '結算';
             if (!this.hasSkill(p, skill) || (this.turn !== p.i && !receiptWindow)) return false;
             return skill === '狙擊' && this.rulesVersion >= 18 ? p.sniperUsesLeft > 0 : !p.usedOnce[skill];
@@ -5443,11 +5481,14 @@
             const find = (rate, already = held) => (1 - rate) ** already - (1 - rate) ** (held + count);
             const afterDraw = Math.min(this.handLimit, held + income);
             const ready = this.atMatchPoint(target, jin.role);
-            const teamReady = ready || seats.some(q => this.atMatchPoint(q, jin.role) && this.ally(jin, q));
+            const otherReady = seats.some(q => q.i !== target.i && this.atMatchPoint(q, jin.role) && this.ally(jin, q));
+            const teamReady = ready || otherReady;
             const progress = campProgressValue(true, teamReady ? 2 : 0) / 3;
-            if (this.placementSkill(target)) {
+            const placement = this.placementSkill(target);
+            if (placement) {
                 // A matching placement can close the game without a contest.
-                value += progress * find((1 - this.blackRate) / 2, afterDraw);
+                const placementProgress = this.canPlaceOnSelf(placement) || otherReady ? progress : campProgressValue(true, 0) / 3;
+                value += placementProgress * find((1 - this.blackRate) / 2, afterDraw);
             }
             if (this.hasSkill(target, '亮劍') && jin.role !== soyRole)
                 value += progress * find(this.probeRate + this.returnRate, afterDraw);
@@ -7841,7 +7882,7 @@
             const stake = role => {
                 const progress = this.winningProgress(target, role);
                 const scale = role === actor.role ? 1 : Math.min(1, 0.5 + 0.25 * progress);
-                const skillValue = placement ? campProgressValue(true, progress + 1) * scale : 0;
+                const skillValue = placement ? campProgressValue(true, this.placementProgress(actor, target, role) + 1) * scale : 0;
                 return this.blackIntelHarm(2, progress) * scale + this.lineupLoss(actor, target, role, { skillValue });
             };
             let value = odds[actor.role] * stake(actor.role);
@@ -8126,8 +8167,8 @@
         *playGhostHand(actor) {
             const skill = this.placementSkill(actor);
             if (!skill || !this.canUseLimited(actor, skill)) return;
-            const targets = this.skillTargets(actor, skill).filter((q) => this.rulesVersion >= 16 || q !== actor);
-            const prompt = this.rulesVersion >= 16 ? '【' + skill + '】選擇接收情報的存活角色（可選自己）。' : '【鬼手】請選擇接收情報的其他存活角色';
+            const targets = this.skillTargets(actor, skill);
+            const prompt = this.canPlaceOnSelf(skill) ? '【' + skill + '】選擇接收情報的存活角色（可選自己）。' : '【鬼手】請選擇接收情報的其他存活角色';
             const target = yield* this.chooseTargetFor(actor, prompt, targets,
                 (q) => Math.max(...actor.hand.map((id) => this.ghostCardValue(actor, q, id))), {
                     blackAttack: true,
@@ -9473,8 +9514,8 @@
             // 2. Active character skills in Play Phase
             if (this.rulesVersion >= 33) opts.push(...this.specialTurnOptions(p, '佈局'));
             const placement = this.placementSkill(p);
-            if (placement && this.canUseLimited(p, placement) && (this.rulesVersion >= 16 || others.length)) {
-                const targets = this.rulesVersion >= 16 ? [p, ...others.filter(q => this.canTargetWithSkill(p, q, placement))] : others;
+            if (placement && this.canUseLimited(p, placement)) {
+                const targets = this.skillTargets(p, placement);
                 const best = Math.max(...targets.flatMap((q) => p.hand.map((id) => this.ghostCardValue(p, q, id))));
                 // Save the placement for a third intel or a decisive black.
                 let score = best - 3;

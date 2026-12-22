@@ -425,6 +425,7 @@
         愛情: '佈局限一次，可燒一張黑情報，或交給他人三張手牌後自己摸三張。'
     };
     function skillSummary(name, version) {
+        if (version >= 117 && name === '鬼手') return '佈局時，可將一張手牌放入其他存活角色的情報區。每局一次。';
         if (version >= 116 && name === '擊殺') return '有人收黑後存活，可對他追加一張普通黑情報。追加不算收黑，閃靈仍可用【狙擊】。';
         if (version >= 116 && name === '餘香') return '陣亡時，可燒毀一名存活角色的一張情報，進階黑除外。';
         if (version >= 110 && v110Summaries[name]) return v110Summaries[name];
@@ -459,7 +460,7 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;

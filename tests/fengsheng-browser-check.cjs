@@ -1493,23 +1493,26 @@ async function checkRecipientPreview(page) {
 
 async function checkSpentSkill(page) {
     const card = await page.evaluate(() => {
-        window.startSoloFixture();
+        window.startSoloFixture(Fengsheng.currentRulesVersion);
         game.choose({ hero: '老鬼' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
         return game.match.players[0].hand.find((id) => game.cards[id].color !== '黑');
     });
     await page.click('#actions [data-choice="skill/鬼手"]');
-    await page.click('#self .seat.target');
+    assert.match(await page.$eval('#decision', e => e.textContent), /其他存活角色/);
+    assert.equal(await page.$('#self .seat.target'), null);
+    await page.click('#rivals .seat.target[data-seat="1"]');
     await page.click('#hand [data-card="' + card + '"]');
     await page.click('#actions [data-choice="' + card + '"]');
     await page.waitForFunction(() => !game.running && game.items.length === 0);
+    assert.deepEqual(await page.evaluate(() => game.view.players.slice(0, 2).map(p => p.intel)), [[], [card]]);
     const previous = page.viewport();
     await page.setViewport({ ...previous, width: 320, height: 568 });
     await page.waitForSelector('#self .skill-spent', { visible: true });
     assert.equal(await page.$eval('#self .skill-spent', (e) => e.textContent), '鬼手已使用');
     await page.click('#inspectBtn');
-    assert.match(await page.$eval('#detail .skill-list', (e) => e.textContent), /^鬼手（已使用）佈局時.*每局一次。機密任務/);
+    assert.match(await page.$eval('#detail .skill-list', (e) => e.textContent), /^鬼手（已使用）佈局時.*其他存活角色.*每局一次。機密任務/);
     assert.equal(await page.$$eval('#detail [data-skill-key]', els => els.length), 1);
     assert.match(await page.$eval('#detail .secret-mission', el => el.textContent), /陣亡時手牌.*紅藍情報合計至少 3 張.*兩色各至少 1 張/);
     await page.click('#detailDialog [data-close]');
@@ -2620,7 +2623,7 @@ async function checkFastForward(page) {
         g.move(0, { hero: '老鬼' });
         game.refresh(g.view(0), true);
         const id = g.players[0].hand.find(id => g.cards[id].color !== '黑');
-        for (const key of ['skill/鬼手', '0', String(id)]) game.choose({ key });
+        for (const key of ['skill/鬼手', '1', String(id)]) game.choose({ key });
         const playing = game.running && game.items.length > 0 && !!document.querySelector('#fxLayer > *');
         document.getElementById('fastForwardBtn').click();
         return playing;
@@ -3275,7 +3278,7 @@ async function checkCardFaces(frame, regularColumns) {
         for (const [hero, rule] of [
             ['小馬哥', /英雄本色.*普通或進階黑情報.*陣亡時也可反擊.*不屈.*收到黑情報.*摸兩張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次.*黑情報（進階）需消耗兩次/],
             ['黑玫瑰', /血染玫瑰.*回合開始.*新增一張黑情報（進階）.*每回合限一次.*不消耗手牌.*不額外摸牌/], ['怪盜九九', /陰謀.*傳出情報.*至多兩張.*可重複選同一人.*陽謀.*收到普通或進階黑情報/],
-            ['老鬼', /鬼手.*結算時發動【狙擊】/],
+            ['老鬼', /鬼手.*每局限一次.*一名其他存活角色的情報區.*結算時發動【狙擊】/],
             ['禮服蒙面人', /英雄.*普通或進階黑情報.*自己摸三張牌.*其他存活角色摸六張牌.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
             ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
             ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張.*餘香.*陣亡時.*存活角色.*一張情報.*黑情報（進階）/],
