@@ -3134,6 +3134,9 @@ async function checkCardFaces(frame, regularColumns) {
         await a.waitForSelector('#benchmark[data-state] button');
         assert.equal(await a.$$eval('.jobs button', buttons => buttons.length), 2);
         assert.equal(await a.$eval('#version', el => el.textContent), 'v' + currentRulesVersion);
+        assert.match(await a.$eval('#benchmark .job-note', el => el.textContent), /角色平衡.*不影響實戰配對.*不必上傳/);
+        assert.match(await a.$eval('#pool .job-note', el => el.textContent), /依難度搭配陣容.*若想分享.*GitHub/);
+        assert.equal(await a.$eval('#poolFile', el => el.textContent), 'games/assets/' + poolFile);
         await a.reload();
         await a.waitForSelector('#pool[data-state] button');
         assert.equal(await a.$eval('#pool progress', el => el.max), 3000);

@@ -7,6 +7,12 @@
         stopped: '已停止', failed: '執行失敗', complete: '已完成' };
     let timer, pending = false;
 
+    document.querySelector('#benchmark header').insertAdjacentHTML('afterend',
+        '<p class="job-note"><b>檢查角色平衡</b>　用勝率報告找出可能偏強或偏弱的角色。報告不影響實戰配對，也不必上傳。</p>');
+    document.querySelector('#pool header').insertAdjacentHTML('afterend',
+        '<p class="job-note"><b>依難度搭配陣容</b>　建好後若想分享，可將下方檔案提交到 GitHub，讓其他人直接使用。<code id="poolFile"></code></p>');
+    const poolFile = document.getElementById('poolFile');
+
     function renderPool(pool, key) {
         const { state, goal, completed = 0, tested, workers, updatedAt, interval, bands, perBand } = pool;
         const panel = document.getElementById('pool');
@@ -54,6 +60,8 @@
 
     function render(data) {
         document.getElementById('version').textContent = 'v' + data.version;
+        const path = 'games/assets/fengsheng-openings-v' + data.version + '.js';
+        if (poolFile.textContent !== path) poolFile.textContent = path;
         const panel = document.getElementById('benchmark');
         const { state, goal, completed, target, workers, reportVersion, current } = data.benchmark;
         const running = state === 'running', done = state === 'complete';

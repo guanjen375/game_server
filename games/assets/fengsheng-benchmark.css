@@ -15,6 +15,9 @@
 .jobs [data-state="running"] span, .jobs [data-state="pausing"] span { background: #efd196; color: #283323; }
 .jobs [data-state="paused"] span { color: var(--brand); border: 1px solid var(--brand); }
 .jobs p { font-size: 15px; line-height: 1.7; }
+.jobs .job-note { padding: 10px 12px; background: var(--wash); border-radius: 9px; font-size: 14px; color: var(--letter); }
+.job-note b { color: var(--brand); }
+.job-note code { display: block; margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; user-select: all; }
 .jobs .result { margin-top: 6px; display: flex; flex-direction: column; min-height: 82px; }
 .jobs strong { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
 .jobs progress { width: 100%; height: 12px; margin-top: 8px; accent-color: var(--brand); }
