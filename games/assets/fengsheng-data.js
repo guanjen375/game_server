@@ -207,7 +207,7 @@
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
-        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
+        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -617,6 +617,15 @@
     const v107Faces = v102Faces.concat(sixthSwap,
         { ...v102Faces[blackSwap.roseId], id: sixthSwap.roseId, printedId: sixthSwap.id });
     const v110Faces = v107Faces.map(c => c.advanced ? { ...c, shortRule: '收黑與陣亡技能照常發動。' + advancedRemoval } : c);
+    const killAdditionRule = '追加不算收黑，閃靈仍可用【狙擊】燒毀。陣亡技能照常發動。';
+    const v116AdvancedRemoval = '可用一次【愛情】或兩次【狙擊】燒毀。【餘香】和【偷天】不能燒毀。';
+    const v116Faces = v110Faces.map(c => c.advanced ? { ...c,
+        shortRule: '收黑與陣亡技能照常發動。' + v116AdvancedRemoval + advancedBurnRule } : c);
+    // Reuse the original marker IDs. The new marker is an ordinary black after placement.
+    for (const id of killMarkers.flat()) {
+        v116Faces[id] = { ...intelFaces[id], sniperOnly: true,
+            shortRule: killAdditionRule + '之後視為普通黑情報。' };
+    }
     const cards = v94Cards.concat(extraSwap, sixthSwap).filter(c => c.name !== '真偽莫辨' || c.color === '黑')
         .map(c => v107Faces[c.id]);
 
@@ -1237,7 +1246,7 @@
         搜取: '每局限一次。有人陣亡後，自己的佈局階段可將一張手牌放入自己或其他存活角色的情報區。'
     };
     const inheritedQuickDecryptRule = '私下查看傳來或被【調包】的情報。主動收下後若被他人【調包】，看完可改為拒收。不能抽取手牌。';
-    const skills = {
+    const v110Skills = {
         ...v109Skills,
         拷問: '自己的【試探】結算後，可隨機抽取對方至多兩張手牌。每回合對每人限一次。抽到手牌才計次。',
         血染玫瑰: '自己回合開始時，可在自己或他人的情報區新增一張' + advancedBlack + '。每回合限一次，不消耗手牌，也不額外摸牌。收黑技能照常發動。' + perfumeBurnRule,
@@ -1248,6 +1257,12 @@
         英雄: '收到普通或進階黑情報後若仍存活，可自己摸三張牌，或指定一名其他存活角色摸六張牌。' + advancedAutoBurn,
         傳譯: '陣亡時，可將【速譯】交給一名存活角色。他能私下看牌，主動收下後被他人【調包】也可改為拒收，但不能抽取手牌。',
         愛情: '每回合佈局時限一次。可替自己或他人燒毀一張黑情報（含進階），或選三張手牌交給一名能收下三張的其他存活角色，再自己摸三張牌。'
+    };
+    const skills = {
+        ...v110Skills,
+        擊殺: '每當有人收到普通或進階黑情報並存活，你可在該角色面前追加一張普通黑情報。' + killAdditionRule,
+        血染玫瑰: v110Skills.血染玫瑰.replace(perfumeBurnRule, v116AdvancedRemoval),
+        餘香: '當你陣亡時，可燒毀任一存活角色面前的一張情報。不能燒毀' + advancedBlack + '。'
     };
     const handLimit = 8;
     const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
@@ -1315,7 +1330,7 @@
         probeKinds,
         cards,
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 110 ? v110Faces : version >= 107 ? v107Faces : version >= 102 ? v102Faces : version >= 101 ? v101Faces : version >= 100 ? v100Faces : version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 116 ? v116Faces : version >= 110 ? v110Faces : version >= 107 ? v107Faces : version >= 102 ? v102Faces : version >= 101 ? v101Faces : version >= 100 ? v100Faces : version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -1346,7 +1361,8 @@
             version < 81 ? v80Skills : version < 83 ? v81Skills : version < 88 ? v83Skills : version < 89 ? v88Skills :
             version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : version < 97 ? v96Skills : version < 98 ? v97Skills :
             version < 99 ? v98Skills : version < 101 ? v99Skills : version === 101 ? v101Skills : version === 102 ? v102Skills :
-            version < 107 ? v103Skills : version === 107 ? v107Skills : version === 108 ? v108Skills : version === 109 ? v109Skills : skills,
+            version < 107 ? v103Skills : version === 107 ? v107Skills : version === 108 ? v108Skills : version === 109 ? v109Skills :
+            version < 116 ? v110Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

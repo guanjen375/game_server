@@ -425,6 +425,8 @@
         愛情: '佈局限一次，可燒一張黑情報，或交給他人三張手牌後自己摸三張。'
     };
     function skillSummary(name, version) {
+        if (version >= 116 && name === '擊殺') return '有人收黑後存活，可對他追加一張普通黑情報。追加不算收黑，閃靈仍可用【狙擊】。';
+        if (version >= 116 && name === '餘香') return '陣亡時，可燒毀一名存活角色的一張情報，進階黑除外。';
         if (version >= 110 && v110Summaries[name]) return v110Summaries[name];
         if (version >= 109 && name === '搜取') return '有人陣亡後，佈局時可將一張手牌放入任一人的情報區。每局一次。';
         if (version >= 108 && name === '搜取') return '每局限一次。他人陣亡時，可給一人一張任意顏色的情報。';
@@ -457,7 +459,7 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -924,6 +926,7 @@
                     '【血染玫瑰】放置的黑情報（進階）即使是第三黑，也不觸發收黑技能。' :
                     '職業殺手的【擊殺】和黑玫瑰的【血染玫瑰】新增的都是黑情報（進階）。';
                 $('scentBurnRule').hidden = version < 97;
+                $('scentBurnRule').textContent = version >= 116 ? '【餘香】也不能燒毀進階黑。' : '致命香水陣亡時也可用【餘香】燒毀一張。';
                 $('protectedReceiptRule').textContent = version >= 110 ?
                     '三人收到普通或進階黑情報時，可各自發動【英雄】、【英雄本色】或【陽謀】' :
                     '三人每次收到普通黑情報，仍可各自發動【英雄】、【英雄本色】或【陽謀】。' +
@@ -1071,7 +1074,8 @@
                 if (version >= 98) $('deathRules').textContent += '職業殺手【擊殺】' + this.skillDescriptions.擊殺;
                 const deck = D.cardsForVersion(version);
                 if (version >= 107) $('deathRules').textContent += '六姐【搜取】' + this.skillDescriptions.搜取;
-                if (version >= 110) $('deathRules').textContent += '【真偽莫辨】分牌時只觸發【狙擊】和【不屈】，陣亡仍會解鎖【搜取】。';
+                if (version >= 116) $('deathRules').textContent += '【真偽莫辨】分出的情報照常觸發收件和陣亡技能。分到黑情報並存活時，職業殺手也可發動【擊殺】。';
+                else if (version >= 110) $('deathRules').textContent += '【真偽莫辨】分牌時只觸發【狙擊】和【不屈】，陣亡仍會解鎖【搜取】。';
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
                 const colors = cards => ['紅', '藍', '黑'].map(color => color + ' ' + cards.filter(c => c.color === color).length).join('、');
@@ -1535,7 +1539,7 @@
                 if (e.effect) what.textContent = (e.kind === 'swap' ? '調包 · ' : '') + e.effect;
                 else if (e.kind === 'transmit') what.textContent = e.interceptOnly ? '密令直達' : e.locked ? '鎖定直達' : '傳出' + e.delivery;
                 else if (e.kind === 'swap') what.textContent = '調包換入暗牌';
-                else if (e.kind === 'intel') what.textContent = '收下情報';
+                else if (e.kind === 'intel') what.textContent = this.cards[e.card]?.sniperOnly ? '追加黑情報' : '收下情報';
                 else if (e.kind === 'burn') what.textContent = '燒毀情報';
                 else if (e.kind === 'response') what.textContent = e.respondsTo ? '回應' + e.respondsTo : '打出識破';
                 else if (e.target != null && ps[e.target]) what.textContent = '對' + ps[e.target].hero;
@@ -1779,8 +1783,9 @@
             const targetHint = (p) => {
                 if (!isTarget(p.i)) return '';
                 if (v.prompt?.startsWith('【餘香】')) {
-                    if (p.intel.length > 1) return '選一張燒毀';
-                    const card = this.cards[p.intel[0]];
+                    const eligible = p.intel.filter(id => v.rulesVersion < 116 || !this.cards[id].advanced);
+                    if (eligible.length > 1) return '選一張燒毀';
+                    const card = this.cards[eligible[0]];
                     return card.advanced ? '燒毀進階黑' : '燒毀' + card.color + '情報';
                 }
                 if (v.rulesVersion >= 89 && v.prompt?.startsWith('【狙擊】')) {
@@ -1878,7 +1883,8 @@
             box.hidden = false;
             const color = this.cards[tr.cardId]?.color || tr.publicColor;
             const recipient = v.players[tr.holder];
-            $('deskStatus').textContent = (option ? '預覽 · ' : '') + (tr.received ? '已收件 ' : '收件人 ') +
+            const label = this.cards[tr.cardId]?.sniperOnly ? '追加給 ' : tr.received ? '已收件 ' : '收件人 ';
+            $('deskStatus').textContent = (option ? '預覽 · ' : '') + label +
                 (playing ? this.seatAtEvent(recipient) : recipient).hero + ' · ' + (D.colorLabel(color) || D.unknownColor);
             const cEl = cardNode(this.cards[tr.cardId], { compact: true, inspect: true, delivery: tr.delivery });
             if (modern) {
@@ -1944,8 +1950,9 @@
             const info = document.createElement('div');
             info.className = 'transit-info';
             const status = document.createElement('small');
+            const added = this.cards[tr.cardId]?.sniperOnly;
             const state = preview ? (preview.mode === 'send' ? '依牌面傳出時' : tr.placing ? '技能預覽' : '出牌預覽') :
-                tr.received ? '已正式收件' : tr.placing ? '技能生效' : tr.awaitingReceipt || tr.forced ? '爭奪中' : '等待收件人決定';
+                added ? '追加黑情報' : tr.received ? '已正式收件' : tr.placing ? '技能生效' : tr.awaitingReceipt || tr.forced ? '爭奪中' : '等待收件人決定';
             const route = tr.delivery ? ps[tr.sender].hero + '的' + tr.delivery : '直接放入情報區';
             const knowledge = tr.faceUp ? (preview && (preview.mode === 'send' || tr.placing) ? '出牌後公開' : '牌面公開') :
                 tr.publicColor && tr.cardId == null ? '顏色公開，牌面蓋著' :
@@ -1963,7 +1970,7 @@
             };
             const trail = tr.delivery && preview?.mode !== 'send' ? this.intelTrail(name) : null;
             const changed = (preview || !trail) && tr.previousHolder != null && tr.previousHolder !== tr.holder;
-            field('收件人', (changed ? name(tr.previousHolder) + ' → ' : '') + name(tr.holder) +
+            field(added ? '追加對象' : '收件人', (changed ? name(tr.previousHolder) + ' → ' : '') + name(tr.holder) +
                 (tr.holder === tr.sender && tr.delivery ? '（發報者）' : ''), 'recipient');
             const original = preview?.key.startsWith('swap/') ? this.view.transit : null;
             const before = original ? D.originalIntelText(this.cards[original.cardId], original.publicColor) :
@@ -1972,7 +1979,7 @@
             if (color) intel.dataset.intelColor = color;
             if (color && tr.count) {
                 const projected = markedReceipt(holder, tr.count, this.campMarks.get(holder.i));
-                const count = field(tr.received ? '收下時的張數' : '收下後的張數',
+                const count = field(added ? '追加後的張數' : tr.received ? '收下時的張數' : '收下後的張數',
                     D.intelCountChange(holder.i === this.seat ? '你' : holder.hero, projected), 'count');
                 if (projected.before === 2) count.classList.add('third-intel');
             }

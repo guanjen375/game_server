@@ -1666,7 +1666,7 @@ async function checkLove(page) {
         const g = game.match, beauty = g.players[0], target = g.players[1];
         const ordinary = g.pile.find(id => g.cards[id].color === '黑');
         g.pile.splice(g.pile.indexOf(ordinary), 1);
-        const marker = FengshengData.killMarkers[target.i][0];
+        const marker = FengshengData.roseMarkers[target.i][0];
         target.intel = [ordinary, marker];
         g.driver = g.runTurn(beauty);
         g.resume();
@@ -2074,6 +2074,32 @@ async function checkThiefPair(page, version = currentRulesVersion) {
 
 async function checkDirectKill(page) {
     await page.evaluate(() => {
+        window.startSoloFixture(116, 464);
+        game.choose({ hero: '職業殺手' });
+        game.clearPlayback();
+        const g = game.match;
+        if (g.phase !== '佈局') throw Error('Unexpected turn-start 擊殺 prompt');
+        for (const p of g.players) if (p.sniperUsesLeft) p.sniperUsesLeft = 0;
+        const recipient = g.players.find(p => ['老槍', '六姐', '刀鋒', '老金', '貝雷帽', '黑玫瑰', '情報處長', '致命香水'].includes(p.hero));
+        g.driver = g.receiveIntel(recipient, 6);
+        g.resume();
+        game.refresh(g.view(0), true);
+    });
+    const follow = '#actions [data-choice="skill/擊殺"]';
+    await checkViewport(page, [follow, '#actions [data-choice="pass"]']);
+    assert.match(await page.$eval(follow, el => el.textContent), /追加一張黑情報.*黑 1 → 2/);
+    const preview = await page.evaluate(() => {
+        const option = game.view.options.find(o => o.skill === '擊殺');
+        return game.intelDetails(option.preview, option).textContent;
+    });
+    assert.match(preview, /追加對象.*追加後的張數/);
+    assert.doesNotMatch(preview, /收件|收下/);
+    await page.click(follow);
+    await page.waitForFunction(() => game.view.players.some(p => p.counts.黑 === 2));
+    assert.ok(await page.evaluate(() => game.view.players.every(p => p.alive) && !game.view.players[0].usedOnce.擊殺));
+
+    // Replays before v116 still offer the original direct kill.
+    await page.evaluate(() => {
         window.startSoloFixture(98, 57);
         game.choose({ hero: '職業殺手' });
         game.clearPlayback();
@@ -2149,7 +2175,7 @@ async function checkProtectedSniper(page) {
         const landscape = source === '血染玫瑰';
         await page.setViewport({ ...viewport, width: landscape ? 568 : 320, height: landscape ? 320 : 568 });
         const id = await page.evaluate(source => {
-            window.startSoloFixture();
+            window.startSoloFixture(source === '擊殺' ? 115 : Fengsheng.currentRulesVersion);
             game.choose({ hero: '閃靈' });
             game.clearPlayback();
             const g = game.match, [flash, owner] = g.players;
@@ -2213,12 +2239,12 @@ async function checkHeroDraw(page) {
 }
 
 async function checkLingeringScent(page) {
-    const setup = () => page.evaluate(() => {
-        // No 閃靈 or 禮服蒙面人 in this deal. Go straight to the death prompt.
-        window.startSoloFixture(97, 1987);
+    const setup = (version = 97) => page.evaluate(version => {
+        window.startSoloFixture(version, 1987);
         game.choose({ hero: '致命香水' });
         game.clearPlayback();
         const g = game.match, [perfume, one, two, killed] = g.players;
+        for (const p of g.players) if (p.sniperUsesLeft) p.sniperUsesLeft = 0;
         perfume.intel = [6, 7];
         one.intel = [3];
         two.intel = [FengshengData.roseMarkers[2][0], 0];
@@ -2228,8 +2254,13 @@ async function checkLingeringScent(page) {
         g.resume();
         game.refresh(g.view(0), true);
         return two.intel[0];
-    });
+    }, version);
     const finish = () => page.waitForFunction(() => !game.running && !game.items.length && !game.view.prompt);
+    const rose = await setup(116);
+    assert.match(await page.$eval('.seat.target[data-seat="2"]', e => e.textContent), /燒毀紅情報/);
+    await page.click('#rivals .seat.target[data-seat="2"]');
+    await finish();
+    assert.deepEqual(await page.evaluate(() => game.view.players[2].intel), [rose]);
     const id = await setup();
     assert.equal(await page.evaluate(() => game.view.players[0].alive), false);
     assert.match(await page.$eval('#decision', e => e.textContent), /【餘香】你已陣亡.*存活角色/);
@@ -2265,7 +2296,7 @@ async function checkMourningRefill(page) {
         for (const p of g.players) if (p.sniperUsesLeft) p.sniperUsesLeft = 0;
         mask.hand = [0, 1, 2];
         victim.intel = [6, 7];
-        g.driver = g.receiveIntel(victim, FengshengData.killMarkers[1][0], g.players[2]);
+        g.driver = g.receiveIntel(victim, 8, g.players[2]);
         g.resume();
         game.refresh(g.view(0), true);
     });
@@ -2343,7 +2374,9 @@ async function checkZhenwei(page) {
     const fast = await page.evaluate(() => game.fastForward);
     if (!fast) await page.click('#fastForwardBtn');
     await page.click(use);
-    await page.waitForFunction(() => !game.running && !game.items.length && game.view.players.every(p => p.intel.length === 1));
+    await page.waitForFunction(() => !game.running && game.view.prompt.includes('陽謀'));
+    await page.click('#actions [data-choice="pass"]');
+    await page.waitForFunction(() => !game.running && !game.items.length && game.view.players.every(p => p.intel.length >= 1));
     if (!fast) await page.click('#fastForwardBtn');
     const result = await page.evaluate(() => ({
         hands: game.view.players.map(p => p.handCount),
@@ -2353,10 +2386,12 @@ async function checkZhenwei(page) {
         announcement: game.view.events.find(e => e.as === '真偽莫辨').text
     }));
     assert.deepEqual(result.hands, hands.map((n, i) => i === 0 ? n - 1 : i === result.ma ? n + 2 : n));
-    assert.deepEqual(result.skills, ['不屈']);
+    assert.deepEqual(result.skills, ['不屈', '英雄本色']);
     assert.deepEqual(result.black, ['怪盜九九', '小馬哥', '譯電員']);
     assert.match(result.announcement, /逆時針分配情報，每人一張/);
     assert.doesNotMatch(result.announcement, /狙擊/);
+    await undoFromMenu(page);
+    await page.waitForFunction(() => game.view.prompt.includes('陽謀'));
     await undoFromMenu(page);
     await page.waitForSelector('#hand [data-card="62"]');
     assert.ok(await page.evaluate(() => game.view.players.every(p => !p.intel.length)));
@@ -3128,7 +3163,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#turnSkillRules:not([hidden])', el => el.textContent), /妙手.*偷天.*不能燒毀黑情報（進階）.*合謀.*三次.*刀鋒.*精明.*多摸一張.*空手.*四張/);
         assert.match(await b.$eval('#advancedBlackRules:not([hidden])', el => el.textContent),
             /【血染玫瑰】.*黑情報（進階）.*照常觸發收黑技能.*【愛情】一次.*【狙擊】要消耗兩次.*【偷天】不能燒毀.*累計兩次摸牌/);
-        assert.match(await b.$eval('#scentBurnRule:not([hidden])', el => el.textContent), /陣亡時也可用【餘香】/);
+        assert.match(await b.$eval('#scentBurnRule:not([hidden])', el => el.textContent), /【餘香】也不能燒毀進階黑/);
         assert.match(await b.$eval('#blackPlacementRules:not([hidden])', el => el.innerText), /【血染玫瑰】.*新增一張黑情報（進階）.*每回合限一次.*不消耗手牌.*不額外摸牌/);
         assert.match(await b.$eval('#drawSupportRules:not([hidden])', el => el.textContent), /手牌仍為零.*至少摸三張.*精明.*四張.*愛情.*選三張手牌交給.*自己摸三張/);
         assert.ok(await b.$('#roseDrawRule[hidden]'));
@@ -3147,7 +3182,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#sniperRules:not([hidden])', el => el.textContent), /每局可用兩次.*判定勝負或陣亡前.*一般情報消耗一次，燒毀黑情報（進階）消耗兩次/);
         assert.match(await b.$eval('#sniperRules', el => el.textContent), /打醬油的閃靈不能燒毀紅藍角色的任何情報/);
         assert.match(await b.$eval('#winRules', el => el.textContent), /打醬油不能對紅方或藍方使用角色技能.*一般發報與出牌照常/);
-        assert.match(await b.$eval('#deathRules', el => el.textContent), /收到進階黑時也可選擇燒毀其他情報。燒毀進階黑仍消耗兩次【狙擊】。.*【擊殺】每局限一次.*直接陣亡.*陣亡技能照常結算/);
+        assert.match(await b.$eval('#deathRules', el => el.textContent), /收到進階黑時也可選擇燒毀其他情報。燒毀進階黑仍消耗兩次【狙擊】。.*【擊殺】.*追加一張普通黑情報.*追加不算收黑.*【狙擊】燒毀.*陣亡技能照常發動.*【真偽莫辨】.*照常觸發/);
         assert.equal(await b.$eval('#humanOnlyHeroes', el => el.textContent), '四名特殊角色僅供真人選用。紅方、藍方和打醬油 BOT 都能選用 16 名經典角色。');
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '4');
         await checkDurations(b, 4);
@@ -3245,7 +3280,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
             ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張.*餘香.*陣亡時.*存活角色.*一張情報.*黑情報（進階）/],
             ['六姐', /搜取.*每局限一次.*有人陣亡後.*佈局.*一張手牌.*自己或其他存活角色.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌。每回合對每人限一次/],
-            ['職業殺手', /擊殺.*每局限一次.*直接陣亡.*不能用【狙擊】救援.*陣亡技能照常結算/],
+            ['職業殺手', /擊殺.*普通或進階黑情報.*追加一張普通黑情報.*追加不算收黑.*【狙擊】燒毀.*陣亡技能照常發動/],
             ['老槍', /自己的回合.*一張手牌.*最多三次.*重複選同一人/], ['大美女', /愛情.*每回合.*自己或他人.*燒毀.*選三張手牌交給.*自己摸三張牌/],
             ['貝雷帽', /妙手.*至少兩張.*隨機抽取.*一張手牌.*偷天.*一張真情報.*燒毀自己.*不能連續兩輪.*不能燒毀黑情報（進階）/],
             ['刀鋒', /亮劍.*無法被【調包】.*密令.*精明.*多摸一張.*空手.*四張/], ['情報處長', /每當場上有【試探】結算.*摸一張牌/]
