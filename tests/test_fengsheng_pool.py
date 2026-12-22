@@ -27,10 +27,19 @@ class OpeningPoolTest(unittest.TestCase):
             for name in ['fengsheng-benchmark.cjs', 'fengsheng-opening-pool.cjs']:
                 shutil.copy(open_server.BASE_DIR / 'tests' / name, scripts)
             script = scripts / 'fengsheng-opening-pool.cjs'
-            # Report every candidate for this small sample.
-            script.write_text(script.read_text().replace('now - lastWrite < 5000', 'false'))
+            # Keep real seats, workers, admission and checkpoints. Script the winners so
+            # all three quotas fill quickly and one group shifts after its second pass.
+            script.write_text(script.read_text().replace('now - lastWrite < 5000', 'false')
+                              .replace('yield* super.run();', '')
+                              .replace('if (!lineup) {', """
+                const wins = [10, 10, trial < 20 ? 12 : 10, 8][seed % 4];
+                m.winner = trial % 20 < wins ? '潛伏戰線' : '軍情處';
+                m.events.push({ kind: 'victory', seat: 1 });
+                if (!lineup) {
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+            """))
             version = re.search(r'const currentRulesVersion = (\d+);', (assets / 'fengsheng.js').read_text())[1]
-            sample = ['4', '2', '50', '100057', version, '2']
+            sample = ['4', '20', '2', '100057', version, '2']
             spawn = subprocess.Popen
 
             def small_pool(command, **kwargs):
@@ -46,6 +55,10 @@ class OpeningPoolTest(unittest.TestCase):
                 with patch.object(subprocess, 'Popen', small_pool):
                     with open_server.GameServer(('127.0.0.1', 0), open_server.GameHandler) as server:
                         jobs = server.fengsheng_jobs
+                        idle = jobs.request()[1]['pool']
+                        self.assertEqual(idle['goal'], 3000)
+                        self.assertEqual(idle['perBand'], 1000)
+                        self.assertEqual(idle['bands'], {'50': 0, '55': 0, '60': 0})
                         self.assertEqual(action(jobs, 'resume')[0], 409)
                         self.assertEqual(action(jobs, 'pause')[0], 409)
                         self.assertEqual(action(jobs, 'start')[0], 202)
@@ -60,6 +73,8 @@ class OpeningPoolTest(unittest.TestCase):
                         self.assertEqual(paused['state'], 'paused')
                         self.assertEqual(paused['workers'], 0)
                         self.assertLess(paused['completed'], paused['goal'])
+                        self.assertEqual(paused['goal'], 12)
+                        self.assertEqual(sum(paused['bands'].values()), paused['completed'])
                         self.assertGreaterEqual(paused['tested'], paused['completed'])
                         self.assertNotIn('rows', paused)
                         self.assertFalse(list(assets.glob('fengsheng-openings-*.js')))
@@ -73,10 +88,20 @@ class OpeningPoolTest(unittest.TestCase):
                         self.assertEqual(jobs.workers['pool'].wait(timeout=30), 0)
                         final = jobs.request()[1]
                         self.assertEqual(final['pool']['state'], 'complete')
-                        self.assertEqual(final['pool']['completed'], 4)
+                        self.assertEqual(final['pool']['completed'], 12)
+                        self.assertEqual(final['pool']['bands'], {'50': 4, '55': 4, '60': 4})
+                        self.assertGreater(final['pool']['tested'], 12)
                         self.assertEqual(final['benchmark']['state'], 'idle')
                 pool, = assets.glob('fengsheng-openings-*.js')
                 actual = pool.read_bytes()
+                subprocess.run(['node', script, '--check', *sample], cwd=root, timeout=30, check=True)
+                rows = [json.loads(line.strip().rstrip(',')) for line in pool.read_text().splitlines()
+                        if line.strip().startswith('{"seed"')]
+                self.assertEqual(sorted(row['redWins'] for row in rows), [16] * 4 + [20] * 4 + [22] * 4)
+                self.assertTrue(all(row['games'] == 40 for row in rows))
+                pool.write_bytes(actual.replace(b'"redWins":22', b'"redWins":20', 1))
+                self.assertNotEqual(subprocess.run(['node', script, '--check', *sample], cwd=root,
+                                                   timeout=30, capture_output=True).returncode, 0)
                 subprocess.run(['node', script, *sample], cwd=root, timeout=30, check=True)
                 self.assertEqual(actual, pool.read_bytes())
 
@@ -132,7 +157,8 @@ class OpeningPoolTest(unittest.TestCase):
         shutil.copy(open_server.BASE_DIR / benchmark, root / benchmark)
         engine = assets / "fengsheng.js"
         rules = engine.read_text()
-        version = int(re.search(r"const currentRulesVersion = (\d+);", rules)[1]) + 1
+        # Exercise a real, single-band legacy pool with a two-game sample.
+        version = 114
         engine.write_text(re.sub(r"const currentRulesVersion = \d+;", f"const currentRulesVersion = {version};", rules))
         pool = assets / f"fengsheng-openings-v{version}.js"
         # These two seeds pass the normal hand limits with the v111 BOT.

@@ -5,7 +5,7 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
-const { currentRulesVersion, openingSourceHash } = require('../games/assets/fengsheng.js');
+const { currentRulesVersion, openingSourceHash, openingBand } = require('../games/assets/fengsheng.js');
 const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
 const root = path.resolve(__dirname, '..');
 const poolFile = 'fengsheng-openings-v' + currentRulesVersion + '.js';
@@ -16,7 +16,8 @@ const fallback = !published ? 'missing' : published.sourceHash !== openingSource
 // Exercise both the optional pool and the ordinary dealer without running a simulation.
 // Only the test browser receives this existing, legal lineup.
 async function mockPoolDownload(page) {
-    const opening = require('../games/assets/fengsheng-openings-v97.js').openings.find(r => r.heroes.includes('黑玫瑰'));
+    const opening = require('../games/assets/fengsheng-openings-v97.js').openings.find(r =>
+        r.heroes.includes('黑玫瑰') && r.roles[r.heroes.indexOf('黑玫瑰')] !== '打醬油' && openingBand(r) === 50);
     const fixture = { rulesVersion: currentRulesVersion, sourceHash: openingSourceHash(), openings: [opening] };
     await page.setRequestInterception(true);
     page.on('request', req => new URL(req.url()).pathname === '/assets/' + poolFile ?
@@ -3097,6 +3098,9 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(await a.$eval('#version', el => el.textContent), 'v' + currentRulesVersion);
         await a.reload();
         await a.waitForSelector('#pool[data-state] button');
+        assert.equal(await a.$eval('#pool progress', el => el.max), 3000);
+        assert.deepEqual(await a.$$eval('#poolBands p', rows => rows.map(row => row.firstChild.textContent)),
+            ['50% 池', '55% 池', '60% 池']);
         assert.deepEqual(starts, []);
 
         // 2. Solo eight-seat mode + mobile layout + hidden identities + direct card-play flow
@@ -3187,7 +3191,17 @@ async function checkCardFaces(frame, regularColumns) {
         assert.ok(await b.evaluate(count => {
             const pool = window['FengshengOpeningsV' + Fengsheng.currentRulesVersion];
             return pool.openings.length === count && pool.sourceHash && pool.sourceHash === window.FengshengOpeningHash;
-        }, fallback ? 1 : 1000));
+        }, fallback ? 1 : 3000));
+        assert.deepEqual(await b.$eval('#difficulty', el => [el.disabled, el.value, ...Array.from(el.options, o => o.value)]),
+            [false, '50', '60', '55', '50', '45', '40']);
+        const chosenHero = await b.evaluate(() => game.hero);
+        await b.select('#difficulty', '40');
+        assert.deepEqual(await b.evaluate(() => [game.hero, game.view.difficulty, game.view.active]), [chosenHero, 40, null]);
+        assert.match(await b.$eval('#openingDetail', el => el.textContent), /困難.*40%/);
+        const draftViewport = b.viewport();
+        await b.setViewport({ ...draftViewport, width: 568, height: 320 });
+        await checkViewport(b, ['#difficulty', '#showAllFactions', '#confirmDraft', '#generals [data-hero]:first-child']);
+        await b.setViewport(draftViewport);
         // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => window.startSoloFixture());
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), true);
@@ -3269,6 +3283,10 @@ async function checkCardFaces(frame, regularColumns) {
         // Ordinary deal with Perfume and a BOT 職業殺手.
         await b.evaluate(() => window.startSoloFixture(undefined, 1708));
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
+        await b.select('#difficulty', '55');
+        assert.equal(await b.$eval('#openingMode', el => el.textContent), '偏易估配');
+        assert.match(await b.$eval('#openingDetail', el => el.textContent), /未實測/);
+        await b.select('#difficulty', '50');
         assert.equal(await b.$eval('#showAllFactions', (el) => el.checked), true);
         // Uncheck to verify hidden-identity prediction badges on the battle board as well.
         await b.click('#showAllFactions');
@@ -3437,6 +3455,10 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(await guest.evaluate(() => game.view.active), null);
         assert.equal(await host.$eval('#showAllFactions', el => el.checked), true);
         assert.equal(await guest.$eval('#showAllFactions', el => el.checked), true);
+        for (const frame of [host, guest]) {
+            assert.ok(await frame.$eval('#difficulty', el => el.disabled && !el.getClientRects().length));
+            assert.equal(await frame.$eval('#fixedDifficulty', el => el.innerText), '多人固定平衡');
+        }
         assert.ok(await host.evaluate(() => game.view.showAllFactions && game.view.players.every(p => !!p.role === !p.ai)));
         assert.ok(await guest.evaluate(() => game.view.showAllFactions && game.view.players.every(p => !!p.role === !p.ai)));
         await draft(host, '黑玫瑰');

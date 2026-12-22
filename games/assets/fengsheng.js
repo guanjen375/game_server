@@ -42,7 +42,18 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 114;
+    const currentRulesVersion = 115;
+    const openingDifficulties = [
+        { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
+        { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
+    ];
+    const openingBands = [50, 55, 60];
+    const openingTolerance = 2;
+    function openingBand({ redWins, games }) {
+        if (!Number.isInteger(games) || games < 1 || !Number.isInteger(redWins) || redWins < 0 || redWins > games) return null;
+        const wins = Math.max(redWins, games - redWins);
+        return openingBands.find(rate => Math.abs(100 * wins - rate * games) <= openingTolerance * games) ?? null;
+    }
     const soyRole = '打醬油';
     const soyColorGoal = 5;
     // For a three-card objective requiring both colors, a third copy cannot advance the mission.
@@ -64,11 +75,11 @@
         return '【' + (c.probeTitle || c.name) + '】(' + colorLabel(c.color) + '·' + (c.placedBy || c.delivery) + ')';
     };
 
-    function factionDraftScore(red, blue, model) {
+    function factionDraftScore(red, blue, model, targetGap = 0) {
         const total = team => team.reduce((sum, hero) => sum + model.strength[hero], 0);
         const matches = (team, { all = [], none = [] } = {}) =>
             all.every(hero => team.includes(hero)) && none.every(hero => !team.includes(hero));
-        let score = Math.abs(total(red) - total(blue));
+        let score = Math.abs(total(red) - total(blue) - targetGap);
         for (const rule of model.rules) {
             if ((matches(red, rule.team) && matches(blue, rule.opponent)) ||
                 (matches(blue, rule.team) && matches(red, rule.opponent))) score += rule.penalty;
@@ -116,6 +127,14 @@
         stale: '開局池待更新，使用一般配平',
         unmatched: '開局池無符合陣容，使用一般配平'
     };
+
+    function openingDescription(status, difficulty = 50) {
+        if (difficulty === 50) return openingLabels[status];
+        const label = openingDifficulties.find(d => d.rate === difficulty).label;
+        if (status === 'pool') return label + '開局，己方模擬勝率約 ' + difficulty + '%';
+        if (status === 'ready') return label + '開局，己方目標勝率 ' + difficulty + '%，選角後配對';
+        return openingLabels[status].split('，')[0] + '，依角色強度估配「' + label + '」，未實測此陣容';
+    }
 
     function poolStatus(pool, version) {
         if (!pool?.openings?.length) return 'missing';
@@ -253,6 +272,10 @@
             this.winReason = '';
             this.prompt = null;
             this.draftSeat = this.nextHuman();
+            if (rulesVersion >= 115) {
+                this.difficulty = 50;
+                this.soloSeat = seats.filter(s => !s.ai).length === 1 ? this.draftSeat : -1;
+            }
             this.seatReports = new Map();
             this.publicSeatHistory = rulesVersion >= 7 ? seats.map(() => []) : null;
             if (rulesVersion >= 3) {
@@ -329,6 +352,10 @@
             if (!model || !vacancies.length) return shuffled;
             const fixedLineups = campRoles.map(role => this.players.filter(p => p.role === role && p.hero).map(p => p.hero));
             const seatTeams = vacancies.map(p => campRoles.indexOf(p.role));
+            // Without a measured opening, aim for a signed difference in lineup ratings.
+            const targetGap = this.soloSeat >= 0 ?
+                (this.difficulty - 50) * (this.players[this.soloSeat].role === campRoles[0] ? 1 : -1) : 0;
+            const sampleSize = targetGap ? model.candidates * 4 : model.candidates;
             // Fork the game seed with a draft-specific tag. Only the final heroes are retained.
             let state = this.rng ^ 0x64726166; // "draf"
             const random = () => {
@@ -343,20 +370,20 @@
                 roster.forEach((hero, slot) => lineups[seatTeams[slot]].push(hero));
                 // Never add a BOT to form this pair. Keep two humans' own picks.
                 if (this.rulesVersion >= 65 && lineups.some((team, i) => D.maRoseTeam(team) && !D.maRoseTeam(fixedLineups[i]))) return;
-                candidates.set(key, { roster, score: factionDraftScore(lineups[0], lineups[1], model) });
+                candidates.set(key, { roster, score: factionDraftScore(lineups[0], lineups[1], model, targetGap) });
             };
-            for (let i = 0; i < model.candidates; i++) {
+            for (let i = 0; i < sampleSize; i++) {
                 const pool = i === 0 ? shuffled : this.shuffle(shuffled.slice(), random);
                 addRoster(pool.slice(0, vacancies.length));
             }
             if (this.rulesVersion >= 45) {
                 // Fill the shortlist after duplicate or disallowed lineups were skipped.
-                for (let i = 1; i < shuffled.length && candidates.size < model.candidates; i++) {
+                for (let i = 1; i < shuffled.length && candidates.size < sampleSize; i++) {
                     addRoster(vacancies.map((_, slot) => shuffled[(i + slot) % shuffled.length]));
                 }
             }
             const ranked = [...candidates.values()].sort((a, b) => a.score - b.score);
-            const shortlistSize = this.rulesVersion >= 45 ? model.finalists : Math.max(2, Math.ceil(ranked.length * model.finalists / model.candidates));
+            const shortlistSize = targetGap ? 2 : this.rulesVersion >= 45 ? model.finalists : Math.max(2, Math.ceil(ranked.length * model.finalists / model.candidates));
             return ranked[Math.floor(random() * Math.min(ranked.length, shortlistSize))].roster;
         }
 
@@ -375,13 +402,23 @@
             const allowChange = this.rulesVersion >= 65 && humans.length >= 2 && humans.every(p =>
                 D.canDraftHero(this.heroes[p.hero], { ai: true, role: p.role }, this.rulesVersion));
             const strength = allowChange && D.draftBalanceForVersion(this.rulesVersion).strength;
+            const target = this.soloSeat >= 0 ? this.difficulty : 50;
+            const band = 50 + Math.abs(target - 50);
             const matches = [];
             let bestChange = Infinity;
             for (const row of pool.openings) {
+                if (this.rulesVersion >= 115 && openingBand(row) !== band) continue;
                 if (this.rulesVersion >= 65 && D.hasMaRosePair(row)) continue;
                 for (let shift = 0; shift < size; shift++) {
                     // Source seat j moves to (j + shift) % size, including the first seat.
                     const source = i => (i + size - shift) % size;
+                    // A color swap preserves the lineup's advantage. Match the hero's
+                    // original side before rotating seats and relabeling the camps.
+                    if (target !== 50) {
+                        const red = row.roles[source(this.soloSeat)] === campRoles[0];
+                        const stronger = red === (2 * row.redWins > row.games);
+                        if (stronger !== (target > 50)) continue;
+                    }
                     const different = humans.filter(p => row.heroes[source(p.i)] !== p.hero);
                     if (different.length && (!allowChange || different.length > 1 || bestChange < 0)) continue;
                     let heroes = row.heroes;
@@ -451,7 +488,7 @@
                 this.rulesVersion >= 15 ? '八人暗身分就位（三紅、三藍、兩名打醬油）。打醬油不屬於紅藍兩方，彼此不相認，不會獲勝，只阻止兩方集滿三張。由 ' + (this.turn + 1) + ' 號先行' :
                 this.rulesVersion < 3 ? '五人暗身分就位（兩紅、兩藍、一醬油）' : '六人暗身分就位（三紅、三藍）';
             if (this.rulesVersion >= 65) this.openingStatus ??= this.opening ? 'pool' : 'unmatched';
-            const notice = this.rulesVersion >= 65 ? openingLabels[this.openingStatus] + '。' : '';
+            const notice = this.rulesVersion >= 65 ? openingDescription(this.openingStatus, this.difficulty) + '。' : '';
             this.event('deal', this.players[this.turn], notice + setup + '，每人配發 3 張起始手牌');
             for (const p of this.players) this.draw(p, 3, true);
             this.driver = this.run();
@@ -466,6 +503,13 @@
             if (!m || typeof m !== 'object' || this.winner) return false;
             if (this.phase === '選將' && !this.driver) {
                 if (seat !== this.draftSeat || this.players[seat]?.ai) return false;
+                if (this.rulesVersion >= 115 && 'difficulty' in m) {
+                    if (seat !== this.soloSeat || m.hero != null || m.showAllFactions != null ||
+                        !openingDifficulties.some(d => d.rate === m.difficulty)) return false;
+                    this.difficulty = m.difficulty;
+                    this.actions.push({ seat, difficulty: this.difficulty });
+                    return true;
+                }
                 if (this.rulesVersion >= 35 && typeof m.showAllFactions === 'boolean' && m.hero == null) {
                     this.players[seat].showAllFactions = m.showAllFactions;
                     this.actions.push({ seat, showAllFactions: m.showAllFactions });
@@ -10074,6 +10118,8 @@
             const prediction = report && this.predictionFor(viewer, true);
             return {
                 native: true,
+                ...(this.rulesVersion >= 115 ? { difficulty: this.difficulty,
+                    canChooseDifficulty: drafting && myTurn && seat === this.soloSeat } : {}),
                 ...(this.rulesVersion >= 65 ? { openingStatus: drafting ?
                     poolStatus(openingPool(this.rulesVersion), this.rulesVersion) : this.openingStatus } : {}),
                 ...(viewer?.showAllFactions ? { showAllFactions: true } : {}),
@@ -10203,7 +10249,7 @@
         }
     }
 
-    const exported = { Match, cardSummary, currentRulesVersion, openingLabels };
-    if (typeof module === 'object') module.exports = { ...exported, factionDraftScore, openingSourceHash };
+    const exported = { Match, cardSummary, currentRulesVersion, openingLabels, openingDescription, openingDifficulties };
+    if (typeof module === 'object') module.exports = { ...exported, factionDraftScore, openingSourceHash, openingBand, openingBands, openingTolerance };
     else window.Fengsheng = exported;
 })();

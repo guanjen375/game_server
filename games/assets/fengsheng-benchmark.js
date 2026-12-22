@@ -8,7 +8,7 @@
     let timer, pending = false;
 
     function renderPool(pool, key) {
-        const { state, goal, completed = 0, tested, workers, updatedAt, interval } = pool;
+        const { state, goal, completed = 0, tested, workers, updatedAt, interval, bands, perBand } = pool;
         const panel = document.getElementById('pool');
         const button = panel.querySelector('button'), bar = panel.querySelector('progress');
         const done = state === 'complete', running = state === 'running', paused = state === 'paused';
@@ -22,6 +22,12 @@
         bar.max = goal;
         bar.value = completed;
         bar.setAttribute('aria-valuetext', '已入選 ' + count);
+        document.getElementById('poolBands').replaceChildren(...Object.entries(bands ?? {}).map(([rate, n]) => {
+            const row = document.createElement('p'), value = document.createElement('b');
+            value.textContent = format(n) + ' / ' + format(perBand);
+            row.append(rate + '% 池', value);
+            return row;
+        }));
         const detail = [];
         if (tested) detail.push('已測 ' + format(tested) + ' 組', '通過率 ' + (100 * completed / tested).toFixed(1) + '%');
         if (running && workers) detail.push(workers + ' 條執行緒');
@@ -39,7 +45,7 @@
             time.textContent = '更新時間 ' + taipei + '（UTC+8）' +
                 (interval > 1 && !done ? ' · 每 ' + interval + ' 組回報' : '');
         }
-        document.getElementById('poolMode').textContent = done ? '新對局優先使用開局池' : '目前使用一般配平';
+        document.getElementById('poolMode').textContent = done ? '新對局優先使用開局池' : '目前依角色強度估配';
         button.disabled = done || pausing;
         button.textContent = done ? '已建立開局池' : pausing ? '正在暫停…' : running ? '暫停' :
             paused ? '繼續' : state === 'failed' ? '重試' : '建立開局池';

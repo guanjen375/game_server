@@ -25,6 +25,9 @@
 .jobs a { align-self: center; }
 .pool-count { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
 #poolPercent { color: var(--brand); font-variant-numeric: tabular-nums; }
+#poolBands { display: grid; grid-template-columns: repeat(auto-fit, minmax(85px, 1fr)); gap: 6px; margin-top: 10px; }
+#poolBands p { padding: 6px 3px; background: var(--wash); border-radius: 6px; text-align: center; font-size: 13px; }
+#poolBands b { display: block; color: var(--letter); font-variant-numeric: tabular-nums; }
 #poolTime { font-size: 13px; margin-top: -4px; }
 .pool-effect { padding-top: 15px; border-top: 1px solid var(--rule); }
 .pool-effect h3 { font-size: 16px; }

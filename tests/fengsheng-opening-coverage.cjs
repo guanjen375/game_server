@@ -3,10 +3,11 @@
 // Hold seats, faction draws and human picks fixed. A prefix isolates the effect of pool size.
 const assert = require('node:assert/strict');
 const D = require('../games/assets/fengsheng-data.js');
-const { Match, currentRulesVersion } = require('../games/assets/fengsheng.js');
+const { Match, currentRulesVersion, openingBand } = require('../games/assets/fengsheng.js');
 const samples = Number(process.argv[2] ?? 5000);
 const prefix = process.argv[3] == null ? null : Number(process.argv[3]);
-const full = require('../games/assets/fengsheng-openings-v' + currentRulesVersion + '.js');
+const pool = require('../games/assets/fengsheng-openings-v' + currentRulesVersion + '.js');
+const full = { ...pool, openings: pool.openings.filter(row => openingBand(row) === 50) };
 if (!Number.isSafeInteger(samples) || samples < 1 || process.argv.length > 4 ||
     (prefix != null && (!Number.isSafeInteger(prefix) || prefix < 1 || prefix >= full.openings.length)))
     throw Error('Usage: node tests/fengsheng-opening-coverage.cjs [samples] [prefixSize]');

@@ -68,7 +68,11 @@
                     <div>
                         <h2>情報點將臺</h2>
                         <p id="draftStatus" aria-live="polite"></p>
-                        <label id="factionDisplayOption" class="draft-faction-option" hidden><input id="showAllFactions" type="checkbox" checked />顯示所有人陣營</label>
+                        <div class="draft-options">
+                            <label id="difficultyOption" hidden>開局難度<select id="difficulty" aria-describedby="draftStatus"></select></label>
+                            <span id="fixedDifficulty" hidden>多人固定平衡</span>
+                            <label id="factionDisplayOption" class="draft-faction-option" hidden><input id="showAllFactions" type="checkbox" checked />顯示所有人陣營</label>
+                        </div>
                     </div>
                     <div class="draft-presence">
                         <button id="draftSeatsBtn" class="quiet" type="button" popovertarget="draftSeatPanel">座位狀態</button>

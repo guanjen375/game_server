@@ -171,11 +171,18 @@ class FengshengJobs:
         else:
             state = "stale" if header else "idle"
             progress = {}
-        goal = progress.get("goal", 1000)
+        goal = progress.get("goal", 3000 if version >= 115 else 1000)
+        tiers = {}
+        if version >= 115:
+            per_band = progress.get("perBand", goal // 3)
+            bands = progress.get("bands", {})
+            tiers = dict(perBand=per_band, bands={
+                rate: per_band if published else bands.get(rate, 0) for rate in ("50", "55", "60")
+            })
         return dict(state=state, goal=goal, completed=goal if published else progress.get("completed", 0),
                     tested=progress.get("tested"), elapsedMs=progress.get("elapsedMs", 0),
                     updatedAt=progress.get("updatedAt"), interval=progress.get("interval", 1),
-                    workers=progress.get("workers", 0) if state == "running" else 0)
+                    workers=progress.get("workers", 0) if state == "running" else 0, **tiers)
 
     def request(self, start=None):
         # A read never launches a process. Serialize the check and launch so a

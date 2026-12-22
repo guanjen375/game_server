@@ -882,7 +882,11 @@
                 mode.dataset.status = v.openingStatus;
                 mode.textContent = ({ ready: '待配對', pool: '平衡開局', adapted: '相近開局', missing: '缺開局池', stale: '池待更新',
                     unmatched: '一般配平' })[v.openingStatus];
-                mode.title = detail.textContent = 'v' + version + ' · ' + F.openingLabels[v.openingStatus] + '。';
+                if (v.difficulty && v.difficulty !== 50) {
+                    const label = F.openingDifficulties.find(d => d.rate === v.difficulty).label;
+                    mode.textContent = label + (v.openingStatus === 'pool' ? '開局' : v.openingStatus === 'ready' ? '待配對' : '估配');
+                }
+                mode.title = detail.textContent = 'v' + version + ' · ' + F.openingDescription(v.openingStatus, v.difficulty) + '。';
             }
             if (this.rulesVersion !== version) {
                 this.rulesVersion = version;
@@ -1004,7 +1008,11 @@
                 document.title = '風聲｜' + this.tableTitle;
                 $('roleHeading').textContent = version >= 84 ? '你的陣營' : (version >= 35 ? '你的陣營（' : '你的秘密身分（') +
                     (eight ? '三紅、三藍、兩名打醬油' : legacy ? '兩紅兩藍一醬油' : '三紅三藍') + '）';
-                const firstTurnRule = version >= 65 ? '選角後優先抽取模擬過的平衡開局。多人房若無完全符合的陣容，可按真人選擇替換一角，標為「相近開局」。仍無法配對時使用一般配平。除非兩位真人自行選定，小馬哥與黑玫瑰不會同隊。從先手起依座號輪流。' :
+                const firstTurnRule = version >= 115 ?
+                    '單人可在點將臺選難度。百分比是己方在全 BOT 模擬中的目標勝率，實戰結果會隨牌序和選擇而變。兩位以上真人固定平衡。' +
+                    '選角後優先從開局池配對。多人房可替換一名角色，標為「相近開局」。缺池或找不到合適陣容時，依角色強度估配。' +
+                    '除非兩位真人自行選定，小馬哥與黑玫瑰不會同隊。從先手起依座號輪流。' :
+                    version >= 65 ? '選角後優先抽取模擬過的平衡開局。多人房若無完全符合的陣容，可按真人選擇替換一角，標為「相近開局」。仍無法配對時使用一般配平。除非兩位真人自行選定，小馬哥與黑玫瑰不會同隊。從先手起依座號輪流。' :
                     version >= 64 ? '真人選角後，從符合各席陣營與角色的平衡開局中抽出 BOT 陣容與先手。沒有符合的開局時照常分配。從先手起依座號輪流。' :
                     version >= 19 ? '每局從八席隨機抽出先手，再依座號輪流。' : '1 號先行。';
                 $('setupRules').textContent = eight ? '1 至 6 位真人，BOT 補滿八席，' + firstTurnRule +
@@ -1550,6 +1558,10 @@
             $('factionDisplayOption').hidden = this.rulesVersion < 35;
             $('showAllFactions').checked = !!v.showAllFactions;
             $('showAllFactions').disabled = !mine || this.pending;
+            $('difficultyOption').hidden = !v.canChooseDifficulty;
+            $('fixedDifficulty').hidden = v.difficulty == null || humans < 2;
+            $('difficulty').disabled = !v.canChooseDifficulty || this.pending;
+            $('difficulty').value = String(v.difficulty ?? 50);
             $('statusLine').textContent = this.tableTitle + ' · 挑選特工';
             $('draftSeats').innerHTML = v.players
                 .map((p) => {
@@ -1575,7 +1587,9 @@
                   : '等候' + (v.players[v.turn[0]]?.name || '其他玩家') + '先選擇特工角色。';
             const firstTurn = this.rulesVersion >= 64 ? '選角完成後決定 BOT 陣營與先手。' :
                 this.rulesVersion >= 19 ? '本局由 ' + (v.active + 1) + ' 號先行。' : '';
-            $('draftStatus').textContent = firstTurn + draftNotice + draftPrompt;
+            const hint = !v.canChooseDifficulty ? '' : v.openingStatus === 'ready' ?
+                '百分比為己方目標勝率。' : '開局池未就緒，依角色強度估配。';
+            $('draftStatus').textContent = firstTurn + draftNotice + draftPrompt + hint;
 
             const available = v.draft?.heroes || [];
             const specialEdition = this.rulesVersion >= 33;
@@ -2491,6 +2505,8 @@
             $('restart').onclick = startSolo;
             $('nextBtn').onclick = () => (this.online ? window.RoomTable.next() : startSolo());
             $('confirmDraft').onclick = () => this.choose({ hero: this.hero });
+            $('difficulty').replaceChildren(...F.openingDifficulties.map(d => new Option(d.label + ' · ' + d.rate + '%', d.rate)));
+            $('difficulty').onchange = e => this.choose({ difficulty: Number(e.target.value) });
             $('showAllFactions').onchange = (e) => this.choose({ showAllFactions: e.target.checked });
             const toggleSkill = e => {
                 const button = e.target.closest('[data-skill-key]');

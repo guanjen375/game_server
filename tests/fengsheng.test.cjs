@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const D = require('../games/assets/fengsheng-data.js');
-const { Match, currentRulesVersion, factionDraftScore, openingSourceHash } = require('../games/assets/fengsheng.js');
+const { Match, currentRulesVersion, factionDraftScore, openingSourceHash, openingBand } = require('../games/assets/fengsheng.js');
 const { startTable } = require('../multiplayer/table.cjs');
 const { HandPressure, withinHandLimits } = require('./fengsheng-opening-pool.cjs');
 
@@ -583,9 +583,11 @@ test('the optional opening pool must meet admission criteria or fall back to the
     }
     assert.equal(pool.rulesVersion, currentRulesVersion);
     assert.equal(pool.sourceHash, openingSourceHash(), 'Run node tests/fengsheng-opening-pool.cjs --ensure');
-    assert.equal(pool.openings.length, 1000);
+    assert.equal(pool.openings.length, 3000);
+    assert.equal(pool.perBand, 1000);
+    for (const band of [50, 55, 60]) assert.equal(pool.openings.filter(r => openingBand(r) === band).length, 1000);
     assert.equal(new Set(pool.openings.map(row => row.seed)).size, pool.openings.length);
-    assert.ok(pool.gamesPerOpening >= 100);
+    assert.ok(pool.screenGames >= 100 && pool.gamesPerOpening >= 200);
     for (const row of pool.openings) {
         assert.ok(Number.isInteger(row.firstSeat) && row.firstSeat >= 0 && row.firstSeat < D.roles.length);
         assert.deepEqual(row.roles.slice().sort(), D.roles.slice().sort());
@@ -593,7 +595,7 @@ test('the optional opening pool must meet admission criteria or fall back to the
         assert.ok(row.heroes.every((hero, i) => D.canDraftHero(D.heroes[hero], { ai: true, role: row.roles[i] }, currentRulesVersion)));
         assert.equal(D.hasMaRosePair(row), false);
         assert.ok(row.games * 10 >= 9 * pool.gamesPerOpening);
-        assert.ok(Math.abs(100 * row.redWins - 50 * row.games) <= 5 * row.games);
+        assert.ok(openingBand(row));
         assert.ok(row.eliminationWins >= 0 && row.eliminationWins <= row.games);
         if (currentRulesVersion >= 94) assert.ok(withinHandLimits(row, pool.gamesPerOpening), 'hand pressure at seed ' + row.seed);
     }
@@ -612,7 +614,7 @@ function draftWithPool(pool, picks, seed = 1, version = 65) {
 
 test('the current version identifies stale and missing pools and replays the original status even after replacement', () => {
     const picks = ['貝雷帽', '閃靈', '黑玫瑰'];
-    const current = { ...testPool, rulesVersion: currentRulesVersion };
+    const current = { ...testPool, rulesVersion: currentRulesVersion, openings: [{ ...poolRow, redWins: 50, games: 100 }] };
     for (const [pool, status] of [[null, 'missing'], [{ ...current, sourceHash: 'older BOT' }, 'stale'],
         [{ ...current, rulesVersion: 64 }, 'stale'], [{ ...current, openings: [] }, 'missing'], [current, 'pool']]) {
         const g = draftWithPool(pool, picks, 1, currentRulesVersion);
@@ -625,6 +627,110 @@ test('the current version identifies stale and missing pools and replays the ori
     assert.ok(old.opening);
     assert.ok(!('openingStatus' in old.record()));
     assert.deepEqual(Match.replay(old.record()).events, old.events);
+});
+
+test('v115 classifies either stronger camp by completed games with no rounding across gaps', () => {
+    for (const [wins, band] of [[100, 50], [104, 50], [105, null], [106, 55], [114, 55], [115, null],
+        [116, 60], [124, 60], [125, null]]) {
+        for (const redWins of [wins, 200 - wins]) assert.equal(openingBand({ redWins, games: 200 }), band);
+    }
+    assert.equal(openingBand({ redWins: 100, games: 180 }), 55);
+    assert.equal(openingBand({ redWins: 0, games: 0 }), null);
+    assert.equal(openingBand(poolRow), null);
+});
+
+const difficultyPool = { ...testPool, rulesVersion: 115,
+    openings: [60, 55, 50, 45, 40].map((redWins, firstSeat) => ({ ...poolRow, redWins, games: 100, firstSeat })) };
+class DifficultyMatch extends Match {
+    pickOpening() { return super.pickOpening(difficultyPool); }
+}
+
+test('v115 solo keeps the chosen hero on the intended side through seat rotation, color swap and replay', () => {
+    const seats = botSeats(8);
+    seats[5].ai = false;
+    const colors = new Set();
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+        for (const index of [1, 3]) for (const rate of [60, 55, 50, 45, 40]) {
+            const g = new DifficultyMatch(seats, seed, 115);
+            const role = g.players[5].role, rng = g.rng, hero = poolRow.heroes[index];
+            colors.add(role);
+            assert.equal(g.view(5).difficulty, 50);
+            assert.ok(g.view(5).canChooseDifficulty);
+            assert.ok(g.move(5, { difficulty: rate }));
+            assert.equal(g.view(5).active, null);
+            assert.equal(g.rng, rng);
+            assert.ok(g.move(5, { hero }));
+            const redRate = index === 1 ? rate : 100 - rate;
+            const original = difficultyPool.openings.find(row => row.redWins === redRate);
+            assert.equal(g.openingStatus, 'pool');
+            assert.equal(g.opening.firstSeat, (original.firstSeat + 5 - index + 8) % 8);
+            assert.equal(g.players[5].role, role);
+            assert.equal(g.players[5].hero, hero);
+            assert.equal(g.view(5).canChooseDifficulty, false);
+            assert.equal(g.move(5, { difficulty: 55 }), false);
+            assert.deepEqual(Match.replay(g.record()).view(5), g.view(5));
+        }
+    }
+    assert.equal(colors.size, 2);
+});
+
+test('v115 only the sole human can set a valid difficulty while drafting, and multiplayer only uses the 50% pool', () => {
+    const seats = botSeats(8);
+    seats[1].ai = false;
+    const solo = new DifficultyMatch(seats, 1, 115);
+    for (const difficulty of ['55', 59, 65, -1, null, false]) assert.ok(!solo.move(1, { difficulty }));
+    assert.ok(!solo.move(0, { difficulty: 60 }));
+    assert.ok(!solo.move(1, { difficulty: 40, hero: '閃靈' }));
+    assert.equal(solo.actions.length, 0);
+    const legacy = new Match(seats, 1, 114);
+    assert.equal(legacy.view(1).difficulty, undefined);
+    assert.ok(!legacy.move(1, { difficulty: 60 }));
+    for (const seat of [4, 5]) seats[seat].ai = false;
+    const g = new DifficultyMatch(seats, 1, 115);
+    for (const [seat, hero] of [[1, '貝雷帽'], [4, '閃靈'], [5, '黑玫瑰']]) {
+        assert.ok(!g.view(seat).canChooseDifficulty);
+        assert.equal(g.view(seat).difficulty, 50);
+        assert.ok(!g.move(seat, { difficulty: 55 }));
+        assert.ok(g.move(seat, { hero }));
+    }
+    assert.equal(g.openingStatus, 'pool');
+    assert.equal(g.opening.firstSeat, (2 + 1 - 6 + 8) % 8);
+    const adapted = draftWithPool(difficultyPool, ['貝雷帽', '老金', '黑玫瑰'], 1, 115);
+    assert.equal(adapted.openingStatus, 'adapted');
+    assert.equal(adapted.opening.firstSeat, g.opening.firstSeat);
+});
+
+test('v115 falls back to a labeled strength estimate for missing, unmatched and special solo openings', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    for (const [pool, hero, status] of [[null, '閃靈', 'missing'], [difficultyPool, '千面人', 'unmatched'],
+        [{ ...difficultyPool, openings: difficultyPool.openings.slice(0, 1) }, '閃靈', 'unmatched']]) {
+        class WithPool extends Match {
+            pickOpening() { return super.pickOpening(pool); }
+        }
+        const g = new WithPool(seats, 13, 115);
+        assert.ok(g.move(0, { difficulty: 40 }) && g.move(0, { hero }));
+        assert.equal(g.opening, null);
+        assert.equal(g.openingStatus, status);
+        assert.match(g.events[0].text, /估配「困難」.*未實測/);
+        assert.equal(g.players[0].hero, hero);
+        assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    }
+    class Estimate extends OpeningDeal {
+        pickOpening() { return null; }
+    }
+    const strength = D.draftBalanceForVersion(115).strength;
+    const totals = [60, 55, 50, 45, 40].map(difficulty => {
+        let advantage = 0;
+        for (let seed = 1; seed <= 40; seed++) {
+            const g = new Estimate(seats, seed, 115);
+            assert.ok(g.move(0, { difficulty }) && g.move(0, { hero: '刀鋒' }));
+            for (const p of g.players) if (p.role !== '打醬油')
+                advantage += strength[p.hero] * (p.role === g.players[0].role ? 1 : -1);
+        }
+        return advantage;
+    });
+    assert.ok(totals.slice(1).every((v, i) => v < totals[i]), totals.join(', '));
 });
 
 test('v65 prioritizes an exact match, otherwise changes just one human hero without moving the starter or BOTs', () => {

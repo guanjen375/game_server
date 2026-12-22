@@ -351,11 +351,31 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
     color: var(--muted);
     font-size: 14px;
 }
+.draft-options, #difficultyOption {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 13px;
+    font-weight: 650;
+}
+.draft-options { margin-top: 5px; }
+#difficultyOption { gap: 6px; }
+#difficulty {
+    border: 1px solid var(--accent);
+    border-radius: 7px;
+    padding: 4px 6px;
+    background: var(--tint);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+}
+#difficulty option { background: var(--surface); color: var(--ink); }
+#fixedDifficulty { color: var(--muted); }
 .draft-faction-option {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin-top: 5px;
     padding: 2px 10px;
     border-radius: 999px;
     border: 1px solid var(--line);
@@ -571,7 +591,11 @@ body:not(.reviewing) .playback-tools > :not(#stepBackBtn, #pauseBtn),
 .draft-details { min-height: 0; }
 .draft-file { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
 .draft-file-close, #draftFileBtn, #draftSeatsBtn, .draft-file[popover]:not(:popover-open) { display: none; }
-.draft-head:has(#draftSeatPanel[popover]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.draft-head:has(#draftSeatPanel[popover]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.draft-head:has(#draftSeatPanel[popover]) > div:first-child { display: contents; }
+.draft-head:has(#draftSeatPanel[popover]) #draftStatus { grid-area: 2 / 1 / auto / -1; }
+.draft-head:has(#draftSeatPanel[popover]) .draft-options { grid-column: 1 / -1; margin-top: 0; }
+.draft-presence:has([popover]) { grid-area: 1 / -2; }
 .draft-presence:has([popover]) #draftSeatsBtn { display: block; padding: 4px 8px; }
 .draft-grid:has(.draft-file[popover]) {
     grid-template-columns: minmax(0, 1fr);
@@ -1725,6 +1749,8 @@ button.prediction-status {
     #myRole { display: none; }
 }
 @media (max-width: 670px) and (orientation: portrait) {
+    .draft-options { gap: 4px 6px; }
+    .draft-options .draft-faction-option { padding-inline: 5px; gap: 4px; }
     .filters { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
     .filters button { padding: 5px 2px; font-size: 13px; white-space: nowrap; }
     .draft-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: repeat(2, minmax(0,1fr)); }
@@ -1829,8 +1855,9 @@ button.prediction-status {
     .table-header { min-height: 40px; padding-block: 1px; }
     .draft-head { padding: 4px 8px; }
     .draft-head h2 { font-size: 18px; }
-    .draft-head > div:first-child { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 12px; }
-    #draftStatus { grid-area: 2 / 1 / auto / -1; font-size: 13px; }
+    .draft-head:has(#draftSeatPanel[popover]) { grid-template-columns: auto minmax(0,1fr) auto; gap: 2px 8px; }
+    .draft-head:has(#draftSeatPanel[popover]) .draft-options { grid-area: 1 / 2; gap: 3px 6px; }
+    #draftStatus { font-size: 13px; }
     .roster { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 4px; }
     .roster-heading, .roster .filters { margin: 0; }
     .roster .filters { justify-self: end; justify-content: end; }
@@ -1935,6 +1962,7 @@ button.prediction-status {
     .draft-head { margin-bottom: 4px; }
     .draft-grid { gap: 4px; }
     .roster { padding: 4px 8px; }
+    .roster .filters button { padding-block: 3px; font-size: 13px; }
     .phase-strip > span:not(.is-phase-active) { display: none; }
     .table-meta > :is(#deck, #round) { white-space: nowrap; }
     .eight-seats .seat-main { grid-template: 'name name' auto 'role intel' auto / minmax(0, 1fr) auto; }
@@ -1981,4 +2009,11 @@ button.prediction-status {
     .eight-seats .generals .hero-tile { aspect-ratio: 1.25; }
     .field:has(.desk-zone[popover]) #deskSummary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tight-table .seat-top .identity { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-height: 360px) and (orientation: landscape) {
+    /* Leave a full row of selectable portraits above the confirmation bar. */
+    .roster > .is-paged { flex-direction: row; gap: 8px; }
+    .roster .page-window { flex: 1; }
+    .roster .page-nav { flex-direction: column; gap: 2px; padding: 0; }
+    .roster .page-nav button { padding: 2px 6px; }
 }

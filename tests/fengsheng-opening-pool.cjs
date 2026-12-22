@@ -4,12 +4,13 @@
 // node tests/fengsheng-opening-pool.cjs --verify [games] [version] [workers] [poolVersion]
 // node tests/fengsheng-opening-pool.cjs --ensure  (refresh missing or stale data)
 // node tests/fengsheng-opening-pool.cjs --check   (read-only freshness check)
+// From v115, count is per band and games is per pass (screening, then confirmation).
 const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
-const { Match, currentRulesVersion, openingSourceHash } = require('../games/assets/fengsheng.js');
+const { Match, currentRulesVersion, openingSourceHash, openingBand, openingBands, openingTolerance } = require('../games/assets/fengsheng.js');
 const { roles, hasMaRosePair } = require('../games/assets/fengsheng-data.js');
 
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
@@ -60,6 +61,22 @@ function withinHandLimits(row, games) {
     return valid(row.teamShortages, 2, 15) && valid(row.repeatEmpty, roles.length, 30);
 }
 
+function qualifies(row, version, trials, tolerance) {
+    if (!row || hasMaRosePair(row) || row.games * 10 < trials * 9 || row.games > trials ||
+        (version >= 94 && !withinHandLimits(row, trials))) return false;
+    return version >= 115 ? openingBand(row) !== null :
+        Math.abs(100 * row.redWins - 50 * row.games) <= tolerance * row.games;
+}
+
+function countBands(rows) {
+    const counts = Object.fromEntries(openingBands.map(rate => [rate, 0]));
+    for (const row of rows) {
+        const band = openingBand(row);
+        if (band !== null) counts[band]++;
+    }
+    return counts;
+}
+
 // Each worker plays one game at a time. Match launches an all-BOT table in its constructor.
 let salt;
 class PoolMatch extends Match {
@@ -99,10 +116,13 @@ class PoolMatch extends Match {
 
 function simulate({ seed, opening }) {
     const { games, version, verify, tolerance } = workerData;
+    const tiered = !verify && version >= 115;
+    const trials = tiered ? 2 * games : games;
+    const maxRate = (tiered ? Math.max(...openingBands) : 50) + tolerance;
     let lineup, completed = 0, redWins = 0, eliminationWins = 0;
     const counts = { teamShortages: [0, 0], repeatEmpty: roles.map(() => 0) };
     if (verify) counts.allEmpty = [0, 0];
-    for (let trial = 0; trial < games; trial++) {
+    for (let trial = 0; trial < trials; trial++) {
         // Separate streams per seed. Even salts select the pool, odd salts evaluate it.
         salt = (2 * (Math.imul(seed, 1000003) + trial) + Number(verify)) >>> 0;
         const m = new PoolMatch(seats, seed, version, opening);
@@ -124,15 +144,18 @@ function simulate({ seed, opening }) {
             // An intel victory names its collector. A team elimination has no actor.
             if (m.events.findLast(e => e.kind === 'victory').seat === null) eliminationWins++;
         }
-        // Stop only when even the best possible remaining results cannot qualify.
-        if (!verify && version >= 94 && (!withinHandLimits(counts, games) ||
-            (trial + 1 - completed) * 10 > games ||
-            100 * Math.max(redWins, completed - redWins) > (50 + tolerance) * games)) return null;
+        // The second pass continues with fresh salts. Only the combined result
+        // determines the final band, so a lineup can never occupy two quotas.
+        const limit = trial < games ? games : trials;
+        if (!verify && version >= 94 && (!withinHandLimits(counts, limit) ||
+            (trial + 1 - completed) * 10 > limit ||
+            100 * Math.max(redWins, completed - redWins) > maxRate * limit)) return null;
+        if (tiered && trial + 1 === games && !openingBand({ redWins, games: completed })) return null;
     }
     return { seed, ...lineup, redWins, games: completed, eliminationWins, ...(version >= 94 || verify ? counts : {}) };
 }
 
-function reportVerification(results, games) {
+function reportVerification(results, games, pool) {
     const rates = results.map(r => r.redWins / r.games);
     const n = rates.length;
     const mean = rates.reduce((a, b) => a + b, 0) / n;
@@ -143,6 +166,20 @@ function reportVerification(results, games) {
     const completed = results.reduce((sum, r) => sum + r.games, 0);
     const eliminated = results.reduce((sum, r) => sum + r.eliminationWins, 0);
     console.log('驗證 ' + n + ' 個陣容，完賽 ' + completed + ' 局');
+    if (pool.rulesVersion >= 115) {
+        const originals = new Map(pool.openings.map(r => [r.seed, r]));
+        for (const rate of openingBands) {
+            const rows = results.filter(r => openingBand(originals.get(r.seed)) === rate);
+            if (!rows.length) continue;
+            const wins = rows.reduce((sum, r) => {
+                const original = originals.get(r.seed);
+                return sum + (rate === 50 || 2 * original.redWins > original.games ? r.redWins : r.games - r.redWins);
+            }, 0);
+            const total = rows.reduce((sum, r) => sum + r.games, 0);
+            console.log(rate + '% 池 ' + rows.length + ' 組，' + (rate === 50 ? '紅方' : '原優勢方') +
+                '獨立驗證勝率 ' + (100 * wins / total).toFixed(2) + '%');
+        }
+    }
     console.log('小馬哥與黑玫瑰同隊 ' + results.filter(hasMaRosePair).length + '/' + n +
         '，全池以對方全員出局獲勝 ' + eliminated + '/' + completed + ' (' + (100 * eliminated / completed).toFixed(2) + '%)');
     console.log('紅方勝率平均 ' + (mean * 100).toFixed(2) + '%，標準差 ' + points(variance) +
@@ -161,20 +198,26 @@ async function main() {
     const sourceHash = openingSourceHash();
     let count, games, tolerance, firstSeed, version, workers, poolVersion;
     if (verify) [games, version, workers, poolVersion] = args;
-    else [count = ensure || check ? 1000 : undefined, games = 100, tolerance = 5, firstSeed = 100000, version, workers] = args;
+    else [count = ensure || check ? 1000 : undefined, games = 100, tolerance, firstSeed = 100000, version, workers] = args;
     version ??= currentRulesVersion;
     poolVersion ??= version;
+    const tiered = !verify && version >= 115;
+    tolerance ??= tiered ? openingTolerance : 5;
+    const perBand = tiered ? count : null;
+    if (tiered) count *= openingBands.length;
     const cpus = os.availableParallelism?.() ?? os.cpus().length;
     workers ??= ensure ? Math.max(1, Math.floor(cpus / 2)) : cpus;
     if (args.length > (verify ? 4 : 6) || !Number.isSafeInteger(version) || version < 15 || version > currentRulesVersion ||
         !Number.isSafeInteger(poolVersion) || poolVersion < 15 || poolVersion > currentRulesVersion ||
-        !Number.isSafeInteger(workers) || workers < 1 || (!verify && (!Number.isSafeInteger(count) || count < 1 ||
+        !Number.isSafeInteger(workers) || workers < 1 || (tiered && (!Number.isSafeInteger(perBand) || tolerance !== openingTolerance)) ||
+        (!verify && (!Number.isSafeInteger(count) || count < 1 ||
             !Number.isSafeInteger(firstSeed) || firstSeed < 0 || firstSeed + count > 2 ** 32 || !(tolerance >= 0 && tolerance <= 50)))) {
         throw Error('Usage: node tests/fengsheng-opening-pool.cjs count [games] [tolerance] [firstSeed] [version] [workers]\n' +
             '       node tests/fengsheng-opening-pool.cjs --verify [games] [version] [workers] [poolVersion]\n' +
             '       node tests/fengsheng-opening-pool.cjs --ensure | --check');
     }
     const file = poolFile(poolVersion);
+    const trials = tiered ? 2 * games : games;
     if (ensure || check) {
         let existing;
         if (fs.existsSync(file)) {
@@ -182,11 +225,11 @@ async function main() {
             catch (error) { console.warn('讀取開局池失敗', error.message); }
         }
         if (existing?.rulesVersion === version && existing.sourceHash === sourceHash &&
-            existing.openings?.length >= count && existing.gamesPerOpening >= games && existing.tolerance <= tolerance &&
+            existing.openings?.length >= count && existing.gamesPerOpening >= trials && existing.tolerance <= tolerance &&
+            (!tiered || (existing.perBand === perBand && existing.screenGames >= games &&
+                Object.values(countBands(existing.openings)).every(n => n === perBand))) &&
             new Set(existing.openings.map(row => row.seed)).size === existing.openings.length &&
-            existing.openings.every(r => !hasMaRosePair(r) && r.games * 10 >= existing.gamesPerOpening * 9 &&
-                (version < 94 || withinHandLimits(r, existing.gamesPerOpening)) &&
-                Math.abs(100 * r.redWins - 50 * r.games) <= tolerance * r.games)) {
+            existing.openings.every(r => qualifies(r, version, existing.gamesPerOpening, tolerance))) {
             console.log('風聲 v' + version + ' 開局池已符合目前規則與 BOT，' + existing.openings.length + ' 個陣容');
             return;
         }
@@ -202,14 +245,15 @@ async function main() {
         games ??= pool.gamesPerOpening;
     }
     // Below ten trials all games must finish, so an odd sample cannot split exactly 50/50.
-    if (!Number.isSafeInteger(games) || games < 1 || games > 2 ** 31 ||
+    if (!Number.isSafeInteger(games) || games < 1 || games > 2 ** (tiered ? 30 : 31) ||
+        (tiered && openingBands.some(rate => Math.abs(Math.round(rate * trials / 100) * 100 - rate * trials) > tolerance * trials)) ||
         (!verify && games < 10 && games % 2 && tolerance * games < 50)) throw Error('Invalid or infeasible sample size');
     // Dashboard runs checkpoint a contiguous prefix of seeds. A faster worker
     // can finish first, but it must never make a slower candidate disappear.
     const folder = ensure && process.env.FENGSHENG_POOL_DIR;
     const checkpoint = folder && path.join(folder, 'progress.json');
     const pause = folder && path.join(folder, 'pause');
-    const settings = { version, sourceHash, goal: count, games, tolerance, firstSeed };
+    const settings = { version, sourceHash, goal: count, games, tolerance, firstSeed, ...(tiered ? { perBand } : {}) };
     let previous;
     if (checkpoint && fs.existsSync(checkpoint)) {
         previous = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
@@ -217,10 +261,13 @@ async function main() {
         else if (!Object.entries(settings).every(([key, value]) => previous[key] === value) ||
             !Number.isSafeInteger(previous.tested) || previous.tested < 0 ||
             !Array.isArray(previous.rows) || previous.rows.length !== previous.completed ||
-            previous.rows.some((row, i) => row.seed < firstSeed || row.seed >= firstSeed + previous.tested ||
+            previous.rows.some((row, i) => !qualifies(row, version, trials, tolerance) ||
+                !Number.isInteger(row.seed) || row.seed < firstSeed || row.seed >= firstSeed + previous.tested ||
                 (i && row.seed <= previous.rows[i - 1].seed))) throw Error('無法核對開局池進度');
     }
     const results = previous?.rows ?? [];
+    const bands = tiered ? countBands(results) : undefined;
+    if (tiered && Object.values(bands).some(n => n > perBand)) throw Error('開局池分組進度超過目標');
     let next = previous?.tested ?? 0, tested = next;
     const finished = new Map();
     const start = performance.now();
@@ -230,7 +277,7 @@ async function main() {
         if (!checkpoint) return;
         const now = performance.now();
         if (state === 'running' && now - lastWrite < 5000) return;
-        const snapshot = { ...settings, state, tested, completed: results.length,
+        const snapshot = { ...settings, state, tested, completed: results.length, bands,
             workers: state === 'running' ? concurrency : 0, updatedAt: new Date().toISOString(),
             elapsedMs: (previous?.elapsedMs ?? 0) + Math.round(now - start), rows: results };
         const temp = checkpoint + '.' + process.pid + '.tmp';
@@ -239,7 +286,7 @@ async function main() {
         lastWrite = now;
     }
     save('running');
-    console.log('v' + version + '，每個陣容 ' + games + ' 局，' + concurrency + ' workers');
+    console.log('v' + version + '，每個陣容 ' + (tiered ? games + ' 局初篩，再驗證 ' : '') + games + ' 局，' + concurrency + ' workers');
     async function runWorker() {
         const worker = new Worker(__filename, { workerData: { games, version, verify, tolerance } });
         try {
@@ -257,23 +304,25 @@ async function main() {
                     if (!r || r.firstSeat !== original.firstSeat || r.roles.some((role, i) => role !== original.roles[i] ||
                         r.heroes[i] !== original.heroes[i])) throw Error('Opening changed at seed ' + seed);
                     if (!r.games) throw Error('No games completed at seed ' + seed);
-                }
-                const accepted = verify || (r && r.games * 10 >= games * 9 &&
-                    Math.abs(100 * r.redWins - 50 * r.games) <= tolerance * r.games);
-                if (checkpoint) {
-                    finished.set(seed, accepted ? r : null);
-                    while (finished.has(firstSeed + tested) && results.length < count) {
-                        const candidate = finished.get(firstSeed + tested);
-                        finished.delete(firstSeed + tested);
-                        tested++;
-                        if (candidate) results.push(candidate);
-                    }
-                    save('running');
+                    results.push(r);
                     continue;
                 }
-                if (!accepted) continue;
-                results.push(r);
-                if (results.length <= count && results.length % 20 === 0) console.log(results.length + ' / ' + count);
+                // Admit the same prefix regardless of worker order, pause, or CPU count.
+                finished.set(seed, qualifies(r, version, trials, tolerance) ? r : null);
+                while (finished.has(firstSeed + tested) && results.length < count) {
+                    const candidate = finished.get(firstSeed + tested);
+                    finished.delete(firstSeed + tested);
+                    tested++;
+                    if (!candidate) continue;
+                    if (tiered) {
+                        const band = openingBand(candidate);
+                        if (bands[band] >= perBand) continue;
+                        bands[band]++;
+                    }
+                    results.push(candidate);
+                    if (results.length % 20 === 0) console.log(results.length + ' / ' + count);
+                }
+                save('running');
             }
         } finally {
             await worker.terminate();
@@ -289,18 +338,19 @@ async function main() {
     // Finish all in-flight seeds, then use exactly the prefix through the Nth success.
     results.sort((a, b) => a.seed - b.seed);
     if (verify) {
-        reportVerification(results, games);
+        reportVerification(results, games, pool);
     } else {
         const openings = results.slice(0, count);
         const attempts = openings.at(-1).seed - firstSeed + 1;
         const rate = count + '/' + attempts + ' (' + (100 * count / attempts).toFixed(2) + '%)';
-        const cmd = [count, games, tolerance, firstSeed, version, workers].join(' ');
+        const cmd = [perBand ?? count, games, tolerance, firstSeed, version, workers].join(' ');
+        const metadata = tiered ? ' perBand: ' + perBand + ', screenGames: ' + games + ',' : '';
         if (openingSourceHash() !== sourceHash) throw Error('模擬期間規則或 BOT 有變動，保留原池');
         const temporary = file + '.' + process.pid + '.tmp';
         fs.writeFileSync(temporary, `// Generated by node tests/fengsheng-opening-pool.cjs ${cmd}. Accepted: ${rate}
 (() => {
     'use strict';
-    const pool = { rulesVersion: ${version}, gamesPerOpening: ${games}, tolerance: ${tolerance},
+    const pool = { rulesVersion: ${version}, gamesPerOpening: ${trials}, tolerance: ${tolerance},${metadata}
         sourceHash: '${sourceHash}', openings: [
         ${openings.map(r => JSON.stringify(r)).join(',\n        ')}
     ] };
