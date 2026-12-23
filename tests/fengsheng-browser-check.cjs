@@ -776,18 +776,20 @@ async function checkEndTurnDiscard(page) {
     assert.equal(await page.evaluate(() => game.match.turnNo), 2);
 }
 
-async function checkRoundLimit(page) {
-    await page.evaluate(() => {
-        window.startSoloFixture(120, 133);
+async function checkRoundLimit(page, version) {
+    await page.evaluate(v => {
+        window.startSoloFixture(v, 133);
         const g = game.match;
         g.move(0, { hero: '老鬼' });
         while (!g.winner && g.prompt && g.actions.length < 1000) g.move(g.prompt.seat, g.bot());
         game.clearPlayback();
         game.refresh(g.view(0), true);
-    });
+    }, version);
     await page.waitForSelector('#scoreDialog[open]');
     assert.equal(await page.$eval('#scores .score-banner strong', el => el.textContent), '平手');
-    assert.match(await page.$eval('#scores .score-banner p', el => el.textContent), /個人最高己方色 2 比 2.*全隊己方色 3 比 3.*全隊紅藍合計 5 比 5.*平手/);
+    assert.match(await page.$eval('#scores .score-banner p', el => el.textContent), version >= 122 ?
+        /個人最高己方色 2 比 2.*陣亡人數（少者勝） 2 比 2.*全隊己方色 3 比 3.*平手/ :
+        /個人最高己方色 2 比 2.*全隊己方色 3 比 3.*全隊紅藍合計 5 比 5.*平手/);
     assert.match(await page.$eval('#statusLine', el => el.textContent), /平手$/);
     assert.match(await page.$eval('#round', el => el.textContent), /第 6\/6 輪/);
     await page.evaluate(() => document.getElementById('scoreDialog').close());
@@ -3254,7 +3256,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#handLimitRule', el => el.textContent), /回合中.*24 張.*回合結束.*8 張/);
         assert.match(await b.$eval('#endDiscardRules', el => el.textContent), /當回合玩家起依座次檢查全場.*再多棄/);
         assert.match(await b.$eval('#winRules', el => el.textContent), /開局每人發三張.*打醬油.*固定摸三張/);
-        assert.match(await b.$eval('#winRules', el => el.textContent), /第 6 輪結束.*個人最多.*全隊己方色.*全隊紅藍.*平手.*陣亡隊員.*黑情報與打醬油的情報不計/);
+        assert.match(await b.$eval('#winRules', el => el.textContent), /第 6 輪結束.*個人持有.*最高張數.*陣亡人數，少者勝.*全隊己方色.*平手.*陣亡隊員的情報仍計入.*打醬油不列入/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /潛伏補給、盤查潛伏.*軍情補給、盤查軍情.*自選棄一張.*沒有反應.*隔牆有耳.*每次.*重鑄.*不限次數.*不觸發任何技能/);
@@ -3538,7 +3540,8 @@ async function checkCardFaces(frame, regularColumns) {
         await checkBurnRescue(b);
         await checkBurnRescue(b, true);
         await checkResponseOrder(b);
-        await checkRoundLimit(b);
+        await checkRoundLimit(b, 120);
+        await checkRoundLimit(b, 122);
         console.log('Solo eight-seat mobile layout, hidden identities and intel transmission verified');
 
         // 3. Eight-seat room (2 humans + 6 BOTs) with hidden identities and free character choice

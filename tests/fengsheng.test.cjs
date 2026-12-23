@@ -19781,3 +19781,270 @@ test('v120 draws are completed games and never count as blue wins in opening poo
     assert.equal(openingBand({ redWins: 50, draws: 51, games: 100 }), null);
     assert.equal(openingBand({ redWins: 50, draws: -1, games: 100 }), null);
 });
+
+function endgameTable(version = 121, hero = '情報處長', round = 6) {
+    const g = supportTable(version, ...new Set([hero, '六姐', '老金', '譯電員', '禮服蒙面人', '刀鋒', '老鬼', '職業殺手', '致命香水']));
+    for (const p of g.players) p.ai = true;
+    g.firstSeat = 1;
+    g.roundNo = round;
+    g.turnNo = round * 8;
+    g.pile = [66, 21, 24, 17, 19, 62, 36, 22, 18, 39, 29, 25];
+    return g;
+}
+
+function endgameDirect(g, sender, holder, cardId, visible = true) {
+    g.turn = sender;
+    g.firstSeat = (sender + 1) % 8;
+    g.phase = '爭奪';
+    g.transit = { sender, holder, intended: holder, directTarget: holder, cardId, faceUp: visible, delivery: '直達',
+        dir: 1, knownTo: [sender], forced: false, visited: new Set() };
+}
+
+test('v121 counts down only live turns from the original first seat, with no early or independent score bonus', () => {
+    const swings = [];
+    for (const round of [4, 5, 6]) {
+        const g = endgameTable(121, '老鬼', round);
+        const [p, friend, , , soy] = g.players;
+        g.firstSeat = 0;
+        swings.push(g.roundScoreChange(p, friend, '紅'));
+        assert.equal(g.roundScoreChange(soy, p, '藍'), 0);
+        assert.equal(g.roundScoreChange(p, soy, '紅'), 0);
+        assert.equal(g.roundScoreChange(p, friend, '黑'), 0);
+    }
+    assert.ok(swings[0] === 0 && swings[1] > 0 && swings[2] > swings[1]);
+    const g = endgameTable();
+    g.firstSeat = 2;
+    assert.ok(g.endgameWeight(g.players[0]) < 1);
+    g.players[1].alive = g.players[2].alive = false;
+    assert.equal(g.endgameWeight(g.players[0]), 1);
+});
+
+test('v121 scores the first differing tier, including dead seats and the other color, from either camp', () => {
+    const g = endgameTable(), [red, friend, blue, other] = g.players;
+    friend.intel = [0];
+    blue.intel = [3];
+    other.intel = [4, 1, 2];
+    other.alive = false;
+    // A second on the same red seat wins outright. Spreading it only ties
+    // the second comparison, and the fallen blue player's reds still count.
+    assert.ok(g.roundScoreChange(red, friend, '紅') > 0);
+    assert.ok(g.roundScoreChange(blue, friend, '紅') < 0);
+    assert.equal(g.roundScoreChange(red, red, '紅'), 0);
+    assert.equal(g.roundScoreChange(red, red, '藍'), 0);
+    const h = endgameTable();
+    h.players[1].intel = [0];
+    h.players[2].intel = [3, 1];
+    assert.ok(h.roundScoreChange(h.players[0], h.players[0], '紅') > h.roundScoreChange(h.players[0], h.players[0], '藍'));
+    assert.ok(h.roundScoreChange(h.players[0], h.players[0], '藍') > 0);
+});
+
+test('v121 the last send and receipt can prefer an off-color true intel over black or a return to an independent', () => {
+    for (const v of [120, 121]) {
+        const g = endgameTable(v, '刀鋒'), [p, , enemy] = g.players;
+        p.hand = [3, 6];
+        enemy.intel = [1];
+        g.prompt = { seat: 0, options: g.buildPlayOptions(p) };
+        assert.equal(g.bot().key, v === 121 ? 'send/3' : 'send/6');
+        const h = endgameTable(v);
+        endgameDirect(h, 4, 0, 3);
+        beginEffect(h, h.holderDecide(h.players[0], h.players[4]));
+        assert.equal(h.bot().key, v === 121 ? 'accept' : 'reject');
+    }
+});
+
+test('v121 uses swaps, intercepts and lures for a score swing and leaves an already winning delivery alone', () => {
+    for (const v of [120, 121]) {
+        const g = endgameTable(v), [p, a, b] = g.players;
+        a.intel = [0];
+        b.intel = [4, 1];
+        p.hand = [46];
+        endgameDirect(g, 3, 1, 3);
+        assert.equal(responsePick(g, p), v === 121 ? 'swap/46' : 'pass');
+        const h = endgameTable(v);
+        endgameDirect(h, 1, 2, 1);
+        for (const [id, move] of [[12, 'lure/12/2'], [26, 'intercept/26'], [56, 'swap/56']]) {
+            h.players[0].hand = [id];
+            assert.equal(responsePick(h, h.players[0]), v === 121 ? move : 'pass');
+        }
+        const k = endgameTable(v);
+        endgameDirect(k, 3, 1, 1);
+        k.players[0].hand = [56, 26];
+        k.players[1].intel = [0, 2];
+        assert.equal(responsePick(k, k.players[0]), 'pass');
+    }
+});
+
+test('v121 can concentrate a known color after an allied intercept only if that changes the comparison', () => {
+    for (const v of [120, 121]) {
+        const g = endgameTable(v), [p, , b, other] = g.players;
+        p.intel = [0];
+        b.intel = [3];
+        other.intel = [4, 12, 13];
+        p.hand = [26];
+        endgameDirect(g, 3, 1, 1);
+        g.transit.intercepted = true;
+        g.transit.interferenceSeats = [1];
+        assert.equal(responsePick(g, p), v === 121 ? 'intercept/26' : 'pass');
+    }
+});
+
+test('v121 takes the immediate third on a swap and never trades it for an end-of-round lead', () => {
+    for (const holder of [0, 1]) {
+        const g = endgameTable();
+        g.players[holder].intel = [0, 2];
+        g.players[2].intel = [3, 4];
+        g.players[0].hand = [46, 56];
+        endgameDirect(g, 3, holder, 6);
+        assert.equal(responsePick(g, g.players[0]), 'swap/46');
+        g.transit.cardId = 1;
+        assert.equal(responsePick(g, g.players[0]), 'pass');
+    }
+});
+
+test('v121 貝雷帽, 閃靈 and 老鬼 can swing a tied third comparison without creating a three-card win', () => {
+    for (const v of [120, 121]) {
+        const s = endgameTable(v, '閃靈'), [flash, , rival] = s.players;
+        rival.intel = [0];
+        const receipt = { recipient: rival, card: s.cards[0] };
+        for (const pending of [undefined, receipt]) assert.equal(s.sniperOption(flash, pending).score > 0, v === 121);
+        const t = endgameTable(v, '貝雷帽');
+        t.players[2].intel = [0];
+        assert.equal(t.tableIntelTheftValue(t.players[0], t.players[2], '紅') > 0, v === 121);
+        const g = endgameTable(v, '老鬼'), [ghost, , blue] = g.players;
+        blue.intel = [0];
+        ghost.hand = [3, 4, 5];
+        g.prompt = { seat: 0, options: g.buildPlayOptions(ghost) };
+        assert.equal(g.bot().key === 'skill/鬼手', v === 121);
+    }
+});
+
+test('v121 compares joint possibilities without learning a hidden faction, card or hand', () => {
+    const evaluate = flip => {
+        const g = endgameTable(), [p, a, b] = g.players;
+        g.publicClues[1].confirmed = g.publicClues[2].confirmed = null;
+        if (flip) [a.role, b.role] = [b.role, a.role];
+        a.hand = flip ? [51, 52] : [6, 7];
+        p.hand = [26, 56];
+        endgameDirect(g, 3, 1, flip ? 5 : 0, false);
+        const change = role => g.roundScoreChange(p, a, '紅', 1, role);
+        assert.equal(change(), 0);
+        assert.ok(change('潛伏戰線') > 0 && change('軍情處') < 0);
+        const pick = responsePick(g, p);
+        return [pick, g.prompt.options.map(o => o.score)];
+    };
+    assert.deepEqual(evaluate(false), evaluate(true));
+});
+
+test('v121 真偽莫辨 compares joint color draws without consuming or reading the pile', () => {
+    const g = endgameTable(), [p, ally, enemy] = g.players;
+    ally.intel = [0];
+    enemy.intel = [3];
+    const before = g.players.map(q => q.intel.slice()), rng = g.rng;
+    const red = Array(8).fill({ color: '紅' }), blue = Array(8).fill({ color: '藍' });
+    assert.ok(g.zhenweiRoundValue(p, red) > 0);
+    assert.ok(g.zhenweiRoundValue(p, blue) < 0);
+    const mixed = red.slice(0, 4).concat(blue.slice(0, 4));
+    const value = g.zhenweiRoundValue(p, mixed);
+    g.pile.reverse();
+    assert.equal(g.zhenweiRoundValue(p, mixed), value);
+    assert.deepEqual(g.players.map(q => q.intel), before);
+    assert.equal(g.rng, rng);
+});
+
+test('v121 records and replays a full sixth round with the same private decisions and public result', () => {
+    const seats = botSeats(8);
+    const { seed, opening } = require('./fengsheng-benchmark.cjs').trial(100);
+    const g = new Match(seats, seed, 121, opening);
+    while (g.prompt && !g.winner && g.actions.length < 2000) assert.ok(g.move(g.prompt.seat, g.bot()));
+    assert.ok(g.winner);
+    assert.equal(g.roundNo, 6);
+    assert.deepEqual(Match.replay(g.record()).events, g.events);
+});
+
+test('v122 ranks personal best, fewer deaths, then total own color, counting fallen players and excluding independents', () => {
+    function settle(intel, dead, version = 122) {
+        const g = endgameTable(version);
+        for (const [i, cards] of Object.entries(intel)) g.players[i].intel = cards;
+        for (const i of dead) g.players[i].alive = false;
+        beginEffect(g, g.run());
+        assert.equal(g.events.at(-1).roundLimit, true);
+        return g;
+    }
+    // Even a fallen teammate's pair beats three singles and a healthier lineup.
+    const best = settle({ 0: [0, 1], 2: [3], 3: [4], 6: [5] }, [0]);
+    assert.equal(best.winner, '潛伏戰線');
+    assert.doesNotMatch(best.winReason, /陣亡人數/);
+
+    const hands = { 0: [0], 1: [1], 2: [3], 5: [2] };
+    const fewerDeaths = settle(hands, [5]);
+    assert.equal(fewerDeaths.winner, '軍情處');
+    assert.match(fewerDeaths.winReason, /個人最高己方色 1 比 1.*陣亡人數（少者勝） 1 比 0/);
+    assert.doesNotMatch(fewerDeaths.winReason, /全隊己方色/);
+    assert.equal(settle(hands, [5], 121).winner, '潛伏戰線');
+    assert.equal(settle({ 0: [0], 2: [3], 3: [4] }, [6]).winner, '潛伏戰線');
+
+    const totals = settle({ 0: [0], 1: [1], 2: [3, 12, 13] }, [1, 3, 4]);
+    assert.equal(totals.winner, '潛伏戰線');
+    assert.match(totals.winReason, /陣亡人數（少者勝） 1 比 1.*全隊己方色 2 比 1/);
+    const tie = settle({ 0: [0, 4, 5], 2: [3, 6, 7], 4: [1, 2, 12] }, [4, 7]);
+    assert.equal(tie.winner, '平手');
+    assert.match(tie.winReason, /陣亡人數（少者勝） 0 比 0.*全隊己方色 1 比 1.*平手/);
+    assert.doesNotMatch(tie.winReason, /紅藍合計/);
+});
+
+test('v122 predicts a second-tier swing only for a lethal black, including rescue and 真偽莫辨', () => {
+    for (const v of [121, 122]) {
+        const g = endgameTable(v, '閃靈');
+        const [flash, ally, enemy, another, soy] = g.players;
+        ally.intel = [6, 7];
+        enemy.intel = [8, 9];
+        another.intel = [10];
+        soy.intel = [16, 17];
+        flash.intel = [24, 25];
+        assert.equal(g.roundScoreChange(flash, enemy, '黑') > 0, v === 122);
+        assert.equal(g.roundScoreChange(flash, ally, '黑') < 0, v === 122);
+        assert.equal(g.roundScoreChange(flash, another, '黑'), 0);
+        assert.equal(g.roundScoreChange(flash, soy, '黑'), 0);
+        assert.equal(g.roundScoreChange(flash, flash, '黑'), 0);
+        assert.equal(g.roundScoreChange(flash, flash, '藍') > 0, v === 121);
+        assert.equal(g.blackReceiptValue(flash, enemy, flash) > 200, v === 122);
+        assert.equal(g.sniperRescueValue(flash, ally) > 200, v === 122);
+        const z = endgameTable(v);
+        z.players[2].intel = [6, 7];
+        assert.equal(z.zhenweiRoundValue(z.players[0], Array(8).fill({ color: '黑' })) > 0, v === 122);
+    }
+});
+
+test('v122 a weaker personal maximum cannot be offset by a kill or a larger team total', () => {
+    const g = endgameTable(122);
+    const [red, ally, blue, other] = g.players;
+    red.intel = [0];
+    ally.intel = [1];
+    blue.intel = [3, 4];
+    other.intel = [6, 7];
+    assert.equal(g.roundScoreChange(red, other, '黑'), 0);
+    assert.equal(g.roundScoreChange(red, g.players[5], '紅'), 0);
+    assert.ok(g.roundScoreChange(red, ally, '紅') > 0);
+});
+
+test('v122 sixth-round replays preserve the deciding tier and positive death totals', () => {
+    for (const [seed, winner, text] of [
+        [5, '軍情處', /陣亡人數（少者勝） 2 比 1。軍情處/],
+        [7, '軍情處', /陣亡人數（少者勝） 1 比 1，全隊己方色 3 比 4/],
+        [133, '平手', /全隊己方色 3 比 3。三項相同/]
+    ]) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, seed, 122, null);
+        assert.ok(g.move(0, { hero: '老鬼' }));
+        while (g.prompt && !g.winner && g.actions.length < 2000) assert.ok(g.move(g.prompt.seat, g.bot()));
+        assert.equal(g.winner, winner);
+        assert.match(g.winReason, text);
+        const record = g.record();
+        const before = Match.replay({ ...record, actions: record.actions.slice(0, -1) });
+        assert.ok(!before.winner && before.prompt);
+        const last = record.actions.at(-1);
+        assert.ok(before.move(last.seat, last));
+        assert.deepEqual(before.record(), record);
+    }
+});
