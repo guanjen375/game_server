@@ -1809,7 +1809,8 @@ button.prediction-status {
     .seat { grid-template-columns: minmax(0,1fr); }
     .seat-avatar, .stealth-pill:not(.skill-spent):not(.skill-uses), .intel-pill span { display: none; }
     .perfume-status { gap: 0 3px; font-size: 10px; }
-    .perfume-status > span > span:first-child { display: none; }
+    .energy-status { font-size: 10px; font-variant-numeric: tabular-nums; }
+    .perfume-status > span > span:first-child, .energy-status > span > span { display: none; }
     .seat-main { gap: 1px; padding: 2px 3px; }
     .seat-title { gap: 1px 3px; }
     .seat-title strong { font-size: 14px; }
@@ -1828,6 +1829,8 @@ button.prediction-status {
     .phase-strip > span { padding-inline: 2px; }
 }
 @media (max-width: 670px) and (max-height: 740px) and (orientation: portrait) {
+    .seat-top { column-gap: 3px; }
+    .energy-status > span { display: none; }
     .seat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 671px) and (max-width: 1050px) {
@@ -1984,6 +1987,8 @@ button.prediction-status {
     .eight-seats .tight-table.compact-choices .seat-top .identity { grid-area: role; padding-inline: 2px; }
     .eight-seats .tight-table.compact-choices .seat-top .camp-button { padding-right: 10px; }
     .eight-seats .tight-table.compact-choices .stealth-pill { grid-column: 1 / -1; }
+    .energy-status > span { display: none; }
+    .eight-seats .tight-table.compact-choices .energy-status.beside-name { grid-area: name; place-self: center start; margin-left: 43px; }
     .eight-seats .tight-table.compact-choices .seat-top :is(.identity, .stealth-pill) { line-height: 1.15; padding-block: 0; }
     .tight-table.compact-choices .seat.target .seat-status { padding-block: 0; font-size: 12px; line-height: 1.2; }
     .compact-hand.compact-choices .hand .fs-card-foot { display: none; }

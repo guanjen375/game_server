@@ -202,12 +202,40 @@
             千面人: factionWinRate(179, 360)
         }
     };
+    // v123 classic heroes over the 40,000 fixed deals of fengsheng-benchmark.cjs. The four human-only
+    // heroes use one pick per table: fengsheng-draft-sim.cjs 3840 500000 123 6000 human-only.
+    const v123DraftProfile = {
+        ...v97DraftProfile, rulesVersion: 123, strengthMeasuredVersion: 123,
+        strength: {
+            刀鋒: factionWinRate(7361, 15316),
+            致命香水: factionWinRate(7078, 15072),
+            閃靈: factionWinRate(7421, 15106),
+            譯電員: factionWinRate(7200, 15179),
+            小馬哥: factionWinRate(6432, 13733),
+            貝雷帽: factionWinRate(7792, 15199),
+            怪盜九九: factionWinRate(6986, 15207),
+            老槍: factionWinRate(7769, 15369),
+            六姐: factionWinRate(7991, 15094),
+            職業殺手: factionWinRate(8064, 15323),
+            情報處長: factionWinRate(7212, 14973),
+            黑玫瑰: factionWinRate(7278, 13630),
+            老金: factionWinRate(6986, 15066),
+            禮服蒙面人: factionWinRate(7012, 15179),
+            老鬼: factionWinRate(7958, 15264),
+            大美女: factionWinRate(6979, 15290),
+            攝影師: factionWinRate(242, 960),
+            偽造師: factionWinRate(478, 960),
+            線報員: factionWinRate(300, 960),
+            千面人: factionWinRate(503, 960)
+        }
+    };
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
-        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
+        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion })),
+        v123DraftProfile];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -731,6 +759,9 @@
         怪盜九九: '面前紅藍情報合計至少 4 張。'
     };
 
+    // From v123 every independent has the same goal. Any mix of red and blue counts.
+    const soyIntelGoal = 5;
+    const roseEnergyCost = 8;
     const usesMixedIntelMission = (hero, version) =>
         version >= 84 && ['老槍', '譯電員', '情報處長'].includes(hero);
 
@@ -738,6 +769,7 @@
     function missionForHero(hero, version) {
         if (version < 3) return secretMissions[hero];
         if (version >= 82 && canDraftHero(byName[hero], { ai: true, role: '打醬油' }, version)) {
+            if (version >= 123) return '面前紅、藍情報合計至少 ' + soyIntelGoal + ' 張。';
             if (usesMixedIntelMission(hero, version)) return '面前紅藍情報合計至少 3 張，兩色各至少 1 張。';
             if (version >= 84 && hero === '老鬼')
                 return '陣亡時手牌中紅藍情報合計至少 3 張，兩色各至少 1 張，或存活且面前紅藍情報合計至少 4 張。';
@@ -1172,7 +1204,8 @@
         速譯: '情報傳到你面前或在你面前被【調包】時，私下查看牌面。每回合首次查看時，指定手牌至少兩張的其他角色，隨機抽取他的一張手牌。'
     };
     const v95PerfumeDraws = Object.freeze({ ...perfumeDraws, interference: Object.freeze([4, 3]) });
-    const perfumeDrawsForVersion = (version = Infinity) => version >= 95 ? v95PerfumeDraws : perfumeDraws;
+    const v123PerfumeDraws = Object.freeze({ ...perfumeDraws, interference: Object.freeze([5, 4]) });
+    const perfumeDrawsForVersion = (version = Infinity) => version >= 123 ? v123PerfumeDraws : version >= 95 ? v95PerfumeDraws : perfumeDraws;
     const advancedPlacementRule = '這種情報要用一次【愛情】或兩次【狙擊】才能燒毀。';
     const advancedAutoBurn = autoBurn + advancedBlack + '每兩次摸牌前才燒毀一張。';
     const v95Skills = {
@@ -1264,9 +1297,24 @@
         血染玫瑰: v110Skills.血染玫瑰.replace(perfumeBurnRule, v116AdvancedRemoval),
         餘香: '當你陣亡時，可燒毀任一存活角色面前的一張情報。不能燒毀' + advancedBlack + '。'
     };
-    const skills = {
+    const v117Skills = {
         ...v116Skills,
         鬼手: '每局限一次。自己的佈局階段，可將一張手牌直接放入一名其他存活角色的情報區。閃靈可在結算時發動【狙擊】。'
+    };
+    const skills = {
+        ...v117Skills,
+        血染玫瑰: '每有一名角色開始回合（含自己），就累積 1 點能量。自己回合開始時，可用 ' + roseEnergyCost + ' 點能量在自己或他人的情報區新增一張' + advancedBlack +
+            '。每回合限一次，剩下的能量保留。不消耗手牌，也不額外摸牌。收黑技能照常發動。' + v116AdvancedRemoval,
+        速譯: v117Skills.速譯.replace('每回合首次查看時，指定手牌至少兩張的其他角色，隨機抽取他的一張手牌。',
+            '每回合前兩次查看時，都指定一名手牌至少兩張的其他角色，隨機抽取他的一張手牌。'),
+        愛情: '佈局時可替自己或他人燒毀一張黑情報（含進階），也可選三張手牌交給一名能收下三張的其他存活角色，再自己摸三張牌。兩種效果每回合各限一次。',
+        英雄: v117Skills.英雄.replace('可自己摸三張牌，或指定一名其他存活角色摸六張牌', '可自己摸三張牌，並可指定一名其他存活角色摸六張牌'),
+        妙手: v117Skills.妙手.replace('隨機抽取他的一張手牌', '隨機抽取他的兩張手牌'),
+        合謀: v117Skills.合謀.replace('每回合最多三次', '每回合最多四次'),
+        調度: v117Skills.調度.replace('每回合一次', '每回合最多兩次'),
+        拷問: v117Skills.拷問.replace('至多兩張手牌', '至多三張手牌'),
+        攻守兼備: v117Skills.攻守兼備.replace('第一次摸 4 張，第二次摸 3 張',
+            '第一次摸 ' + v123PerfumeDraws.interference[0] + ' 張，第二次摸 ' + v123PerfumeDraws.interference[1] + ' 張')
     };
     const handLimit = 24, endTurnHandLimit = 8;
     const roundLimit = 6;
@@ -1312,8 +1360,10 @@
 
     const exported = {
         draftBalanceForVersion, maRoseTeam, hasMaRosePair,
-        missionForHero, usesMixedIntelMission,
+        missionForHero, usesMixedIntelMission, soyIntelGoal, roseEnergyCost,
         soyMissionRule: '兩名打醬油 BOT 彼此不相認，各自執行角色的機密任務。達成後不公布，牌局繼續，改為阻止紅藍雙方集滿第三張情報。只有紅、藍方能獲勝。',
+        soySharedMissionRule: '兩名打醬油 BOT 彼此不相認，任務都是讓自己面前的紅、藍情報合計至少 ' + soyIntelGoal +
+            ' 張。達成後不公布，牌局繼續，改為阻止紅藍雙方集滿第三張情報。只有紅、藍方能獲勝。',
         soyTeamRule: '兩名打醬油 BOT 同隊，開局各自只知道自己的身分。每人以自己面前紅、藍情報各 5 張且黑情報少於 3 張為目標。達標後牌局繼續，只有紅、藍方能獲勝。',
         handLimit, endTurnHandLimit, handLimitForVersion, handLimitLabel, roundLimit, soyTurnDraw,
         perfumeDraws, perfumeDrawsForVersion, perfumeTurnDraw,
@@ -1369,7 +1419,7 @@
             version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : version < 97 ? v96Skills : version < 98 ? v97Skills :
             version < 99 ? v98Skills : version < 101 ? v99Skills : version === 101 ? v101Skills : version === 102 ? v102Skills :
             version < 107 ? v103Skills : version === 107 ? v107Skills : version === 108 ? v108Skills : version === 109 ? v109Skills :
-            version < 116 ? v110Skills : version < 117 ? v116Skills : skills,
+            version < 116 ? v110Skills : version < 117 ? v116Skills : version < 123 ? v117Skills : skills,
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],
