@@ -19599,3 +19599,49 @@ test('v118 discount temporary surplus, keep faction and black swaps when discard
     while (p.hand.length > 8) choose(g, p, g.bot().key);
     assert.ok(p.hand.includes(46) && p.hand.includes(56));
 });
+
+test('v119 faction BOTs require 80% enemy plus independent for both the second and third black', () => {
+    for (const red of [true, false]) for (const lethal of [false, true]) {
+        for (const [ally, rival, expected] of [[0.2001, 0.55, 'pass'], [0.20, 0.55, 'skill/擊殺'],
+            [0.1, 0.9, 'skill/擊殺'], [0.1, 0.05, 'pass']]) {
+            const pair = red ? ['職業殺手', '六姐'] : ['六姐', '職業殺手'];
+            const g = balanceTable(119, '老鬼', ...pair, '老槍');
+            const killer = g.players[red ? 1 : 2], target = g.players[3];
+            uncertainSeat(g, killer, target, red ? ally : rival, red ? rival : ally);
+            if (lethal) target.intel = [7];
+            beginEffect(g, g.receiveIntel(target, 6));
+            assert.equal(g.prompt.seat, killer.i);
+            assert.equal(g.bot().key, expected, JSON.stringify({ red, lethal, ally, rival }));
+        }
+    }
+});
+
+test('v119 skips five blind BOT placements after 真偽莫辨, v118 retains its choices', () => {
+    for (const version of [118, 119]) {
+        const g = supportTable(version, '老鬼', '職業殺手', '六姐', '刀鋒', '譯電員', '大美女', '致命香水', '老槍');
+        const killer = g.players[1];
+        for (const clue of g.publicClues) clue.confirmed = null;
+        dealZhenwei(g, [6, 7, 8, 9, 10, 11, 0, 3]);
+        for (let i = 0; i < 6; i++) {
+            assert.equal(g.prompt.seat, killer.i);
+            choose(g, killer, g.bot().key);
+        }
+        assert.equal(g.prompt, null);
+        assert.equal(g.events.filter(e => e.skill === '擊殺').length, version === 118 ? 5 : 0);
+    }
+});
+
+test('v119 keeps manual 擊殺 legal and still restricts an independent killer to confirmed independents', () => {
+    const g = balanceTable(119, '職業殺手', '老槍');
+    const [human, ally] = g.players;
+    beginEffect(g, g.receiveIntel(ally, 6));
+    choose(g, human, 'skill/擊殺');
+    assert.equal(g.intelCount(ally, '黑'), 2);
+    const h = balanceTable(119, '老槍', '六姐', '刀鋒', '老金', '職業殺手', '情報處長', '譯電員', '貝雷帽');
+    beginEffect(h, h.receiveIntel(h.players[2], 6));
+    assert.equal(h.prompt, null);
+    beginEffect(h, h.receiveIntel(h.players[7], 7));
+    assert.equal(h.prompt.seat, 4);
+    choose(h, h.players[4], 'skill/擊殺');
+    assert.equal(h.intelCount(h.players[7], '黑'), 2);
+});

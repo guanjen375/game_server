@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 118;
+    const currentRulesVersion = 119;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -7304,7 +7304,12 @@
                 if (!this.hasSkill(actor, '擊殺') || !this.canTargetWithSkill(actor, recipient, '擊殺')) continue;
                 const id = D.killMarkers[recipient.i].find(card => !recipient.intel.includes(card));
                 if (id == null) return;
-                const score = actor === recipient ? -1 :
+                // Enemy and independent together must reach 80%. Allow for
+                // rounding when summing the weights of possible lineups.
+                const odds = this.rulesVersion >= 119 && actor.ai && actor.role !== soyRole ?
+                    this.roleProbs(actor)[recipient.i] : null;
+                const uncertain = odds && this.blackOpponentChance(actor.role, odds) + odds[soyRole] < 0.8 - 1e-12;
+                const score = actor === recipient || uncertain ? -1 :
                     this.blackReceiptValue(actor, recipient, actor, undefined, false, { sniperOnly: true });
                 const who = actor === recipient ? '你' : recipient.hero;
                 const key = yield* this.ask(actor, '【擊殺】' + who + '剛收到黑情報。要再追加一張普通黑情報嗎？', [
