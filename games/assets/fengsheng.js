@@ -42,7 +42,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 117;
+    const currentRulesVersion = 118;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -193,6 +193,7 @@
             if (rulesVersion >= 64) this.opening = opening;
             if (rulesVersion >= 65) this.openingStatus = openingStatus;
             this.handLimit = D.handLimitForVersion(rulesVersion);
+            this.endTurnHandLimit = rulesVersion >= 118 ? D.endTurnHandLimit : this.handLimit;
             // Older 英雄本色 pays on placement. 不屈 pays on receipt, independently of that choice.
             this.heroicDrawCount = rulesVersion >= 101 ? 0 : rulesVersion >= 95 ? 2 : rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
             this.unyieldingDrawCount = rulesVersion >= 103 && rulesVersion < 110 ? 3 : 2;
@@ -503,6 +504,14 @@
             if (!m || typeof m !== 'object' || this.winner) return false;
             if (this.phase === '選將' && !this.driver) {
                 if (seat !== this.draftSeat || this.players[seat]?.ai) return false;
+                if (this.rulesVersion >= 118 && 'showSoyFaction' in m) {
+                    if (typeof m.showSoyFaction !== 'boolean' || m.showAllFactions != null ||
+                        m.difficulty != null || m.hero != null) return false;
+                    this.players[seat].showSoyFaction = m.showSoyFaction;
+                    if (m.showSoyFaction) this.players[seat].showAllFactions = false;
+                    this.actions.push({ seat, showSoyFaction: m.showSoyFaction });
+                    return true;
+                }
                 if (this.rulesVersion >= 115 && 'difficulty' in m) {
                     if (seat !== this.soloSeat || m.hero != null || m.showAllFactions != null ||
                         !openingDifficulties.some(d => d.rate === m.difficulty)) return false;
@@ -512,6 +521,7 @@
                 }
                 if (this.rulesVersion >= 35 && typeof m.showAllFactions === 'boolean' && m.hero == null) {
                     this.players[seat].showAllFactions = m.showAllFactions;
+                    if (this.rulesVersion >= 118 && m.showAllFactions) this.players[seat].showSoyFaction = false;
                     this.actions.push({ seat, showAllFactions: m.showAllFactions });
                     return true;
                 }
@@ -672,7 +682,8 @@
         // A private mark conditions the same joint distribution used to display
         // this viewer's odds. Never send the real deal or another seat's reads.
         predictionFor(viewer, useCache) {
-            const result = this.rulesVersion >= 71 && this.rulesVersion < 97 ?
+            const result = viewer.showSoyFaction && this.draftSeat < 0 ? policy.infer(this, viewer, useCache, false, true) :
+                this.rulesVersion >= 71 && this.rulesVersion < 97 ?
                 policy.infer(this, viewer, useCache, true) : this.inferRoles(viewer, useCache);
             const prediction = { probs: result.probs };
             if (this.rulesVersion >= 71 && !viewer.showAllFactions && this.phase !== '選將' && !this.winner) {
@@ -761,13 +772,17 @@
             return this.visibleTransitCard(tr, seat)?.color || tr.publicColor || null;
         }
 
+        displaysFaction(viewer, target) {
+            return viewer?.showAllFactions || (viewer?.showSoyFaction && target.role === soyRole);
+        }
+
         receiptCount(holder, color, seat, received = false, cardId) {
             const forged = holder.hero === '偽造師';
             const express = holder.hero === '線報員' && color !== '黑';
             const viewer = this.players[seat];
             if (forged || express) {
                 const probe = viewer?.probeResults?.get(holder.i);
-                const known = seat === holder.i || viewer?.showAllFactions ? holder.role : this.publicClues[holder.i].confirmed || probe?.role;
+                const known = seat === holder.i || this.displaysFaction(viewer, holder) ? holder.role : this.publicClues[holder.i].confirmed || probe?.role;
                 const countsForSide = forged && known && this.advancesFaction(holder, known, color);
                 const progress = express || countsForSide ? this.winningProgress(holder, known) :
                     color === '黑' ? this.wildCount(holder) : this.intelCount(holder, color);
@@ -802,7 +817,7 @@
                 else consequence = canRescue ? '瀕臨陣亡，可用【救美】救援' : '陣亡';
             } else if (after === 3) {
                 const probe = viewer?.probeResults?.get(holder.i);
-                const role = holder.i === seat || viewer?.showAllFactions ? holder.role :
+                const role = holder.i === seat || this.displaysFaction(viewer, holder) ? holder.role :
                     this.publicClues[holder.i].confirmed || probe?.role;
                 const camp = campRoles[colors.indexOf(color)];
                 const excluded = this.rulesVersion >= 15 && (probe?.excluded?.includes(camp) || this.publicClues[holder.i].excluded.has(camp));
@@ -1380,6 +1395,8 @@
                 const cnt = p.hand.filter((id) => this.cards[id].name === c.name).length;
                 keep += cnt <= 1 ? 2.2 : 1.0;
                 if (this.rulesVersion >= 43 && c.name === '調包') {
+                    if (this.rulesVersion >= 118 && p.role !== soyRole)
+                        keep += c.color === this.ownColor(p) ? 12 : c.color === '黑' ? 9 : 0;
                     // A spare of another color cannot secure our own third intel.
                     keep += campProgressValue(true, 0) / Math.max(1, cnt);
                     if (this.oneFromWin(p, p.role, c.color)) {
@@ -1407,7 +1424,7 @@
                     keep += ownCnt <= 1 ? 2.1 : 0.7;
                 }
             }
-            if (this.rulesVersion >= 69 && keep && p.hand?.length && this.phase !== '棄牌') {
+            if (this.rulesVersion >= 69 && this.rulesVersion < 118 && keep && p.hand?.length && this.phase !== '棄牌') {
                 const space = this.handSpace(p);
                 if (space < 4) {
                     const income = this.nextTurnIncome(p, this.alivePlayers());
@@ -1470,7 +1487,7 @@
                 } else if ((futureTurn || q === probe) && this.hasSkill(q, '陰謀')) {
                     take = 1;
                     // Dispatch frees one slot. With two slots, both cards can now come from us.
-                    if (this.rulesVersion >= 99 && room > (futureTurn ? this.drawPhaseCount(q) : 0)) {
+                    if (this.rulesVersion >= 99 && room > (futureTurn ? this.publicDrawCount(q) : 0)) {
                         if (this.rulesVersion >= 103 && size >= 2) take = 2;
                         else victims = 2;
                     }
@@ -1623,7 +1640,7 @@
             const chance = 1 - (1 - rate) ** size;
             // A full hand with even odds of another intercept is worth at most
             // one match-point kill. Thin hands and scarce intercepts both cap it.
-            return this.blackIntelHarm(2, 2) * confidence * Math.min(size / this.handLimit, 2 * chance);
+            return this.blackIntelHarm(2, 2) * confidence * Math.min(size / this.endTurnHandLimit, 2 * chance);
         }
 
         attackTargetScore(actor, q, { lethalBonus = true, checkJiuji = false, kill = false } = {}) {
@@ -1944,8 +1961,8 @@
         }
 
         maDraws(player, placed = true) {
-            if (this.hasSkill(player, '不屈')) return this.drawableCount(player, this.unyieldingDrawCount);
-            return placed ? this.drawableCount(player, this.heroicDrawCount) : 0;
+            if (this.hasSkill(player, '不屈')) return this.drawGain(player, this.unyieldingDrawCount);
+            return placed ? this.drawGain(player, this.heroicDrawCount) : 0;
         }
 
         heroicImpactOnSoy(viewer, player, role, lethal) {
@@ -1976,7 +1993,8 @@
             if (!hostile) return 0;
             const exposed = [];
             for (const q of this.players) {
-                if (!q.alive || q.i === player.i || q.hero === '偽造師' || this.intelCount(q, '黑') < 2) continue;
+                if (!q.alive || q.i === player.i || q.hero === '偽造師' || this.intelCount(q, '黑') < 2 ||
+                    this.canSnipeOwnBlack(q)) continue;
                 const odds = probs[q.i];
                 if (!odds[viewer.role] && !odds[soyRole]) continue;
                 // In the branch where Ma fires for the rival camp, he cannot
@@ -2010,7 +2028,8 @@
             const beliefs = this.roleProbs(viewer);
             let chance = 0;
             for (const q of this.players) {
-                if (!q.alive || q.i === recipient.i || q.hero === '偽造師' || this.intelCount(q, '黑') < 2) continue;
+                if (!q.alive || q.i === recipient.i || q.hero === '偽造師' || this.intelCount(q, '黑') < 2 ||
+                    this.canSnipeOwnBlack(q)) continue;
                 const odds = beliefs[q.i];
                 if (!this.avoidBlackAttack(role, odds) && odds[rival] > odds[role])
                     chance = Math.max(chance, odds[rival]);
@@ -2023,12 +2042,12 @@
             // Projected seats have no private hand. The real hand size is public.
             const player = this.players[recipient.i];
             if (this.canUseReceiptSkill(player, '英雄')) {
-                const ownDraw = this.drawableCount(player, this.heroDrawCount);
+                const ownDraw = this.drawGain(player, this.heroDrawCount);
                 if (!lethal && (this.rulesVersion < 88 || ownDraw === this.heroOtherDrawCount)) return 4 * ownDraw;
                 const odds = this.roleProbs(viewer);
                 return Math.max(lethal ? 0 : 4 * ownDraw, ...this.alivePlayers().filter(q => q.i !== player.i)
                     .map(q => (2 * odds[q.i][role] - 1) * 4 * (lethal && this.rulesVersion >= 77 ?
-                        this.handSpace(q) : this.drawableCount(q, this.heroOtherDrawCount))));
+                        this.refillSpace(q) : this.drawGain(q, this.heroOtherDrawCount))));
             }
             const shoot = this.canUseReceiptSkill(player, '英雄本色');
             if (!shoot && !(this.canUseReceiptSkill(player, '陽謀') && this.handSpace(player))) return 0;
@@ -2052,6 +2071,7 @@
                     }
                     const black = this.intelCount(target, '黑');
                     const harm = camp => {
+                        if (black >= 2 && this.canSnipeOwnBlack(target)) return campProgressValue(true, 0);
                         // A dying 小馬哥 can still eliminate the final rival while his team has a survivor.
                         if (lethal && black >= 2 && role !== soyRole && camp !== role && camp !== soyRole &&
                             this.players.filter(p => !p.alive && p.role === camp).length === this.roleCounts[camp] - 1 &&
@@ -2062,7 +2082,8 @@
                     best = Math.max(best, rivals.reduce((sum, r) => sum + odds[r] * harm(r), 0) - odds[role] * harm(role) + priority);
                 } else if (target.hand.length) {
                     // Taking an opposing card both fills a slot and denies that camp a card.
-                    best = Math.max(best, 4 * ((lethal ? 0 : 1 - odds[role]) + rivals.reduce((sum, r) => sum + odds[r], 0)) + priority * 0.5);
+                    best = Math.max(best, 4 * ((lethal ? 0 : this.handGain(player, 1) * (1 - odds[role])) +
+                        rivals.reduce((sum, r) => sum + odds[r], 0)) + priority * 0.5);
                 }
             }
             if (this.rulesVersion >= 99 && shoot && role !== viewer.role)
@@ -2076,7 +2097,7 @@
             const survives = this.intelCount(player, '黑') < 2;
             if (this.canUseReceiptSkill(player, '英雄')) {
                 // On death the independent can decline to give either competing faction cards.
-                return survives ? -4 * this.drawableCount(player, this.heroDrawCount) : 0;
+                return survives ? -4 * this.drawGain(player, this.heroDrawCount) : 0;
             }
             const shoots = this.canUseReceiptSkill(player, '英雄本色');
             if (this.rulesVersion >= 114 && shoots) return 0; // Independent Ma cannot hit either faction.
@@ -2106,6 +2127,11 @@
             const best = Math.max(...options.map(o => o.score));
             const likely = options.filter(o => o.score >= best - 0.15);
             return likely.reduce((sum, o) => sum + o.value, 0) / likely.length;
+        }
+
+        canSnipeOwnBlack(target) {
+            // A fresh ordinary black can be burned before the death check.
+            return this.rulesVersion >= 118 && this.hasSkill(target, '狙擊') && target.sniperUsesLeft > 0;
         }
 
         blackSupportCapacity(target, black = this.intelCount(target, '黑')) {
@@ -2169,6 +2195,11 @@
             if (givenRole === soyRole && this.rulesVersion >= 15 && this.rulesVersion < 54) return this.rulesVersion >= 47 && !protectedIntel ?
                 this.independentBlackSkillValue(viewer, q) : 0;
             const before = this.intelCount(q, '黑');
+            if (before >= 2 && this.canSnipeOwnBlack(q) && (!protectedIntel || q.sniperUsesLeft >= 2 ||
+                q.intel.some(id => this.cards[id].color === '黑' && !this.cards[id].advanced))) {
+                const ally = givenRole ? Number(givenRole === viewer.role) : this.allyProb(viewer, q);
+                return (1 - 2 * ally) * campProgressValue(true, 0);
+            }
             const burnDiscount = this.turnBurnDiscount(q, before, protectedIntel);
             const roles = this.roleProbs(viewer)[q.i];
             const combo = sender && sender.i !== q.i && this.hasSkill(sender, '連擊');
@@ -2368,7 +2399,8 @@
             const count = this.intelCount(target, color);
             const allied = viewer.role === camp;
             const deciding = count === 2;
-            const stakes = settled && deciding ? (allied ? factionWinValue : -factionWinValue) : campProgressValue(allied, count);
+            const stakes = settled && deciding ? (allied ? factionWinValue : -factionWinValue) :
+                this.rulesVersion >= 118 && viewer.role !== soyRole && !allied && count === 1 ? -32 : campProgressValue(allied, count);
             const regular = deciding && allied && !pending ?
                 this.thirdIntelValue(viewer, target, camp, campChance, soyChance, stakes) : campChance * stakes;
             if (!this.soyTeam || !soyChance) return regular;
@@ -2646,6 +2678,7 @@
 
         conditionalProbeScore(p, q, spec) {
             const odds = this.roleProbs(p)[q.i];
+            const eavesdrop = this.rulesVersion >= 118 && p.role !== soyRole ? this.eavesdropValue(p, q, spec) : 0;
             const castle = this.hasSkill(q, '城府') ? this.drawableCount(q, 2) : 0;
             const hand = q.hand.length + castle, ally = this.isBlocker(p) ? 0 : odds[p.role];
             const inquiry = !spec;
@@ -2660,12 +2693,12 @@
                 const effective = draw ? hand < this.handLimit : hand > 0;
                 // Even a known miss can open 拷問 without helping the target.
                 const steal = this.rulesVersion >= 94 && !hit && hand && ally < 0.5 && this.canInterrogate(p, q);
-                if (!learn && !steal && (!helpful || !hit || !effective)) return -30;
+                if (!learn && !steal && (!helpful || !hit || !effective)) return -30 + eavesdrop;
                 const progress = this.winningProgress(q, spec.targetRole);
                 // A close read is worth up to a two-card hand's discard cost.
                 // Charge the expected loss for supplying a rival or searching an ally.
                 const information = 4 * hit * (1 - hit) * ((learn ? 7 : 4) + progress);
-                const material = !effective ? 0 : draw ? 5 : 5 + (hand <= 2 ? 2 : 0) + progress;
+                const material = !effective ? 0 : draw ? 5 * this.handGain(q, 1, hand) : 5 + (hand <= 2 ? 2 : 0) + progress;
                 value = information + (helpful ? hit : -hit) * material;
             }
             value += castle * (2 * ally - 1) * 3;
@@ -2678,7 +2711,28 @@
             if (this.canInterrogate(p, q)) {
                 const space = this.handSpace(p) + 1;
                 const take = Math.min(2, space, Math.max(0, hand - Number(spec?.effect === 'discard')));
-                if (take) value += (1 - ally) * (take * 5 + Math.min(this.interrogationDrawCount, space - take) * 3.5);
+                if (take) value += (1 - ally) * (take * 2 + this.handGain(p, take, this.handLimit - space) * 3 +
+                    Math.min(this.interrogationDrawCount, space - take) * 3.5);
+            }
+            return value + eavesdrop;
+        }
+
+        eavesdropValue(p, target, spec) {
+            let value = 0;
+            for (const listener of this.players) {
+                if (!this.hasSkill(listener, '隔牆有耳')) continue;
+                const odds = this.roleProbs(p)[listener.i];
+                const ally = odds[p.role], rival = this.blackOpponentChance(p.role, odds);
+                // Payment and the target's probe effect both precede the free draw.
+                const held = listener.hand.length - Number(listener.i === p.i);
+                let gain = this.handGain(listener, 1, held);
+                if (listener.i === target.i && spec) {
+                    const after = Math.max(0, held + (spec.effect === 'draw' ? 1 : -1));
+                    gain += odds[spec.targetRole] * (this.handGain(listener, 1, after) - gain);
+                }
+                // A new enemy response can stop our send; even an eighth card
+                // can be spent in this contest. Confirmed friendly draws help.
+                value += (5 * ally - 8 * rival) * gain;
             }
             return value;
         }
@@ -2983,7 +3037,7 @@
             if (value <= 0) return -Infinity;
             if (this.rulesVersion >= 70) {
                 const gain = Math.min(count, this.handSpace(target));
-                if (gain) value *= this.usefulDraws(actor, target, gain) / gain;
+                if (gain && this.rulesVersion < 118) value *= this.usefulDraws(actor, target, gain) / gain;
                 const odds = this.allyProb(actor, target);
                 if (this.atMatchPoint(target, actor.role) || this.placementSkill(target))
                     value += odds * campProgressValue(true, 1) * ((1 - this.swapRate) ** target.hand.length -
@@ -2994,7 +3048,7 @@
             const rivals = campRoles.filter(role => role !== actor.role).flatMap(role => this.matchPointSeats(role).map(i => ({ i, role })));
             if (!allies.length || !rivals.length) return value;
             const race = this.jointProb(actor, roles => allies.some(i => roles[i] === actor.role) && rivals.some(q => roles[q.i] === q.role));
-            const gain = this.drawableCount(target, count);
+            const gain = this.drawGain(target, count);
             const contestChance = 1 - (1 - this.contestCardRate - this.swapRate) ** gain;
             return value * (1 + race * contestChance);
         }
@@ -3150,14 +3204,14 @@
 
         conspireDrawValue(actor, q, handSize, count = 2) {
             if (this.isBlocker(actor)) {
-                if (this.rulesVersion >= 16 && actor.i === q.i) return 4 * this.drawableCount(q, count);
-                return -(1 + this.playerWinDanger(actor, q)) * this.drawableCount(q, count);
+                if (this.rulesVersion >= 16 && actor.i === q.i) return 4 * this.drawGain(q, count);
+                return -(1 + this.playerWinDanger(actor, q)) * this.drawGain(q, count);
             }
             const ally = this.allyProb(actor, q);
             const need = handSize <= 1 ? 14 : handSize <= 3 ? 10 : 7;
             const gain = this.rulesVersion >= 5 ? Math.min(count, Math.max(0, this.handLimit - handSize), this.drawStock) : count;
             const exchanges = this.hasSkill(q, '調香') ? Math.max(0, Math.min(count, this.drawStock) - gain) : 0;
-            return (2 * ally - 1) * need * ((gain + exchanges * 0.5) / 2);
+            return (2 * ally - 1) * need * ((this.handGain(q, gain, handSize) + exchanges * 0.5) / 2);
         }
 
         conspireCardValue(p, id) {
@@ -3725,7 +3779,7 @@
             if (this.rulesVersion >= 70 && claim) {
                 // A safe black that would earn no cards has less reason to displace
                 // a teammate's receipt. Keep the value of absorbing an actual threat.
-                if (this.hasSkill(holder, '英雄')) claim *= this.drawableCount(holder, this.heroDrawCount) / this.heroDrawCount;
+                if (this.hasSkill(holder, '英雄')) claim *= this.drawGain(holder, this.heroDrawCount) / this.heroDrawCount;
                 if (this.hasSkill(holder, '陽謀') && !this.handSpace(holder)) claim = 0;
             }
             const take = intrinsic.map((v, i) => {
@@ -4101,8 +4155,8 @@
                 // From v95 each outside action can pay six cards to a seat not yet named.
                 draws = Math.max(0, ...this.refillCandidates(sender, q => q.hand.length - Number(q === sender)).map(q =>
                     q === sender ? this.refillCount(space) :
-                    this.ally(sender, q) ? Math.min(space, this.refillBonusCount) +
-                        (2 * this.allyProb(sender, q) - 1) * this.refillCount(this.handSpace(q)) : 0));
+                    this.ally(sender, q) ? this.handGain(sender, Math.min(space, this.refillBonusCount), this.handLimit - space) +
+                        (2 * this.allyProb(sender, q) - 1) * this.handGain(q, this.refillCount(this.handSpace(q))) : 0));
                 if (!draws) return;
             } else for (const q of this.alivePlayers()) {
                 // Only the first outside action pays, including Jin's own bonus if he replenishes a teammate.
@@ -4540,8 +4594,63 @@
                     if (gain > 0) change[i] = this.rivalFinishChance(actor, this.players[tr.holder], colors[i]) ? change[i] - gain : 0;
                 }
             }
-            if (knowsColor) return change[colors.indexOf(this.cards[tr.cardId].color)];
-            return this.blindTransitActionValue(viewer, actionLabel, change, actor);
+            const value = knowsColor ? change[colors.indexOf(this.cards[tr.cardId].color)] :
+                this.blindTransitActionValue(viewer, actionLabel, change, actor);
+            if (this.rulesVersion < 118 || viewer !== actor || viewer.role === soyRole ||
+                !changesRecipient(actionLabel) || !Number.isFinite(value)) return value;
+            return this.redirectValue(actor, tr, actionLabel, value);
+        }
+
+        contestColors(p, tr) {
+            const color = this.transitColor(tr, p.i);
+            if (color) return colors.map(c => Number(c === color));
+            return this.hiddenColorWeights(p, this.players[tr.sender], tr.delivery,
+                tr.lockedAtSend ? this.players[tr.intended] : null, this.players[tr.directTarget]);
+        }
+
+        // Only our own hand, public plays and other seats' hand sizes are known.
+        // A short-handed ally is not a reason to start a two-card maneuver.
+        followUpChance(p, tr, color) {
+            if (D.contestRestriction('調包', tr, p.i)) return 0;
+            if (color === this.ownColor(p) && p.hand.some(id => this.cards[id].name === '調包' && this.cards[id].color === color))
+                return 1;
+            const partners = this.players.filter(q => q.alive && q.i !== p.i && q.hand.length >= 3 && this.ally(p, q));
+            if (!partners.length) return 0;
+            const unseen = this.unseenCards(p);
+            const rate = unseen.filter(c => c.name === '調包' && c.color === color).length / (unseen.length || 1);
+            let miss = 1;
+            for (const q of partners) miss *= 1 - this.allyProb(p, q) * (1 - (1 - rate) ** q.hand.length);
+            return 1 - miss;
+        }
+
+        redirectValue(p, tr, action, alone) {
+            const intercept = action === '截獲', holder = this.players[tr.holder];
+            const next = this.interferenceRecipient(p, tr, action);
+            if (!next || tr.swappedBy != null) return alone;
+            const sender = this.players[tr.sender], prior = this.contestColors(p, tr);
+            const black = prior[2], own = this.ownColor(p);
+            const block = this.canBlockWinningIntel(p, tr);
+            const fatal = q => this.intelCount(q, '黑') >= 2 && q.hero !== '偽造師' && !this.canSnipeOwnBlack(q);
+            const rescue = this.ally(p, holder) && fatal(holder) && black > 0.3;
+            if (!block && !rescue && this.ally(p, holder) && this.benefitsFromBlack(holder) && black >= 0.4)
+                return Math.min(0, alone);
+            const takingBlack = intercept && !block && !rescue && !this.benefitsFromBlack(p) &&
+                !this.atMatchPoint(p, p.role) && black >= 0.4 && this.benefitsFromBlack(holder);
+            if (takingBlack) {
+                const exposed = this.players.some(q => q.alive && this.ally(p, q) && fatal(q));
+                if (!exposed) alone = Math.min(alone, -black * this.blackIntelHarm(this.intelCount(p, '黑'), 0));
+            }
+            if (intercept ? this.benefitsFromBlack(p) && black >= 0.4 :
+                this.blackOpponentChance(p.role, this.roleProbs(p)[next.i]) < 0.65 || this.benefitsFromBlack(next)) return alone;
+            const color = intercept ? own : '黑';
+            const chance = this.followUpChance(p, tr, color);
+            if (!chance) return alone;
+            // Compare the two final recipients. A failed follow-up still leaves
+            // the original card on the new seat, including its risk of death.
+            const before = meanValue(prior, colors.map(c => this.settledIntelValue(p, holder, c, sender, undefined, true)));
+            const after = this.settledIntelValue(p, next, color, sender);
+            const paired = after - before - 4;
+            return alone + chance * Math.max(0, paired - alone);
         }
 
         blindTransitActionValue(viewer, action, change, actor = viewer) {
@@ -5125,8 +5234,9 @@
                         const card = this.cards[id];
                         const finisher = this.oneFromWin(p, p.role, card.color) || this.winningDirect(p, card);
                         const defense = this.rulesVersion >= 70 && this.lastDefense(p, id);
-                        const keep = this.discardKeepValue(p, id, defense ? 4 : 0, { draws: refill ? this.handLimit : count });
-                        const score = (needsRoom ? 4 : refill ? 2 : -1) - keep - (finisher ? 6 : 0);
+                        const keep = this.discardKeepValue(p, id, defense ? 4 : 0, { draws: refill ? this.endTurnHandLimit : count });
+                        const score = this.rulesVersion >= 118 && !needsRoom ? -1 :
+                            (needsRoom ? 4 : refill ? 2 : -1) - keep - (finisher ? 6 : 0);
                         return choice('discard/' + id, '棄置 ' + this.cardSummary(id), score, { card: id, mode: 'discard' });
                     });
                     options.push(choice('pass', '保留其餘手牌，開始摸牌', 0));
@@ -5138,7 +5248,7 @@
                 if (discarded && !silent) this.event('discard', p, p.hero + '以【調香】棄置了 ' + discarded + ' 張手牌',
                     { skill: '調香', count: discarded });
             }
-            return this.draw(p, refill ? this.handSpace(p) : count, silent, emptyStart);
+            return this.draw(p, refill ? this.refillSpace(p) : count, silent, emptyStart);
         }
 
         draw(p, count = 1, silent = false, emptyStart = false) {
@@ -5173,8 +5283,29 @@
             return this.rulesVersion >= 5 ? Math.max(0, this.handLimit - (p.publicHandSize ?? p.hand.length)) : Infinity;
         }
 
+        // 悼亡 fills a hand to its end-of-turn size, including after 調香.
+        refillSpace(p) {
+            return Math.max(0, this.endTurnHandLimit - (p.publicHandSize ?? p.hand.length));
+        }
+
         drawableCount(p, count) {
             return Math.min(count, this.hasSkill(p, '調香') ? this.handLimit : this.handSpace(p), this.drawStock);
+        }
+
+        // Count cards we can keep at full value. Surplus is only useful for
+        // selection or a play before this turn's discard, never for next turn.
+        handGain(p, count, held) {
+            if (this.rulesVersion < 118) return count;
+            held ??= p.publicHandSize ?? p.hand.length;
+            const gain = Math.max(0, Math.min(count, this.handLimit - held));
+            const lasting = Math.min(gain, Math.max(0, this.endTurnHandLimit - held));
+            const layout = p.i === this.turn && (this.phase === '摸牌' || this.phase === '佈局');
+            const immediate = this.phase === '棄牌' ? 0.1 : layout ? 0.45 : this.contestCardRate;
+            return lasting + (gain - lasting) * immediate;
+        }
+
+        drawGain(p, count) {
+            return this.handGain(p, this.drawableCount(p, count));
         }
 
         moveToHand(dest, source, id) {
@@ -5433,7 +5564,7 @@
             // A theft before the draw can refill an empty hand. 合謀 can wait until after drawing.
             const size = this.rulesVersion >= 94 ? handSize(this.players[target.i]) +
                 (this.hasSkill(target, '妙手') ? income : 0) : undefined;
-            return income + this.drawPhaseCount(target, size);
+            return income + this.publicDrawCount(target, size);
         }
 
         drawForecast(actor, target, handSize) {
@@ -5450,8 +5581,9 @@
             return { seats, wait, income, retained };
         }
 
-        usefulDraws(actor, target, count, space = this.handSpace(target), handSize = q => q.hand.length,
-            forecast = this.drawForecast(actor, target, handSize)) {
+        usefulDraws(actor, target, count, space = this.handSpace(target), handSize = q => q.hand.length, forecast) {
+            if (this.rulesVersion >= 118) return this.handGain(target, count, this.handLimit - space);
+            forecast ??= this.drawForecast(actor, target, handSize);
             const { seats, wait, income, retained } = forecast;
             const overlap = Math.min(count, Math.max(0, income + count - space));
             let value = count - overlap * retained;
@@ -5478,7 +5610,8 @@
             const blocked = Math.min(space, income) * retained;
             let value = this.rulesVersion >= 70 ? this.usefulDraws(jin, target, count, space, handSize, forecast) : space - blocked;
             // Marginal chance of finding a particular out. No other hand faces are visible.
-            const find = (rate, already = held) => (1 - rate) ** already - (1 - rate) ** (held + count);
+            const find = (rate, already = held) => (1 - rate) ** already -
+                (1 - rate) ** (this.rulesVersion >= 118 ? already + this.handGain(target, count, held) : held + count);
             const afterDraw = Math.min(this.handLimit, held + income);
             const ready = this.atMatchPoint(target, jin.role);
             const otherReady = seats.some(q => q.i !== target.i && this.atMatchPoint(q, jin.role) && this.ally(jin, q));
@@ -5496,7 +5629,8 @@
                 // The probe frees a slot before the theft and any bonus draws.
                 const probe = this.probeRate + (this.rulesVersion >= 110 ? 0 : this.returnRate);
                 const already = 1 - (1 - probe) ** afterDraw;
-                value += 2 * find(probe, afterDraw) - already * Math.min(1 + this.interrogationDrawCount, value) * retained;
+                value += 2 * find(probe, afterDraw) -
+                    (this.rulesVersion >= 118 ? 0 : already * Math.min(1 + this.interrogationDrawCount, value) * retained);
             }
 
             // A refill also buys responses now, even for the very next player.
@@ -5597,7 +5731,8 @@
             if (this.rulesVersion >= 68) {
                 // The first draw replaces the card spent. Only let the surplus
                 // discount a play that is useful even before 攻守兼備.
-                value = Math.min(3 * Math.max(0, gain - 1), Math.max(0, impact));
+                const useful = this.handGain(actor, gain, this.players[actor.i].hand.length - 1);
+                value = Math.min(3 * Math.max(0, useful - 1), Math.max(0, impact));
             } else if (this.hasSkill(actor, '調香')) value += 1.5 * (Math.min(perfume, available) - gain);
             const dest = this.rulesVersion >= 45 ? this.interferenceRecipient(actor, tr, action) : null;
             if (helpsSender && this.rulesVersion >= 49) {
@@ -5626,8 +5761,8 @@
                     (actor.i !== holder.i || this.canTargetWithSkill(actor, p, '速譯')) &&
                     p.hand.length - Number(spendsCard && p.i === actor.i) >= this.theftMinimum('速譯'));
                 if (!victims.length) return 0;
-                if (actor.i === holder.i) return 3 + 3 * Math.max(...victims.map(p => 1 - 2 * this.allyProb(actor, p)));
-                gain = 1;
+                gain = this.handGain(holder, 1, this.handLimit - space);
+                if (actor.i === holder.i) return 3 * gain + 3 * Math.max(...victims.map(p => 1 - 2 * this.allyProb(actor, p)));
             }
             if (!gain || actor.i === holder.i) return 3 * gain;
             const odds = this.roleProbs(actor)[holder.i];
@@ -5690,7 +5825,58 @@
             return chance;
         }
 
+        factionSwapValue(p, tr, id) {
+            const holder = this.players[tr.holder], color = this.cards[id].color;
+            const own = this.ownColor(p), rival = campRoles.find(role => role !== p.role);
+            const known = this.transitColor(tr, p.i);
+            if (known === color || D.contestRestriction('調包', tr, p.i)) return -1;
+            const odds = this.roleProbs(p)[holder.i];
+            const ally = this.ally(p, holder), enemy = odds[rival] >= 0.65;
+            const prior = this.contestColors(p, tr);
+            const black = prior[2], danger = this.intelCount(holder, '黑') >= 2;
+            const profit = this.benefitsFromBlack(holder);
+            const block = this.canBlockWinningIntel(p, tr) && !this.oneFromWin(holder, rival, color);
+            const rescue = ally && danger && holder.hero !== '偽造師' && !this.canSnipeOwnBlack(holder) && black >= 0.3;
+            const intercept = tr.intercepted && ally;
+            const lure = tr.luredBy != null && tr.luredBy !== p.i && this.ally(p, this.players[tr.luredBy]) && enemy;
+            // A black return to Ma can end the game if his shot takes out our
+            // last living member. Do not give him his third true intel instead.
+            const lastStand = enemy && known === '黑' && this.heroicFinishChance(p, holder, rival) >= 0.99;
+            const gift = color === campColors[rival];
+            if (gift && odds[rival] > 0 && (!lastStand || this.oneFromWin(holder, rival, color) ||
+                p.hand.some(cid => this.cards[cid].name === '調包' && this.cards[cid].color === own))) return -1;
+            if (color === '黑' && (ally || (!block && (profit || holder.hero === '偽造師')))) return -1;
+
+            // The first swap consumes the whole table's only opportunity. Hold
+            // it until a partner has actually moved the card or a loss is imminent.
+            let gain;
+            if (block) {
+                const win = prior.reduce((sum, chance, i) => sum +
+                    (this.oneFromWin(holder, rival, colors[i]) ? chance : 0), 0);
+                gain = factionWinValue * odds[rival] * win;
+                if (color === '黑') gain += profit ? -24 : danger ? 32 : 8;
+            } else if (lastStand && color !== '黑') {
+                gain = factionWinValue - (gift ? 80 : 0);
+            } else if (rescue && color !== '黑') {
+                gain = black * this.blackIntelHarm(2, this.winningProgress(holder, p.role)) + (color === own ? 16 : 0);
+            } else if (intercept && !(profit && black >= 0.4)) {
+                if (color === own) {
+                    gain = this.oneFromWin(holder, p.role, color) ? factionWinValue : 18 + 15 * black;
+                } else if (gift && p.i !== holder.i && black >= 0.5 &&
+                    !p.hand.some(cid => this.cards[cid].name === '調包' && this.cards[cid].color === own)) {
+                    gain = 18 * black;
+                } else return -1;
+            } else if (lure && color === '黑' && black < 0.7 && !this.canReconsiderSwap(holder, p, tr)) {
+                gain = (1 - black) * this.blackIntelHarm(danger && this.canSnipeOwnBlack(holder) ? 0 :
+                    this.intelCount(holder, '黑'), this.winningProgress(holder, rival));
+            } else return -1;
+            const risk = gift ? this.swapInterceptRisk(p, tr, color) * factionWinValue : 0;
+            return gain - risk - 0.25 * this.handKeepValue(p, id, true) +
+                this.interferenceDrawValue(p, tr, '調包', gain);
+        }
+
         swapValue(p, tr, id) {
+            if (this.rulesVersion >= 118 && p.role !== soyRole) return this.factionSwapValue(p, tr, id);
             const sender = this.players[tr.sender], holder = this.players[tr.holder];
             const known = tr.faceUp || !!tr.publicColor || tr.knownTo.includes(p.i);
             const replacement = colors.indexOf(this.cards[id].color);
@@ -5852,7 +6038,7 @@
                 if (!q.alive) continue;
                 threat = Math.max(threat, this.rivalFinishChance(p, q));
                 const ally = this.rulesVersion >= 82 && p.role === soyRole ? Number(q.i === p.i) : odds[q.i][p.role];
-                if (q.hero !== '偽造師' && this.intelCount(q, '黑') === 2)
+                if (q.hero !== '偽造師' && this.intelCount(q, '黑') === 2 && !this.canSnipeOwnBlack(q))
                     threat = Math.max(threat, ally);
                 if (action === '截獲' && this.hasSkill(q, '密令')) seal = Math.max(seal, 1 - ally);
             }
@@ -5874,7 +6060,7 @@
         contestPremium(p, tr, action, impact, color, id) {
             const holder = this.players[tr.holder], sender = this.players[tr.sender];
             // Release the reserve for a likely lethal black or a visible rival finish.
-            if (impact > 0 && holder.hero !== '偽造師' && this.intelCount(holder, '黑') >= 2) {
+            if (impact > 0 && holder.hero !== '偽造師' && this.intelCount(holder, '黑') >= 2 && !this.canSnipeOwnBlack(holder)) {
                 const locked = tr.lockedAtSend ? this.players[tr.intended] : null;
                 const black = color ? Number(color === '黑') :
                     this.hiddenColorWeights(p, sender, tr.delivery, locked, this.players[tr.directTarget])[2];
@@ -5900,7 +6086,7 @@
 
         interferenceCardCost(p, id, impact) {
             let cost = this.handKeepValue(p, id, true);
-            if (this.rulesVersion >= 70 && impact > 0 && this.handSpace(p) < 3) {
+            if (this.rulesVersion >= 70 && this.rulesVersion < 118 && impact > 0 && this.handSpace(p) < 3) {
                 // Make room with a useful action, especially before a passive
                 // refill. Preserve unique defenses and the only winning direct.
                 const c = this.cards[id];
@@ -6164,6 +6350,10 @@
 
         *afterInterference(actor, tr, action) {
             if (this.rulesVersion >= 79) (tr.interferenceSeats ||= []).push(actor.i);
+            if (this.rulesVersion >= 118) {
+                if (action === '調虎離山') tr.luredBy = actor.i;
+                else delete tr.luredBy;
+            }
             const sender = this.players[tr.sender];
             if (this.rulesVersion >= 35 || (this.rulesVersion >= 16 ? actor !== sender : action === '調虎離山')) {
                 yield* this.triggerPerfume(actor, action);
@@ -6215,9 +6405,11 @@
         }
 
         refillOptions(actor, targets) {
-            return targets.map(q => choice(q.i,
-                q.hero + '（手牌 ' + q.hand.length + '，可補 ' + this.handSpace(q) + ' 張）',
-                this.refillTargetScore(actor, q), { target: q.i }));
+            return targets.map(q => {
+                const count = this.refillSpace(q);
+                const score = this.rulesVersion >= 118 ? this.conspireDrawValue(actor, q, q.hand.length, count) : this.refillTargetScore(actor, q);
+                return choice(q.i, q.hero + '（手牌 ' + q.hand.length + '，可補 ' + count + ' 張）', score, { target: q.i });
+            });
         }
 
         *nameRefillTarget(actor, reason) {
@@ -6362,7 +6554,13 @@
             }
         }
 
-        drawPhaseCount(p, handSize = p.publicHandSize ?? p.hand?.length) {
+        drawPhaseCount(p, handSize) {
+            if (this.rulesVersion >= 118 && p.role === soyRole) return 4;
+            return this.publicDrawCount(p, handSize);
+        }
+
+        // Other seats can forecast the printed draw, but cannot inspect p.role.
+        publicDrawCount(p, handSize = p.publicHandSize ?? p.hand?.length) {
             if (this.rulesVersion >= 78 && this.hasSkill(p, '調香'))
                 return D.perfumeTurnDraw(this.players[p.i].perfumeInterferences);
             const base = this.rulesVersion >= 94 && handSize === 0 ? 3 : 2;
@@ -6447,15 +6645,15 @@
         }
 
         *mourn(actor, victim) {
-            const targets = this.skillTargets(actor, '悼亡').filter(p => this.handSpace(p));
+            const targets = this.skillTargets(actor, '悼亡').filter(p => this.refillSpace(p));
             if (!targets.length) return;
             const options = this.refillOptions(actor, targets);
             const reason = actor === victim ? '你已陣亡' : victim.hero + '陣亡';
-            const self = actor.alive && this.handSpace(actor) ? '（可選自己）' : '';
+            const self = actor.alive && this.refillSpace(actor) ? '（可選自己）' : '';
             const key = yield* this.ask(actor, '【悼亡】' + reason + '，指定一名存活角色' + self + '，將其手牌補至八張。',
                 options, { onDeath: actor === victim });
             if (key == null) return;
-            const target = this.players[Number(key)], count = this.handSpace(target);
+            const target = this.players[Number(key)], count = this.refillSpace(target);
             this.event('skill', actor, actor.hero + '發動【悼亡】，指定' + (actor === target ? '自己' : target.hero) +
                 '將手牌補至八張（補 ' + count + ' 張）', { skill: '悼亡', target: target.i, targets: [target.i] });
             yield* this.drawCards(target, count, { refill: true });
@@ -6505,11 +6703,19 @@
                 const [red, blue] = campRoles;
                 return value + 3 * (odds[red] - odds[blue]) * (this.campSurvivors(red) - this.campSurvivors(blue));
             }
-            return value - odds[soyRole] * this.independentDefenseValue(actor, q) / this.handLimit;
+            return value - odds[soyRole] * this.independentDefenseValue(actor, q) / this.endTurnHandLimit;
         }
 
         theftMinimum(skill) {
             return this.rulesVersion >= 94 && (skill === '速譯' || skill === '妙手') ? 2 : 1;
+        }
+
+        theftValue(actor, target, count, score = this.handTheftTargetValue(actor, target)) {
+            if (this.rulesVersion < 118) return score * count;
+            // The stolen card and the loss to its owner have separate values.
+            const taken = this.handGain(actor, count);
+            const denied = this.handGain(target, count, target.hand.length - count);
+            return score * (taken + denied) / 2;
         }
 
         handTheftOptions(actor, count, skill) {
@@ -6520,7 +6726,7 @@
                 return choice(
                     String(q.i),
                     q.hero + '（手牌 ' + q.hand.length + (count > 1 ? '，可抽 ' + take + ' 張' : '') + '）',
-                    s * take,
+                    this.theftValue(actor, q, take, s),
                     { target: q.i }
                 );
             });
@@ -7288,7 +7494,7 @@
             if ((!self || this.rulesVersion < 51) && this.likelyIndependent(actor, dest)) return -Infinity;
             // 偷天 precedes the normal two-card draw. Only the remaining room buys an extra card.
             const room = this.handSpace(dest) - (self ? this.drawableCount(actor, 2) : 0);
-            const gain = Math.min(5, room);
+            const gain = this.rulesVersion >= 118 ? 5 * this.handGain(dest, 1) : Math.min(5, room);
             if (self) return gain;
             const odds = this.roleProbs(actor)[dest.i];
             if (this.isBlocker(actor)) return -gain * (1 - odds.打醬油);
@@ -8498,7 +8704,7 @@
                     const draws = this.rulesVersion >= 63 ? this.interrogationDrawCount : 0;
                     const bonus = Math.min(draws, this.handSpace(actor) - take, this.drawStock);
                     const ans = yield* this.ask(actor, '【拷問】要隨機抽取' + target.hero + '的 ' + take + ' 張手牌' + (draws ? '，再摸兩張牌' : '') + '嗎？', [
-                        choice('yes', '發動【拷問】', this.handTheftTargetValue(actor, target) * take + 3.5 * bonus),
+                        choice('yes', '發動【拷問】', this.theftValue(actor, target, take) + 3.5 * bonus),
                         choice('pass', '略過', 0.5)
                     ]);
                     if (ans === 'yes') {
@@ -9024,6 +9230,7 @@
                         (q) => q.i === sender.i || (!this.luredSeats.has(q.i) && !visited.has(q.i))) || sender;
                 }
                 if (decision === 'rejected') {
+                    delete tr.luredBy;
                     const text = this.rulesVersion >= 7 ? holder.hero + '拒收，' + recipientChange(holder, dest, sender) :
                         holder.hero + (tr.delivery === '直達' ? '拒收直達情報，退回給' + sender.hero : '拒收情報，繼續傳往' + dest.hero);
                     this.event('reject', holder, text, this.rulesVersion >= 7 ? { nextRecipient: dest.i } : {});
@@ -9307,20 +9514,31 @@
                     roles[q.i] !== soyRole && this.atMatchPoint(q, roles[q.i])));
                 if (risk >= 0.10) return -Infinity;
             }
-            // Only a rival finish is a veto. From v116 a random black also enables ordinary reactions.
+            // From v116 a random black also enables ordinary reactions.
             const blocker = this.isBlocker(p);
             const odds = this.roleProbs(p);
             let score = (bestRawSend < 6 ? 8 : 3) - 0.7 * oppLoss;
+            if (this.rulesVersion >= 118 && !blocker) {
+                if (this.atMatchPoint(p, p.role) || others.some(q => this.atMatchPoint(q, p.role) && this.ally(p, q)))
+                    return -Infinity;
+                const rival = campRoles.find(role => role !== p.role);
+                const unseen = this.unseenCards(p);
+                for (const q of others) {
+                    if (!odds[q.i][rival] || this.winningProgress(q, rival) !== this.victoryThreshold(q) - 2) continue;
+                    const advances = unseen.filter(c => this.advancesFaction(q, rival, c.color)).length;
+                    score -= 32 * odds[q.i][rival] * advances / (unseen.length || 1);
+                }
+            }
             if (blocker) {
                 score += (this.independentReceiptValue(p, '紅', true) + this.independentReceiptValue(p, '藍', true)) / 3 - 6;
             } else if (this.atMatchPoint(p, p.role)) score += 16;
-            if (this.intelCount(p, '黑') >= 2) score -= 18;
+            if (this.intelCount(p, '黑') >= 2 && !this.canSnipeOwnBlack(p)) score -= 18;
             else if ((this.rulesVersion < 116 || blocker) && this.hasSkill(p, '不屈'))
                 score += 4 * this.blackRate * Math.min(this.unyieldingDrawCount, this.handSpace(p) + 1);
             for (const q of others) {
                 const ally = blocker ? 0 : odds[q.i][p.role];
                 if (ally && this.atMatchPoint(q, p.role)) score += 12 * ally;
-                if (this.intelCount(q, '黑') >= 2) score += 8 * (1 - odds[q.i][soyRole] - ally) - 14 * ally;
+                if (this.intelCount(q, '黑') >= 2 && !this.canSnipeOwnBlack(q)) score += 8 * (1 - odds[q.i][soyRole] - ally) - 14 * ally;
                 else if (this.rulesVersion < 116) score += 4 * this.blackRate * this.maDraws(q, false) * (2 * ally + odds[q.i][soyRole] - 1);
                 if (this.hasSkill(q, '狙擊') && q.sniperUsesLeft > 0) score -= 4 * (1 - ally);
             }
@@ -9398,7 +9616,8 @@
                     if (spec) {
                         const learn = this.rulesVersion >= 93 && others.some(q => informativeProbe(this.roleProbs(p)[q.i][spec.targetRole]));
                         // Keep the manual option. A better send can still take precedence over probing.
-                        const recast = learn || this.saveInterrogation(p) ? -Infinity : best <= 0 ? 8.5 : 7.5 - cost * 0.5;
+                        const recast = this.rulesVersion >= 118 && p.role !== soyRole && score < 7 ?
+                            8.5 - cost : learn || this.saveInterrogation(p) ? -Infinity : best <= 0 ? 8.5 : 7.5 - cost * 0.5;
                         opts.push(choice('recast/' + id, '重鑄【' + c.probeTitle + '】棄掉此牌，摸一張牌',
                             recast, { card: id, mode: 'action' }));
                     }
@@ -9744,15 +9963,29 @@
         }
 
         *endTurnDiscard(p, nextDraw) {
+            if (this.rulesVersion < 118) return yield* this.discardAtTurnEnd(p, nextDraw, true);
+            // Start at the active seat even if it was eliminated during the turn.
+            for (const seat of this.orderFrom(p.i)) {
+                if (this.winner) break;
+                if (seat === p || seat.hand.length > this.endTurnHandLimit)
+                    yield* this.discardAtTurnEnd(seat, nextDraw, seat === p);
+            }
+        }
+
+        *discardAtTurnEnd(p, nextDraw, active) {
             while (p.alive && !this.winner) {
-                const skills = this.rulesVersion >= 33 ? this.specialTurnOptions(p, '棄牌') : [];
+                const excess = this.rulesVersion >= 118 ? p.hand.length - this.endTurnHandLimit : 0;
+                if (!active && excess <= 0) return;
+                const skills = active && this.rulesVersion >= 33 ? this.specialTurnOptions(p, '棄牌') : [];
                 if (!p.hand.length && !skills.length) return;
                 this.phase = '棄牌';
                 const scores = this.endTurnDiscardScores(p, nextDraw);
                 const options = p.hand.map((id, i) =>
                     choice('discard/' + id, '棄置 ' + this.cardSummary(id), scores[i], { card: id, mode: 'discard' }));
-                options.push(...skills, choice('pass', '結束回合', 0));
-                const prompt = skills.length ? '回合結束前，可發動技能、棄置手牌，或直接結束回合。' :
+                options.push(...skills);
+                if (excess <= 0) options.push(choice('pass', '結束回合', 0));
+                const prompt = excess > 0 ? '回合末請選牌棄至 ' + this.endTurnHandLimit + ' 張，還要棄 ' + excess + ' 張。' :
+                    skills.length ? '回合結束前，可發動技能、棄置手牌，或直接結束回合。' :
                     '回合末可逐張棄置手牌。想保留其餘手牌時，點「結束回合」。';
                 const key = yield* this.ask(p, prompt, options);
                 if (!key || key === 'pass') break;
@@ -9792,15 +10025,19 @@
                 if (this.rulesVersion >= 59 && this.hasSkill(p, '血染玫瑰')) yield* this.placeBlackIntel(p, '血染玫瑰');
                 if (this.hasSkill(p, '妙手')) yield* this.stealRandomHand(p, '妙手');
                 if (this.hasSkill(p, '偷天')) yield* this.takeTableIntel(p);
-                if (!p.alive || this.winner) return;
+                if (!p.alive || this.winner) {
+                    if (!this.winner && this.rulesVersion >= 118) yield* this.endTurnDiscard(p);
+                    return;
+                }
             }
             if (this.rulesVersion >= 74) yield* this.offerCollusion(p, '先摸牌');
             // Resolve pre-draw thefts before checking for an empty hand. 易容
             // can also acquire or replace 調香 during the start-of-turn window.
             const drawCount = perfumeDraw != null && this.hasSkill(p, '調香') ? perfumeDraw : this.drawPhaseCount(p);
-            const emptyStart = this.rulesVersion >= 94 && !p.hand.length && !this.hasSkill(p, '調香') &&
+            const fixedDraw = this.rulesVersion >= 118 && p.role === soyRole;
+            const emptyStart = this.rulesVersion >= 94 && !fixedDraw && !p.hand.length && !this.hasSkill(p, '調香') &&
                 (this.rulesVersion >= 99 || !this.hasSkill(p, '精明'));
-            if (this.hasSkill(p, '精明')) {
+            if (this.hasSkill(p, '精明') && !fixedDraw) {
                 const effect = this.rulesVersion >= 99 ? '，本次多摸一張牌' : this.rulesVersion < 5 ? '摸 3 張牌' : '';
                 this.event('skill', p, p.hero + '發動【精明】' + effect, { skill: '精明' });
             }
@@ -10206,6 +10443,7 @@
                 ...(this.rulesVersion >= 65 ? { openingStatus: drafting ?
                     poolStatus(openingPool(this.rulesVersion), this.rulesVersion) : this.openingStatus } : {}),
                 ...(viewer?.showAllFactions ? { showAllFactions: true } : {}),
+                ...(viewer?.showSoyFaction ? { showSoyFaction: true } : {}),
                 ...(this.rulesVersion >= 3 ? { rulesVersion: this.rulesVersion } : {}),
                 ...(this.intelCopies?.length ? { intelCopies: this.intelCopies.slice() } : {}),
                 ...(report ? {
@@ -10238,7 +10476,7 @@
                         ? this.prompt.options.map((opt) => this.optionView(seat, opt))
                         : [],
                 players: this.players.map((p) => {
-                    const roleVisible = (viewer?.showAllFactions && !(pendingOpening && p.ai)) || p.i === seat || !p.alive || !!this.winner ||
+                    const roleVisible = (this.displaysFaction(viewer, p) && !(pendingOpening && p.ai)) || p.i === seat || !p.alive || !!this.winner ||
                         (this.rulesVersion >= 3 && !!this.publicClues[p.i].confirmed);
                     const showHero = !drafting || p.i === seat;
                     const usedTurnSkill = showHero && this.usedTurnSkill(p);

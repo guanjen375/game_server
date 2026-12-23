@@ -207,7 +207,7 @@
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
-        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
+        ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -1268,9 +1268,9 @@
         ...v116Skills,
         鬼手: '每局限一次。自己的佈局階段，可將一張手牌直接放入一名其他存活角色的情報區。閃靈可在結算時發動【狙擊】。'
     };
-    const handLimit = 8;
-    const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : handLimit;
-    const handLimitLabel = limit => ({ 6: '六張', 8: '八張' })[limit];
+    const handLimit = 24, endTurnHandLimit = 8;
+    const handLimitForVersion = (version = Infinity) => version < 5 ? Infinity : version < 36 ? 6 : version < 118 ? 8 : handLimit;
+    const handLimitLabel = limit => ({ 6: '六張', 8: '八張', 24: '二十四張' })[limit];
     const victoryThreshold = (hero, version) => hero === '線報員' && version < 35 ? 2 : 3;
     const colorLabel = (c) => ({ 紅: '紅情報', 藍: '藍情報', 黑: '黑情報' })[c] || c;
     const unknownColor = '顏色未知';
@@ -1313,7 +1313,7 @@
         missionForHero, usesMixedIntelMission,
         soyMissionRule: '兩名打醬油 BOT 彼此不相認，各自執行角色的機密任務。達成後不公布，牌局繼續，改為阻止紅藍雙方集滿第三張情報。只有紅、藍方能獲勝。',
         soyTeamRule: '兩名打醬油 BOT 同隊，開局各自只知道自己的身分。每人以自己面前紅、藍情報各 5 張且黑情報少於 3 張為目標。達標後牌局繼續，只有紅、藍方能獲勝。',
-        handLimit, handLimitForVersion, handLimitLabel, perfumeDraws, perfumeDrawsForVersion, perfumeTurnDraw,
+        handLimit, endTurnHandLimit, handLimitForVersion, handLimitLabel, perfumeDraws, perfumeDrawsForVersion, perfumeTurnDraw,
         blackReceiptBurnHint, roseTurnBurnRule, advancedBlack, advancedTag, inheritedQuickDecryptRule,
         advancedTurnBurnRule: '摸牌前若面前有' + advancedBlack + '，累計一次。每滿兩次，另燒最早的一張' + advancedBlack +
             '。面前已無' + advancedBlack + '時，次數歸零。',

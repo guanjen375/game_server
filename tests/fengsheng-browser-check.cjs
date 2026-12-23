@@ -776,6 +776,35 @@ async function checkEndTurnDiscard(page) {
     assert.equal(await page.evaluate(() => game.match.turnNo), 2);
 }
 
+async function checkOffTurnDiscard(page) {
+    const hand = await page.evaluate(() => {
+        window.startSoloFixture(118, 464);
+        const g = game.match;
+        g.move(0, { showSoyFaction: true });
+        g.move(0, { hero: '情報處長' });
+        for (let n = 0; n < 150 && g.prompt; n++) {
+            if (g.phase === '棄牌' && g.prompt.seat === 0 && g.turn !== 0) break;
+            g.move(g.prompt.seat, g.bot());
+        }
+        game.clearPlayback();
+        game.refresh(g.view(0), true);
+        return g.players[0].hand.slice();
+    });
+    assert.equal(hand.length, 9);
+    assert.equal(await page.evaluate(() => game.view.players.filter(p => p.role === '打醬油').length), 2);
+    assert.match(await page.$eval('#decision', el => el.textContent), /棄至 8 張，還要棄 1 張/);
+    assert.equal(await page.$('#actions [data-choice="pass"]'), null);
+    await page.click('#handNav button:nth-child(2)');
+    await page.click('#hand [data-card="' + hand[8] + '"]');
+    const confirm = '#actions [data-choice="discard/' + hand[8] + '"]';
+    await checkViewport(page, [confirm, '#handNav button']);
+    await page.click(confirm);
+    await page.waitForFunction(() => game.match.players[0].hand.length === 8);
+    await undoFromMenu(page);
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), hand);
+    assert.equal(await page.$$eval('#handNav button', els => els.length), 2);
+}
+
 async function checkCollusion(page) {
     await page.evaluate(() => {
         window.startSoloFixture();
@@ -946,12 +975,13 @@ async function checkPerfumeDraw(page) {
     await page.click('#detailDialog [data-close]');
     await page.click(keep);
     await page.waitForFunction(() => !game.running);
-    assert.equal(await page.evaluate(() => game.view.players[0].hand.length), 8);
+    assert.equal(await page.evaluate(() => game.view.players[0].hand.length), 10);
     await interfere();
     assert.match(await page.$eval('#decision', el => el.textContent), /調香.*至多 3 張/);
     assert.match(await page.$eval(badge, el => el.textContent), /補牌剩 0 次.*下次摸 3 張/);
     await page.click(keep);
     await page.waitForFunction(() => !game.running);
+    assert.equal(await page.evaluate(() => game.view.players[0].hand.length), 13);
     await interfere();
     assert.equal(await page.evaluate(() => game.view.prompt), '');
     assert.equal(await page.evaluate(() => game.view.events.filter(e => e.skill === '攻守兼備').length), 2);
@@ -1693,7 +1723,7 @@ async function checkLove(page) {
         game.clearPlayback();
         const g = game.match;
         g.players[1].hand.length = 1;
-        g.players[2].hand.push(...g.pile.splice(-3));
+        g.players[2].hand.push(...g.pile.splice(g.players[2].hand.length - 8));
         g.prompt.options = g.buildPlayOptions(g.players[0]);
         game.refresh(g.view(0), true);
         return { hand: g.players[0].hand.slice(), received: g.players[1].hand.slice(), draws: g.pile.slice(-3).reverse() };
@@ -1704,7 +1734,8 @@ async function checkLove(page) {
     for (const cancel of [true, false]) {
         await page.click(gift);
         assert.match(await page.$eval('#decision', el => el.textContent), /交給他三張手牌.*自己摸三張/);
-        assert.equal(await page.$('#self .seat.target, #rivals .seat.target[data-seat="2"]'), null);
+        assert.equal(await page.$('#self .seat.target'), null);
+        assert.ok(await page.$('#rivals .seat.target[data-seat="2"]'), 'eight cards still allow a gift');
         await page.click('#rivals .seat.target[data-seat="1"]');
         await page.click(hand(2));
         await page.click(hand(0));
@@ -2426,7 +2457,8 @@ async function checkJinRefill(page) {
     const targets = () => page.$$eval('.seat.target', els => els.map(el => el.dataset.seat).sort());
     assert.match(await page.$eval('#decision', el => el.textContent), /棄卒保帥.*【截獲】。指定另一人摸六張，你再摸三張。每人每輪限指定一次。/);
     assert.equal(await page.$('#actions [data-choice^="discard/"]'), null);
-    assert.deepEqual(await targets(), ['1', '2', '4', '5', '6', '7'], 'a full hand cannot be named');
+    assert.deepEqual(await targets(), ['1', '2', '3', '4', '5', '6', '7']);
+    assert.match(await page.$eval('#rivals .seat.target[data-seat="3"]', el => el.textContent), /可摸 6 張/);
     assert.equal(await page.$('#self .seat.target'), null);
     assert.match(await page.$eval('#rivals .seat.target[data-seat="1"]', el => el.textContent), /可摸 6 張/);
     assert.equal(await page.$eval('#actions [data-choice="pass"]', el => el.textContent), '不指定');
@@ -2444,14 +2476,14 @@ async function checkJinRefill(page) {
     // A second interference on the same turn excludes Jin and the seat already named.
     await interfere(2, '調包');
     assert.match(await page.$eval('#decision', el => el.textContent), /棄卒保帥.*【調包】。指定另一人/);
-    assert.deepEqual(await targets(), ['2', '4', '5', '6', '7']);
+    assert.deepEqual(await targets(), ['2', '3', '4', '5', '6', '7']);
     await page.click('#actions [data-choice="pass"]');
     await page.waitForFunction(() => !game.view.prompt);
     assert.deepEqual(await page.evaluate(() => game.view.players[0].refilledSeats), [1]);
     await interfere(1, '退回');
     assert.equal(await page.evaluate(() => game.match.players[0].hand.length), 6, 'no bonus on pass');
     await page.click('#rivals .seat.target[data-seat="2"]');
-    await page.waitForFunction(() => !game.showingEvent && game.view.players[0].handCount === 8);
+    await page.waitForFunction(() => !game.showingEvent && game.view.players[0].handCount === 9);
     assert.equal(await page.$eval('#self .skill-spent', el => el.textContent), '已指定 2 人');
     await page.click('#self .seat-title');
     const skill = '#detail [data-skill-key="棄卒保帥"]';
@@ -2469,7 +2501,7 @@ async function checkJinRefill(page) {
         return named;
     }), [1]);
     await interfere(2, '截獲');
-    assert.deepEqual(await targets(), ['4', '5', '6', '7'], 'named seats stay out for the rest of this round');
+    assert.deepEqual(await targets(), ['3', '4', '5', '6', '7'], 'named seats stay out for the rest of this round');
     await page.click('#actions [data-choice="pass"]');
     await page.waitForFunction(() => !game.view.prompt);
     // Jin's next turn starts a new round for the skill.
@@ -2482,7 +2514,7 @@ async function checkJinRefill(page) {
         g.resume();
         game.refresh(g.view(0), true);
     });
-    assert.deepEqual(await targets(), ['1', '2', '4', '5', '6', '7'], 'every other seat that can draw may be named again');
+    assert.deepEqual(await targets(), ['1', '2', '3', '4', '5', '6', '7'], 'every other seat that can draw may be named again');
     assert.equal(await page.$('#self .skill-spent'), null);
     await page.click('#actions [data-choice="pass"]');
 }
@@ -3000,15 +3032,59 @@ async function checkPagedScreens(page) {
     }
 }
 
+async function checkHandPages(page) {
+    const original = page.viewport();
+    await page.evaluate(() => { window.originalHandView = game.view; });
+    try {
+        for (const [width, height] of [[390, 844], [320, 568], [568, 320], [1280, 800]]) {
+            await page.setViewport({ ...original, width, height });
+            for (const count of [9, 16, 17, 24, 8]) {
+                const hand = await page.evaluate(count => {
+                    const v = window.originalHandView;
+                    const hand = FengshengData.cards.slice(0, count).map(c => c.id);
+                    const options = hand.slice(-2).map(card => ({ card, key: 'discard/' + card, mode: 'discard' }));
+                    game.view = { ...v, options, decision: count, players: v.players.map(p => p.i === game.seat ?
+                        { ...p, hand, handCount: count } : p) };
+                    game.renderBoard();
+                    return hand;
+                }, count);
+                const pages = Math.ceil(count / 8);
+                assert.equal(await page.$eval('#handNav', nav => nav.hidden), pages === 1);
+                assert.equal(await page.$$eval('#handNav button', buttons => buttons.length), pages === 1 ? 0 : pages);
+                const shown = [];
+                for (let i = 1; i <= pages; i++) {
+                    if (i > 1) await page.click('#handNav button:nth-child(' + i + ')');
+                    if (pages > 1) {
+                        assert.equal(await page.$eval('#handNav [aria-current="page"]', el => Number(el.textContent)), i);
+                        await checkViewport(page, ['#handNav button', '#hand [data-card]']);
+                    }
+                    const ids = await page.$$eval('#hand [data-card]', els => els.map(el => Number(el.dataset.card)));
+                    assert.equal(ids.length, Math.min(8, count - shown.length));
+                    shown.push(...ids);
+                }
+                assert.deepEqual(shown, pages === 1 ? hand : [...hand.slice(-2), ...hand.slice(0, -2)]);
+                assert.deepEqual(await page.evaluate(() => game.view.players[game.seat].hand), hand);
+            }
+        }
+    } finally {
+        await page.setViewport(original);
+        await page.evaluate(() => {
+            game.view = window.originalHandView;
+            delete window.originalHandView;
+            game.renderBoard();
+        });
+    }
+}
+
 async function checkCardFaces(frame, regularColumns) {
     await frame.waitForFunction(() => game.boardReady && !game.running);
     const problems = await frame.evaluate((regularColumns) => {
         const original = game.view;
-        const { cards, colorLabel, handLimit } = FengshengData;
+        const { cards, colorLabel, endTurnHandLimit: pageSize } = FengshengData;
         const problems = [];
         try {
-            for (let start = 0; start < cards.length; start += handLimit) {
-                const hand = cards.slice(start, start + handLimit).map((c) => c.id);
+            for (let start = 0; start < cards.length; start += pageSize) {
+                const hand = cards.slice(start, start + pageSize).map((c) => c.id);
                 const columns = hand.length <= 6 ? regularColumns : regularColumns === 3 ? 4 : hand.length;
                 game.view = {
                     ...original, options: [],
@@ -3017,8 +3093,8 @@ async function checkCardFaces(frame, regularColumns) {
                 game.renderBoard();
                 const shelf = document.getElementById('hand');
                 const faces = [...shelf.querySelectorAll('[data-card]')];
-                if (document.querySelector('#handNav, #prevHand, #nextHand') || shelf.scrollWidth > shelf.clientWidth ||
-                    faces.length !== hand.length || document.getElementById('handCount').textContent !== hand.length + ' / 8 張') {
+                if (!document.getElementById('handNav').hidden || shelf.scrollWidth > shelf.clientWidth ||
+                    faces.length !== hand.length || document.getElementById('handCount').textContent !== hand.length + ' / 24 張') {
                     problems.push('hand layout or count at ' + start);
                 }
                 const bounds = faces.map((face) => face.getBoundingClientRect());
@@ -3158,7 +3234,9 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【真偽莫辨】共 1 張，黑色。.*一副洗好的 69 張新牌/);
         assert.doesNotMatch(await b.$eval('#deckRules', el => el.textContent), /狙擊/);
         assert.match(await b.$eval('#deathRules', el => el.textContent), /【狙擊】.*仍有三張黑情報.*直接陣亡/);
-        assert.match(await b.$eval('#handLimitRule', el => el.textContent), /上限八張/);
+        assert.match(await b.$eval('#handLimitRule', el => el.textContent), /回合中.*24 張.*回合結束.*8 張/);
+        assert.match(await b.$eval('#endDiscardRules', el => el.textContent), /當回合玩家起依座次檢查全場.*再多棄/);
+        assert.match(await b.$eval('#winRules', el => el.textContent), /開局每人發三張.*打醬油.*固定摸四張/);
         assert.match(await b.$eval('#specialRules', (el) => el.textContent), /線報員收齊三張真情報/);
         assert.match(await b.$eval('#intelVisibilityRules', (el) => el.textContent), /【速譯】私下查看這張情報/);
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /潛伏補給、盤查潛伏.*軍情補給、盤查軍情.*自選棄一張.*沒有反應.*隔牆有耳.*每次.*重鑄.*不限次數.*不觸發任何技能/);
@@ -3241,13 +3319,18 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#openingDetail', el => el.textContent), /困難.*40%/);
         const draftViewport = b.viewport();
         await b.setViewport({ ...draftViewport, width: 568, height: 320 });
-        await checkViewport(b, ['#difficulty', '#showAllFactions', '#confirmDraft', '#generals [data-hero]:first-child']);
+        await checkViewport(b, ['#difficulty', '#showAllFactions', '#showSoyFaction', '#confirmDraft', '#generals [data-hero]:first-child']);
         await b.setViewport(draftViewport);
         // Copy a legally dealt BOT and keep the original character on the seat title.
         await b.evaluate(() => window.startSoloFixture());
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), true);
         assert.deepEqual(await b.$$eval('#draftSeats .identity', els => els.map(el => el.textContent)),
             await b.evaluate(() => game.match.players.map(p => p.ai ? 'BOT · 待分配' : p.role)));
+        await b.click('#showSoyFaction');
+        assert.deepEqual(await b.evaluate(() => [game.view.showSoyFaction, document.querySelector('#showAllFactions').checked,
+            game.view.players.filter(p => p.role).length]), [true, false, 1]);
+        await b.click('#showAllFactions');
+        assert.equal(await b.$eval('#showSoyFaction', el => el.checked), false);
         await b.click('#showAllFactions');
         assert.equal(await b.$eval('#showAllFactions', el => el.checked), false);
         assert.equal(await b.evaluate(() => game.view.players.filter(p => p.role).length), 1);
@@ -3366,6 +3449,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkRivals(b, 2);
         await checkPredictions(b);
         await checkCardFaces(b, 3);
+        await checkHandPages(b);
         await checkCampMarks(b);
 
         // Click first playable hand card -> verify action buttons & cancel button appear
@@ -3420,6 +3504,7 @@ async function checkCardFaces(frame, regularColumns) {
         await checkJinRefill(b);
         await checkJinGift(b);
         await checkEndTurnDiscard(b);
+        await checkOffTurnDiscard(b);
         await checkCollusion(b);
         await checkBeret(b);
         await checkPerfumeDraw(b);

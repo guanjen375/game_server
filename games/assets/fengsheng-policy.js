@@ -321,7 +321,7 @@
         return rows.map(row => Object.fromEntries(factions.map((r, i) => [r, row[i] / (weights ? 1 : legal.length || 1)])));
     }
 
-    function infer(game, viewer, useCache, legacyDisplay = false) {
+    function infer(game, viewer, useCache, legacyDisplay = false, showSoyFaction = false) {
         const smooth = game.rulesVersion >= 97 || legacyDisplay;
         const tr = game.transit;
         const inspected = tr && viewer && viewer === game.players[viewer.i] && tr.knownTo.includes(viewer.i);
@@ -330,6 +330,7 @@
         const read = inspected && (tr.choiceEvidence?.policy || tr.policyReadings?.length);
         let key = viewer ? viewer.i + viewer.role : 'public';
         if (legacyDisplay) key += '/display';
+        if (showSoyFaction) key += '/soy-display';
         for (const [s, p] of viewer?.probeResults || []) key += '/' + s + (p.role || p.excluded.join(','));
         if (blade || selfSwap || read) key += '/seen' + tr.cardId;
         const epoch = game.sequence + ':' + game.policyRevision + ':' + (game.winner || '');
@@ -341,7 +342,8 @@
         let code = 0;
         const masks = game.players.map((p, i) => {
             const cl = game.publicClues[i], probed = viewer?.probeResults?.get(i);
-            const fixed = i === viewer?.i ? viewer.role : !p.alive || game.winner ? p.role :
+            // Only the requesting human's display has access to these two seats.
+            const fixed = i === viewer?.i ? viewer.role : !p.alive || game.winner || (showSoyFaction && p.role === factions[2]) ? p.role :
                 blade && i === tr.sender ? factions[colors.indexOf(game.cards[tr.cardId].color)] : cl.confirmed || probed?.role;
             let mask = fixed ? 1 << factions.indexOf(fixed) : 7;
             if (!fixed) {

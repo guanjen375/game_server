@@ -297,6 +297,7 @@
     }
 
     const perfumeDrawsLeft = p => Math.max(0, D.perfumeDraws.interference.length - p.perfumeInterferences);
+    const perfumeTurnDraw = (p, version) => version >= 118 && p.role === '打醬油' ? 4 : D.perfumeTurnDraw(p.perfumeInterferences);
 
     function skillStatus(p, name, version) {
         if (name === '易容' && p.usedDisguise) return '本輪已使用';
@@ -306,14 +307,14 @@
         if (version === 60 && p.usedTurnSkill === name && name === '拷問') return '本回合補牌已用';
         if (p.perfumeInterferences != null) {
             if (name === '攻守兼備') return '本輪干擾摸牌剩 ' + perfumeDrawsLeft(p) + ' 次';
-            if (name === '調香') return '下次摸牌階段摸 ' + D.perfumeTurnDraw(p.perfumeInterferences) + ' 張';
+            if (name === '調香') return '下次摸牌階段摸 ' + perfumeTurnDraw(p, version) + ' 張';
         }
         if (name === '攻守兼備' && p.usedTurnSkill === name) return '本回合後續每次摸 2 張';
         if (name === '合謀' && p.collusionLeft) return '本回合剩 ' + p.collusionLeft + ' 次';
         if (version >= 95 && name === '棄卒保帥')
             return p.refilledSeats?.length ? '本輪已指定 ' + p.refilledSeats.map(i => i + 1).sort((a, b) => a - b).join('、') + ' 號' : '';
         if (version >= 88 && name === '棄卒保帥' && p.usedTurnSkill === name)
-            return p.handCount >= D.handLimit ? '已補牌，手牌已滿' : '再受干擾可抽牌';
+            return p.handCount >= D.handLimitForVersion(version) ? '已補牌，手牌已滿' : '再受干擾可抽牌';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '血染玫瑰' && p.roseUsesLeft != null)
@@ -652,7 +653,7 @@
             return '<span class="stealth-pill is-open perfume-status ' + (left ? 'skill-uses' : 'skill-spent') +
                 '" title="' + esc(label) + '" aria-label="' + esc(label) + '">' +
                 '<span>補<span>牌剩</span> ' + left + '<span> 次</span></span><span><span>下次</span>摸 ' +
-                D.perfumeTurnDraw(p.perfumeInterferences) + '<span> 張</span></span></span>';
+                perfumeTurnDraw(p, version) + '<span> 張</span></span></span>';
         }
         const trackedSkill = p.sniperUsesLeft != null ? '狙擊' : p.roseUsesLeft != null || p.usedRose ? '血染玫瑰' : p.usedLove ? '愛情' : p.usedTurnSkill || p.usedRoundBurn || p.usedRoundSkill ||
             (p.usedDisguise && '易容') ||
@@ -663,11 +664,11 @@
             p.roseUsesLeft != null ? '血染玫瑰剩 ' + p.roseUsesLeft + ' 次' :
             p.collusionLeft != null ? (p.collusionLeft ? '合謀剩 ' + p.collusionLeft + ' 次' : '合謀已用完') :
             named ? '已指定 ' + named + ' 人' :
-            refilled ? (p.handCount >= D.handLimit ? '手牌已滿' : '可抽干擾者') :
+            refilled ? (p.handCount >= D.handLimitForVersion(version) ? '手牌已滿' : '可抽干擾者') :
             trackedSkill === '攻守兼備' ? '攻守兼備後續 2 張' :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, version) : p.concealed ? '潛伏' : '亮出';
         const available = p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ||
-            p.collusionLeft > 0 || (refilled && p.handCount < D.handLimit);
+            p.collusionLeft > 0 || (refilled && p.handCount < D.handLimitForVersion(version));
         return '<span class="stealth-pill' + (available ? ' skill-uses' : trackedSkill || named ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') + '">' + esc(badge) + '</span>';
     }
@@ -792,6 +793,7 @@
             this.rosterPages.show(0);
             this.draftPages.show(0);
             this.commandPages.show(0);
+            this.handPage = 0;
             this.lastId = 0;
             this.presentedId = 0;
             this.lastShownAt = null;
@@ -879,6 +881,7 @@
             if (!v.rolePredictions && $('predictionDialog').open) $('predictionDialog').close();
             const version = v.rulesVersion ?? 1;
             $('markRules').hidden = version < 71;
+            $('soyDisplayRule').hidden = version < 118;
             const mode = $('openingMode'), detail = $('openingDetail');
             mode.hidden = detail.hidden = !v.openingStatus;
             if (v.openingStatus) {
@@ -900,8 +903,14 @@
                 this.skillDescriptions = D.skillsForVersion(version);
                 $('cardOrderRules').hidden = version !== 4;
                 $('simpleCardRules').hidden = version < 5;
-                if (version >= 5) $('handLimitRule').textContent = '手牌上限' + D.handLimitLabel(this.handLimit) + '。';
+                if (version >= 5) $('handLimitRule').textContent = version >= 118 ?
+                    '回合中每人最多持有 ' + this.handLimit + ' 張手牌，回合結束時最多保留 ' + D.endTurnHandLimit + ' 張。' :
+                    '手牌上限' + D.handLimitLabel(this.handLimit) + '。';
                 $('endDiscardRules').hidden = version < 11;
+                $('endDiscardRules').textContent = version >= 118 ?
+                    '每回合結束時，從當回合玩家起依座次檢查全場。超過 ' + D.endTurnHandLimit +
+                    ' 張的人自行選牌棄至上限，當回合玩家可再多棄。手牌每頁 8 張，分頁時可用的牌會排在前面。' :
+                    '自己的回合結束前，可棄置任意張手牌，也可以全部保留。棄牌留出的空位可供之後摸牌使用。';
                 $('limitedSkillRules').hidden = version < 12;
                 $('sniperRules').hidden = version < 18;
                 const advanced = version >= 95;
@@ -919,6 +928,7 @@
                     '刀鋒和大美女以【精明】在摸牌階段摸三張牌。';
                 $('emptyDrawRule').textContent = version >= 99 ?
                     '【精明】再加一張，合計四張。【調香】照常摸三張或四張。' : '原本可摸三張或四張的人照常摸牌。';
+                if (version >= 118) $('emptyDrawRule').textContent += '打醬油的摸牌階段固定摸四張，空手、【精明】與【調香】不另加。';
                 $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
                     '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
                 $('advancedBlackRules').hidden = !advanced;
@@ -1027,6 +1037,7 @@
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
                 this.soyRule = version >= 82 ? D.soyMissionRule : version >= 54 ? D.soyTeamRule : '';
                 if (version >= 114) this.soyRule += independentSkillRule + '自行摸牌、看牌、一般發報與出牌照常。';
+                if (version >= 118) this.soyRule += '開局每人發三張牌。打醬油的摸牌階段固定摸四張。';
                 $('winRules').textContent = version >= 54 ? this.soyRule +
                     (version >= 84 ? '開局後可在特工檔案查看角色擔任打醬油時的任務。' :
                         version >= 82 ? '選角或查看特工檔案時，可讀到角色擔任打醬油的任務。' : '') +
@@ -1563,6 +1574,9 @@
             $('factionDisplayOption').hidden = this.rulesVersion < 35;
             $('showAllFactions').checked = !!v.showAllFactions;
             $('showAllFactions').disabled = !mine || this.pending;
+            $('soyDisplayOption').hidden = this.rulesVersion < 118;
+            $('showSoyFaction').checked = !!v.showSoyFaction;
+            $('showSoyFaction').disabled = !mine || this.pending;
             $('difficultyOption').hidden = !v.canChooseDifficulty;
             $('fixedDifficulty').hidden = v.difficulty == null || humans < 2;
             $('difficulty').disabled = !v.canChooseDifficulty || this.pending;
@@ -1733,7 +1747,8 @@
             const probeResult = this.probeAtEvent(p);
             if (!state) return { ...p, probeResult };
             const hero = state.hero ?? p.originalHero ?? p.hero;
-            const role = p.i === this.seat || this.view.showAllFactions ? p.role : state.role;
+            const role = p.i === this.seat || this.view.showAllFactions ||
+                (this.view.showSoyFaction && p.role === '打醬油') ? p.role : state.role;
             // The deal notice precedes the silent three-card draw.
             const first = this.view.events[0];
             const handCount = first?.kind === 'deal' && first.id === this.presentedId ? 3 : state.handCount;
@@ -1836,6 +1851,7 @@
             $('campTitle').textContent = (p.i + 1) + ' 號 ' + heroCaption(p) + ' · 標記陣營';
             $('campReading').textContent = (mark ? '清除這席標記後' : '目前推測') + ' · ' + (prediction?.label || '未知身分');
             for (const b of dialog.querySelectorAll('[data-mark]')) {
+                b.hidden = !!v.showSoyFaction && b.dataset.mark === '打醬油';
                 b.disabled = !b.dataset.mark && !mark;
                 if (b.dataset.mark) b.setAttribute('aria-pressed', String(b.dataset.mark === mark));
             }
@@ -2032,6 +2048,43 @@
             return uses.length === 1 ? uses[0].effect : undefined;
         }
 
+        visibleHand(v, hand, playing) {
+            const nav = $('handNav'), size = 8;
+            const pages = Math.ceil(hand.length / size);
+            nav.hidden = pages <= 1;
+            if (nav.hidden) {
+                this.handPage = 0;
+                this.handDecision = null;
+                nav.replaceChildren();
+                return hand;
+            }
+            const usable = new Set(playing ? [] : v.options.map(o => o.card));
+            // Sort only the displayed copy. Hand order is part of seeded theft and replay.
+            const ordered = hand.slice().sort((a, b) => Number(usable.has(b)) - Number(usable.has(a)));
+            const decision = [v.decision, playing, v.phase].join('/');
+            if (this.handDecision !== decision) this.handPage = 0;
+            this.handDecision = decision;
+            this.handPage = Math.min(this.handPage, pages - 1);
+            if (nav.childElementCount !== pages) {
+                nav.replaceChildren(...Array.from({ length: pages }, (_, page) => {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.textContent = page + 1;
+                    button.setAttribute('aria-label', '手牌第 ' + (page + 1) + ' 頁');
+                    button.onclick = () => {
+                        if (page === this.handPage) return;
+                        this.handPage = page;
+                        this.selected = null;
+                        this.renderBoard();
+                    };
+                    return button;
+                }));
+            }
+            for (const [page, button] of [...nav.children].entries())
+                button.setAttribute('aria-current', page === this.handPage ? 'page' : 'false');
+            return ordered.slice(this.handPage * size, (this.handPage + 1) * size);
+        }
+
         renderBoard() {
             const v = this.view;
             if (!v || v.phase === '選將') return;
@@ -2043,6 +2096,7 @@
                 // The public history records hand sizes, not the private faces
                 // or pile counts at intermediate points in a room update.
                 $('hand').replaceChildren();
+                $('handNav').hidden = true;
                 this.renderActions();
                 this.renderEventCaption(v.events[this.reportIndex]);
                 this.fitDesk();
@@ -2068,7 +2122,7 @@
             const focused = document.activeElement.closest('#hand [data-card]')?.dataset.card;
             const playing = this.running || this.items.length > 0;
             hand.replaceChildren(
-                ...(me.hand || []).map((id) => {
+                ...this.visibleHand(v, me.hand || [], playing).map((id) => {
                     const uses = playing ? [] : v.options.filter((o) => o.card === id);
                     const canAction = uses.some((o) => o.mode === 'action');
                     const canSend = uses.some((o) => o.mode === 'send');
@@ -2324,6 +2378,7 @@
             $('predictionPerspective').textContent = (this.rulesVersion >= 54 && this.rulesVersion < 82 ? '依三紅、三藍、兩名打醬油同隊' : this.rulesVersion >= 15 ? '依三紅、三藍、兩名打醬油' : '依三紅三藍') + '、你的身分（' + v.players[this.seat].role + '）' + privateClues +
                 '和目前播到的公開戰報推算。' + (v.showAllFactions ? (v.phase === '選將' && this.rulesVersion >= 64 ?
                     '選角完成後顯示 BOT 陣營。' : '各席同時標示實際陣營，百分比為推算結果。') :
+                    v.showSoyFaction ? '選角完成後顯示兩名打醬油，其餘席位只推算紅藍陣營。' :
                     this.rulesVersion >= 13 ? '幫人燒黑或用【調度】送手牌只算弱線索。' : '') +
                 (this.rulesVersion >= 80 ? '你試探過的陣營會自動確認或排除。別人的試探只看公開結果。' : '') +
                 (this.rulesVersion >= 71 && !v.showAllFactions && !this.reviewing ? '點身分即可改標。你的標記優先，固定為 100%。' : '') +
@@ -2333,10 +2388,11 @@
             $('predictionRows').innerHTML = v.players.filter((p) => p.i !== this.seat).map((p) => {
                 const row = probs[p.i];
                 const roles = Object.keys(row);
-                const publicRole = caughtUp || v.showAllFactions ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
+                const display = v.showAllFactions || (v.showSoyFaction && p.role === '打醬油');
+                const publicRole = caughtUp || display ? p.role : v.publicSeatHistory?.[p.i]?.findLast((entry) => entry.id <= this.presentedId)?.role;
                 const probe = this.probeAtEvent(p);
                 const mark = !publicRole && this.campMarks.get(p.i);
-                const status = publicRole ? (v.showAllFactions ? '實際陣營・' : '已公開・') + D.camps[publicRole] :
+                const status = publicRole ? (display ? '實際陣營・' : '已公開・') + D.camps[publicRole] :
                     mark ? '標記・' + D.camps[mark] : rolePrediction(reading, p.i, probe).status;
                 const shown = caughtUp ? p : this.seatAtEvent(p);
                 const editable = this.boardReady && !this.reviewing && canMarkCamp(shown, v, this.seat);
@@ -2516,6 +2572,7 @@
             $('difficulty').replaceChildren(...F.openingDifficulties.map(d => new Option(d.label + ' · ' + d.rate + '%', d.rate)));
             $('difficulty').onchange = e => this.choose({ difficulty: Number(e.target.value) });
             $('showAllFactions').onchange = (e) => this.choose({ showAllFactions: e.target.checked });
+            $('showSoyFaction').onchange = (e) => this.choose({ showSoyFaction: e.target.checked });
             const toggleSkill = e => {
                 const button = e.target.closest('[data-skill-key]');
                 if (!button) return;
