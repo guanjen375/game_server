@@ -19645,3 +19645,139 @@ test('v119 keeps manual 擊殺 legal and still restricts an independent killer t
     choose(h, h.players[4], 'skill/擊殺');
     assert.equal(h.intelCount(h.players[7], '黑'), 2);
 });
+
+test('v120 changes only the independent turn draw to a flat three, even empty or with 精明 or 調香', () => {
+    const seats = botSeats(8);
+    seats[0].ai = false;
+    const deal = new Match(seats, 464, 120, null);
+    assert.ok(deal.move(0, { hero: '情報處長' }));
+    assert.ok(deal.players.filter(p => p.i !== deal.turn).every(p => p.hand.length === 3));
+    for (const hero of ['老鬼', '刀鋒', '致命香水']) for (const held of [0, 3]) {
+        const g = supportTable(120, '老槍', '小馬哥', '六姐', '閃靈', hero, '大美女', '禮服蒙面人', '譯電員');
+        const p = g.players[4];
+        p.hand = [0, 1, 2].slice(0, held);
+        g.pile = [3, 4, 5, 6, 7, 8];
+        assert.equal(g.drawPhaseCount(g.players[0], 3), 2);
+        assert.equal(g.drawPhaseCount(g.players[5], 3), 3);
+        assert.equal(g.publicDrawCount(p), hero === '致命香水' ? 4 : (held ? 2 : 3) + Number(hero === '刀鋒'));
+        beginEffect(g, g.runTurn(p));
+        if (hero === '致命香水' && held) choose(g, p, 'pass');
+        assert.equal(p.hand.length, held + 3, hero);
+        assert.equal(g.events.find(e => e.kind === 'draw').count, 3);
+        assert.ok(!g.events.some(e => e.skill === '精明'));
+    }
+});
+
+test('v120 compares individual best, team own color, then all true intel, counting fallen teammates', () => {
+    function settle(hands) {
+        const g = balanceTable(120, '線報員', '偽造師');
+        g.roundNo = 6;
+        g.players[0].alive = false;
+        g.players[4].intel = [18, 19, 20, 21, 22, 23];
+        for (const [i, intel] of Object.entries(hands)) g.players[i].intel = intel;
+        beginEffect(g, g.run());
+        assert.ok(g.events.at(-1).roundLimit);
+        assert.equal(g.roundNo, 6);
+        return g;
+    }
+    // The fallen red player's two beat three blue singles.
+    const best = settle({ 0: [0, 1], 2: [3], 3: [4], 6: [5] });
+    assert.equal(best.winner, '潛伏戰線');
+    assert.match(best.winReason, /個人最高己方色 2 比 1/);
+    assert.doesNotMatch(best.winReason, /全隊/);
+    // Red's extra blue intel cannot outweigh blue's own-color lead.
+    const team = settle({ 0: [0, 1, 14, 15], 2: [3, 4], 6: [5] });
+    assert.equal(team.winner, '軍情處');
+    assert.match(team.winReason, /全隊己方色 2 比 3/);
+    // Neither 線報員's other color nor 偽造師's black counts as a red card.
+    const total = settle({ 0: [0, 5], 1: [1, 6], 2: [3], 3: [4] });
+    assert.equal(total.winner, '潛伏戰線');
+    assert.match(total.winReason, /個人最高己方色 1 比 1.*全隊己方色 2 比 2.*全隊紅藍合計 3 比 2/);
+    const tie = settle({ 0: [0, 5], 1: [1, 6], 2: [3, 2], 3: [4] });
+    assert.equal(tie.winner, '平手');
+    assert.match(tie.winReason, /三項相同，平手/);
+});
+
+test('v120 finishes the last live turn and all discards before crossing the original first seat', () => {
+    const g = balanceTable(120);
+    g.roundNo = 5;
+    g.turn = 3;
+    g.players[3].alive = g.players[2].alive = false;
+    const turns = [];
+    g.runTurn = function* (p) {
+        this.turn = p.i;
+        turns.push([this.roundNo, p.i]);
+        if (p.i === 1) {
+            p.hand = [9];
+            this.players[0].hand = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+            yield* this.endTurnDiscard(p, 2);
+        }
+    };
+    beginEffect(g, g.run());
+    assert.deepEqual(turns, [4, 5, 6, 7, 0, 1].map(i => [6, i]));
+    assert.equal(g.prompt.seat, 1);
+    choose(g, g.players[1], 'pass');
+    assert.ok(!g.winner);
+    assert.equal(g.prompt.seat, 0);
+    choose(g, g.players[0], 'discard/8');
+    assert.equal(g.players[0].hand.length, 8);
+    assert.equal(g.winner, '平手');
+    assert.equal(g.prompt, null);
+    assert.deepEqual(g.events.slice(-2).map(e => e.kind), ['discard', 'victory']);
+});
+
+test('a normal win on the very last turn of round six still wins immediately', () => {
+    const g = balanceTable(120);
+    g.roundNo = 5;
+    g.runTurn = function* (p) {
+        if (p.i === 7) {
+            this.players[2].intel = [3, 4, 5];
+            this.checkVictory();
+        }
+    };
+    beginEffect(g, g.run());
+    assert.equal(g.winner, '軍情處');
+    assert.equal(g.events.at(-1).seat, 2);
+    assert.equal(g.events.some(e => e.roundLimit), false);
+});
+
+test('v120 forced discards cannot loop by opening and cancelling 合謀 instead of discarding', () => {
+    const g = new Match(botSeats(8), 2, 120, null);
+    while (!g.winner && g.prompt && g.actions.length < 1000) assert.ok(g.move(g.prompt.seat, g.bot()));
+    assert.equal(g.winner, '軍情處');
+    assert.ok(g.events.at(-1).roundLimit);
+    assert.ok(g.players.every(p => p.hand.length <= 8));
+});
+
+test('v120 draws finish the game and replay, while v119 can still play beyond six rounds', () => {
+    for (const [version, seed, result] of [[120, 133, '平手'], [119, 7, '軍情處']]) {
+        const seats = botSeats(8);
+        seats[0].ai = false;
+        const g = new Match(seats, seed, version, null);
+        assert.ok(g.move(0, { hero: '老鬼' }));
+        while (!g.winner && g.prompt && g.actions.length < 1500) assert.ok(g.move(g.prompt.seat, g.bot()));
+        assert.equal(g.winner, result);
+        assert.equal(g.roundNo, version === 120 ? 6 : 11);
+        assert.ok(g.view(0).over);
+        assert.ok(g.view(0).players.every(p => p.role));
+        const record = g.record();
+        assert.ok(record.finished);
+        assert.deepEqual(Match.replay(record).record(), record);
+        const before = Match.replay({ ...record, actions: record.actions.slice(0, -1) });
+        assert.ok(before.prompt && !before.winner);
+        const last = record.actions.at(-1);
+        assert.ok(before.move(last.seat, last));
+        assert.equal(before.winner, result);
+    }
+});
+
+test('v120 draws are completed games and never count as blue wins in opening pools', () => {
+    assert.equal(openingBand({ redWins: 43, draws: 4, games: 100 }), 55);
+    assert.equal(openingBand({ redWins: 53, draws: 4, games: 100 }), 55);
+    assert.equal(openingBand({ redWins: 40, draws: 5, games: 100 }), null);
+    assert.equal(openingBand({ redWins: 55, draws: 5, games: 100 }), null);
+    assert.equal(openingBand({ redWins: 48, draws: 4, games: 100 }), 50);
+    assert.equal(openingBand({ redWins: 0, draws: 100, games: 100 }), null);
+    assert.equal(openingBand({ redWins: 50, draws: 51, games: 100 }), null);
+    assert.equal(openingBand({ redWins: 50, draws: -1, games: 100 }), null);
+});

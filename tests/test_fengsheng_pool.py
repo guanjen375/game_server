@@ -32,14 +32,14 @@ class OpeningPoolTest(unittest.TestCase):
             script.write_text(script.read_text().replace('now - lastWrite < 5000', 'false')
                               .replace('yield* super.run();', '')
                               .replace('if (!lineup) {', """
-                const wins = [10, 10, trial < 20 ? 12 : 10, 8][seed % 4];
-                m.winner = trial % 20 < wins ? '潛伏戰線' : '軍情處';
-                m.events.push({ kind: 'victory', seat: 1 });
+                const wins = [25, 25, trial < 50 ? 30 : 25, 20][seed % 4];
+                m.winner = trial % 50 === 0 && seed % 4 === 3 ? '平手' : trial % 50 < wins ? '潛伏戰線' : '軍情處';
+                m.events.push({ kind: 'victory', seat: null, roundLimit: true });
                 if (!lineup) {
                     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
             """))
             version = re.search(r'const currentRulesVersion = (\d+);', (assets / 'fengsheng.js').read_text())[1]
-            sample = ['4', '20', '2', '100057', version, '2']
+            sample = ['4', '50', '2', '100057', version, '2']
             spawn = subprocess.Popen
 
             def small_pool(command, **kwargs):
@@ -97,9 +97,11 @@ class OpeningPoolTest(unittest.TestCase):
                 subprocess.run(['node', script, '--check', *sample], cwd=root, timeout=30, check=True)
                 rows = [json.loads(line.strip().rstrip(',')) for line in pool.read_text().splitlines()
                         if line.strip().startswith('{"seed"')]
-                self.assertEqual(sorted(row['redWins'] for row in rows), [16] * 4 + [20] * 4 + [22] * 4)
-                self.assertTrue(all(row['games'] == 40 for row in rows))
-                pool.write_bytes(actual.replace(b'"redWins":22', b'"redWins":20', 1))
+                self.assertEqual(sorted(row['redWins'] for row in rows), [38] * 4 + [50] * 4 + [55] * 4)
+                self.assertEqual(sorted(row['draws'] for row in rows), [0] * 8 + [2] * 4)
+                self.assertTrue(all(row['eliminationWins'] == 0 for row in rows))
+                self.assertTrue(all(row['games'] == 100 for row in rows))
+                pool.write_bytes(actual.replace(b'"redWins":55', b'"redWins":50', 1))
                 self.assertNotEqual(subprocess.run(['node', script, '--check', *sample], cwd=root,
                                                    timeout=30, capture_output=True).returncode, 0)
                 subprocess.run(['node', script, *sample], cwd=root, timeout=30, check=True)

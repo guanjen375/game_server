@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
-const { Match, currentRulesVersion, openingSourceHash, openingBand, openingBands, openingTolerance } = require('../games/assets/fengsheng.js');
+const { Match, currentRulesVersion, openingSourceHash, openingBand, openingBands, openingTolerance, blueWins } = require('../games/assets/fengsheng.js');
 const { roles, hasMaRosePair } = require('../games/assets/fengsheng-data.js');
 
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
@@ -119,7 +119,7 @@ function simulate({ seed, opening }) {
     const tiered = !verify && version >= 115;
     const trials = tiered ? 2 * games : games;
     const maxRate = (tiered ? Math.max(...openingBands) : 50) + tolerance;
-    let lineup, completed = 0, redWins = 0, eliminationWins = 0;
+    let lineup, completed = 0, redWins = 0, draws = 0, eliminationWins = 0;
     const counts = { teamShortages: [0, 0], repeatEmpty: roles.map(() => 0) };
     if (verify) counts.allEmpty = [0, 0];
     for (let trial = 0; trial < trials; trial++) {
@@ -141,18 +141,21 @@ function simulate({ seed, opening }) {
         if (m.winner) {
             completed++;
             if (m.winner === '潛伏戰線') redWins++;
-            // An intel victory names its collector. A team elimination has no actor.
-            if (m.events.findLast(e => e.kind === 'victory').seat === null) eliminationWins++;
+            if (m.winner === '平手') draws++;
+            const result = m.events.findLast(e => e.kind === 'victory');
+            if (result.seat === null && !result.roundLimit) eliminationWins++;
         }
         // The second pass continues with fresh salts. Only the combined result
         // determines the final band, so a lineup can never occupy two quotas.
         const limit = trial < games ? games : trials;
         if (!verify && version >= 94 && (!withinHandLimits(counts, limit) ||
             (trial + 1 - completed) * 10 > limit ||
-            100 * Math.max(redWins, completed - redWins) > maxRate * limit)) return null;
-        if (tiered && trial + 1 === games && !openingBand({ redWins, games: completed })) return null;
+            100 * draws > 2 * tolerance * limit ||
+            100 * Math.max(redWins, completed - redWins - draws) > maxRate * limit)) return null;
+        if (tiered && trial + 1 === games && !openingBand({ redWins, draws, games: completed })) return null;
     }
-    return { seed, ...lineup, redWins, games: completed, eliminationWins, ...(version >= 94 || verify ? counts : {}) };
+    return { seed, ...lineup, redWins, games: completed, ...(version >= 120 ? { draws } : {}), eliminationWins,
+        ...(version >= 94 || verify ? counts : {}) };
 }
 
 function reportVerification(results, games, pool) {
@@ -165,7 +168,8 @@ function reportVerification(results, games, pool) {
     const points = v => Number.isFinite(v) ? (100 * Math.sqrt(Math.max(0, v))).toFixed(2) + ' 個百分點' : '樣本不足';
     const completed = results.reduce((sum, r) => sum + r.games, 0);
     const eliminated = results.reduce((sum, r) => sum + r.eliminationWins, 0);
-    console.log('驗證 ' + n + ' 個陣容，完賽 ' + completed + ' 局');
+    const draws = results.reduce((sum, r) => sum + (r.draws || 0), 0);
+    console.log('驗證 ' + n + ' 個陣容，完賽 ' + completed + ' 局，其中平手 ' + draws + ' 局');
     if (pool.rulesVersion >= 115) {
         const originals = new Map(pool.openings.map(r => [r.seed, r]));
         for (const rate of openingBands) {
@@ -173,7 +177,7 @@ function reportVerification(results, games, pool) {
             if (!rows.length) continue;
             const wins = rows.reduce((sum, r) => {
                 const original = originals.get(r.seed);
-                return sum + (rate === 50 || 2 * original.redWins > original.games ? r.redWins : r.games - r.redWins);
+                return sum + (rate === 50 || original.redWins > blueWins(original) ? r.redWins : blueWins(r));
             }, 0);
             const total = rows.reduce((sum, r) => sum + r.games, 0);
             console.log(rate + '% 池 ' + rows.length + ' 組，' + (rate === 50 ? '紅方' : '原優勢方') +

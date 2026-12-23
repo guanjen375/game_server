@@ -86,9 +86,11 @@ function simulate(number, { seed, opening } = trial(number)) {
     }
     if (!game.winner && game.actions.length < MAX_STEPS) throw Error('對局意外停止，局號 ' + number);
     const death = game.events.filter(e => e.kind === 'death').map(e => e.seat);
+    const result = game.events.findLast(e => e.kind === 'victory');
     return {
         number, seed, first: opening.firstSeat, heroes: opening.heroes, roles,
-        winner: D.campColors[game.winner] || null, finisher: game.events.findLast(e => e.kind === 'victory')?.seat ?? null,
+        winner: game.winner === '平手' ? '平手' : D.campColors[game.winner] || null,
+        finisher: result?.seat ?? null, roundLimit: !!result?.roundLimit,
         turns: game.turnNo, rounds: game.roundNo, steps: game.actions.length,
         dead: death, missions: [...game.completedMissions], actions: digest(JSON.stringify(game.actions))
     };
@@ -125,7 +127,8 @@ function tally(rows) {
     const results = createHash('sha256').update('[');
     let attempts = 0;
     const byHero = new Map(roster.map(name => [name, { 紅: 0, 藍: 0, 醬: 0, red: 0, blue: 0, missions: 0 }]));
-    let completed = 0, red = 0, elimination = 0, turns = 0, rounds = 0, deaths = 0, losses = 0, recoveries = 0;
+    let completed = 0, red = 0, blue = 0, draws = 0, roundLimit = 0, elimination = 0;
+    let turns = 0, rounds = 0, deaths = 0, losses = 0, recoveries = 0;
     const skipped = [], errors = [];
     function add(row, encoded = JSON.stringify(row)) {
         if (attempts++) results.update(',');
@@ -137,7 +140,10 @@ function tally(rows) {
         }
         completed++;
         red += Number(row.winner === '紅');
-        elimination += Number(row.finisher === null);
+        blue += Number(row.winner === '藍');
+        draws += Number(row.winner === '平手');
+        if (row.roundLimit) roundLimit++;
+        else if (row.finisher === null && row.winner !== '平手') elimination++;
         turns += row.turns;
         rounds += row.rounds;
         deaths += row.dead.length;
@@ -163,7 +169,7 @@ function tally(rows) {
         return {
             status: completed === target ? 'complete' : 'partial', completed, target, attempts,
             skipped: skipped.slice(), errors: errors.slice(),
-            red: score(red, completed), blue: score(completed - red, completed), elimination: score(elimination, completed),
+            red: score(red, completed), blue: score(blue, completed), draws, roundLimit, elimination: score(elimination, completed),
             comeback: score(recoveries, losses), meanTurns: mean(turns), meanRounds: mean(rounds), meanDeaths: mean(deaths),
             spread: rated.length === roster.length ? rated[0].rate - rated.at(-1).rate : null,
             meanDeviation: rated.length === roster.length ? rated.reduce((s, h) => s + Math.abs(h.rate - .5), 0) / rated.length : null,
@@ -243,6 +249,8 @@ function render(r) {
     lines.push('', '首尾勝率差 ' + points(r.spread) + '　　全體與 50% 的平均差距 ' + points(r.meanDeviation),
         '紅方 ' + stat(r.red) + '　　藍方 ' + stat(r.blue),
         '全滅結局 ' + stat(r.elimination) + '　　先減員方逆轉 ' + stat(r.comeback));
+    if (r.version >= 120) lines.push('第 ' + D.roundLimit + ' 輪結算 ' + r.roundLimit + ' 局，其中平手 ' + r.draws +
+        ' 局。平手計入完賽與出場，雙方都不加勝場。');
     if (r.completed) lines.push('平均 ' + r.meanRounds.toFixed(2) + ' 輪　　' + r.meanTurns.toFixed(2) +
         ' 回合　　每局陣亡 ' + r.meanDeaths.toFixed(2) + ' 人（含打醬油）');
     lines.push('', '打醬油任務完成率　｜　另計個人任務');
@@ -281,7 +289,9 @@ function loadRows(file) {
         const { seed, opening } = trial(i + 1);
         const validResult = Object.hasOwn(row, 'error')
             ? row.winner === null && typeof row.error === 'string' && row.error.length > 0
-            : row.winner === '紅' || row.winner === '藍' || (row.winner === null && row.steps === MAX_STEPS);
+            : row.winner === '紅' || row.winner === '藍' ||
+                (row.winner === '平手' && row.roundLimit && row.rounds === D.roundLimit && row.finisher === null) ||
+                (row.winner === null && row.steps === MAX_STEPS);
         if (row.number !== i + 1 || row.seed !== seed || row.first !== opening.firstSeat ||
             row.heroes.length !== seats.length || row.roles.length !== seats.length ||
             opening.heroes.some((hero, j) => row.heroes[j] !== hero || row.roles[j] !== (D.campColors[opening.roles[j]] || '醬')) ||

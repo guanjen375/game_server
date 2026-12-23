@@ -42,17 +42,23 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 119;
+    const currentRulesVersion = 120;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
     ];
     const openingBands = [50, 55, 60];
     const openingTolerance = 2;
-    function openingBand({ redWins, games }) {
-        if (!Number.isInteger(games) || games < 1 || !Number.isInteger(redWins) || redWins < 0 || redWins > games) return null;
-        const wins = Math.max(redWins, games - redWins);
-        return openingBands.find(rate => Math.abs(100 * wins - rate * games) <= openingTolerance * games) ?? null;
+    const blueWins = ({ redWins, games, draws = 0 }) => games - redWins - draws;
+    function openingBand(row) {
+        const { redWins, games, draws = 0 } = row;
+        const blue = blueWins(row);
+        if (!Number.isInteger(games) || games < 1 || !Number.isInteger(redWins) || redWins < 0 ||
+            !Number.isInteger(draws) || draws < 0 || blue < 0) return null;
+        // A draw is a game for both sides. Check both difficulty targets independently.
+        const fits = (wins, rate) => Math.abs(100 * wins - rate * games) <= openingTolerance * games;
+        return openingBands.find(rate => fits(Math.max(redWins, blue), rate) &&
+            fits(Math.min(redWins, blue), 100 - rate)) ?? null;
     }
     const soyRole = '打醬油';
     const soyColorGoal = 5;
@@ -417,7 +423,7 @@
                     // original side before rotating seats and relabeling the camps.
                     if (target !== 50) {
                         const red = row.roles[source(this.soloSeat)] === campRoles[0];
-                        const stronger = red === (2 * row.redWins > row.games);
+                        const stronger = red === (row.redWins > blueWins(row));
                         if (stronger !== (target > 50)) continue;
                     }
                     const different = humans.filter(p => row.heroes[source(p.i)] !== p.hero);
@@ -6555,7 +6561,7 @@
         }
 
         drawPhaseCount(p, handSize) {
-            if (this.rulesVersion >= 118 && p.role === soyRole) return 4;
+            if (this.rulesVersion >= 118 && p.role === soyRole) return D.soyTurnDraw(this.rulesVersion);
             return this.publicDrawCount(p, handSize);
         }
 
@@ -9982,6 +9988,10 @@
                 const excess = this.rulesVersion >= 118 ? p.hand.length - this.endTurnHandLimit : 0;
                 if (!active && excess <= 0) return;
                 const skills = active && this.rulesVersion >= 33 ? this.specialTurnOptions(p, '棄牌') : [];
+                // Without a pass option, a declined skill can outrank every forced discard
+                // and send the BOT back to the same prompt after cancelling its target.
+                if (this.rulesVersion >= 120 && excess > 0)
+                    for (const skill of skills) if (skill.score <= 0) skill.score = -Infinity;
                 if (!p.hand.length && !skills.length) return;
                 this.phase = '棄牌';
                 const scores = this.endTurnDiscardScores(p, nextDraw);
@@ -10371,12 +10381,39 @@
             if (this.rulesVersion >= 11) yield* this.endTurnDiscard(p, drawCount);
         }
 
+        finishByIntel() {
+            // All three seats count, even after death. Only printed colors matter here.
+            const [red, blue] = campRoles.map(role => {
+                let best = 0, own = 0, total = 0;
+                for (const p of this.players) {
+                    if (p.role !== role) continue;
+                    const count = this.intelCount(p, campColors[role]);
+                    best = Math.max(best, count);
+                    own += count;
+                    total += count + this.intelCount(p, role === campRoles[0] ? '藍' : '紅');
+                }
+                return [best, own, total];
+            });
+            const deciding = red.findIndex((n, i) => n !== blue[i]);
+            this.winner = deciding < 0 ? '平手' : red[deciding] > blue[deciding] ? campRoles[0] : campRoles[1];
+            const labels = ['個人最高己方色', '全隊己方色', '全隊紅藍合計'];
+            const comparisons = labels.slice(0, deciding < 0 ? labels.length : deciding + 1)
+                .map((label, i) => label + ' ' + red[i] + ' 比 ' + blue[i]);
+            this.winReason = '第 ' + this.roundNo + ' 輪結束，紅方對藍方，' + comparisons.join('，') + '。' +
+                (deciding < 0 ? '三項相同，平手。' : this.winner + '獲勝！');
+            this.event('victory', null, this.winReason, { winner: this.winner, roundLimit: true });
+        }
+
         *run() {
             const firstSeat = this.turn;
             let cursor = firstSeat;
             while (!this.winner && (this.rulesVersion >= 3 || this.turnNo < 100)) {
                 // Cross the original starting seat even if it has since been eliminated.
                 if (this.rulesVersion >= 27 && cursor === firstSeat) {
+                    if (this.rulesVersion >= 120 && this.roundNo >= D.roundLimit) {
+                        this.finishByIntel();
+                        return;
+                    }
                     if (this.rulesVersion >= 29) this.roundNo++;
                     for (const p of this.players) {
                         delete p.usedRoundSkill;
@@ -10576,6 +10613,6 @@
     }
 
     const exported = { Match, cardSummary, currentRulesVersion, openingLabels, openingDescription, openingDifficulties };
-    if (typeof module === 'object') module.exports = { ...exported, factionDraftScore, openingSourceHash, openingBand, openingBands, openingTolerance };
+    if (typeof module === 'object') module.exports = { ...exported, factionDraftScore, openingSourceHash, openingBand, openingBands, openingTolerance, blueWins };
     else window.Fengsheng = exported;
 })();

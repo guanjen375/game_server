@@ -128,6 +128,27 @@ test('each completed game gives three wins including a dead teammate, two separa
     assert.equal(full.rankings.reduce((s, h) => s + h.independent.games, 0), 4);
 });
 
+test('v120 keeps draws on resume and credits neither side, without treating the round limit as elimination', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fengsheng-draw-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'matches.ndjson');
+    const limit = { rounds: 6, roundLimit: true, finisher: null, dead: [] };
+    const rows = [{ ...row(1, '平手'), ...limit }, { ...row(2, '紅'), ...limit }, { ...row(3, '藍'), finisher: null }];
+    fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const r = summarize(loadRows(file), 3);
+    assert.equal(r.status, 'complete');
+    assert.deepEqual(r.skipped, []);
+    assert.equal(r.draws, 1);
+    assert.equal(r.roundLimit, 2);
+    assert.equal(r.elimination.wins, 1);
+    assert.equal(r.red.rate, 1 / 3);
+    assert.equal(r.blue.rate, 1 / 3);
+    assert.equal(r.rankings.reduce((s, h) => s + h.games, 0), 18);
+    assert.equal(r.rankings.reduce((s, h) => s + h.wins, 0), 6);
+    assert.equal(r.rankings.reduce((s, h) => s + h.independent.wins, 0), 3);
+    assert.match(render({ version: 120, ...describeDeck(D.cardsForVersion(120)), ...r }), /第 6 輪結算 2 局，其中平手 1 局/);
+});
+
 test('one writer, safe tail recovery and no duplicate or changed openings on resume', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fengsheng-sample-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));

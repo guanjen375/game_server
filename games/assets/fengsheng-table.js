@@ -19,9 +19,10 @@
     const predictionPercent = new Intl.NumberFormat('zh-TW', { style: 'percent', maximumFractionDigits: 2 });
     const immediateResults = { 截獲: 'intercept', 調虎離山: 'lure', 退回: 'redirect', 破譯: 'decrypt' };
 
-    function turnLabel({ roundNo, turnNo }) {
+    function turnLabel({ roundNo, turnNo }, version) {
         if (!turnNo) return '開局';
-        return (roundNo ? '第 ' + roundNo + ' 輪 · ' : '') + '第 ' + turnNo + ' 回合';
+        const total = version >= 120 ? '/' + D.roundLimit : '';
+        return (roundNo ? '第 ' + roundNo + total + ' 輪 · ' : '') + '第 ' + turnNo + ' 回合';
     }
 
     // Before v95 the two skills placed separately counted intel.
@@ -297,7 +298,8 @@
     }
 
     const perfumeDrawsLeft = p => Math.max(0, D.perfumeDraws.interference.length - p.perfumeInterferences);
-    const perfumeTurnDraw = (p, version) => version >= 118 && p.role === '打醬油' ? 4 : D.perfumeTurnDraw(p.perfumeInterferences);
+    const perfumeTurnDraw = (p, version) => version >= 118 && p.role === '打醬油' ?
+        D.soyTurnDraw(version) : D.perfumeTurnDraw(p.perfumeInterferences);
 
     function skillStatus(p, name, version) {
         if (name === '易容' && p.usedDisguise) return '本輪已使用';
@@ -928,7 +930,8 @@
                     '刀鋒和大美女以【精明】在摸牌階段摸三張牌。';
                 $('emptyDrawRule').textContent = version >= 99 ?
                     '【精明】再加一張，合計四張。【調香】照常摸三張或四張。' : '原本可摸三張或四張的人照常摸牌。';
-                if (version >= 118) $('emptyDrawRule').textContent += '打醬油的摸牌階段固定摸四張，空手、【精明】與【調香】不另加。';
+                const soyDrawRule = version >= 118 ? '打醬油的摸牌階段固定摸' + (D.soyTurnDraw(version) === 3 ? '三' : '四') + '張' : '';
+                if (soyDrawRule) $('emptyDrawRule').textContent += soyDrawRule + '，空手、【精明】與【調香】不另加。';
                 $('beretBurnRule').textContent = advanced ? '【偷天】不能燒毀' + D.advancedBlack + '。' :
                     '【偷天】不能燒毀玫瑰黑或【擊殺】的黑情報。';
                 $('advancedBlackRules').hidden = !advanced;
@@ -1037,7 +1040,7 @@
                     : '六人各自暗發身分，三名潛伏戰線（紅方）與三名軍情處（藍方）。';
                 this.soyRule = version >= 82 ? D.soyMissionRule : version >= 54 ? D.soyTeamRule : '';
                 if (version >= 114) this.soyRule += independentSkillRule + '自行摸牌、看牌、一般發報與出牌照常。';
-                if (version >= 118) this.soyRule += '開局每人發三張牌。打醬油的摸牌階段固定摸四張。';
+                if (soyDrawRule) this.soyRule += '開局每人發三張牌。' + soyDrawRule + '。';
                 $('winRules').textContent = version >= 54 ? this.soyRule +
                     (version >= 84 ? '開局後可在特工檔案查看角色擔任打醬油時的任務。' :
                         version >= 82 ? '選角或查看特工檔案時，可讀到角色擔任打醬油的任務。' : '') +
@@ -1047,6 +1050,9 @@
                     : legacy
                     ? '紅、藍方任一存活成員集滿 3 張己方情報，或敵對勢力全員陣亡，即可獲勝。打醬油依所選特工的機密任務獲勝。'
                     : '任一存活成員集滿 3 張己方顏色的情報，或對方陣營全員陣亡，該陣營獲勝。';
+                if (version >= 120) $('winRules').textContent += '第 ' + D.roundLimit + ' 輪結束仍未分出勝負時，' +
+                    '紅藍兩隊依序比個人最多的己方色情報、全隊己方色情報總數、全隊紅藍情報總數。' +
+                    '相同才比下一項，三項都相同則平手。陣亡隊員也列入，只看牌面顏色，黑情報與打醬油的情報不計。';
                 $('privateProbeRules').textContent = version >= 80
                     ? '【試探】' + (version >= 83 ? D.probeDistribution : '共 12 張，紅、藍、黑各有以下四種。') +
                         '自己的佈局階段指定一名其他存活角色。' +
@@ -1511,7 +1517,7 @@
             renderResponseOrder(e.responseOrder);
             if (e.phase) renderPhases(e.phase, e.responsePhase, this.rulesVersion);
             $('decision').textContent = e.text;
-            $('round').textContent = turnLabel(e);
+            $('round').textContent = turnLabel(e, this.rulesVersion);
             if (this.reviewing) $('statusLine').textContent = this.tableTitle + ' · 回看中';
             else if (e.kind === 'turn') $('statusLine').textContent = this.tableTitle + ' · ' + this.view.players[e.seat].hero + '回合';
             else if (e.kind === 'deal') $('statusLine').textContent = this.tableTitle;
@@ -2104,9 +2110,9 @@
             }
             if (!this.running && !this.items.length) {
                 $('statusLine').textContent = v.winner
-                    ? this.tableTitle + ' · ' + v.winner + '獲勝'
+                    ? this.tableTitle + ' · ' + (v.winner === '平手' ? '平手' : v.winner + '獲勝')
                     : this.tableTitle + ' · ' + (v.players[v.active]?.hero || '') + '回合';
-                $('round').textContent = turnLabel(v);
+                $('round').textContent = turnLabel(v, this.rulesVersion);
             }
             if (this.rulesVersion < 4 || (!this.running && !this.items.length)) renderPhases(v.over ? '' : v.phase, v.responsePhase, this.rulesVersion);
             $('deck').textContent = '牌庫 ' + v.deck + '　棄牌 ' + v.discard;
@@ -2298,7 +2304,8 @@
 
         historyStamp(e) {
             const seconds = this.intervals.get(e.id);
-            return seconds == null ? turnLabel(e) : turnLabel(e) + ' · 距上個動作 ' + seconds.toFixed(1) + ' 秒';
+            const stamp = turnLabel(e, this.rulesVersion);
+            return seconds == null ? stamp : stamp + ' · 距上個動作 ' + seconds.toFixed(1) + ' 秒';
         }
 
         historyRow(e) {
@@ -2415,8 +2422,7 @@
             if (!v) return;
             $('scores').innerHTML =
                 '<div class="score-banner"><strong>' +
-                esc(v.winner) +
-                (v.winner === '打醬油' ? '獨自獲勝' : '陣營獲勝') +
+                (v.winner === '平手' ? '平手' : esc(v.winner) + (v.winner === '打醬油' ? '獨自獲勝' : '陣營獲勝')) +
                 '</strong><p style="margin:4px 0 0">' +
                 esc(v.winReason) +
                 '</p></div><ul class="score-list">' +
