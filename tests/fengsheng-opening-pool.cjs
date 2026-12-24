@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const { Match, currentRulesVersion, openingSourceHash, openingBand, openingBands, openingTolerance, blueWins } = require('../games/assets/fengsheng.js');
-const { roles, hasMaRosePair } = require('../games/assets/fengsheng-data.js');
+const { roles, splitsMaRose, hasMaRosePair } = require('../games/assets/fengsheng-data.js');
 
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
 const poolFile = version => path.join(__dirname, '../games/assets/fengsheng-openings-v' + version + '.js');
@@ -62,7 +62,7 @@ function withinHandLimits(row, games) {
 }
 
 function qualifies(row, version, trials, tolerance) {
-    if (!row || hasMaRosePair(row) || row.games * 10 < trials * 9 || row.games > trials ||
+    if (!row || (splitsMaRose(version) && hasMaRosePair(row)) || row.games * 10 < trials * 9 || row.games > trials ||
         (version >= 94 && !withinHandLimits(row, trials))) return false;
     return version >= 115 ? openingBand(row) !== null :
         Math.abs(100 * row.redWins - 50 * row.games) <= tolerance * row.games;
@@ -128,7 +128,7 @@ function simulate({ seed, opening }) {
         const m = new PoolMatch(seats, seed, version, opening);
         if (!lineup) {
             lineup = m.lineup;
-            if (version >= 65 && hasMaRosePair(lineup)) return null;
+            if (splitsMaRose(version) && hasMaRosePair(lineup)) return null;
         }
         while (!m.winner && m.prompt && m.actions.length < 2000) {
             if (!m.move(m.prompt.seat, m.bot())) throw Error('Rejected BOT move at seed ' + seed + ', salt ' + salt);

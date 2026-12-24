@@ -132,7 +132,7 @@ test('v120 keeps draws on resume and credits neither side, without treating the 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fengsheng-draw-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const file = path.join(dir, 'matches.ndjson');
-    const limit = { rounds: 6, roundLimit: true, finisher: null, dead: [] };
+    const limit = { rounds: D.roundLimit, roundLimit: true, finisher: null, dead: [] };
     const rows = [{ ...row(1, '平手'), ...limit }, { ...row(2, '紅'), ...limit }, { ...row(3, '藍'), finisher: null }];
     fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
     const r = summarize(loadRows(file), 3);
@@ -146,7 +146,8 @@ test('v120 keeps draws on resume and credits neither side, without treating the 
     assert.equal(r.rankings.reduce((s, h) => s + h.games, 0), 18);
     assert.equal(r.rankings.reduce((s, h) => s + h.wins, 0), 6);
     assert.equal(r.rankings.reduce((s, h) => s + h.independent.wins, 0), 3);
-    assert.match(render({ version: 120, ...describeDeck(D.cardsForVersion(120)), ...r }), /第 6 輪結算 2 局，其中平手 1 局/);
+    assert.match(render({ version: 120, ...describeDeck(D.cardsForVersion(120)), ...r }),
+        new RegExp('第 ' + D.roundLimit + ' 輪結算 2 局，其中平手 1 局'));
 });
 
 test('one writer, safe tail recovery and no duplicate or changed openings on resume', t => {
