@@ -485,6 +485,7 @@
     };
     function skillSummary(name, rulesVersion) {
         const version = D.classicSkillVersion(rulesVersion);
+        if (rulesVersion >= 130 && name === '不屈') return '收到黑情報後存活，摸三張牌。';
         if (rulesVersion >= 129 && name === '速譯') return '私下看牌，每回合前兩次查看各隨機抽他人一張手牌，可抽走最後一張。主動收下後被他人【調包】，可改為拒收。';
         if (rulesVersion >= 129 && name === '愛情') return '佈局限一次，可燒一張黑情報，或交給他人四張手牌後自己摸四張。';
         if (rulesVersion >= 127 && name === '血染玫瑰') return '摸牌前可將一張黑色手牌轉為進階黑交給一人。每回合一次，不補摸。';
@@ -525,7 +526,7 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;

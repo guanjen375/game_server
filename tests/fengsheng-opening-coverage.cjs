@@ -20,7 +20,7 @@ class Deal extends Match {
     *run() {}
 }
 class ReferenceDeal extends Deal {
-    pickOpening() { return super.pickOpening(reference); }
+    pickOpening() { return super.pickOpening(reference ?? require('./fixtures/fengsheng-openings-v64.cjs')); }
 }
 let state = 11133;
 const random = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 2 ** 32;

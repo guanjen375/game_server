@@ -5,7 +5,7 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
-const { currentRulesVersion, openingSourceHash, openingBand } = require('../games/assets/fengsheng.js');
+const { currentRulesVersion, openingSourceHash } = require('../games/assets/fengsheng.js');
 const puppeteer = require(process.env.GAME_PUPPETEER || 'puppeteer');
 const root = path.resolve(__dirname, '..');
 const poolFile = 'fengsheng-openings-v' + currentRulesVersion + '.js';
@@ -16,8 +16,11 @@ const fallback = !published ? 'missing' : published.sourceHash !== openingSource
 // Exercise both the optional pool and the ordinary dealer without running a simulation.
 // Only the test browser receives this existing, legal lineup.
 async function mockPoolDownload(page) {
-    const opening = require('../games/assets/fengsheng-openings-v97.js').openings.find(r =>
-        r.heroes.includes('黑玫瑰') && r.roles[r.heroes.indexOf('黑玫瑰')] !== '打醬油' && openingBand(r) === 50);
+    const opening = {
+        seed: 100008, firstSeat: 4, redWins: 48, games: 100,
+        roles: ['潛伏戰線', '潛伏戰線', '軍情處', '潛伏戰線', '打醬油', '打醬油', '軍情處', '軍情處'],
+        heroes: ['貝雷帽', '老金', '譯電員', '閃靈', '怪盜九九', '大美女', '黑玫瑰', '六姐']
+    };
     const fixture = { rulesVersion: currentRulesVersion, sourceHash: openingSourceHash(), openings: [opening] };
     await page.setRequestInterception(true);
     page.on('request', req => new URL(req.url()).pathname === '/assets/' + poolFile ?
@@ -48,7 +51,7 @@ async function expandDraftSkills(page, hero) {
             assert.match(row.brief, /收黑.*另一人一張黑情報/);
             assert.doesNotMatch(row.brief + row.full, /摸兩張/);
         } else if (row.name === '不屈') {
-            assert.match(row.brief, /收到黑情報.*摸兩張牌/);
+            assert.match(row.brief, /收到黑情報.*摸三張牌/);
         } else if (row.name === '陰謀') {
             assert.match(row.brief, /最多抽兩張.*可重複選同一人/);
         }
@@ -3386,7 +3389,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /潛伏補給、盤查潛伏.*軍情補給、盤查軍情.*自選棄一張.*沒有反應.*【拷問】【隔牆有耳】.*照常結算.*重鑄.*不限次數.*不觸發任何技能/);
         assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /共 20 張，全部為密電.*各 5 張（紅 2、藍 2、黑 1）/);
         assert.doesNotMatch(await b.$eval('#privateProbeRules', el => el.textContent), /城府/);
-        assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】.*陣亡時也可反擊.*【不屈】.*自動摸兩張牌.*【英雄】.*自己摸三張牌.*另一人摸六張牌/);
+        assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】.*陣亡時也可反擊.*【不屈】.*自動摸三張牌.*【英雄】.*自己摸三張牌.*另一人摸六張牌/);
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.innerText), /禮服蒙面人、小馬哥與怪盜九九.*自己回合摸牌前.*自動燒毀.*最早收到的一張普通黑情報/);
         assert.match(await b.$eval('#turnSkillRules:not([hidden])', el => el.textContent), /妙手.*偷天.*不能燒毀黑情報（進階）.*合謀.*三次.*刀鋒.*黑玫瑰.*精明.*多摸一張.*空手.*四張/);
         assert.match(await b.$eval('#advancedBlackRules:not([hidden])', el => el.textContent),
@@ -3497,7 +3500,7 @@ async function checkCardFaces(frame, regularColumns) {
         await b.click('#detailDialog [data-close]');
         await b.evaluate(() => game.start(1));
         for (const [hero, rule] of [
-            ['小馬哥', /英雄本色.*普通或進階黑情報.*陣亡時也可反擊.*不屈.*收到黑情報.*摸兩張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次.*黑情報（進階）需消耗兩次/],
+            ['小馬哥', /英雄本色.*普通或進階黑情報.*陣亡時也可反擊.*不屈.*收到黑情報.*摸三張牌/], ['閃靈', /狙擊.*收下情報時.*每局兩次.*黑情報（進階）需消耗兩次/],
             ['黑玫瑰', /血染玫瑰.*摸牌前.*黑色手牌.*黑情報（進階）.*每回合限一次.*不額外摸牌.*精明.*一般摸三張.*空手時摸四張/], ['怪盜九九', /陰謀.*傳出情報.*至多兩張.*可重複選同一人.*陽謀.*收到普通或進階黑情報/],
             ['老鬼', /鬼手.*自己或他人.*結算時發動【狙擊】/],
             ['禮服蒙面人', /英雄.*普通或進階黑情報.*自己摸三張牌.*其他存活角色摸六張牌.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],

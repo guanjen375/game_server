@@ -399,8 +399,14 @@ function compareChoice(m, opening, seed, key, { index, seat, role, alternative }
     if (win !== passWin) add(m.counts, key + (win ? '.only' : '.alternativeOnly'));
 }
 
+function auditOpenings(pool) {
+    if (pool === 'random') return [null];
+    if (pool === '69') return require('./fixtures/fengsheng-openings-v69.cjs').openings;
+    return require('../games/assets/fengsheng-openings-v' + pool + '.js').openings;
+}
+
 function run({ pool, rounds, first, versions, workers, index, discard, beret, ghost, contest, soy }) {
-    const openings = pool === 'random' ? [null] : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings;
+    const openings = auditOpenings(pool);
     const rows = ghost && pool !== 'random' ? openings.filter(rivalSniper) : openings;
     const totals = versions.map(() => ({}));
     const pairs = versions.slice(1).map(() => ({}));
@@ -459,7 +465,7 @@ async function main() {
     if (versions.some(v => cardsForVersion(v) !== cardsForVersion(versions[0])))
         throw Error('Decks differ. Use discard or beret to compare the corresponding versions with identical deals.');
     const result = Array.from({ length: 2 * versions.length - 1 }, () => ({}));
-    const size = pool === 'random' ? 1 : require('../games/assets/fengsheng-openings-v' + pool + '.js').openings.length;
+    const size = auditOpenings(pool).length;
     await Promise.all(Array.from({ length: Math.min(workers, rounds * size) }, (_, index) => new Promise((resolve, reject) => {
         const worker = new Worker(__filename, { workerData: { pool, rounds, first, versions, workers, index, discard, beret, ghost, contest, soy } });
         worker.once('error', reject);

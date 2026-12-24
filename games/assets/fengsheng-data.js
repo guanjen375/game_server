@@ -264,7 +264,7 @@
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
         ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion })),
         v123DraftProfile, v124DraftProfile, v125DraftProfile,
-        ...[126, 127, 128, 129].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
+        ...[126, 127, 128, 129, 130].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -1457,6 +1457,7 @@
         愛情: '每回合佈局時限一次。可替自己或他人燒毀一張黑情報（含進階），或選四張手牌交給一名能收下四張的其他存活角色，再自己摸四張牌。'
     };
     delete v129Skills.傳譯;
+    const v130Skills = { ...v129Skills, 不屈: v103Skills.不屈 };
     // The two placed blacks say what still removes them under the v124 limits.
     const v124Faces = v116Faces.map(c => c.advanced ? { ...c, shortRule: '收黑與陣亡技能照常發動。可用一次【愛情】' +
         (skillNumbers.狙擊.game >= 2 ? '或兩次【狙擊】' : '') + '燒毀，【偷天】和【不屈】不能燒毀。' } :
@@ -1552,8 +1553,8 @@
             version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes :
             version < 59 ? v58Heroes : version < 61 ? v60Heroes : version < 88 ? v61Heroes : version < 95 ? v88Heroes : version < 97 ? v95Heroes :
             version < 101 ? v97Heroes : version === 101 ? v101Heroes : version < 107 ? v102Heroes : version < 110 ? v107Heroes : version < 124 ? v110Heroes : v124Heroes),
-        skills: v129Skills,
-        skillsForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 129 ? v129Skills : rulesVersion >= 127 ? v127Skills :
+        skills: v130Skills,
+        skillsForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 130 ? v130Skills : rulesVersion >= 129 ? v129Skills : rulesVersion >= 127 ? v127Skills :
             version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
