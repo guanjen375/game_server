@@ -59,7 +59,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 124;
+    const currentRulesVersion = 129;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -238,6 +238,7 @@
             this.intelChoiceEvidence = new Map();
             this.seed = seed >>> 0;
             this.rulesVersion = rulesVersion;
+            const skillVersion = this.skillVersion = D.classicSkillVersion(rulesVersion);
             // Undefined selects at launch. Null explicitly replays a deal without a pool.
             if (rulesVersion >= 64) this.opening = opening;
             if (rulesVersion >= 65) this.openingStatus = openingStatus;
@@ -253,14 +254,16 @@
             // From v95 Jin names a seat to draw this many cards, once per seat each round.
             this.refillDrawCount = rulesVersion >= 95 ? 6 : 0;
             this.perfumeDraws = D.perfumeDrawsForVersion(rulesVersion);
-            this.collusionLimit = rulesVersion >= 123 ? 4 : 3;
-            this.sleightTheftCount = rulesVersion >= 123 ? 2 : 1;
-            this.interrogationTheftCount = rulesVersion >= 123 ? 3 : 2;
-            this.quickTheftLimit = rulesVersion >= 123 ? 2 : 1;
-            this.dispatchLimit = rulesVersion >= 123 ? 2 : 1;
+            this.collusionLimit = skillVersion >= 123 ? 4 : 3;
+            this.sleightTheftCount = skillVersion >= 123 ? 2 : 1;
+            this.interrogationTheftCount = skillVersion >= 123 ? 3 : 2;
+            this.quickTheftLimit = rulesVersion >= 129 || skillVersion >= 123 ? 2 : 1;
+            this.loveGiftCount = rulesVersion >= 129 ? 4 : 3;
+            this.dispatchLimit = skillVersion >= 123 ? 2 : 1;
             this.interrogationDrawCount = rulesVersion >= 110 ? 0 : rulesVersion >= 26 && rulesVersion < 46 ? 3 : 2;
-            // From v124 one table in the data file holds the numbers of every classic skill.
+            // Only v124 uses a per-game counter table for the classic skills.
             const numbers = this.skillNumbers = D.skillNumbersForVersion(rulesVersion);
+            this.sniperLimit = numbers?.狙擊.game ?? (skillVersion >= 42 ? 2 : 3);
             if (numbers) {
                 this.unyieldingDrawCount = 0; // 不屈 burns a black instead.
                 this.heroDrawCount = numbers.英雄.self;
@@ -414,9 +417,9 @@
             p.female = h.female;
             p.concealed = !!h.stealth;
             if (this.skillNumbers) p.skillUses = {};
-            if (this.rulesVersion >= 18 && hero === '閃靈') p.sniperUsesLeft = this.skillNumbers?.狙擊.game ?? (this.rulesVersion >= 42 ? 2 : 3);
+            if (this.rulesVersion >= 18 && hero === '閃靈') p.sniperUsesLeft = this.sniperLimit;
             if (this.rulesVersion >= 45 && this.rulesVersion < 98 && hero === '黑玫瑰') p.roseUsesLeft = this.rulesVersion >= 59 ? 3 : 2;
-            if (this.rulesVersion === 123 && hero === '黑玫瑰') p.roseEnergy = 0;
+            if (this.skillVersion === 123 && hero === '黑玫瑰') p.roseEnergy = 0;
             if (this.rulesVersion >= 78 && hero === '致命香水') p.perfumeInterferences = 0;
         }
 
@@ -2008,9 +2011,9 @@
             // The burn can clear Ma's card, but cannot undo his shot. Predict one
             // public target for each possible camp, including a shot on death.
             if (this.rulesVersion >= 106 && projectHeroic && shoots) {
-                // From v124 the free shot has a price of its own, because it always serves his camp.
+                // In v124 the free shot has a price of its own, because it always serves his camp.
                 for (const role of campRoles) if (chance(role))
-                    value -= chance(role) * (this.heroicImpactOnSoy(viewer, target, role, black >= 2) + (this.rulesVersion >= 124 ? 20 : 0));
+                    value -= chance(role) * (this.heroicImpactOnSoy(viewer, target, role, black >= 2) + (this.skillVersion >= 124 ? 20 : 0));
             }
             return value;
         }
@@ -2143,11 +2146,11 @@
                 if (!lethal && (this.rulesVersion < 88 || ownDraw === this.heroOtherDrawCount)) return 4 * ownDraw;
                 const odds = this.roleProbs(viewer);
                 // Four points a card made allies feed him blacks they should have kept away.
-                const worth = this.rulesVersion >= 123 ? 2 : 4, own = lethal ? 0 : worth * ownDraw;
+                const worth = this.skillVersion >= 123 ? 2 : 4, own = lethal ? 0 : worth * ownDraw;
                 const named = Math.max(0, ...this.alivePlayers().filter(q => q.i !== player.i)
                     .map(q => (2 * odds[q.i][role] - 1) * worth * (lethal && this.rulesVersion >= 77 ?
                         this.mournCount(q) : this.drawGain(q, this.heroOtherDrawCount))));
-                return this.rulesVersion >= 123 ? own + named : Math.max(own, named);
+                return this.skillVersion >= 123 ? own + named : Math.max(own, named);
             }
             const shoot = this.canUseReceiptSkill(player, '英雄本色');
             if (!shoot && !(this.canUseReceiptSkill(player, '陽謀') && this.handSpace(player))) return 0;
@@ -2347,8 +2350,8 @@
                 if (rewarded && (before < 2 || this.rulesVersion >= 56)) {
                     benefit = this.rulesVersion >= 23 ? this.blackSkillBenefit(viewer, q, role, before >= 2, finish) : 4;
                     // 小馬哥 burns this black at his next draw, while the shot it buys him stays.
-                    // From v124 a rival stops counting it as progress toward his death.
-                    if (this.rulesVersion >= 124 && before < 2 && role !== viewer.role && this.canUseReceiptSkill(q, '英雄本色')) benefit += 12;
+                    // In v124 a rival stops counting it as progress toward his death.
+                    if (this.skillVersion >= 124 && before < 2 && role !== viewer.role && this.canUseReceiptSkill(q, '英雄本色')) benefit += 12;
                     if (this.rulesVersion >= 111 && q.i === sender?.i && q.i === this.turn && before < 2 &&
                         !protectedIntel && role !== viewer.role && viewer.role !== soyRole && role !== soyRole) {
                         benefit += (1 - finish) * this.returnDefenseRisk(viewer, q, role, benefit);
@@ -2636,7 +2639,7 @@
         deliverySetupValue(viewer, target, color, sender, givenRole) {
             const blade = this.bladeSetupValue(viewer, target, color, givenRole);
             const role = viewer.role;
-            if (this.rulesVersion < 117 || !sender || color === '黑' || role === soyRole ||
+            if (this.skillVersion < 117 || !sender || color === '黑' || role === soyRole ||
                 (givenRole && givenRole !== role) || !this.advancesFaction(target, role, color)) return blade;
             const count = this.winningProgress(target, role);
             if (count >= this.victoryThreshold(target) - 1) return blade;
@@ -3235,13 +3238,14 @@
         }
 
         loveDrawCount(target) {
-            if (this.rulesVersion >= 107) return 3;
+            if (this.rulesVersion >= 107) return this.loveGiftCount;
             return this.rulesVersion >= 94 && target.hand.length >= 2 ? 1 : 2;
         }
 
         loveDrawScore(actor, target) {
-            if (this.rulesVersion >= 110 && !this.canGiveHandCards(actor, target, 3)) return -Infinity;
-            return this.supportDrawScore(actor, target, this.loveDrawCount(target));
+            const count = this.loveDrawCount(target);
+            if (this.rulesVersion >= 110 && !this.canGiveHandCards(actor, target, count)) return -Infinity;
+            return this.supportDrawScore(actor, target, count);
         }
 
         supportDrawScore(actor, target, count) {
@@ -5236,13 +5240,13 @@
             return this.rulesVersion >= 26 && this.rulesVersion < 49 && !this.players[p.i].usedRoundBurn;
         }
 
-        // The three receipt skills burned until v123. From v124 the numbers name the skill that does.
+        // Only v124 assigns the automatic burn to 不屈 instead of the three receipt skills.
         turnBurnSkill(p) {
             return this.rulesVersion >= 49 && this.heroes[p.hero]?.skills.find(skill =>
                 this.skillNumbers ? this.skillNumbers[skill]?.burn : blackReceiptSkills.has(skill));
         }
 
-        // From v124 小馬哥 answers a black from somebody else, not his own delivery coming back.
+        // Only v124 excludes 小馬哥's own returning black.
         answersBlack(p, sender) {
             return this.skillNumbers?.英雄本色.own !== false || sender?.i !== p.i;
         }
@@ -5260,8 +5264,8 @@
             const skill = this.turnBurnSkill(p);
             if (!skill) return;
             const ordinary = this.burnableIntel(p, '黑')[0];
-            // From v124 only 愛情 and 狙擊 remove 黑情報（進階）.
-            const rose = this.rulesVersion >= 53 && this.rulesVersion < 124 ? this.firstRoseIntel(p) : undefined;
+            // Only v124 disables the automatic burn of advanced black.
+            const rose = this.skillVersion >= 53 && this.skillVersion < 124 ? this.firstRoseIntel(p) : undefined;
             if (ordinary == null && rose == null) return;
             this.revealHero(p, skill);
             const burn = id => {
@@ -5319,7 +5323,7 @@
 
         // 鬼手 and 搜取 share the placement flow, but only 鬼手 lost self-targeting.
         canPlaceOnSelf(skill) {
-            return skill !== '鬼手' || (this.rulesVersion >= 16 && this.rulesVersion < 117);
+            return skill !== '鬼手' || (this.skillVersion >= 16 && this.skillVersion < 117);
         }
 
         placementProgress(viewer, actor, role) {
@@ -5337,7 +5341,7 @@
             return null;
         }
 
-        // From v124 鬼手 cannot give a seat its third intel of one color. The count is public.
+        // In v124 鬼手 cannot give a seat its third intel of one color. The count is public.
         placementFits(skill, target, color) {
             return skill !== '鬼手' || this.skillNumbers?.鬼手.third !== false || this.intelCount(target, color) < 2;
         }
@@ -5353,7 +5357,7 @@
             return skill === '鬼手' && this.skillNumbers?.鬼手.third === false ? null : skill;
         }
 
-        // From v124 the numbers can keep 血染玫瑰 from handing anyone a third black.
+        // In v124 the numbers can keep 血染玫瑰 from handing anyone a third black.
         canPlaceRose(q) {
             return this.skillNumbers?.血染玫瑰.third !== false || this.intelCount(q, '黑') < 2;
         }
@@ -5375,10 +5379,10 @@
             return skill === '狙擊' && this.rulesVersion >= 18 ? p.sniperUsesLeft > 0 : !p.usedOnce[skill];
         }
 
-        // From v123 the burn and the gift can each be used once a turn.
+        // Only v123 gives the burn and the gift separate uses.
         canUseLove(p, gift) {
-            if (this.rulesVersion >= 124) return !gift && this.turn === p.i && this.hasSkill(p, '愛情') && !p.usedTurn.愛情;
-            if (this.rulesVersion >= 123) return this.turn === p.i && this.hasSkill(p, '愛情') &&
+            if (this.skillVersion >= 124) return !gift && this.turn === p.i && this.hasSkill(p, '愛情') && !p.usedTurn.愛情;
+            if (this.skillVersion >= 123) return this.turn === p.i && this.hasSkill(p, '愛情') &&
                 !(gift ? p.usedTurn.贈牌 : gift === false ? p.usedTurn.愛情 : p.usedTurn.愛情 && p.usedTurn.贈牌);
             return this.rulesVersion >= 26 ? this.turn === p.i && this.hasSkill(p, '愛情') && !p.usedTurn.愛情 :
                 this.canUseLimited(p, '愛情');
@@ -5460,8 +5464,9 @@
             const probes = p.hand.filter(id => this.cards[id].name === '試探').length;
             const extra = {
                 老鬼: () => best(this.skillTargets(as, '鬼手'), q => Math.max(0, ...this.placeableCards(p, q).map(id => this.ghostCardValue(as, q, id)))),
-                閃靈: () => best(this.sniperTargets(Object.assign(as, { sniperUsesLeft: this.skillNumbers.狙擊.game })), q => this.sniperTargetScore(as, q)),
-                黑玫瑰: () => best(this.skillTargets(as, '血染玫瑰').filter(q => this.canPlaceRose(q)), q => this.blackPlacementScore(as, q, true)),
+                閃靈: () => best(this.sniperTargets(Object.assign(as, { sniperUsesLeft: this.sniperLimit })), q => this.sniperTargetScore(as, q)),
+                黑玫瑰: () => D.roseUsesHand(this.rulesVersion) && !p.hand.some(id => this.cards[id].color === '黑') ? 0 :
+                    best(this.skillTargets(as, '血染玫瑰').filter(q => this.canPlaceRose(q)), q => this.blackPlacementScore(as, q, true)),
                 貝雷帽: () => this.bestIntelTheft(as, this.roundNo),
                 大美女: () => best(this.blackBurnTargets('愛情', as), q => this.burnTargetScore(as, q, '愛情')),
                 老槍: () => 4.5 * this.collusionLimit,
@@ -7044,11 +7049,12 @@
             const others = this.players.filter(q => this.canGiveHandCards(actor, q, count));
             if (!others.length) return;
             const love = skill === '愛情';
+            const amount = countText(count) + '張';
             const targets = others.map((q) => choice(q.i, q.hero + '（手牌 ' + q.hand.length + ' 張）',
                 love ? this.loveDrawScore(actor, q) : (this.allyProb(actor, q) - 0.5) * 12 + (3 - q.hand.length) * 0.3,
-                { target: q.i, ...(love ? { targetHint: '收三張手牌' } : {}) }));
+                { target: q.i, ...(love ? { targetHint: '收' + amount + '手牌' } : {}) }));
             targets.push(love ? choice('cancel', '取消發動', -Infinity) : choice('pass', '保留手牌', 1));
-            const key = yield* this.ask(actor, love ? '【愛情】選一名其他角色，交給他三張手牌，再自己摸三張牌。' :
+            const key = yield* this.ask(actor, love ? '【愛情】選一名其他角色，交給他' + amount + '手牌，再自己摸' + amount + '牌。' :
                 '【' + skill + '】可選一名其他存活角色，交給他 ' + count + ' 張手牌。', targets);
             if (!key || key === 'pass' || key === 'cancel') return;
             const dest = this.players[Number(key)];
@@ -7066,17 +7072,17 @@
             // Nothing moves or becomes public until all cards have been chosen.
             if (love) {
                 if (actor.ai) this.observeSupport(actor, dest, skill);
-                actor.usedTurn[this.rulesVersion >= 123 ? '贈牌' : '愛情'] = true;
+                actor.usedTurn[this.skillVersion >= 123 ? '贈牌' : '愛情'] = true;
             }
             for (const id of selected) this.moveToHand(dest, actor.hand, id);
             this.publicClues[actor.i].helpful[dest.i] += 0.8 * count;
-            this.event('skill', actor, love ? actor.hero + '發動【愛情】，將三張手牌交給' + dest.hero + '，再自己摸三張牌。' :
+            this.event('skill', actor, love ? actor.hero + '發動【愛情】，將' + amount + '手牌交給' + dest.hero + '，再自己摸' + amount + '牌。' :
                 actor.hero + '以【' + skill + '】將 ' + count + ' 張手牌交給' + dest.hero,
                 { skill, target: dest.i, targets: [dest.i], ...(love ? { giftCount: count } : {}) });
             if (love) yield* this.drawCards(actor, count);
         }
 
-        // Before v124 the hand was filled to eight cards.
+        // Only v124 replaces the refill to eight with a fixed draw.
         mournCount(q) {
             return this.skillNumbers ? this.drawableCount(q, this.skillNumbers.悼亡.draw) : this.refillSpace(q);
         }
@@ -7112,7 +7118,7 @@
             const targets = this.skillTargets(actor, skill).filter(q => (allowSelf || q !== actor) &&
                 (this.rulesVersion < 27 || (!onDeath && !hero) || this.drawableCount(q, countFor(q)) > 0));
             if (!targets.length) return;
-            const both = hero && this.rulesVersion >= 123;
+            const both = hero && this.skillVersion >= 123;
             const ownValue = both ? Math.max(0, this.conspireDrawValue(actor, actor, actor.hand.length, this.heroDrawCount)) : 0;
             const options = targets.map((q) => choice(q.i, both && q === actor ? '只自己摸 ' + this.drawableCount(q, countFor(q)) + ' 張' :
                 q.hero + ' · 可摸 ' + this.drawableCount(q, countFor(q)) + ' 張',
@@ -7153,6 +7159,7 @@
         }
 
         theftMinimum(skill) {
+            if (this.rulesVersion >= 129 && skill === '速譯') return 1;
             return this.rulesVersion >= 94 && (skill === '速譯' || skill === '妙手') ? 2 : 1;
         }
 
@@ -7173,7 +7180,7 @@
                     String(q.i),
                     q.hero + '（手牌 ' + q.hand.length + (count > 1 ? '，可抽 ' + take + ' 張' : '') + '）',
                     this.theftValue(actor, q, take, s),
-                    { target: q.i, ...(this.rulesVersion >= 123 && count > 1 ? { targetHint: '隨機抽 ' + take + ' 張' } : {}) }
+                    { target: q.i, ...(this.skillVersion >= 123 && count > 1 ? { targetHint: '隨機抽 ' + take + ' 張' } : {}) }
                 );
             });
         }
@@ -7811,7 +7818,7 @@
             if (!black.length) return;
             // Each eligible card has the same effect. Preview that effect before a card leaves the hand.
             const face = this.cards[black[0]].roseId;
-            const targets = this.alivePlayers().map(q => choice(q.i, q.hero, this.blackPlacementScore(actor, q, true),
+            const targets = this.skillTargets(actor, '血染玫瑰').map(q => choice(q.i, q.hero, this.blackPlacementScore(actor, q, true),
                 { target: q.i, receiptCount: this.receiptCount(q, '黑', actor.i, false, face) }));
             const directTargets = targets.map(o => o.target);
             const receiptCounts = Object.fromEntries(targets.map(o => [o.target, o.receiptCount]));
@@ -7820,12 +7827,15 @@
                 { card: id, skill: '血染玫瑰', directTargets, receiptCounts }));
             cards.push(choice('pass', '略過【血染玫瑰】', best <= 0 ? 1 : 0));
             targets.push(choice('cancel', '重選手牌', -Infinity));
+            const draw = this.rulesVersion === 98 ? '，再摸一張牌' : '';
+            const restriction = actor.role === soyRole && this.restrictsIndependentSkill('血染玫瑰') ?
+                '只能選自己或已確認的另一名打醬油。' : '';
             while (true) {
                 const pick = yield* this.ask(actor, '【血染玫瑰】選一張黑色手牌，轉為' + D.advancedBlack +
-                    '交給一人，再摸一張牌。每回合限一次。', cards);
+                    '交給一人' + draw + '。每回合限一次。' + restriction, cards);
                 if (pick == null || pick === 'pass') return;
                 const key = yield* this.ask(actor, '【血染玫瑰】將' + this.cardSummary(Number(pick)) + '轉為' + D.advancedBlack +
-                    '，選一名存活角色（可選自己）。', targets, { blackAttack: true, harmfulTarget: q => q.hero !== '偽造師' });
+                    '，選一名存活角色（可選自己）。' + restriction, targets, { blackAttack: true, harmfulTarget: q => q.hero !== '偽造師' });
                 if (key === 'cancel') continue;
                 if (key == null) return;
                 const card = Number(pick);
@@ -7842,9 +7852,9 @@
             if (rose) {
                 if (actor.usedTurn.血染玫瑰) return;
                 if (this.rulesVersion < 98 && !actor.roseUsesLeft) return;
-                if (this.rulesVersion === 123 && !(actor.roseEnergy >= D.roseEnergyCost)) return;
+                if (this.skillVersion === 123 && !(actor.roseEnergy >= D.roseEnergyCost)) return;
                 if (this.rulesVersion >= 98 && (this.turn !== actor.i || !this.hasSkill(actor, skill))) return;
-                if (this.rulesVersion === 98) return yield* this.playRoseFromHand(actor);
+                if (D.roseUsesHand(this.rulesVersion)) return yield* this.playRoseFromHand(actor);
             }
             const markers = rose ? D.roseMarkers : kill ? D.killMarkers : D.blackMarkers;
             const openingBotKill = this.rulesVersion >= 30 && kill && actor.ai && this.roundNo === 1;
@@ -7858,7 +7868,7 @@
                 const targets = this.skillTargets(actor, skill).filter(q =>
                     openingBotKill ? q.ai && q !== actor : rose ? this.canPlaceRose(q) : kill || q !== actor);
                 if (!targets.length) return;
-                const limitedRose = rose && (this.rulesVersion < 98 || this.rulesVersion >= 124);
+                const limitedRose = rose && (this.skillVersion < 98 || this.skillVersion >= 124);
                 const reserve = this.rulesVersion >= 69 && limitedRose ? this.limitedSkillReserve(actor, skill) : 0;
                 // The bonus only adds a card if it leaves room for the two normal draws.
                 const drawValue = this.rulesVersion >= 72 && this.rulesVersion < 98 && limitedRose && this.handSpace(actor) > 2 ? 3 : 0;
@@ -7868,7 +7878,7 @@
                         // An isolated mark takes two further hits. A self-burner
                         // may clear it before the next placement, especially with a pending burn.
                         const isolated = !this.intelCount(q, '黑');
-                        const removal = this.rulesVersion < 124 && this.turnBurnSkill(q) ? (q.roseBurnPending ? 1 : 0.5) : 0;
+                        const removal = this.skillVersion < 124 && this.turnBurnSkill(q) ? (q.roseBurnPending ? 1 : 0.5) : 0;
                         const urgency = this.rivalFinishChance(actor, q);
                         score -= reserve * ((isolated ? 0.5 : 0) * (1 - urgency) + removal);
                     }
@@ -7886,12 +7896,12 @@
                 const saved = this.skillNumbers && !kill && !rose && actor.alive ?
                     this.limitedUseReserve(actor, skill, 26) * (this.intelCount(actor, '黑') >= 2 ? 0.4 : 1) : 0;
                 opts.push(choice('pass', '不置入黑情報', Math.max(hold ? 1 : 0, saved)));
-                const energyCost = this.rulesVersion >= 124 ? (this.skillNumbers.血染玫瑰.third === false ? '不能放第三張黑情報。' : '') +
+                const energyCost = this.skillVersion >= 124 ? (this.skillNumbers.血染玫瑰.third === false ? '不能放第三張黑情報。' : '') +
                     '本局剩 ' + this.skillUsesLeft(actor, '血染玫瑰') + ' 次。' :
-                    this.rulesVersion >= 123 ? '消耗 ' + D.roseEnergyCost + ' 點能量，目前 ' + actor.roseEnergy + ' 點。' : '';
+                    this.skillVersion >= 123 ? '消耗 ' + D.roseEnergyCost + ' 點能量，目前 ' + actor.roseEnergy + ' 點。' : '';
                 const prompt = rose && this.rulesVersion >= 113 && actor.role === soyRole ?
                     '【血染玫瑰】只能選自己或已確認的另一名打醬油，新增一張' + D.advancedBlack + '。' + energyCost :
-                    rose && this.rulesVersion >= 123 ? '【血染玫瑰】選一人（可選自己），新增一張' + D.advancedBlack + '。' + energyCost :
+                    rose && this.skillVersion >= 123 ? '【血染玫瑰】選一人（可選自己），新增一張' + D.advancedBlack + '。' + energyCost :
                     rose && this.rulesVersion >= 99 ? '【血染玫瑰】選一人（可選自己），新增一張' + D.advancedBlack +
                     '。每回合限一次，不消耗手牌，也不額外摸牌。' :
                     rose && this.rulesVersion >= 95 ? '【血染玫瑰】選一人（可選自己），新增一張' + D.advancedBlack +
@@ -7926,7 +7936,7 @@
             const rose = skill === '血染玫瑰';
             if (rose) {
                 if (this.rulesVersion < 98) actor.roseUsesLeft--;
-                if (this.rulesVersion === 123) actor.roseEnergy -= D.roseEnergyCost;
+                if (this.skillVersion === 123) actor.roseEnergy -= D.roseEnergyCost;
                 actor.usedTurn.血染玫瑰 = true;
                 this.revealHero(actor, skill);
             }
@@ -7935,7 +7945,7 @@
             this.event('skill', actor, actor.hero + '以【' + skill + '】將' + (this.cards[id].advanced ? D.advancedBlack : '黑情報') +
                 '置於' + target.hero + '面前' + (rose && this.rulesVersion < 98 ? '（本局剩 ' + actor.roseUsesLeft + ' 次）' :
                     usesLeft !== Infinity ? '（本局剩 ' + usesLeft + ' 次）' :
-                    rose && this.rulesVersion === 123 ? '（能量剩 ' + actor.roseEnergy + ' 點）' : ''),
+                    rose && this.skillVersion === 123 ? '（能量剩 ' + actor.roseEnergy + ' 點）' : ''),
                 { skill, target: target.i, targets: [target.i], card: id, placing: true });
             if (this.heroicDrawCount && skill === '英雄本色' && actor.alive) yield* this.drawCards(actor, this.heroicDrawCount);
             if (rose && this.rulesVersion >= 72 && this.rulesVersion <= 98) yield* this.drawCards(actor, 1);
@@ -8479,7 +8489,7 @@
         *playLove(actor, giveCards = false) {
             if (this.phase !== '佈局' || !this.canUseLove(actor, giveCards)) return;
             if (giveCards) {
-                if (this.rulesVersion >= 110) return yield* this.giveHandCards(actor, '愛情', 3);
+                if (this.rulesVersion >= 110) return yield* this.giveHandCards(actor, '愛情', this.loveGiftCount);
                 if (this.rulesVersion < 41) return;
                 const target = yield* this.chooseTargetFor(actor, this.rulesVersion >= 107 ?
                     '【愛情】指定一人摸三張牌（可選自己）。' : this.rulesVersion >= 94 ?
@@ -8611,14 +8621,14 @@
         protectedPlacementChance(p) {
             if (this.rulesVersion < 98 && this.hasSkill(p, '擊殺')) return 1;
             if (!this.hasSkill(p, '血染玫瑰') || (this.rulesVersion < 98 && !p.roseUsesLeft) || this.skillNumbers?.血染玫瑰.third === false) return 0;
-            if (this.rulesVersion === 123) {
+            if (this.skillVersion === 123) {
                 // The counter is public. Every living seat up to her next turn adds a point.
                 const wait = this.orderFrom(this.turn + 1).findIndex(q => q.i === p.i) + 1;
                 return Number(p.roseEnergy + wait >= D.roseEnergyCost);
             }
             if (this.rulesVersion < 59) return p.hand.length ? 0.5 : 0;
-            // Only v98 needs a black card before the draw. Only hand size is public.
-            return this.rulesVersion === 98 ? 1 - (1 - this.blackRate) ** p.hand.length : 1;
+            // Other seats can estimate a black hand card only from the public hand size.
+            return D.roseUsesHand(this.rulesVersion) ? 1 - (1 - this.blackRate) ** p.hand.length : 1;
         }
 
         protectedPlacementRisk(actor, target) {
@@ -10351,7 +10361,7 @@
                 const { targets, burn, draw, mustBurn } = this.loveChoices(p);
                 const canBurn = targets.length && this.canUseLove(p, false);
                 const recipients = this.rulesVersion < 110 ? this.alivePlayers() :
-                    this.canUseLove(p, true) ? others.filter(q => this.canGiveHandCards(p, q, 3)) : [];
+                    this.canUseLove(p, true) ? others.filter(q => this.canGiveHandCards(p, q, this.loveGiftCount)) : [];
                 const bestBurn = canBurn ? Math.max(...targets.map(burn)) : -Infinity;
                 const bestDraw = this.rulesVersion >= 41 ? Math.max(...recipients.map(draw)) : -Infinity;
                 const best = Math.max(bestBurn, bestDraw);
@@ -10360,7 +10370,8 @@
                 if (canBurn) opts.push(choice('skill/愛情', this.rulesVersion >= 26 ? '【愛情】燒毀一張黑情報' : '限定技 · 【愛情】燒毀黑情報',
                     this.rulesVersion >= 26 || bestBurn >= 13 ? bestBurn + beforeSend : -3, { skill: '愛情' }));
                 if (this.rulesVersion >= 110) {
-                    if (recipients.length) opts.push(choice('skill/愛情/調度', '【愛情】交給他人三張手牌，自己摸三張',
+                    const amount = countText(this.loveGiftCount) + '張';
+                    if (recipients.length) opts.push(choice('skill/愛情/調度', '【愛情】交給他人' + amount + '手牌，自己摸' + amount,
                         bestDraw + beforeSend, { skill: '愛情' }));
                 } else if (this.rulesVersion >= 41) opts.push(choice('skill/愛情/摸牌', this.rulesVersion >= 107 ?
                     '【愛情】指定一人摸三張牌' : this.rulesVersion >= 94 ?
@@ -10412,7 +10423,7 @@
                 opts.push(
                     choice(
                         'skill/調度',
-                        this.rulesVersion >= 123 ? '【調度】給一人一張手牌，你補摸一張（剩 ' + (this.dispatchLimit - (p.usedTurn.調度 || 0)) + ' 次）' :
+                        this.skillVersion >= 123 ? '【調度】給一人一張手牌，你補摸一張（剩 ' + (this.dispatchLimit - (p.usedTurn.調度 || 0)) + ' 次）' :
                             this.rulesVersion >= 7 ? '【調度】給一人一張手牌，你補摸一張' : '技能 · 【調度】遞牌並摸一',
                         p.hand.length >= 2 ? score : -1.5,
                         { skill: '調度' }

@@ -12,11 +12,22 @@
     document.querySelector('#pool header').insertAdjacentHTML('afterend',
         '<p class="job-note"><b>依難度搭配陣容</b>　建好後若想分享，可將下方檔案提交到 GitHub，讓其他人直接使用。<code id="poolFile"></code></p>');
     const poolFile = document.getElementById('poolFile');
+    const poolQuota = document.getElementById('poolQuota');
 
     function renderPool(pool, key) {
-        const { state, goal, completed = 0, tested, workers, updatedAt, interval, bands, perBand } = pool;
+        const { state, completed = 0, tested, workers, updatedAt, interval, bands } = pool;
         const panel = document.getElementById('pool');
         const button = panel.querySelector('button'), bar = panel.querySelector('progress');
+        // A running server can still serve the old page until its next restart.
+        // The generator uses the new default immediately. Saved jobs supply their own quotas.
+        const oldDefault = !poolQuota && bands && !updatedAt && !completed;
+        const perBand = oldDefault ? 500 : pool.perBand;
+        const goal = oldDefault ? perBand * Object.keys(bands).length : pool.goal;
+        if (poolQuota && perBand) poolQuota.textContent = format(perBand);
+        else if (perBand) {
+            const note = panel.querySelector('.result').previousElementSibling;
+            note.textContent = note.textContent.replace(/各 [\d,]+ 組/, '各 ' + format(perBand) + ' 組');
+        }
         const done = state === 'complete', running = state === 'running', paused = state === 'paused';
         const pausing = state === 'pausing';
         const action = running ? 'pause' : paused ? 'resume' : 'start';
@@ -55,7 +66,7 @@
         button.disabled = done || pausing;
         button.textContent = done ? '已建立開局池' : pausing ? '正在暫停…' : running ? '暫停' :
             paused ? '繼續' : state === 'failed' ? '重試' : '建立開局池';
-        button.onclick = () => request({ job: 'pool', key, goal, action });
+        button.onclick = () => request({ job: 'pool', key, goal: pool.goal, action });
     }
 
     function render(data) {

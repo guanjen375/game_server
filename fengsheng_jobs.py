@@ -10,6 +10,10 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
 
+POOL_BANDS = ("50", "55", "60")
+OPENINGS_PER_BAND = 500
+POOL_GOAL = len(POOL_BANDS) * OPENINGS_PER_BAND
+
 
 def read_report(path):
     try:
@@ -171,13 +175,13 @@ class FengshengJobs:
         else:
             state = "stale" if header else "idle"
             progress = {}
-        goal = progress.get("goal", 3000 if version >= 115 else 1000)
+        goal = progress.get("goal", POOL_GOAL if version >= 115 else 1000)
         tiers = {}
         if version >= 115:
-            per_band = progress.get("perBand", goal // 3)
+            per_band = progress.get("perBand", goal // len(POOL_BANDS))
             bands = progress.get("bands", {})
             tiers = dict(perBand=per_band, bands={
-                rate: per_band if published else bands.get(rate, 0) for rate in ("50", "55", "60")
+                rate: per_band if published else bands.get(rate, 0) for rate in POOL_BANDS
             })
         return dict(state=state, goal=goal, completed=goal if published else progress.get("completed", 0),
                     tested=progress.get("tested"), elapsedMs=progress.get("elapsedMs", 0),

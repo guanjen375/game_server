@@ -62,7 +62,7 @@
             $('seatPreview').textContent = autoFill && real > 1 ?
                 '可邀請 ' + (real - 1) + ' 位朋友，開始時未到的座位由 BOT 補上。' :
                 real + ' 位真人、' + bots + ' 位 BOT。' + (real > 1 ? '建房後可分享邀請連結。' : '可直接與 BOT 開局。');
-            if (game === 'fengsheng') $('seatPreview').textContent += '兩名打醬油 BOT 彼此不相認，各自執行機密任務，達成後牌局繼續。只有紅、藍方能獲勝。';
+            if (game === 'fengsheng') $('seatPreview').textContent += '兩名打醬油 BOT 彼此不相認，各自收集紅、藍情報合計至少 5 張，達成後牌局繼續。只有紅、藍方能獲勝。';
         }
         function choices() {
             const maxHumans = capacity() - minBots;

@@ -28,6 +28,16 @@ test('simulation parallelism scales with available CPUs and backs off under load
     assert.equal(workerBudget(60, 0), 1);
 });
 
+test('v128 reports 4/7/4 調包 and keeps every other count from v127', () => {
+    const deck = describeDeck(D.cardsForVersion(128));
+    const others = version => describeDeck(D.cardsForVersion(version)).deckComposition.types.filter(t => t.name !== '調包');
+    assert.equal(deck.deckSize, 70);
+    assert.deepEqual(deck.deckComposition.totals, [21, 28, 21]);
+    assert.deepEqual(deck.swaps, [4, 7, 4]);
+    assert.deepEqual(others(128), others(127));
+    assert.match(render({ version: 128, ...deck, ...summarize([]) }), /調包\s+4／7／4（15 張）/);
+});
+
 test('v107 reports the live deck, elapsed time and ETA based on completed games', () => {
     const deck = describeDeck(D.cardsForVersion(107));
     assert.deepEqual(deck.deckComposition.totals, [21, 27, 21]);

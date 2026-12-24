@@ -241,13 +241,30 @@
             攝影師: 50, 偽造師: 50, 線報員: 50, 千面人: 50
         }
     };
+    // First 4,000 fixed v125 deals from fengsheng-benchmark.cjs, excluding the two independents.
+    // Keep the four human-only ratings neutral, as in v124.
+    const v125DraftProfile = {
+        ...v124DraftProfile, rulesVersion: 125, strengthMeasuredVersion: 125,
+        strength: {
+            ...v124DraftProfile.strength,
+            老鬼: factionWinRate(815, 1464), 老槍: factionWinRate(795, 1528),
+            閃靈: factionWinRate(809, 1547), 黑玫瑰: factionWinRate(859, 1367),
+            禮服蒙面人: factionWinRate(672, 1478), 大美女: factionWinRate(665, 1544),
+            小馬哥: factionWinRate(583, 1375), 刀鋒: factionWinRate(694, 1487),
+            職業殺手: factionWinRate(785, 1544), 怪盜九九: factionWinRate(744, 1509),
+            貝雷帽: factionWinRate(701, 1557), 情報處長: factionWinRate(780, 1496),
+            譯電員: factionWinRate(713, 1554), 六姐: factionWinRate(756, 1520),
+            致命香水: factionWinRate(742, 1483), 老金: factionWinRate(887, 1547)
+        }
+    };
     // Keep the measured strengths and lineup rules used by each replay version.
     const draftProfiles = [v44DraftProfile, v45DraftProfile,
         ...[46, 47, 48].map(rulesVersion => ({ ...v45DraftProfile, rulesVersion, strengthMeasuredVersion: 45 })),
         v49DraftProfile, ...[50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93].map(rulesVersion => ({ ...v49DraftProfile, rulesVersion })),
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
         ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion })),
-        v123DraftProfile, v124DraftProfile];
+        v123DraftProfile, v124DraftProfile, v125DraftProfile,
+        ...[126, 127, 128, 129].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -501,7 +518,7 @@
     const beforeRescueCards = publicProbeCards.map((c) => c.name === '燒毀' ? { ...c, timing: lockedTimings.燒毀, shortRule: burnDescription } : c);
     const previousCards = printDeck(sixSeatDeck, previousTimings, previousDescriptions);
     const fiveSeatCards = printDeck(rawDeck, previousTimings, previousDescriptions);
-    function cardsForVersion(version) {
+    function cardsForVersion(version = Infinity) {
         if (version < 3) return fiveSeatCards;
         if (version === 3) return previousCards;
         if (version === 4) return chainCards;
@@ -511,7 +528,8 @@
         return version < 14 ? v13Cards : version < 22 ? v21Cards : version < 32 ? v31Cards :
             version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards :
             version < 80 ? v74Cards : version < 83 ? v80Cards : version < 94 ? v83Cards : version < 100 ? v94Cards :
-            version === 100 ? v100Cards : version < 107 ? v101Cards : version < 124 ? v107Cards : cards;
+            version === 100 ? v100Cards : version < 107 ? v101Cards :
+            version >= 128 ? v128Cards : version >= 124 && version < 126 ? v124Cards : v107Cards;
     }
 
     // Card faces are indexed by stable ID, including retired cards and skill intel.
@@ -670,9 +688,15 @@
     }
     const v107Cards = v94Cards.concat(extraSwap, sixthSwap).filter(c => c.name !== '真偽莫辨' || c.color === '黑')
         .map(c => v107Faces[c.id]);
-    // v124 returns to the printed five red, five blue and four black swaps, all under their original IDs.
-    const cards = v107Cards.filter(c => c.name !== '調包').concat(v43Cards.filter(c => c.name === '調包').map(c => v107Faces[c.id]))
+    // Only v124 and v125 use five red, four black and five blue swaps.
+    const v124Cards = v107Cards.filter(c => c.name !== '調包').concat(v43Cards.filter(c => c.name === '調包').map(c => v107Faces[c.id]))
         .sort((a, b) => a.id - b.id);
+
+    // Keep the previous card IDs intact, including the first copy ID in older replays.
+    const seventhSwap = { ...blackSwap, id: v116Faces.length, roseId: v116Faces.length + 1 };
+    const v128Faces = v116Faces.concat(seventhSwap,
+        { ...v116Faces[blackSwap.roseId], id: seventhSwap.roseId, printedId: seventhSwap.id });
+    const v128Cards = v107Cards.concat(seventhSwap);
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -837,9 +861,16 @@
     const v102Agents = withMaSkill('不屈');
     const v107Agents = v102Agents.map(a => a.name === '六姐' ? { ...a, skills: ['搜取', '拷問'] } : a);
     const v110Agents = v107Agents.map(a => a.name === '譯電員' ? { ...a, skills: ['速譯', '傳譯'] } : a);
+    // v125 restores the v116 skills. Later changes such as v127's 黑玫瑰
+    // use the match version on top of that base.
+    const classicSkillVersion = (version = Infinity) => version >= 125 ? 116 : version;
+    const bySkillVersion = lookup => (version = Infinity) => lookup(classicSkillVersion(version), version);
+    const roseUsesHand = (version = Infinity) => version === 98 || version >= 127;
     // v124 keeps one short theme per classic hero.
     const v124SkillLists = { 刀鋒: ['亮劍', '密令'], 大美女: ['愛情'], 譯電員: ['速譯'], 六姐: ['拷問'], 致命香水: ['攻守兼備'] };
-    const agents = v110Agents.map(a => v124SkillLists[a.name] ? { ...a, skills: v124SkillLists[a.name] } : a);
+    const v124Agents = v110Agents.map(a => v124SkillLists[a.name] ? { ...a, skills: v124SkillLists[a.name] } : a);
+    const v127Agents = v110Agents.map(a => a.name === '黑玫瑰' ? { ...a, skills: ['血染玫瑰', '精明'] } : a);
+    const v129Agents = v127Agents.map(a => a.name === '譯電員' ? { ...a, skills: ['速譯'] } : a);
     const previousHeroes = Object.fromEntries(previousAgents.map((a) => [a.name, a]));
     const v11Heroes = Object.fromEntries(v11Agents.map((a) => [a.name, a]));
     const v12Heroes = Object.fromEntries(v12Agents.map((a) => [a.name, a]));
@@ -858,7 +889,9 @@
     const v102Heroes = Object.fromEntries(v102Agents.map(a => [a.name, a]));
     const v107Heroes = Object.fromEntries(v107Agents.map(a => [a.name, a]));
     const v110Heroes = Object.fromEntries(v110Agents.map(a => [a.name, a]));
-    const byName = Object.fromEntries(agents.map((a) => [a.name, a]));
+    const v124Heroes = Object.fromEntries(v124Agents.map(a => [a.name, a]));
+    const v127Heroes = Object.fromEntries(v127Agents.map(a => [a.name, a]));
+    const byName = Object.fromEntries(v129Agents.map(a => [a.name, a]));
 
     function humanOnlyClassicHeroes(version = Infinity) {
         if (version >= 95) return [];
@@ -1226,7 +1259,7 @@
     };
     const v95PerfumeDraws = Object.freeze({ ...perfumeDraws, interference: Object.freeze([4, 3]) });
     const v123PerfumeDraws = Object.freeze({ ...perfumeDraws, interference: Object.freeze([5, 4]) });
-    const perfumeDrawsForVersion = (version = Infinity) => version >= 123 ? v123PerfumeDraws : version >= 95 ? v95PerfumeDraws : perfumeDraws;
+    const perfumeDrawsForVersion = bySkillVersion(version => version >= 123 ? v123PerfumeDraws : version >= 95 ? v95PerfumeDraws : perfumeDraws);
     const advancedPlacementRule = '這種情報要用一次【愛情】或兩次【狙擊】才能燒毀。';
     const advancedAutoBurn = autoBurn + advancedBlack + '每兩次摸牌前才燒毀一張。';
     const v95Skills = {
@@ -1367,7 +1400,7 @@
         攻守兼備: { draws: [3, 2] },
         棄卒保帥: { self: 1, other: 3 }
     };
-    const skillNumbersForVersion = (version = Infinity) => version >= 124 ? skillNumbers : null;
+    const skillNumbersForVersion = bySkillVersion(version => version >= 124 ? skillNumbers : null);
     const countText = n => n > 10 ? '十' + '一二三四五六七八九'[n - 11] : ['零', '一', '兩', '三', '四', '五', '六', '七', '八', '九', '十'][n];
     // "每局兩次，每回合限一次。" from the limits in the table.
     const useLimit = ({ game, round, turn }) => [[game, '每局'], [round, '每輪'], [turn, '每回合']]
@@ -1412,7 +1445,18 @@
                 (n.棄卒保帥.self ? '，然後自己摸' + countText(n.棄卒保帥.self) + '張牌' : '') + '。每人每輪限指定一次。略過時不摸牌。'
         };
     }
-    const skills = v124SkillTexts(skillNumbers);
+    const v124Skills = v124SkillTexts(skillNumbers);
+    const v127Skills = {
+        ...v116Skills,
+        血染玫瑰: '自己回合摸牌前，可將一張自己的黑色手牌轉為' + advancedBlack +
+            '，放到自己或其他存活角色面前。每回合限一次，不額外摸牌。收黑技能照常發動。' + v116AdvancedRemoval
+    };
+    const v129Skills = {
+        ...v127Skills,
+        速譯: '情報傳到你面前或在你面前被【調包】時，私下查看牌面。主動收下後若被他人【調包】，看完新牌可改為拒收，本回合傳遞時跳過你。每回合前兩次查看時，各指定一名有手牌的其他存活角色，隨機抽取他的一張手牌。可以抽走最後一張。',
+        愛情: '每回合佈局時限一次。可替自己或他人燒毀一張黑情報（含進階），或選四張手牌交給一名能收下四張的其他存活角色，再自己摸四張牌。'
+    };
+    delete v129Skills.傳譯;
     // The two placed blacks say what still removes them under the v124 limits.
     const v124Faces = v116Faces.map(c => c.advanced ? { ...c, shortRule: '收黑與陣亡技能照常發動。可用一次【愛情】' +
         (skillNumbers.狙擊.game >= 2 ? '或兩次【狙擊】' : '') + '燒毀，【偷天】和【不屈】不能燒毀。' } :
@@ -1461,7 +1505,7 @@
 
     const exported = {
         draftBalanceForVersion, splitsMaRose, maRoseTeam, hasMaRosePair,
-        skillNumbers, skillNumbersForVersion, useLimit,
+        classicSkillVersion, roseUsesHand, skillNumbers: skillNumbersForVersion(), skillNumbersForVersion, useLimit,
         missionForHero, usesMixedIntelMission, soyIntelGoal, roseEnergyCost,
         soyMissionRule: '兩名打醬油 BOT 彼此不相認，各自執行角色的機密任務。達成後不公布，牌局繼續，改為阻止紅藍雙方集滿第三張情報。只有紅、藍方能獲勝。',
         soySharedMissionRule: '兩名打醬油 BOT 彼此不相認，任務都是讓自己面前的紅、藍情報合計至少 ' + soyIntelGoal +
@@ -1487,9 +1531,10 @@
         actionTimings,
         deliveryMeta,
         probeKinds,
-        cards,
+        cards: cardsForVersion(),
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 124 ? v124Faces : version >= 116 ? v116Faces : version >= 110 ? v110Faces : version >= 107 ? v107Faces : version >= 102 ? v102Faces : version >= 101 ? v101Faces : version >= 100 ? v100Faces : version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
+        facesForVersion: (version = Infinity) => version >= 128 ? v128Faces : classicSkillVersion(version) >= 124 ? v124Faces :
+            version >= 116 ? v116Faces : version >= 110 ? v110Faces : version >= 107 ? v107Faces : version >= 102 ? v102Faces : version >= 101 ? v101Faces : version >= 100 ? v100Faces : version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
         bladeFace: (id, color) => bladeFaces.get(id)[color],
         appendIntelCopy,
@@ -1497,17 +1542,19 @@
         blackMarkers,
         killMarkers,
         roseMarkers,
-        agents,
+        agents: v129Agents,
         heroes: byName,
         humanOnlyClassicHeroes,
         factionOnlyBotHeroes,
         canDraftHero,
-        heroesForVersion: (version) => version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
+        heroesForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 129 ? byName : rulesVersion >= 127 ? v127Heroes :
+            version < 7 ? previousHeroes : version < 12 ? v11Heroes : version < 16 ? v12Heroes :
             version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes :
             version < 59 ? v58Heroes : version < 61 ? v60Heroes : version < 88 ? v61Heroes : version < 95 ? v88Heroes : version < 97 ? v95Heroes :
-            version < 101 ? v97Heroes : version === 101 ? v101Heroes : version < 107 ? v102Heroes : version < 110 ? v107Heroes : version < 124 ? v110Heroes : byName,
-        skills,
-        skillsForVersion: (version) => version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
+            version < 101 ? v97Heroes : version === 101 ? v101Heroes : version < 107 ? v102Heroes : version < 110 ? v107Heroes : version < 124 ? v110Heroes : v124Heroes),
+        skills: v129Skills,
+        skillsForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 129 ? v129Skills : rulesVersion >= 127 ? v127Skills :
+            version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
             version === 17 ? v17Skills : version < 20 ? v19Skills : version < 22 ? v21Skills : version < 26 ? v22Skills :
             version < 27 ? v26Skills : version < 28 ? v27Skills : version < 31 ? v28Skills : version < 32 ? v31Skills :
@@ -1521,7 +1568,7 @@
             version < 94 ? v89Skills : version < 95 ? v94Skills : version < 96 ? v95Skills : version < 97 ? v96Skills : version < 98 ? v97Skills :
             version < 99 ? v98Skills : version < 101 ? v99Skills : version === 101 ? v101Skills : version === 102 ? v102Skills :
             version < 107 ? v103Skills : version === 107 ? v107Skills : version === 108 ? v108Skills : version === 109 ? v109Skills :
-            version < 116 ? v110Skills : version < 117 ? v116Skills : version < 123 ? v117Skills : version < 124 ? v123Skills : skills,
+            version < 116 ? v110Skills : version < 117 ? v116Skills : version < 123 ? v117Skills : version < 124 ? v123Skills : v124Skills),
         legacy: {
             cards: fiveSeatCards,
             roles: ['潛伏戰線', '潛伏戰線', '軍情處', '軍情處', '打醬油'],

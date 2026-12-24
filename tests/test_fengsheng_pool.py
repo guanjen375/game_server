@@ -16,6 +16,37 @@ import open_server
 
 
 class OpeningPoolTest(unittest.TestCase):
+    def test_default_generator_fills_500_per_band_and_matches_dashboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets, scripts = root / 'games/assets', root / 'tests'
+            assets.mkdir(parents=True)
+            scripts.mkdir()
+            for path in open_server.fengsheng_sources():
+                shutil.copy(path, assets)
+            script = scripts / 'fengsheng-opening-pool.cjs'
+            # Use two workers and predictable outcomes. Leave quotas, validation and publication intact.
+            text = (open_server.BASE_DIR / 'tests' / script.name).read_text()
+            script.write_text(text.replace('const cpus = os.availableParallelism?.() ?? os.cpus().length;', 'const cpus = 4;')
+                              .replace('simulate(request)', '''({
+                seed: request.seed, games: 200, redWins: [100, 100, 110, 120][request.seed % 4],
+                teamShortages: [0, 0], repeatEmpty: Array(8).fill(0)
+            })'''))
+            shutil.copy(open_server.BASE_DIR / 'tests/fengsheng-benchmark.cjs', scripts)
+            with patch.multiple(open_server, BASE_DIR=root, ASSETS_DIR=assets):
+                jobs = open_server.FengshengJobs(root, assets, open_server.fengsheng_source_hash)
+                initial = jobs.request()[1]['pool']
+                self.assertEqual((initial['perBand'], initial['goal']), (500, 1500))
+                env = dict(os.environ, FENGSHENG_POOL_DIR=str(root))
+                for flag in ['--ensure', '--check']:
+                    subprocess.run(['node', script, flag], cwd=root, env=env, check=True, capture_output=True, timeout=30)
+                progress = json.loads((root / 'progress.json').read_text())
+                self.assertEqual(progress['bands'], {'50': 500, '55': 500, '60': 500})
+                self.assertEqual(progress['completed'], initial['goal'])
+                self.assertEqual(progress['games'], 100)
+                self.assertEqual(progress['tolerance'], 2)
+                self.assertEqual(jobs.request()[1]['pool']['completed'], initial['goal'])
+
     def test_pause_saves_a_prefix_and_manual_resume_reproduces_the_same_pool(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -56,8 +87,8 @@ class OpeningPoolTest(unittest.TestCase):
                     with open_server.GameServer(('127.0.0.1', 0), open_server.GameHandler) as server:
                         jobs = server.fengsheng_jobs
                         idle = jobs.request()[1]['pool']
-                        self.assertEqual(idle['goal'], 3000)
-                        self.assertEqual(idle['perBand'], 1000)
+                        self.assertEqual(idle['goal'], 1500)
+                        self.assertEqual(idle['perBand'], 500)
                         self.assertEqual(idle['bands'], {'50': 0, '55': 0, '60': 0})
                         self.assertEqual(action(jobs, 'resume')[0], 409)
                         self.assertEqual(action(jobs, 'pause')[0], 409)

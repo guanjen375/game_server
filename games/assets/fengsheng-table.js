@@ -302,7 +302,7 @@
     const perfumeTurnDraw = (p, version) => version >= 118 && p.role === '打醬油' ?
         D.soyTurnDraw(version) : D.perfumeTurnDraw(p.perfumeInterferences);
 
-    // From v124 a skill with a limit counts its uses over the whole game. 速譯 always looks, only its theft runs out.
+    // In v124 a skill with a limit counts its uses over the whole game. 速譯 always looks, only its theft runs out.
     function skillUsesLeft(p, name, version) {
         const key = name === '速譯' ? '速譯抽牌' : name, limit = D.skillNumbersForVersion(version)?.[key]?.game;
         if (!p.skillUses || !Number.isFinite(limit)) return null;
@@ -330,7 +330,7 @@
         if (version >= 88 && name === '棄卒保帥' && p.usedTurnSkill === name)
             return p.handCount >= D.handLimitForVersion(version) ? '已補牌，手牌已滿' : '再受干擾可抽牌';
         if (p.usedTurnSkill === name) return name === '速譯' ? '本回合偷牌機會已用' : '本回合已發動';
-        if (name === '愛情' && version >= 123 && !p.usedLove !== !p.usedLoveGift)
+        if (name === '愛情' && D.classicSkillVersion(version) === 123 && !p.usedLove !== !p.usedLoveGift)
             return p.usedLove ? '本回合還可給牌' : '本回合還可燒黑';
         if (name === '愛情' && p.usedLove) return '本回合已使用';
         if (name === '血染玫瑰' && p.roseEnergy != null)
@@ -483,7 +483,11 @@
         拷問: '試探後可隨機抽對方至多三張手牌。每回合對每人限一次。',
         攻守兼備: '每輪前兩次成功干擾情報，依序摸 ' + v123Draws[0] + ' 張、' + v123Draws[1] + ' 張。自己的回合開始時重置。'
     };
-    function skillSummary(name, version) {
+    function skillSummary(name, rulesVersion) {
+        const version = D.classicSkillVersion(rulesVersion);
+        if (rulesVersion >= 129 && name === '速譯') return '私下看牌，每回合前兩次查看各隨機抽他人一張手牌，可抽走最後一張。主動收下後被他人【調包】，可改為拒收。';
+        if (rulesVersion >= 129 && name === '愛情') return '佈局限一次，可燒一張黑情報，或交給他人四張手牌後自己摸四張。';
+        if (rulesVersion >= 127 && name === '血染玫瑰') return '摸牌前可將一張黑色手牌轉為進階黑交給一人。每回合一次，不補摸。';
         if (version >= 124 && v124Summaries[name]) return v124Summaries[name];
         if (version >= 123 && v123Summaries[name]) return v123Summaries[name];
         if (version >= 117 && name === '鬼手') return '佈局時，可將一張手牌放入其他存活角色的情報區。每局一次。';
@@ -521,13 +525,13 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
                 const status = skillStatus(player, k, rulesVersion);
                 const label = '<b>' + esc(k) + (status ? '（' + esc(status) + '）' : '') + '</b>';
-                if (rulesVersion >= 110 && rulesVersion < 124 && k === '速譯' && !names.includes('傳譯'))
+                if (k === '速譯' && !names.includes('傳譯') && D.heroesForVersion(rulesVersion).譯電員?.skills.includes('傳譯'))
                     return '<p><b>速譯（傳譯）</b>' + esc(D.inheritedQuickDecryptRule) + '</p>';
                 const full = skillDescriptions[k];
                 const brief = skillSummary(k, rulesVersion);
@@ -707,7 +711,8 @@
     }
 
     function seatSkillBadge(p, version) {
-        const limited = version >= 124 ? p.skills.map(name => ({ name, left: skillUsesLeft(p, name, version) })).filter(s => s.left != null) : [];
+        const skillVersion = D.classicSkillVersion(version);
+        const limited = skillVersion >= 124 ? p.skills.map(name => ({ name, left: skillUsesLeft(p, name, version) })).filter(s => s.left != null) : [];
         if (limited.length) {
             // Show the first skill that still has a use. The label names them all.
             const { name, left } = limited.find(s => s.left) || limited[0];
@@ -718,7 +723,7 @@
         }
         if (p.perfumeInterferences != null) {
             const left = perfumeDrawsLeft(p, version);
-            const regular = version < 124;
+            const regular = skillVersion < 124;
             const label = skillStatus(p, '攻守兼備', version) + (regular ? '，' + skillStatus(p, '調香', version) : '');
             return '<span class="stealth-pill is-open perfume-status ' + (left ? 'skill-uses' : 'skill-spent') +
                 '" title="' + esc(label) + '" aria-label="' + esc(label) + '">' +
@@ -745,7 +750,7 @@
             trackedSkill === '攻守兼備' ? '攻守兼備後續 2 張' :
             trackedSkill ? trackedSkill + skillStatus(p, trackedSkill, version) : p.concealed ? '潛伏' : '亮出';
         const available = p.roseBurnPending || p.sniperUsesLeft > 0 || (p.roseUsesLeft > 0 && !p.usedRose) ||
-            (version >= 123 && trackedSkill === '愛情' && !p.usedLove !== !p.usedLoveGift) ||
+            (skillVersion === 123 && trackedSkill === '愛情' && !p.usedLove !== !p.usedLoveGift) ||
             p.collusionLeft > 0 || (refilled && p.handCount < D.handLimitForVersion(version));
         return '<span class="stealth-pill' + (available ? ' skill-uses' : trackedSkill || named ? ' skill-spent' : '') +
             (p.concealed ? '' : ' is-open') + '">' + esc(badge) + '</span>';
@@ -989,10 +994,12 @@
                     '每回合結束時，從當回合玩家起依座次檢查全場。超過 ' + D.endTurnHandLimit +
                     ' 張的人自行選牌棄至上限，當回合玩家可再多棄。手牌每頁 8 張，分頁時可用的牌會排在前面。' :
                     '自己的回合結束前，可棄置任意張手牌，也可以全部保留。棄牌留出的空位可供之後摸牌使用。';
-                // From v124 the agent files hold every skill text. The rules page keeps what applies to everyone.
-                const skillsOnFile = version >= 124;
+                const skillVersion = D.classicSkillVersion(version);
+                const skillsOnFile = skillVersion >= 124;
                 $('limitedSkillRules').hidden = version < 12;
-                if (skillsOnFile) $('limitedSkillText').textContent = '各特工的技能寫在特工檔案。有次數限制的技能，座位與特工檔案會標示本局剩餘次數。';
+                $('limitedSkillText').textContent = skillsOnFile ?
+                    '各特工的技能寫在特工檔案。有次數限制的技能，座位與特工檔案會標示本局剩餘次數。' :
+                    '限定技只可在自己的回合發動，每局一次。用過後，座位與特工檔案會標示「已使用」。';
                 $('sniperRules').hidden = version < 18 || skillsOnFile;
                 const advanced = version >= 95;
                 $('sniperRules').textContent = version >= 89 ? '閃靈的【狙擊】每局可用兩次。有人收下情報時，可在判定勝負或陣亡前出手。燒毀一般情報消耗一次，燒毀' +
@@ -1005,7 +1012,7 @@
                 $('turnBurnRules').hidden = version < 49 || skillsOnFile;
                 $('turnSkillRules').hidden = version < 88 || skillsOnFile;
                 $('smartDrawRule').textContent = version >= 99 ?
-                    '刀鋒和大美女以【精明】在自己的摸牌階段多摸一張牌。一般摸三張，空手時摸四張。' :
+                    (version >= 127 ? '刀鋒、大美女和黑玫瑰' : '刀鋒和大美女') + '以【精明】在自己的摸牌階段多摸一張牌。一般摸三張，空手時摸四張。' :
                     '刀鋒和大美女以【精明】在摸牌階段摸三張牌。';
                 $('emptyDrawRule').textContent = version >= 99 ?
                     '【精明】再加一張，合計四張。【調香】照常摸三張或四張。' : '原本可摸三張或四張的人照常摸牌。';
@@ -1023,6 +1030,8 @@
                     const { game, receipt } = D.skillNumbersForVersion(version).狙擊;
                     $('advancedBlackBurnRule').textContent = '大美女的【愛情】可以燒毀，' + (game > 1 ? '閃靈的【狙擊】要消耗兩次' : '閃靈的【狙擊】不能燒毀') +
                         '，貝雷帽的【偷天】和小馬哥的【不屈】不能燒毀。' + ({ true: '', self: '別人收下情報時，閃靈不能出手。' }[receipt] ?? '閃靈不能在收件結算時出手。');
+                } else {
+                    $('advancedBlackBurnRule').textContent = '大美女的【愛情】一次就能燒毀，閃靈的【狙擊】要消耗兩次，貝雷帽的【偷天】不能燒毀。';
                 }
                 $('advancedAutoBurnRule').hidden = skillsOnFile;
                 $('scentBurnRule').hidden = version < 97 || skillsOnFile;
@@ -1031,7 +1040,7 @@
                     '三人收到普通或進階黑情報時，可各自發動【英雄】、【英雄本色】或【陽謀】' :
                     '三人每次收到普通黑情報，仍可各自發動【英雄】、【英雄本色】或【陽謀】。' +
                     (advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報') + '略過這三個收黑效果';
-                $('rosePlacementRule').textContent = version >= 123 ?
+                $('rosePlacementRule').textContent = version >= 127 ? '黑玫瑰【血染玫瑰】' + this.skillDescriptions.血染玫瑰 : skillVersion >= 123 ?
                     '每有一名角色開始回合（含黑玫瑰自己），黑玫瑰就累積 1 點能量，座位會顯示點數。自己回合開始時，可用 ' + D.roseEnergyCost +
                     ' 點能量發動【血染玫瑰】，在自己或他人的情報區新增一張黑情報（進階）。每回合限一次，剩下的能量保留，不消耗手牌。' : version >= 99 ?
                     '黑玫瑰在自己回合開始時，可用【血染玫瑰】在自己或他人的情報區新增一張黑情報（進階）。每回合限一次，不消耗手牌，也不額外摸牌。' : version === 98 ?
@@ -1044,16 +1053,16 @@
                     version >= 107 ? '大美女的【愛情】可讓一人摸三張牌。' :
                     '大美女的【愛情】可讓一人摸一張牌，手牌不足兩張的人改摸兩張。';
                 $('beretRules').textContent = version >= 94 ?
-                    '貝雷帽摸牌前可用【妙手】從手牌至少兩張的其他角色手中隨機抽' + (version >= 123 ? '兩' : '一') + '張，再用【偷天】拿走他人一張真情報或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。' :
+                    '貝雷帽摸牌前可用【妙手】從手牌至少兩張的其他角色手中隨機抽' + (skillVersion >= 123 ? '兩' : '一') + '張，再用【偷天】拿走他人一張真情報或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。' :
                     '貝雷帽摸牌前可用【妙手】隨機抽取他人一張手牌，再用【偷天】將他人的一張真情報收入手牌，或燒毀自己的一張普通黑情報。';
-                $('collusionRule').textContent = '老槍的【合謀】在自己的回合最多可發動' + (version >= 123 ? '四' : '三') +
+                $('collusionRule').textContent = '老槍的【合謀】在自己的回合最多可發動' + (skillVersion >= 123 ? '四' : '三') +
                     '次，每次隨機抽取他人一張手牌，可重複選同一人。';
                 $('mourningRule').textContent = version >= 77 ?
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59 || skillsOnFile;
                 $('heroicDrawRule').textContent = version >= 102 ? '小馬哥【英雄本色】' + this.skillDescriptions.英雄本色 + '【不屈】' + this.skillDescriptions.不屈 +
-                    (version >= 123 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，並可讓另一人摸六張牌。' :
+                    (skillVersion >= 123 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，並可讓另一人摸六張牌。' :
                         version >= 110 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，或讓另一人摸六張牌。' :
                         '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。') :
                     version === 101 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。自己的佈局階段可用一次【義氣】，指定一人摸兩張牌（可選自己）。' +
@@ -1101,13 +1110,14 @@
                     '從待收人起，真人依逆時針順序出牌或略過。真人都略過後由 BOT 回應。' : '從待收人起逆時針輪流出牌或略過。';
                 $('sealedDirectRule').hidden = version < 38;
                 $('intelVisibilityRules').hidden = version < 7;
-                $('inspectIntelRule').textContent = skillsOnFile ? '譯電員會自動發動【速譯】私下查看這張情報。' : version >= 123 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合前兩次查看時，都從手牌至少兩張的其他角色手中隨機抽取一張。' :
+                $('inspectIntelRule').textContent = version >= 129 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合前兩次查看時，各從一名有手牌的其他存活角色手中隨機抽一張。可以抽走最後一張。' :
+                    skillsOnFile ? '譯電員會自動發動【速譯】私下查看這張情報。' : skillVersion >= 123 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合前兩次查看時，都從手牌至少兩張的其他角色手中隨機抽取一張。' :
                     version >= 94 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合首次查看時，從手牌至少兩張的其他角色手中隨機抽取一張。' :
                     version >= 46 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合第一次查看時，指定一名其他存活角色並隨機抽取他的一張手牌。' :
                     version >= 45 ? '譯電員會自動發動【速譯】私下查看這張情報並摸兩張牌。' :
                     version >= 22 ? '譯電員可用【速譯】私下查看這張情報。' :
                     '【破譯】讓你私下看牌，再決定收下或拒收。';
-                if (version >= 110 && !skillsOnFile) $('inspectIntelRule').textContent += '【傳譯】' + this.skillDescriptions.傳譯;
+                if (!skillsOnFile && this.skillDescriptions.傳譯) $('inspectIntelRule').textContent += '【傳譯】' + this.skillDescriptions.傳譯;
                 $('privateProbeRules').hidden = version < 9;
                 $('briefReceiptTiming').textContent = version >= 7 ? '進入爭奪的提示' : '強制收下';
                 const eight = version >= 15;

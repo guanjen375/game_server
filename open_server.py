@@ -56,7 +56,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import llm_history
 import local_llm
 import rooms
-from fengsheng_jobs import FengshengJobs
+from fengsheng_jobs import OPENINGS_PER_BAND, POOL_GOAL, FengshengJobs
 
 try:
     import model_bot
@@ -686,7 +686,7 @@ def room_page(game, code=""):
 
 
 def fengsheng_benchmark_page():
-    return page_shell("風聲評測", """<link rel="stylesheet" href="/assets/fengsheng-benchmark.css">
+    return page_shell("風聲評測", f"""<link rel="stylesheet" href="/assets/fengsheng-benchmark.css">
 <main class="shell simulations" id="main">
   <a href="/fengsheng">← 回風聲大廳</a>
   <h1>風聲評測 <span id="version"></span></h1>
@@ -705,10 +705,10 @@ def fengsheng_benchmark_page():
     </section>
     <section id="pool">
       <header><h2>平衡開局池</h2><span role="status">讀取中</span></header>
-      <p>每組先模擬 100 局，通過初篩再跑 100 局。依合計勝率分成三池，各 1,000 組，容許偏差 2 個百分點。</p>
+      <p>每組先模擬 100 局，通過初篩再跑 100 局。依合計勝率分成三池，各 <span id="poolQuota">{OPENINGS_PER_BAND:,}</span> 組，容許偏差 2 個百分點。</p>
       <div class="result">
         <div class="pool-count"><strong></strong><b id="poolPercent"></b></div>
-        <progress aria-label="開局池建立進度" value="0" max="3000"></progress>
+        <progress aria-label="開局池建立進度" value="0" max="{POOL_GOAL}"></progress>
         <div id="poolBands"></div>
         <p class="detail"></p>
       </div>

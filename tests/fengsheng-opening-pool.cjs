@@ -202,10 +202,11 @@ async function main() {
     const sourceHash = openingSourceHash();
     let count, games, tolerance, firstSeed, version, workers, poolVersion;
     if (verify) [games, version, workers, poolVersion] = args;
-    else [count = ensure || check ? 1000 : undefined, games = 100, tolerance, firstSeed = 100000, version, workers] = args;
+    else [count, games = 100, tolerance, firstSeed = 100000, version, workers] = args;
     version ??= currentRulesVersion;
     poolVersion ??= version;
     const tiered = !verify && version >= 115;
+    if (ensure || check) count ??= tiered ? 500 : 1000;
     tolerance ??= tiered ? openingTolerance : 5;
     const perBand = tiered ? count : null;
     if (tiered) count *= openingBands.length;
