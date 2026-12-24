@@ -16747,7 +16747,7 @@ test('rooms offer a free rose placement and prompt the fallen mourner after an o
     }
 });
 
-for (const version of [123, 125, 126, 127, 128, 129, 130]) test('v' + version + ' room offers 擊殺 on each original receipt, including a nested 英雄本色, and replays both choices', t => {
+for (const version of [123, 125, 126, 127, 128, 129, 130, 131]) test('v' + version + ' room offers 擊殺 on each original receipt, including a nested 英雄本色, and replays both choices', t => {
     useOrdinaryRoomDeal(t, version >= 128 ? 267 : 2);
     if (version === 123) chargeRoomRose(t);
     const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
@@ -21493,4 +21493,292 @@ test('v125 千面人 can evaluate and copy 閃靈 and save another seat without 
     assert.ok(target.alive);
     assert.equal(copy.sniperUsesLeft, 1);
     assert.equal(copy.hand.length, 0);
+});
+
+function reportedGhostGame() {
+    // Replay only decisions, with the original v130 BOT and a fixed opening.
+    const g = new Match([{ name: '玩家', ai: false }, ...botSeats(7)], 3056701499, 130, null);
+    assert.ok(g.move(0, { difficulty: 60 }));
+    assert.ok(g.move(0, { hero: '小馬哥' }));
+    const human = ['pass', 'pass', '52', 'pass', 'pass', 'pass', 'pass', '69', 'pass', 'recast/66',
+        'send/9', '5', 'pass', 'pass', 'accept', 'pass', 'intercept/31', '5', 'accept', 'send/247', '1', 'pass'];
+    while (g.actions.length < 262) {
+        const seat = g.prompt.seat;
+        assert.ok(g.move(seat, seat ? g.bot() : { key: human.shift() }));
+    }
+    return g.record();
+}
+
+test('v131 老鬼 keeps the last red 截獲 from the reported game, even if 小馬哥 dies', () => {
+    const record = reportedGhostGame();
+    const at = (n, rulesVersion) => Match.replay({ ...record, rulesVersion, actions: record.actions.slice(0, n) });
+    for (const [n, old, now] of [[212, 'accept', 'reject'], [224, 'intercept/26', 'pass']]) {
+        assert.equal(at(n, 130).bot().key, old);
+        const g = at(n, 131), [ma, , ghost] = g.players;
+        assert.equal(g.bot().key, now);
+        assert.equal(g.intelCount(ghost, '紅'), 2);
+        assert.deepEqual(ghost.hand.filter(id => g.cards[id].color === '紅'), [26]);
+        // For the death branch fix a black cipher from the translator and
+        // Ma's final shot. In the other branch keep the human's recorded moves.
+        const human = n === 212 ? ['accept', '3'] : ['send/247', '1', 'pass'];
+        while (!g.winner && g.turnNo <= 18 && g.actions.length < 350) {
+            const seat = g.prompt.seat;
+            const cipher = n === 212 && g.turnNo === 15 && seat === 7 && g.phase === '佈局';
+            const key = cipher ? 'send/350' : seat ? g.bot().key : human.shift();
+            choose(g, g.players[seat], key);
+        }
+        assert.equal(ma.alive, n === 224);
+        assert.equal(g.winner, ma.role);
+        assert.equal(g.turnNo, n === 212 ? 17 : 18);
+        assert.equal(g.intelCount(ghost, '紅'), 3);
+        assert.ok(ghost.intel.includes(26));
+        assert.equal(Match.replay(g.record()).winner, ma.role);
+    }
+    const late = at(262, 131);
+    assert.equal(at(262, 130).bot().key, 'skill/鬼手');
+    assert.equal(late.players[2].hand.some(id => late.cards[id].color === '紅'), false);
+    assert.notEqual(late.bot().key, 'skill/鬼手');
+});
+
+function teamTable(...heroes) {
+    const roster = [...new Set([...heroes, '老槍', '大美女', '六姐', '老金', '刀鋒', '情報處長', '致命香水', '黑玫瑰'])];
+    const g = supportTable(131, ...roster);
+    g.players[0].ai = true;
+    g.roundNo = 3;
+    g.turnNo = 17;
+    return g;
+}
+
+test('v131 鬼手 hits the actual rival, never a relay through Ma, and an independent keeps the first use', () => {
+    for (const blacks of [0, 1]) {
+        const g = teamTable('老鬼', '小馬哥', '老金', '職業殺手');
+        const [ghost, ma, rival] = g.players;
+        ghost.hand = [6, 7];
+        ma.intel = [56].slice(0, blacks);
+        rival.intel = [8, 9, 3, 4];
+        beginEffect(g, g.playGhostHand(ghost));
+        assert.equal(g.bot().key, String(rival.i));
+        assert.ok(g.prompt.options.some(o => o.target === ma.i), 'human may still choose Ma');
+        choose(g, ghost, rival.i);
+        choose(g, ghost, 6);
+        assert.equal(rival.alive, false);
+        assert.equal(g.intelCount(ma, '黑'), blacks);
+    }
+    const g = teamTable('老槍', '小馬哥', '老金', '職業殺手', '老鬼');
+    const soy = g.players[4];
+    g.turn = soy.i;
+    g.turnNo = 4;
+    g.roundNo = 1;
+    soy.intel = [0];
+    soy.hand = [1, 5, 6, 7, 8];
+    g.prompt = { seat: soy.i, options: g.buildPlayOptions(soy) };
+    assert.notEqual(g.bot().key, 'skill/鬼手');
+});
+
+test('v131 調虎離山 checks the return for a hostile swap and recovers the winning feed after repeated intercepts', () => {
+    const g = teamTable('老槍', '大美女', '情報處長', '職業殺手');
+    const [actor, sender, rival, killer] = g.players;
+    actor.hand = [12, 13, 14, 15, 18, 19, 20, 21, 22];
+    sender.intel = [0, 1, 6, 7];
+    rival.hand = [56];
+    endgameDirect(g, sender.i, rival.i, 2);
+    assert.equal(responsePick(g, actor), 'pass');
+    sender.intel.pop();
+    assert.equal(responsePick(g, actor), 'pass', 'one black plus 擊殺 can still kill the sender');
+    Object.assign(g.transit, { cardId: 46, faceUp: false, knownTo: [actor.i], swappedBy: actor.i,
+        swapTarget: sender.i, intercepted: true, interferenceSeats: [actor.i, rival.i, killer.i, 4, 6] });
+    assert.match(responsePick(g, actor), /^lure\//);
+    // The sender sees only his ally's public swap into his pair, not the color.
+    sender.hand = [16];
+    assert.equal(g.transitColor(g.transit, sender.i), null);
+    assert.match(responsePick(g, sender), /^lure\//);
+    g.transit.cardId = 59;
+    assert.match(responsePick(g, sender), /^lure\//);
+});
+
+test('v131 leave the third true with our collector, and an accepted harmful black with the enemy', () => {
+    const g = teamTable('譯電員', '大美女', '情報處長', '老槍');
+    const [reader, ally, enemy] = g.players;
+    reader.hand = [28, 29, 12, 15, 18, 19, 20, 21, 22];
+    ally.intel = [0, 1];
+    endgameDirect(g, 3, ally.i, 2);
+    assert.equal(responsePick(g, reader), 'pass');
+    endgameDirect(g, ally.i, enemy.i, 6);
+    assert.equal(responsePick(g, reader), 'pass');
+    endgameDirect(g, 3, enemy.i, 2);
+    assert.match(responsePick(g, reader), /^intercept\//);
+});
+
+test('v131 譯電員 uses a private read to improve a teammate or deny the rival without guessing the face', () => {
+    const g = teamTable('譯電員', '大美女', '情報處長', '老槍');
+    const [reader, ally, enemy] = g.players;
+    reader.hand = [46, 56];
+    ally.intel = [0];
+    endgameDirect(g, 3, ally.i, 3, false);
+    const blind = responsePick(g, reader);
+    g.transit.cardId = 1;
+    assert.equal(responsePick(g, reader), blind);
+    g.transit.knownTo.push(reader.i);
+    assert.equal(responsePick(g, reader), 'pass');
+    g.transit.cardId = 3;
+    assert.equal(responsePick(g, reader), 'swap/46');
+    g.transit.holder = enemy.i;
+    enemy.intel = [4];
+    assert.equal(responsePick(g, reader), 'swap/56');
+});
+
+test('v131 considers the next 擊殺 when protecting Ma, without assuming hidden roles or a second trigger', () => {
+    const g = teamTable('老槍', '小馬哥', '職業殺手');
+    const [actor, ma, killer] = g.players;
+    actor.hand = [46, 12];
+    ma.intel = [6];
+    endgameDirect(g, 3, ma.i, 7);
+    assert.equal(g.blackDeathRisk(actor, ma), 1);
+    assert.equal(responsePick(g, actor), 'swap/46');
+    const extra = () => g.blackReceiptValue(actor, ma, actor, undefined, false, { sniperOnly: true });
+    const ordinary = g.blackReceiptValue(actor, ma, actor), once = extra();
+    g.setActiveHero(killer, '貝雷帽');
+    assert.equal(g.blackDeathRisk(actor, ma), 0);
+    assert.ok(g.blackReceiptValue(actor, ma, actor) > ordinary);
+    assert.equal(extra(), once);
+    assert.equal(responsePick(g, actor), 'pass');
+});
+
+test('v131 貝雷帽 steals our color from the opponent before off-color intel from Ma, and breaks a rival pair first', () => {
+    const g = teamTable('貝雷帽', '小馬哥', '老金', '老槍');
+    const [beret, ma, enemy, collector] = g.players;
+    ma.intel = [3, 4];
+    enemy.intel = [0];
+    beginEffect(g, g.takeTableIntel(beret));
+    assert.equal(g.bot().key, String(enemy.i));
+    collector.intel = [51, 52];
+    beginEffect(g, g.takeTableIntel(beret));
+    assert.equal(g.bot().key, String(collector.i));
+});
+
+test('v131 禮服蒙面人 weighs trusted teammates in 英雄 and mandatory 悼亡, including after death', () => {
+    const g = teamTable('禮服蒙面人', '小馬哥', '老金');
+    const [mask, ally, enemy, , , full] = g.players;
+    ally.intel = [0, 1];
+    ally.hand = [6, 7, 8];
+    full.hand = [13, 14, 15, 16, 17, 18, 19, 20];
+    g.pile = [21, 22, 23, 24, 25, 26, 27, 28];
+    beginEffect(g, g.grantDraw(mask, '英雄'));
+    assert.equal(g.bot().key, String(ally.i));
+    assert.ok(g.prompt.options.some(o => o.target === enemy.i));
+    mask.alive = false;
+    beginEffect(g, g.mourn(mask, mask));
+    assert.equal(g.bot().key, String(ally.i));
+    assert.ok(!g.prompt.options.some(o => o.key === 'pass'));
+});
+
+test('v131 send the black direct to a ready Ma when safe, a real third first, and no lethal assist to 擊殺', () => {
+    const g = teamTable('譯電員', '小馬哥', '大美女', '職業殺手');
+    const [p, ma, enemy, killer] = g.players;
+    p.hand = [3, 6, 16, 21];
+    ma.intel = [0, 1];
+    ma.hand = [30, 31, 32];
+    killer.hand = [56, 15, 28, 29];
+    const send = () => {
+        g.prompt = { seat: p.i, options: g.buildPlayOptions(p) };
+        return g.bot().key;
+    };
+    const target = id => g.players.slice(1).map(q => [q, g.directSendTargetScore(p, q, id, new Map())])
+        .sort((a, b) => b[1] - a[1])[0][0];
+    assert.equal(send(), 'send/6');
+    assert.equal(target(6), ma);
+    assert.notEqual(target(3), ma);
+    ma.intel.push(7);
+    assert.notEqual(send(), 'send/6');
+    p.hand.push(2);
+    assert.equal(send(), 'send/2');
+    assert.equal(target(2), ma);
+    assert.ok(g.directSendTargetScore(p, ma, 2) > g.directSendTargetScore(p, enemy, 2));
+});
+
+test('v131 a private probe redirects our color and an open black is not a forced third without a lock', () => {
+    const g = teamTable('譯電員', '老金', '情報處長', '老槍', '大美女', '刀鋒', '黑玫瑰', '貝雷帽');
+    const [p, dead, rival, , , ally] = g.players;
+    dead.alive = false;
+    for (const q of [rival, ally]) {
+        g.publicClues[q.i].confirmed = null;
+        p.probeResults.set(q.i, { role: q.role });
+    }
+    p.hand = [16, 3, 0];
+    rival.intel = [7, 8];
+    rival.hand = [5, 26];
+    assert.equal(g.knownRoleOf(p, rival), rival.role);
+    assert.ok(g.directSendTargetScore(p, ally, 0) > g.directSendTargetScore(p, rival, 0));
+    assert.equal(g.routeAfter(p, p, '文本')[0], rival);
+    g.prompt = { seat: p.i, options: g.buildPlayOptions(p) };
+    assert.equal(g.bot().key, 'send/0');
+    g.lockedSeats.add(rival.i);
+    g.prompt.options = g.buildPlayOptions(p);
+    assert.equal(g.bot().key, 'send/16');
+});
+
+test('v131 退回 avoids returning black to a rival Ma but reverses away from a locked teammate on two blacks', () => {
+    for (const protect of [false, true]) {
+        const g = teamTable('譯電員', '老金', '情報處長', '老槍', '大美女', '刀鋒', protect ? '六姐' : '小馬哥', '怪盜九九');
+        const [reader, ally, , , , , sender, dead] = g.players;
+        dead.alive = false;
+        reader.hand = [18, 19, 12];
+        sender.intel = [3, 4];
+        sender.hand = [11, 10];
+        g.pile = [63, 64, 65, 66, 67, 68];
+        endgameDirect(g, sender.i, reader.i, 16);
+        g.transit.delivery = '文本';
+        if (protect) {
+            ally.intel = [7, 8];
+            g.lockedSeats.add(ally.i);
+        }
+        beginEffect(g, g.holderDecide(reader, sender));
+        assert.equal(g.prompt.options.find(o => o.key === 'tuihui/18').nextRecipient, sender.i);
+        if (protect) assert.match(g.bot().key, /^tuihui\//);
+        else assert.equal(g.bot().key, 'reject');
+    }
+});
+
+test('v131 the sender recovers a rival-color direct after an intercept unless it exposes a lethal swap', () => {
+    for (const danger of [false, true]) {
+        const g = teamTable('六姐', '小馬哥', '情報處長', '職業殺手');
+        const [p, ma, enemy] = g.players;
+        p.hand = [12];
+        if (danger) p.intel = [6];
+        enemy.hand = [56, 57];
+        endgameDirect(g, p.i, enemy.i, 3, false);
+        Object.assign(g.transit, { intended: ma.i, directTarget: ma.i, intercepted: true, forced: true,
+            interferenceSeats: [enemy.i] });
+        assert.equal(responsePick(g, p), danger ? 'pass' : 'lure/12/2');
+        enemy.hand = [7, 8];
+        assert.equal(responsePick(g, p), danger ? 'pass' : 'lure/12/2', 'hidden swap faces must not affect the choice');
+    }
+});
+
+test('v131 老鬼 can spend his last red to block a rival win or directly set up a friendly killer', () => {
+    const g = teamTable('老鬼', '小馬哥', '大美女', '老槍', '譯電員', '職業殺手');
+    const [ghost, ma, rival, , , killer] = g.players;
+    ghost.intel = [0, 1];
+    ghost.hand = [26];
+    rival.intel = [4, 5];
+    endgameDirect(g, ma.i, rival.i, 3);
+    assert.equal(responsePick(g, ghost), 'intercept/26');
+
+    g.transit = null;
+    g.turn = ghost.i;
+    g.phase = '佈局';
+    ghost.intel = [];
+    ghost.hand = [6, 7];
+    rival.intel.push(8);
+    g.prompt = { seat: ghost.i, options: g.buildPlayOptions(ghost) };
+    assert.equal(g.bot().key, 'skill/鬼手');
+    beginEffect(g, g.playGhostHand(ghost));
+    assert.equal(g.bot().key, String(rival.i));
+    choose(g, ghost, rival.i);
+    choose(g, ghost, 6);
+    assert.equal(g.prompt.seat, killer.i);
+    assert.equal(g.bot().key, 'skill/擊殺');
+    choose(g, killer, 'skill/擊殺');
+    assert.equal(rival.alive, false);
+    assert.deepEqual(ma.intel, []);
 });
