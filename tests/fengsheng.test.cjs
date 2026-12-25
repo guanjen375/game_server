@@ -52,6 +52,11 @@ function passOptionalSkills(effect) {
     }
 }
 
+// Historical fixtures can require more than the two black 直達情報 in v134.
+function directIds(version, color) {
+    return D.cardsForVersion(version).filter(c => c.name === '直達情報' && (!color || c.color === color)).map(c => c.id);
+}
+
 function skillTable(version, ...heroes) {
     const seats = botSeats(8);
     seats[0].ai = false;
@@ -60,7 +65,7 @@ function skillTable(version, ...heroes) {
     g.players.forEach((p, i) => g.assignHero(p, lineup[i]));
     g.phase = '佈局';
     // Draws in these positions cannot introduce an unplanned contest or rescue card.
-    g.pile = D.cards.filter((c) => c.name === '直達情報').map((c) => c.id);
+    g.pile = directIds(g.rulesVersion);
     return g;
 }
 
@@ -937,7 +942,7 @@ test('v43 values a blind intercept differently when opponents can contest again 
         const [sender, collector,,, neutral, teammate] = g.players;
         const addressed = anotherWinningAlly ? teammate : neutral;
         const packet = D.cards.find(c => c.name === '直達情報' && c.color === '紅').id;
-        const reds = D.cards.filter(c => c.color === '紅' && c.id !== packet).map(c => c.id);
+        const reds = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '紅' && c.id !== packet).map(c => c.id);
         collector.intel = reds.splice(0, 2);
         if (anotherWinningAlly) teammate.intel = reds.splice(0, 2);
         const intercept = D.cards.find(c => c.name === '截獲' && ![...collector.intel, ...teammate.intel].includes(c.id)).id;
@@ -945,7 +950,7 @@ test('v43 values a blind intercept differently when opponents can contest again 
         sender.hand = [packet];
         g.turn = sender.i;
         if (opponentsHaveCards) {
-            const stock = D.cards.filter(c => ['試探', '退回', '直達情報'].includes(c.name) &&
+            const stock = D.cardsForVersion(g.rulesVersion).filter(c => ['試探', '退回', '直達情報'].includes(c.name) &&
                 ![packet, ...collector.intel, ...teammate.intel].includes(c.id));
             for (const p of g.players.slice(2)) p.hand = stock.splice(0, 3).map(c => c.id);
         }
@@ -1074,7 +1079,7 @@ test('v42 admits 閃靈 to all three BOT camps while v41 keeps three own-turn sh
 test('v42 an off-turn sniper can break a revealed winning receipt and shares two shots with her own layout', () => {
     const g = factionTable(42, '老金', '閃靈', '貝雷帽'), [sender, sniper, rival] = g.players;
     g.turn = sender.i;
-    const blues = D.cards.filter(c => c.color === '藍' && c.delivery === '直達').slice(0, 5).map(c => c.id);
+    const blues = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '藍' && c.delivery === '直達').slice(0, 5).map(c => c.id);
     rival.intel = blues.slice(0, 2);
     sender.hand = [blues[2]];
     sniper.hand = [findCard(c => c.name === '截獲', new Set(blues), D.cards)];
@@ -1282,7 +1287,7 @@ test('v41 BOT 愛情 compares a teammate’s black danger with the number of car
         const [ally, beauty, rival] = g.players;
         g.publicClues.forEach((clue, i) => { if (i !== ally.i && i !== rival.i) clue.confirmed = null; });
         assert.ok(g.roleProbs(null)[beauty.i].打醬油 > 0);
-        const directs = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        const directs = directIds(g.rulesVersion);
         beauty.hand = directs.slice(0, 5);
         g.pile = directs.slice(5);
         g.players[5].hand = D.cards.filter(c => c.name === '試探').slice(0, 5).map(c => c.id);
@@ -1311,7 +1316,7 @@ test('v41 BOT 愛情 compares a teammate’s black danger with the number of car
 test('v41 an independent beauty draws her last available card before sending and keeps the skill when only rivals have space', () => {
     const g = factionTable(41, '老槍', '老鬼', '貝雷帽', '老金', '大美女');
     const beauty = g.players[4];
-    const directs = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    const directs = directIds(g.rulesVersion);
     beauty.hand = directs.slice(0, 4);
     g.pile = directs.slice(4);
     beginEffect(g, g.runTurn(beauty));
@@ -1329,7 +1334,7 @@ test('v41 an independent beauty draws her last available card before sending and
 test('v39 閃靈 saves shots in a quiet contest and spends one to break an opponent’s pair', () => {
     const g = factionTable(39, '老槍', '閃靈', '老鬼', '大美女', '六姐');
     const [ally, sniper, rival, , neutral] = g.players;
-    const used = new Set(), card = rule => findCard(rule, used, D.cards);
+    const used = new Set(), card = rule => findCard(rule, used, D.cardsForVersion(g.rulesVersion));
     const blue = () => card(c => c.color === '藍');
     ally.intel = [blue(), card(c => c.color === '黑')];
     rival.intel = [blue()];
@@ -1386,7 +1391,7 @@ test('v39 a probed BOT learns from its own draw or discard and keeps the deducti
         g.publicClues.forEach(clue => { clue.confirmed = null; });
         const actor = g.players[actorSeat], target = g.players[targetSeat], spectator = g.players[5];
         const prior = g.roleProbs(spectator)[actor.i];
-        const deck = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        const deck = directIds(g.rulesVersion);
         target.hand = deck.slice(0, handSize);
         g.pile = deck.slice(handSize);
         const count = feedback === 'draw' ? 3 : 1;
@@ -2146,7 +2151,7 @@ test('捷報 counts two true intel of any combination for its holder’s faction
     for (const [first, second] of [['紅', '藍'], ['紅', '紅'], ['藍', '藍']]) {
         const g = factionTable(33, '線報員', '老鬼', '職業殺手'), [courier, ally, rival] = g.players;
         const used = new Set();
-        const card = color => findCard(c => c.color === color, used, D.cards);
+        const card = color => findCard(c => c.color === color, used, D.cardsForVersion(g.rulesVersion));
         ally.intel = [card('紅'), card('紅')];
         courier.intel = [card('黑'), card(first)];
         assert.ok(!g.checkVictory());
@@ -2315,7 +2320,7 @@ test('v32 only the probing seat learns the exact faction, including on an empty 
         const actor = g.players[actorSeat], target = g.players[targetSeat], observer = g.players[5];
         const oldOdds = g.roleProbs(observer)[target.i];
         const card = findCard(c => c.name === '試探');
-        const cards = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        const cards = directIds(g.rulesVersion);
         actor.hand = [card, cards[0]];
         target.hand = cards.slice(1, 1 + handSize);
         g.pile = cards.slice(8);
@@ -2357,7 +2362,7 @@ test('v32 resolves 城府, the chosen discard, 拷問 then 隔牆有耳, and ref
     const g = factionTable(32, '六姐', '情報處長', '老鬼', '致命香水', '貝雷帽');
     const [six, chief, ghost, next] = g.players;
     const probes = D.cards.filter(c => c.name === '試探').map(c => c.id);
-    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.pile = directIds(g.rulesVersion);
     g.turn = six.i;
     g.turnNo = 10;
     six.hand = probes.slice(0, 2);
@@ -2388,7 +2393,7 @@ test('v32 bots weigh missing faction information and the actual gain or discard,
     const g = factionTable(32, '致命香水', '譯電員', '老金', '貝雷帽', '小馬哥', '怪盜九九');
     const [actor, ally, rival, unknown, blocker] = g.players;
     for (const seat of [unknown.i, 5, 6, 7]) g.publicClues[seat].confirmed = null;
-    const cards = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    const cards = directIds(g.rulesVersion);
     g.pile = cards.slice(7);
     ally.hand = cards.slice(0, 6);
     rival.hand = [];
@@ -2453,7 +2458,7 @@ test('v31 retains partial probe misses and triggers the listener after each prob
     const g = factionTable(31, '老金', '情報處長', '小馬哥');
     const [actor, chief, rival] = g.players;
     g.publicClues.forEach(clue => { clue.confirmed = null; });
-    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.pile = directIds(g.rulesVersion);
     const probes = D.cardsForVersion(31).filter(c => c.probe === 'redDraw').slice(0, 2);
     actor.hand = probes.map(c => c.id);
     for (const c of probes) beginEffect(g, g.useFunctionCard(actor, c.id, g.resolveProbe(actor, c.id, rival)));
@@ -2545,7 +2550,7 @@ test('v31 BOTs slightly favor hostile 大美女 across black intel, theft and de
     const g = factionTable(31, '職業殺手', '怪盜九九', '大美女', '情報處長', '貝雷帽', '閃靈');
     const [killer, thief, beauty, rival, blocker, flash] = g.players;
     const black = D.cards.find(c => c.color === '黑' && c.delivery === '直達').id;
-    const blue = D.cards.filter(c => c.color === '藍').map(c => c.id);
+    const blue = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '藍').map(c => c.id);
     beauty.intel = [blue[0]];
     rival.intel = [blue[1]];
     const killerBonus = g.attackTargetScore(killer, beauty, { kill: true }) - g.attackTargetScore(killer, rival, { kill: true });
@@ -2772,7 +2777,7 @@ test('v28 擊殺 and an ordinary third black rescued by 燒毀 leave the automat
 
 test('v28 BOT receipt values retain the skill benefit and price the black that will remain', () => {
     const g = factionTable(28, '老金', '禮服蒙面人'), [viewer, mask] = g.players;
-    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.pile = directIds(g.rulesVersion);
     mask.intel = [D.blackMarkers[mask.i][0]];
     const black = findCard(c => c.color === '黑' && c.delivery === '文本');
     for (const tr of [null, { sender: mask.i, holder: mask.i, cardId: black, delivery: '文本', faceUp: true, knownTo: [mask.i] }]) {
@@ -2866,7 +2871,7 @@ test('v27 擊殺 suppresses receipt and rescue on all three blacks but a living 
         const g = factionTable(27, '職業殺手', hero === '禮服蒙面人' ? '老金' : '禮服蒙面人', hero);
         const [killer, witness, victim] = g.players;
         for (const p of g.players) p.alive = p.i <= victim.i;
-        g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+        g.pile = directIds(g.rulesVersion);
         victim.hand = [rescue];
         killer.hand = [g.pile.shift()];
         for (let n = 1; n <= 3; n++) {
@@ -3132,7 +3137,7 @@ test('v26 陰謀 triggers once on dispatch of any color, independently of a retu
         assert.equal(g.events.filter(e => e.skill === '陰謀').length, 1);
     }
     const g = skillTable(26, '怪盜九九', '老金', '刀鋒'), [thief, holder, donor] = g.players;
-    const reds = D.cards.filter(c => c.color === '紅').map(c => c.id);
+    const reds = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '紅').map(c => c.id);
     donor.hand = [reds[0]];
     g.pile = reds.slice(1, 3);
     beginEffect(g, g.resolveZhenwei(thief, findCard(c => c.name === '真偽莫辨')));
@@ -3226,7 +3231,7 @@ test('v26 愛情 refreshes every own turn and canceling does not spend the use',
 test('v26 悼亡 refills a living mask to six on each actual death, even the last opponent’s', () => {
     const g = factionTable(26, '禮服蒙面人', '老金', '刀鋒', '怪盜九九'), [mask, , victim, other] = g.players;
     const blacks = D.cards.filter(c => c.color === '黑' && c.name === '截獲').map(c => c.id);
-    const stock = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    const stock = directIds(g.rulesVersion);
     for (const q of g.players) q.alive = [mask, victim, other].includes(q);
     mask.hand = [stock[0]];
     g.pile = stock.slice(1, 6);
@@ -3839,7 +3844,7 @@ test('v21 偷天 skips irrelevant intel, denies a potential third and accounts f
     }
     beret.hand = [0, 1, 2, 3];
     const color = D.campColors[enemy.role];
-    const ids = D.cards.filter((c) => c.color === color && c.id > 5).map((c) => c.id);
+    const ids = D.cardsForVersion(g.rulesVersion).filter((c) => c.color === color && c.id > 5).map((c) => c.id);
     neutral.intel = ids.slice(0, 2);
     ally.intel = [ids[2]]; // This color cannot win for its holder.
     beginEffect(g, g.takeTableIntel(beret));
@@ -4613,7 +4618,7 @@ test('v22 removes only the six printed 破譯 cards and keeps earlier decks and 
     const seats = botSeats(8);
     seats[0].ai = false;
     const g = new Match(seats, 11);
-    assert.deepEqual(g.pile.slice().sort((a, b) => a - b), D.cards.map((c) => c.id));
+    assert.deepEqual(g.pile.slice().sort((a, b) => a - b), D.cards.map(c => c.id).sort((a, b) => a - b));
     assert.equal(g.decryptRate, 0);
     assert.equal(D.facesForVersion(), g.cards);
     for (const c of D.cards) assert.equal(g.cards[c.id], c);
@@ -4625,7 +4630,7 @@ test('v22 removes only the six printed 破譯 cards and keeps earlier decks and 
         assert.equal(c.delivery, old[i].delivery);
         assert.equal(c.name, ({ 識破: '調包', 鎖定: '直達情報' })[old[i].name] || old[i].name);
     }
-    assert.equal(D.cards.filter((c) => c.name === '直達情報').length, 12);
+    assert.equal(directIds(22).length, 12);
     assert.equal(D.cards.some((c) => c.locksOnSend || c.shortRule.includes('鎖定')), false);
     assert.equal(D.cardsForVersion(6).filter((c) => c.locksOnSend).length, 12);
     assert.deepEqual(D.heroes.職業殺手.skills, ['擊殺']);
@@ -5457,7 +5462,7 @@ test('v12 英雄 and 偷天 both resolve on the last opposing seat’s lethal re
     const g = tacticalTable(), [beret, target, ally] = g.players;
     g.assignHero(beret, '貝雷帽');
     g.assignHero(target, '禮服蒙面人');
-    const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+    const black = directIds(g.rulesVersion, '黑');
     const red = findCard((c) => c.name === '退回' && c.color === '紅');
     for (const p of g.players) if (p.role === target.role && p !== target) p.alive = false;
     beret.hand = [black[2]];
@@ -7203,7 +7208,7 @@ test('a compulsory send picks a legal recipient even when every address risks an
     for (const p of g.players.slice(2)) p.alive = false;
     sender.hand = [findCard((c) => c.name === '直達情報' && c.color === '藍')];
     rival.intel = D.cards.filter((c) => c.name === '退回' && c.color === '藍').slice(0, 2).map((c) => c.id);
-    rival.hand = D.cards.filter((c) => c.name === '直達情報' && c.color !== '藍').slice(0, 6).map((c) => c.id);
+    rival.hand = D.cardsForVersion(g.rulesVersion).filter((c) => c.name === '直達情報' && c.color !== '藍').slice(0, 6).map((c) => c.id);
     startPlay(g, 'send/' + sender.hand[0]);
     assert.deepEqual(g.bot(), { key: String(rival.i) });
     assert.ok(g.move(sender.i, g.bot()));
@@ -7472,7 +7477,7 @@ test('v12 a skill placement preserves 怪盜九九’s 陽謀 without chaining t
 test('v12 職業殺手 has one follow-up per transmitted black even with another black in hand', () => {
     const g = tacticalTable(), [killer, target] = g.players;
     g.assignHero(killer, '職業殺手');
-    const [first, second, third] = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+    const [first, second, third] = directIds(g.rulesVersion, '黑');
     killer.hand = [first, second, third];
     startPlay(g, 'send/' + first);
     assert.ok(g.move(0, { key: '1' }));
@@ -7485,9 +7490,9 @@ test('v12 職業殺手 has one follow-up per transmitted black even with another
 });
 
 test('v12 英雄 offers the survivor a draw, or lets the dead recipient choose a living beneficiary', () => {
-    const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
     for (const dies of [false, true]) {
         const g = tacticalTable(), [sender, mask, beneficiary] = g.players;
+        const black = directIds(g.rulesVersion, '黑');
         g.assignHero(mask, '禮服蒙面人');
         sender.hand = [black[0], 18];
         if (dies) mask.intel = black.slice(1, 3);
@@ -7509,7 +7514,7 @@ test('v12 英雄本色 draws on receipt and can place a free, burnable black int
         const g = tacticalTable(), [sender, ma, target] = g.players;
         g.assignHero(ma, '小馬哥');
         g.assignHero(g.players[3], '大美女');
-        const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
+        const black = directIds(g.rulesVersion, '黑');
         g.pile = [30, 0];
         sender.hand = [black[0], 18];
         if (fatal) ma.intel = black.slice(1, 3);
@@ -7533,8 +7538,8 @@ test('v12 英雄本色 draws on receipt and can place a free, burnable black int
 });
 
 test('v13 英雄本色 also triggers once on 小馬哥’s own returned black intel, even when lethal', () => {
-    const black = D.cards.filter((c) => c.name === '直達情報' && c.color === '黑').map((c) => c.id);
     for (const version of [12, 13]) {
+        const black = directIds(version, '黑');
         assert.equal(D.skillsForVersion(version).英雄本色.includes('包含自己'), version === 13);
         for (const lethal of [false, true]) {
             const g = tacticalTable([], ['小馬哥', '黑玫瑰', '老金', '六姐', '刀鋒', '閃靈'], version);
@@ -7705,7 +7710,7 @@ test('v12 the last 小馬哥 can retaliate after death and the first camp elimin
     g.assignHero(sender, '禮服蒙面人');
     g.assignHero(ma, '小馬哥');
     for (const p of g.players.slice(2)) p.alive = false;
-    const black = D.cards.filter((c) => c.color === '黑' && c.name === '直達情報').map((c) => c.id);
+    const black = directIds(g.rulesVersion, '黑');
     sender.intel = black.slice(0, 2);
     ma.intel = black.slice(2, 4);
     sender.hand = [black[4]];
@@ -8841,14 +8846,14 @@ test('v53 愛情 burns a first black for herself or a teammate before a rival ro
             const [beauty, ally, rose] = g.players, target = g.players[seat];
             for (const p of g.players.slice(3)) p.alive = false;
             rose.roseUsesLeft = charges;
-            rose.hand = D.cards.filter(c => c.color === '黑').slice(0, 6).map(c => c.id);
+            rose.hand = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '黑').slice(0, 6).map(c => c.id);
             target.intel = [D.blackMarkers[seat][0]];
-            g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+            g.pile = directIds(g.rulesVersion);
             beginEffect(g, g.runTurn(beauty));
             const expected = shouldBurn ? 'skill/愛情' : 'skill/愛情/摸牌';
             assert.equal(g.bot().key, expected);
             const score = g.burnTargetScore(beauty, target, '愛情');
-            rose.hand = D.cards.filter(c => c.color === '紅').slice(0, 6).map(c => c.id);
+            rose.hand = D.cardsForVersion(g.rulesVersion).filter(c => c.color === '紅').slice(0, 6).map(c => c.id);
             assert.equal(g.burnTargetScore(beauty, target, '愛情'), score);
             choose(g, beauty, expected);
             assert.equal(g.bot().key, String(shouldBurn ? seat : ally.i));
@@ -8988,7 +8993,7 @@ test('v52 閃靈 keeps the final shot across two rival collectors and stops a se
         const g = factionTable(52, '閃靈', '老槍', '六姐', '老金', '怪盜九九', '大美女', '刀鋒');
         const [flash, ally, first, second, neutral, , blade] = g.players;
         const used = new Set();
-        const blue = () => findCard(c => c.color === '藍', used, D.cards);
+        const blue = () => findCard(c => c.color === '藍', used, D.cardsForVersion(g.rulesVersion));
         first.intel = [blue(), blue()];
         ally.intel = [blue(), blue()];
         neutral.intel = [blue(), blue()];
@@ -9031,7 +9036,7 @@ test('v52 閃靈 keeps the final shot across two rival collectors and stops a se
 test('v54 balances five of each true color per soy seat and only real factions can end the game', () => {
     const g = factionTable(54);
     const [red, , blue, , soy, , , partner] = g.players;
-    const byColor = color => D.cards.filter(c => c.color === color).map(c => c.id);
+    const byColor = color => D.cardsForVersion(g.rulesVersion).filter(c => c.color === color).map(c => c.id);
     const r = byColor('紅'), b = byColor('藍'), black = byColor('黑');
     soy.intel = r.slice(0, 4);
     partner.intel = [r[9], ...b.slice(10, 15)];
@@ -9122,7 +9127,7 @@ test('v54 soy refuses dangerous blind directs without seeing the color and takes
         const g = factionTable(54, '貝雷帽', '刀鋒', '老金', '致命香水', inspected ? '譯電員' : '大美女', '老鬼', '老槍', '黑玫瑰');
         const sender = g.players[2], soy = g.players[4];
         const sent = D.cards.find(c => c.name === '直達情報' && c.color === color).id;
-        const pile = (color, n) => D.cards.filter(c => c.color === color && c.id !== sent).slice(0, n).map(c => c.id);
+        const pile = (color, n) => D.cardsForVersion(g.rulesVersion).filter(c => c.color === color && c.id !== sent).slice(0, n).map(c => c.id);
         soy.intel = [...pile('黑', 2), ...pile('紅', 6), ...pile('藍', inspected ? 4 : 0)];
         sender.hand = [sent];
         beginEffect(g, g.transmitIntel(sender, sent, soy.i));
@@ -9346,7 +9351,7 @@ test('v56 調香 on a full turn-start hand can discard zero, one or two old card
     assert.match(D.skillsForVersion(56).調香, /摸牌前.*棄置/);
     for (const count of [0, 1, 2]) {
         const g = factionTable(56, '致命香水'), p = g.players[0];
-        const ids = D.cards.slice(0, 11).map(c => c.id), old = ids.slice(0, 8), draws = ids.slice(8);
+        const ids = D.cardsForVersion(g.rulesVersion).slice(0, 11).map(c => c.id), old = ids.slice(0, 8), draws = ids.slice(8);
         p.hand = [...old];
         g.pile = [...draws].reverse();
         beginEffect(g, g.runTurn(p));
@@ -10853,6 +10858,99 @@ test('v69 刀鋒 seals a winning direct or 亮劍 and preserves a lethal black o
         beginEffect(g, g.transmitIntel(blade, id, target.i, skill));
         assert.equal(g.bot().key, 'seal');
     }
+});
+
+function bladeOrders(version, defender = '禮服蒙面人', held = 0) {
+    const g = supportTable(version, '刀鋒', '小馬哥', '六姐', defender, '貝雷帽', '大美女', '老槍', '老金');
+    const [blade, ma, , mask] = g.players;
+    blade.ai = true;
+    g.roundNo = 4;
+    blade.hand = [0, 6, 21, ...deckIds(c => c.name === '截獲', version).slice(0, held)];
+    ma.intel = [1, 2];
+    const reserved = new Set([...blade.hand, ...ma.intel, 7, 8, 18, 20, 23]);
+    const stock = deckIds(c => !reserved.has(c.id), version);
+    for (const q of g.players.slice(1)) q.hand = stock.splice(0, q === ma || q === mask ? 2 : 6);
+    g.pile = [...stock, 20, 23, 18];
+    return g;
+}
+
+test('v138 刀鋒 compares black with both a direct third and 亮劍 across the whole table', () => {
+    for (const [version, held, send] of [[136, 0, 0], [138, 0, 6], [138, 5, 0]]) {
+        const g = bladeOrders(version, '禮服蒙面人', held);
+        const [blade, ma] = g.players;
+        const cache = new Map();
+        const score = (id, skill) => g.directSendScores(blade, ma, id, cache, skill).sealed;
+        const trueCard = score(0), black = score(6), converted = score(21, '亮劍');
+        assert.equal(black > trueCard, send === 6);
+        if (send === 6) assert.ok(black > converted);
+        // Exercise the card, target and seal prompts with the same public state.
+        beginEffect(g, g.runTurn(blade));
+        for (const key of ['send/' + send, String(ma.i), 'seal']) {
+            assert.equal(g.bot().key, key);
+            choose(g, blade, key);
+        }
+        assert.equal(g.transit.interceptOnly, true);
+        assert.equal(g.transit.holder, ma.i);
+        assert.match(D.contestRestriction('截獲', g.transit, blade.i), /自己發出/);
+    }
+});
+
+test('v138 刀鋒 prices independent blockers, previous intercepts and active black skills without seeing their hands', () => {
+    const g = bladeOrders(138), [blade, ma, , mask, independent] = g.players;
+    const score = id => g.directSendScores(blade, ma, id, new Map()).sealed;
+    const before = [score(0), score(6)];
+    [independent.hand, g.players[6].hand] = [g.players[6].hand, independent.hand];
+    assert.deepEqual([score(0), score(6)], before);
+    g.publicClues[independent.i].interceptedTrue = true;
+    assert.ok(score(0) < before[0]);
+    assert.equal(score(6), before[1]);
+    independent.hand = [];
+    assert.ok(score(0) > before[0]);
+    mask.hand.push(...g.pile.splice(0, 6));
+    assert.ok(score(6) > before[1]);
+    for (const hero of ['禮服蒙面人', '怪盜九九']) {
+        const other = bladeOrders(138, hero), [p, target, , catcher] = other.players;
+        const black = () => other.directSendScores(p, target, 6, new Map()).sealed;
+        const live = black();
+        catcher.intel = [7, 8];
+        assert.ok(black() > live);
+    }
+});
+
+test('v138 刀鋒 discounts a late third that can be intercepted, but avoids a fatal black on Ma', () => {
+    const g = bladeOrders(138), [blade, ma, rival, mask] = g.players;
+    g.roundNo = 8;
+    for (const q of [rival, mask]) g.publicClues[q.i].interceptedTrue = true;
+    const pick = () => {
+        g.prompt = { seat: blade.i, options: g.buildPlayOptions(blade) };
+        return g.bot().key;
+    };
+    assert.equal(pick(), 'send/6');
+    ma.intel.push(7, 8);
+    assert.equal(pick(), 'send/0');
+    assert.ok(g.directSendScores(blade, ma, 6, new Map()).sealed < 0);
+});
+
+test('v138 刀鋒 preserves the last 截獲 against a rival finish but can spend a spare to reach two', () => {
+    const g = supportTable(138, '刀鋒', '小馬哥', '禮服蒙面人', '六姐', '貝雷帽', '大美女', '老槍', '老金');
+    const [blade, ma, rival] = g.players;
+    blade.ai = true;
+    blade.intel = [0];
+    blade.hand = [28];
+    ma.intel = [1, 2];
+    rival.intel = [3, 4];
+    g.turn = ma.i;
+    g.phase = '爭奪';
+    g.transit = { sender: ma.i, holder: rival.i, intended: rival.i, cardId: 12, faceUp: true,
+        delivery: '文本', dir: 1, knownTo: [ma.i], forced: false, visited: new Set() };
+    assert.equal(responsePick(g, blade), 'pass');
+    g.transit.cardId = 14;
+    assert.equal(responsePick(g, blade), 'intercept/28');
+    blade.hand.push(29);
+    g.transit.cardId = 12;
+    assert.match(responsePick(g, blade), /^intercept\//);
+    Object.assign(g.transit, { sender: rival.i, holder: ma.i, knownTo: [rival.i] });
+    assert.equal(responsePick(g, blade), 'pass');
 });
 
 test('v69 刀鋒 weighs revealing a partnership on an uncertain opening, without taxing a known ally', () => {
@@ -12789,7 +12887,7 @@ function probeTable80(hero = '小馬哥', version = 80) {
     g.turn = 0;
     g.turnNo = 1;
     g.phase = '佈局';
-    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.pile = directIds(g.rulesVersion);
     g.event('turn', g.players[0], '開始佈局');
     return g;
 }
@@ -16747,8 +16845,8 @@ test('rooms offer a free rose placement and prompt the fallen mourner after an o
     }
 });
 
-for (const version of [123, 125, 126, 127, 128, 129, 130, 131]) test('v' + version + ' room offers 擊殺 on each original receipt, including a nested 英雄本色, and replays both choices', t => {
-    useOrdinaryRoomDeal(t, version >= 128 ? 267 : 2);
+for (const version of [123, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138]) test('v' + version + ' room offers 擊殺 on each original receipt, including a nested 英雄本色, and replays both choices', t => {
+    useOrdinaryRoomDeal(t, version >= 138 ? 40 : version >= 135 ? 830 : version >= 128 ? 267 : 2);
     if (version === 123) chargeRoomRose(t);
     const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
     const table = version === currentRulesVersion ? startTable('fengsheng', seats) : startOldTable(version, 'fengsheng', seats);
@@ -16761,7 +16859,8 @@ for (const version of [123, 125, 126, 127, 128, 129, 130, 131]) test('v' + versi
     let roseId = D.roseMarkers[1][0];
     if (version >= 127) {
         const card = state.views[0].options.find(o => o.card != null).card;
-        if (version === 128) assert.equal(card, D.cardsForVersion(128).at(-1).id);
+        if (version === 128 || version === 132) assert.equal(card, D.cardsForVersion(version).at(-1).id);
+        if (version === 135) assert.equal(card, 8, 'third black 直達情報 restored from v133');
         roseId = D.facesForVersion(version)[card].roseId;
         assert.deepEqual(state.views[1].options, []);
         move(0, { key: String(card) });
@@ -16773,7 +16872,7 @@ for (const version of [123, 125, 126, 127, 128, 129, 130, 131]) test('v' + versi
     assert.match(state.views[1].prompt, /英雄本色/);
     assert.deepEqual(state.views[1].players[1].intel, [roseId]);
     assert.equal(state.views[1].players[0].handCount, version >= 127 ? 2 : 3);
-    const afterDraw = version >= 130 ? 6 : 5;
+    const afterDraw = version === 136 ? 3 : version >= 130 && version < 133 ? 6 : 5;
     assert.equal(state.views[1].players[1].hand.length, afterDraw);
     assert.equal(state.views[0].players[1].handCount, afterDraw);
     assert.equal(state.views[0].players[1].hand, undefined);
@@ -16836,13 +16935,17 @@ test('v116 a friendly killer can follow Ma’s counter and an opposing killer ca
     }
 });
 
-for (const version of [116, 125]) test('v' + version + ' 真偽莫辨 resolves normal black responses and offers 擊殺 after each one, without chaining', () => {
+for (const version of [116, 125, 133, 135, 136, 138]) test('v' + version + ' 真偽莫辨 resolves eligible black responses and offers 擊殺 after each one, without chaining', () => {
     const g = balanceTable(version, '職業殺手', '小馬哥', '禮服蒙面人', '怪盜九九');
     const [killer, ma, mask, thief] = g.players;
-    dealZhenwei(g, [1, 7, 8, 9, 0, 3, 4, 5], [22, 23, 24, 25, 26, 27]);
+    killer.hand = [18]; // 陽謀 still needs a hand to steal from after the removal of 不屈.
+    dealZhenwei(g, [1, 7, 8, 6, 0, 3, 4, 5], [22, 23, 24, 25, 26, 27]);
     for (const [target, skill] of [[ma, '英雄本色'], [mask, '英雄'], [thief, '陽謀']]) {
-        assert.match(g.prompt.text, new RegExp(skill));
-        choose(g, target, 'pass');
+        if (target !== ma || version < 133 || version >= 136) {
+            assert.match(g.prompt.text, new RegExp(skill));
+            choose(g, target, 'pass');
+        }
+        assert.equal(g.prompt.seat, killer.i);
         assert.equal(g.prompt.options[0].placeAt, target.i);
         choose(g, killer, 'skill/擊殺');
         const id = D.killMarkers[target.i][0];
@@ -16851,8 +16954,9 @@ for (const version of [116, 125]) test('v' + version + ' 真偽莫辨 resolves n
         assert.ok(!g.cards[id].advanced && !g.cards[id].protectedIntel);
     }
     assert.equal(g.prompt, null);
-    assert.deepEqual([ma.hand.length, mask.hand.length, thief.hand.length], [2, 0, 0]);
-    assert.deepEqual(g.events.filter(e => e.kind === 'skill').map(e => e.skill), ['不屈', '擊殺', '擊殺', '擊殺']);
+    assert.deepEqual([ma.hand.length, mask.hand.length, thief.hand.length], [version === 136 ? 0 : 2, 0, 0]);
+    assert.deepEqual(g.events.filter(e => e.kind === 'skill').map(e => e.skill),
+        version === 136 ? ['擊殺', '擊殺', '擊殺'] : ['不屈', '擊殺', '擊殺', '擊殺']);
     assert.deepEqual(g.players.map(p => p.intel.length), [1, 2, 2, 2, 1, 1, 1, 1]);
 });
 
@@ -16986,7 +17090,7 @@ test('v116 removes the start-of-turn kill without changing v115 direct-kill repl
     }
 });
 
-for (const version of [117, 124, 125, 126, 128]) test('v' + version + ' room 鬼手 offers the right targets and replays the placement', t => {
+for (const version of [117, 124, 125, 126, 128, 135, 136]) test('v' + version + ' room 鬼手 offers the right targets and replays the placement', t => {
     useOrdinaryRoomDeal(t, version === 128 ? 267 : 2);
     const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
     const table = version === currentRulesVersion ? startTable('fengsheng', seats) : startOldTable(version, 'fengsheng', seats);
@@ -16997,7 +17101,7 @@ for (const version of [117, 124, 125, 126, 128]) test('v' + version + ' room 鬼
     ['老鬼', '六姐', '攝影師'].forEach((hero, i) => move(i, { hero }));
     const hand = state.views[0].players[0].hand;
     const id = hand.find(id => D.facesForVersion(version)[id].color !== '黑');
-    const dest = version >= 125 ? 0 : 1;
+    const dest = version >= 125 && version < 136 ? 0 : 1;
     move(0, { key: 'skill/鬼手' });
     assert.match(state.views[0].prompt, dest === 0 ? /可選自己/ : /其他存活角色/);
     assert.deepEqual(state.views[0].options.map(o => o.key), ['0', '1', '2', '3', '4', '5', '6', '7', 'cancel'].slice(dest));
@@ -17019,21 +17123,23 @@ for (const version of [117, 124, 125, 126, 128]) test('v' + version + ' room 鬼
     assert.deepEqual(Match.replay(state.record).players[dest].intel, [id]);
 });
 
-test('鬼手 BOT can finish on self in v116 and v125, only through an ally in v117', () => {
-    for (const version of [116, 117, 125]) {
+test('鬼手 BOT can finish on self in v116, v125 and v135, only through an ally in v117 and v136', () => {
+    for (const version of [116, 117, 125, 135, 136]) {
+        const self = version !== 117 && version !== 136;
         const g = supportTable(version, '老鬼', '老槍', '譯電員', '六姐', '老金', '刀鋒', '情報處長', '貝雷帽');
         const [ghost, ally, dead] = g.players;
         dead.alive = false;
         ghost.hand = [0];
         ghost.intel = [1, 2];
         const score = () => g.buildPlayOptions(ghost).find(o => o.key === 'skill/鬼手').score;
-        assert.equal(score() > 100, version !== 117);
-        if (version === 117) ally.intel = [12, 13];
+        assert.equal(g.hasWinningPlacement(ghost), self);
+        assert.equal(score() > 100, self);
+        if (!self) ally.intel = [12, 13];
         assert.ok(score() > 100);
         beginEffect(g, g.playGhostHand(ghost));
         assert.equal(g.prompt.options.some(o => o.target === dead.i), false);
-        if (version === 117) assert.equal(g.move(ghost.i, { key: '0' }), false);
-        assert.equal(g.bot().key, version === 117 ? '1' : '0');
+        if (!self) assert.equal(g.move(ghost.i, { key: '0' }), false);
+        assert.equal(g.bot().key, self ? '0' : '1');
         choose(g, ghost, g.bot().key);
         choose(g, ghost, 0);
         assert.equal(g.winner, ghost.role);
@@ -17105,8 +17211,8 @@ test('v117 collector preference uses evidence and an available 鬼手, never hid
     assert.equal(score(), base);
 });
 
-test('v117 independent 鬼手 needs a confirmed other independent, while 搜取 can still target self', () => {
-    const g = missionTable('老鬼', 117);
+for (const version of [117, 136]) test('v' + version + ' independent 鬼手 needs a confirmed other independent, while 搜取 can still target self', () => {
+    const g = missionTable('老鬼', version);
     const ghost = g.players[4], other = g.players[7];
     ghost.hand = [0];
     const offered = () => g.buildPlayOptions(ghost).some(o => o.key === 'skill/鬼手');
@@ -17121,7 +17227,7 @@ test('v117 independent 鬼手 needs a confirmed other independent, while 搜取 
     for (const q of g.players) g.publicClues[q.i].confirmed = null;
     g._inferCacheKey = '';
     assert.ok(!offered());
-    const h = missionTable('六姐', 117), six = h.players[4];
+    const h = missionTable('六姐', version), six = h.players[4];
     h.players[1].alive = false;
     six.hand = [0];
     beginEffect(h, h.playGhostHand(six));
@@ -17875,7 +17981,7 @@ test('v101 易容 cannot refresh 義氣 by copying Ma again in the same turn', (
 });
 
 test('v102 不屈 draws once before the optional 英雄本色, including on a pass or a second receipt', () => {
-    assert.deepEqual(D.heroes.小馬哥.skills, ['英雄本色', '不屈']);
+    assert.deepEqual(D.heroesForVersion(102).小馬哥.skills, ['英雄本色', '不屈']);
     assert.deepEqual(D.heroesForVersion(101).小馬哥.skills, ['英雄本色', '義氣']);
     assert.equal(D.skills.義氣, undefined);
     const g = supportTable(102, '小馬哥', '老鬼', '大美女', '六姐', '老金', '老槍', '刀鋒', '譯電員');
@@ -18014,12 +18120,12 @@ test('v110 room draws two for 不屈 on 血染玫瑰 before a private choice of 
 });
 
 test('不屈 draws the versioned amount before the optional counter and on 真偽莫辨', () => {
-    for (const [version, count] of [[102, 2], [103, 3], [110, 2], [129, 2], [130, 3]]) {
+    for (const [version, count] of [[102, 2], [103, 3], [110, 2], [129, 2], [130, 3], [132, 3], [133, 2]]) {
         const g = balanceTable(version, '怪盜九九', '小馬哥', '禮服蒙面人');
         const [thief, ma] = g.players;
         assert.equal(g.maDraws(ma, false), count);
         dealZhenwei(g, [1, 7, 2, 0, 3, 4, 5, 12], [18, 19, 20, 21, 22, 23, 24]);
-        if (version >= 116) {
+        if (version >= 116 && version < 133) {
             assert.match(g.prompt.text, /英雄本色/);
             assert.equal(ma.hand.length, count);
             choose(g, ma, 'pass');
@@ -18037,6 +18143,72 @@ test('不屈 draws the versioned amount before the optional counter and on 真�
     assert.match(D.skillsForVersion(123).不屈, /摸兩張/);
     assert.match(D.skillsForVersion(129).不屈, /摸兩張/);
     assert.match(D.skillsForVersion(130).不屈, /摸三張/);
+    assert.match(D.skillsForVersion(132).不屈, /摸三張/);
+    assert.match(D.skillsForVersion(133).不屈, /摸兩張牌.*真偽莫辨.*也算/);
+    assert.match(D.skillsForVersion(133).英雄本色, /真偽莫辨.*不能反擊.*文本.*仍可反擊.*自動燒毀/);
+    assert.match(D.facesForVersion(133)[62].shortRule, /分到的黑情報不觸發【英雄本色】/);
+    assert.doesNotMatch(D.facesForVersion(132)[62].shortRule, /英雄本色/);
+});
+
+test('v133 a fatal 真偽莫辨 black cannot counter, but 悼亡 and the rest of the deal still resolve', () => {
+    const g = balanceTable(133, '老槍', '小馬哥', '禮服蒙面人', '六姐');
+    const [, ma, mask, six] = g.players;
+    ma.intel = [6, 8];
+    dealZhenwei(g, [1, 7, 2, 0, 3, 4, 5, 12], [18, 19, 20, 21, 22, 23, 24, 25]);
+    assert.equal(ma.alive, false);
+    assert.match(g.prompt.text, /悼亡/);
+    choose(g, mask, mask.i);
+    assert.equal(g.prompt, null);
+    assert.equal(mask.hand.length, 8);
+    assert.equal(g.placementSkill(six), '搜取');
+    assert.equal(g.events.some(e => e.skill === '不屈' || e.skill === '英雄本色'), false);
+    assert.deepEqual(g.events.filter(e => e.kind === 'intel').map(e => e.card), [1, 7, 2, 0, 3, 4, 5, 12]);
+});
+
+test('v133 真偽莫辨 sent as a text still allows 英雄本色 and the original automatic burn', () => {
+    const g = balanceTable(133, '老槍', '小馬哥', '老鬼');
+    const [sender, ma, target] = g.players;
+    g.pile = [18, 19, 20, 21, 22, 23];
+    g.transit = { sender: sender.i, holder: ma.i, cardId: 62, delivery: '文本', faceUp: true, dir: 1, knownTo: [sender.i] };
+    beginEffect(g, g.receiveIntel(ma, 62, sender));
+    assert.deepEqual(ma.hand, [23, 22]);
+    assert.match(g.prompt.text, /英雄本色/);
+    choose(g, ma, target.i);
+    assert.equal(g.intelCount(target, '黑'), 1);
+    assert.equal(g.intelCount(ma, '黑'), 1);
+    assert.deepEqual(ma.hand, [23, 22]);
+    beginEffect(g, g.runTurn(ma));
+    assert.equal(g.intelCount(ma, '黑'), 0);
+});
+
+test('v133 a self-deal skips the counter and replays with two draws, while v132 keeps the old prompt', () => {
+    for (const version of [132, 133]) {
+        const g = new Match([{ name: '玩家', ai: false }, ...botSeats(7)], 1092, version, null);
+        assert.ok(g.move(0, { hero: '小馬哥' }));
+        assert.ok(g.move(0, { key: 'use/真偽莫辨/62' }));
+        assert.equal(g.intelCount(g.players[0], '黑'), 1);
+        assert.equal(g.players[0].hand.length, version === 132 ? 7 : 6);
+        assert.equal(g.prompt.text.includes('英雄本色'), version === 132);
+        assert.equal(g.players.filter(p => p.intel.length).length, version === 132 ? 1 : 8);
+        assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
+    }
+});
+
+test('v133 BOT values 不屈 on a random black without projecting a free shot at a two-black rival', () => {
+    const g = supportTable(133, '老槍', '小馬哥', '老鬼', '六姐', '譯電員', '刀鋒', '大美女', '老金');
+    const [ally, ma, rival, , independent] = g.players;
+    const scores = () => [ally, independent].map(p => g.zhenweiScore(p, [ma], 5, 0));
+    const empty = scores();
+    rival.intel = [6, 7];
+    assert.deepEqual(scores(), empty);
+    ma.hand = [0, 1, 2, 3, 4, 5, 12, 13];
+    const full = scores();
+    assert.ok(empty[0] > full[0]);
+    assert.ok(empty[1] < full[1]);
+    ma.intel = [8, 9];
+    const lethal = scores();
+    ma.hand = [];
+    assert.deepEqual(scores(), lethal);
 });
 
 test('v103 陰謀 BOT in the three-seat endgame takes both enemy cards or just one, leaving its ally alone', () => {
@@ -19244,7 +19416,7 @@ function receiptTable(hero, before, mine, ready, version = 111, delivery = '直�
     sender.intel = [8, 9].slice(0, before);
     if (ready) mate.intel = [0, 1];
     const cardId = delivery === '文本' ? 16 : 10;
-    const deck = D.cards.filter(c => c.id >= 12 && c.id !== cardId && c.name !== '退回' && c.name !== '調包').map(c => c.id);
+    const deck = D.cardsForVersion(g.rulesVersion).filter(c => c.id >= 12 && c.id !== cardId && c.name !== '退回' && c.name !== '調包').map(c => c.id);
     for (const p of g.players) p.hand = deck.splice(0, 3);
     g.pile = deck;
     g.phase = '傳遞';
@@ -20167,7 +20339,7 @@ test('v123 independents want either color equally and stop collecting at five', 
 function roseTable(version = 123) {
     const g = supportTable(version, '黑玫瑰', '老鬼', '六姐', '老金', '譯電員', '刀鋒', '大美女', '怪盜九九');
     for (const p of g.players) p.hand = [];
-    g.pile = D.cards.filter(c => c.name === '直達情報').map(c => c.id);
+    g.pile = directIds(g.rulesVersion);
     return g;
 }
 
@@ -20639,7 +20811,7 @@ test('v124 settles the last round by three comparisons and gives a full tie to t
 const v124Table = hero => {
     const g = supportTable(124, hero, ...['老鬼', '老金', '刀鋒', '六姐', '怪盜九九', '譯電員', '情報處長', '大美女'].filter(name => name !== hero).slice(0, 7));
     for (const p of g.players) p.hand = [];
-    g.pile = D.cards.filter(c => c.name === '直達情報' || c.name === '試探').map(c => c.id);
+    g.pile = D.cardsForVersion(g.rulesVersion).filter(c => c.name === '直達情報' || c.name === '試探').map(c => c.id);
     return [g, ...g.players];
 };
 const perGame = skill => v124Numbers[skill].game ?? 3;
@@ -20838,7 +21010,7 @@ test('v124 black receipts draw the numbers of the table, without the automatic b
 });
 
 test('v124 小馬哥 answers every black from somebody else, and burns one before each of his draws', () => {
-    const blacks = D.cards.filter(c => c.name === '直達情報' && c.color === '黑').map(c => c.id);
+    const blacks = directIds(124, '黑');
     const g = supportTable(124, '小馬哥', '老金', '刀鋒', '六姐', '怪盜九九', '譯電員', '情報處長', '大美女');
     const [ma, ally, foe, rival, soy] = g.players;
     for (const p of g.players) p.hand = [];
@@ -20866,7 +21038,7 @@ test('v124 小馬哥 answers every black from somebody else, and burns one befor
 });
 
 test('v124 小馬哥 fires on death and for a skill, but not for his own card coming back', () => {
-    const blacks = D.cards.filter(c => c.name === '直達情報' && c.color === '黑').map(c => c.id);
+    const blacks = directIds(124, '黑');
     let [g, ma, ally, rival] = v124Table('小馬哥');
     ma.intel = blacks.slice(0, 2);
     beginEffect(g, g.receiveIntel(ma, blacks[2], ally));
@@ -21194,6 +21366,53 @@ test('v128 appends a seventh black 調包 to every deck, including its own advan
     }
 });
 
+test('v132 deals 3/9/3 swaps in the first and fresh decks without changing v131 replay IDs', () => {
+    assert.deepEqual(D.cardsForVersion(131), D.cardsForVersion(128));
+    const old = D.facesForVersion(131);
+    assert.deepEqual(D.facesForVersion(132).slice(0, old.length), old);
+    const g = new Match([{ ai: false, name: '玩家' }, ...botSeats(7)], 464, 132, null);
+    assert.deepEqual([g.blackRate, g.swapRate, g.blackDirectRate], [30 / 70, 15 / 70, 15 / 70]);
+    assert.deepEqual(g.swapColorRates, [3 / 15, 3 / 15, 9 / 15]);
+    assert.deepEqual(Match.replay(g.record()).pile, g.pile);
+    for (const fresh of [false, true]) {
+        if (fresh) g.openFreshDeck();
+        assert.equal(g.pile.length, 70);
+        assert.equal(new Set(g.pile).size, 70);
+        const swaps = g.pile.map(id => g.cards[id]).filter(c => c.name === '調包');
+        assert.deepEqual(['紅', '黑', '藍'].map(color => swaps.filter(c => c.color === color).length), [3, 9, 3]);
+        for (const card of swaps.filter(c => c.color === '黑')) {
+            const face = g.cards[card.roseId];
+            assert.equal(face.printedId, card.id);
+            assert.equal(face.advanced, '進階');
+            assert.equal(face.sniperCost, 2);
+        }
+    }
+});
+
+for (const [version, counts, total, black] of [[134, [5, 2, 5], 70, 26], [135, [4, 3, 4], 69, 27], [138, [5, 3, 5], 71, 27]])
+test('v' + version + ' keeps replay IDs and deals ' + counts.join('/') + ' 直達情報 in every new deck', () => {
+    const old = D.facesForVersion(version >= 138 ? 136 : 133);
+    assert.deepEqual(D.facesForVersion(version).slice(0, old.length), old);
+    if (version < 138) assert.deepEqual(D.skillsForVersion(version), D.skillsForVersion(133));
+    const g = new Match([{ ai: false, name: '玩家' }, ...botSeats(7)], 464, version, null);
+    assert.deepEqual([g.blackRate, g.blackDirectRate], [black / total, (counts[1] + 9) / total]);
+    const direct = total - 43; // 28 密電 and 15 文本
+    assert.deepEqual(g.colorRates.直達, [(counts[0] + 3) / direct, (counts[2] + 3) / direct, (counts[1] + 9) / direct]);
+    assert.deepEqual(Match.replay(g.record()).pile, g.pile);
+    for (const fresh of [false, true]) {
+        if (fresh) g.openFreshDeck();
+        assert.equal(g.pile.length, total);
+        assert.equal(new Set(g.pile).size, total);
+        const cards = g.pile.map(id => g.cards[id]).filter(c => c.name === '直達情報');
+        assert.deepEqual(['紅', '黑', '藍'].map(color => cards.filter(c => c.color === color).length), counts);
+        for (const c of cards) {
+            assert.equal(c.delivery, '直達');
+            if (c.color === '黑') assert.equal(g.cards[c.roseId].printedId, c.id);
+            else assert.equal(c.roseId, undefined);
+        }
+    }
+});
+
 test('v127 adds 精明 to 黑玫瑰 alone and requires a black card already in her hand before drawing', () => {
     const heroes = D.heroesForVersion(127);
     assert.deepEqual(heroes.黑玫瑰.skills, ['血染玫瑰', '精明']);
@@ -21223,6 +21442,35 @@ test('v127 adds 精明 to 黑玫瑰 alone and requires a black card already in h
     assert.deepEqual(rose.hand, [0, 3, 71, 16, 15, 14, 13, 12]);
     assert.equal(rose.usedTurn.血染玫瑰, undefined);
     assert.equal(rose.concealed, true);
+});
+
+test('v136 黑玫瑰 must wait until her next turn to place the first black drawn by 精明', () => {
+    const g = roseTable(136), [rose, , rival] = g.players;
+    rose.hand = [0, 1, 2];
+    g.pile = [12, 13, 14, 15, 3, 4, 72];
+    beginEffect(g, g.runTurn(rose));
+    assert.equal(g.phase, '佈局');
+    assert.deepEqual(rose.hand, [0, 1, 2, 72, 4, 3]);
+    const place = () => g.prompt.options.some(o => o.skill === '血染玫瑰');
+    assert.equal(place(), false);
+    assert.equal(g.move(rose.i, { key: 'skill/血染玫瑰' }), false);
+    assert.equal(g.move(rose.i, { key: '72' }), false);
+    choose(g, rose, 'send/0');
+    choose(g, rose, rival.i);
+    assert.equal(g.prompt.seat, rival.i);
+    choose(g, rival, 'accept');
+    assert.equal(g.phase, '棄牌');
+    assert.equal(place(), false);
+    choose(g, rose, 'pass');
+    assert.equal(g.prompt, null);
+    beginEffect(g, g.runTurn(rose));
+    assert.equal(g.phase, '摸牌');
+    assert.deepEqual(g.prompt.options.map(o => o.key), ['72', 'pass']);
+    choose(g, rose, 72);
+    choose(g, rose, rival.i);
+    assert.deepEqual(rival.intel, [0, g.cards[72].roseId]);
+    assert.deepEqual(rose.hand, [1, 2, 4, 3, 15, 14, 13]);
+    assert.equal(place(), false);
 });
 
 test('v127 BOTs estimate 血染玫瑰 from public hand size without knowing which cards are black', () => {
@@ -21313,7 +21561,7 @@ test('v125 uses the v116 skills for all sixteen classic heroes and keeps the v12
     assert.deepEqual(Match.replay(g.record()).view(0), g.view(0));
 });
 
-for (const [version, count] of [[125, 2], [129, 2], [130, 3]]) test('v' + version + ' 小馬哥 draws even on a passed return and can retaliate after his own fatal third black', () => {
+for (const [version, count] of [[125, 2], [129, 2], [130, 3], [133, 2], [136, 0], [138, 2]]) test('v' + version + ' 小馬哥 draws ' + count + ' on a passed return and can retaliate after his own fatal third black', () => {
     const g = supportTable(version, '小馬哥', '老鬼', '老金', '六姐', '譯電員', '刀鋒', '大美女', '情報處長');
     const [ma, , rival] = g.players;
     const blacks = deckIds(c => c.color === '黑', version);
@@ -21330,7 +21578,27 @@ for (const [version, count] of [[125, 2], [129, 2], [130, 3]]) test('v' + versio
     assert.deepEqual(g.view(rival.i).options, []);
     choose(g, ma, rival.i);
     assert.equal(rival.alive, false);
-    assert.equal(g.events.filter(e => e.skill === '不屈').length, 1);
+    assert.equal(g.events.filter(e => e.skill === '不屈').length, Number(count > 0));
+});
+
+for (const version of [136, 138]) test('v' + version + ' a fatal third black dealt by 真偽莫辨 allows one last 英雄本色 without a draw', () => {
+    assert.deepEqual(D.heroesForVersion(135).小馬哥.skills, ['英雄本色', '不屈']);
+    assert.deepEqual(D.heroesForVersion(136).小馬哥.skills, ['英雄本色']);
+    assert.equal(D.skillsForVersion(136).不屈, undefined);
+    assert.deepEqual(D.heroesForVersion(138).小馬哥.skills, ['英雄本色', '不屈']);
+    const g = supportTable(version, '老槍', '小馬哥', '老鬼', '六姐', '譯電員', '大美女', '情報處長', '刀鋒');
+    const [, ma, rival] = g.players;
+    ma.intel = [6, 8];
+    dealZhenwei(g, [1, 7, 2, 0, 3, 4, 5, 12], [18, 19, 20]);
+    assert.equal(ma.alive, false);
+    assert.match(g.view(ma.i).prompt, /英雄本色.*陣亡/);
+    assert.ok(g.view(ma.i).options.some(o => o.key === 'pass'));
+    assert.deepEqual(g.view(rival.i).options, []);
+    choose(g, ma, rival.i);
+    assert.equal(g.prompt, null);
+    assert.deepEqual(rival.intel, [D.blackMarkers[rival.i][0], 2]);
+    assert.deepEqual(g.pile, [18, 19, 20]);
+    assert.ok(!g.events.some(e => e.skill === '不屈'));
 });
 
 function maskContest(version, held = 8) {

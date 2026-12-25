@@ -38,6 +38,33 @@ test('v128 reports 4/7/4 調包 and keeps every other count from v127', () => {
     assert.match(render({ version: 128, ...deck, ...summarize([]) }), /調包\s+4／7／4（15 張）/);
 });
 
+test('v132 keeps 70 cards and changes only the colors of 調包', () => {
+    const deck = describeDeck(D.cardsForVersion(132));
+    const old = describeDeck(D.cardsForVersion(131));
+    assert.deepEqual(old.swaps, [4, 7, 4]);
+    assert.equal(deck.deckSize, 70);
+    assert.deepEqual(deck.deckComposition.totals, [20, 30, 20]);
+    assert.deepEqual(deck.swaps, [3, 9, 3]);
+    const others = report => report.deckComposition.types.filter(t => t.name !== '調包');
+    assert.deepEqual(others(deck), others(old));
+    assert.match(render({ version: 132, ...deck, ...summarize([]) }), /調包\s+3／9／3（15 張）/);
+});
+
+for (const [version, totals, counts] of [[134, [22, 26, 22], [5, 2, 5]], [135, [21, 27, 21], [4, 3, 4]], [138, [22, 27, 22], [5, 3, 5]]])
+test('v' + version + ' changes only 直達情報 to ' + counts.join('/'), () => {
+    const deck = describeDeck(D.cardsForVersion(version));
+    const old = describeDeck(D.cardsForVersion(133));
+    assert.equal(deck.deckSize, totals.reduce((sum, n) => sum + n));
+    assert.deepEqual(deck.deckComposition.totals, totals);
+    const direct = report => report.deckComposition.types.find(t => t.name === '直達情報').counts;
+    assert.deepEqual(direct(old), [3, 6, 3]);
+    assert.deepEqual(direct(deck), counts);
+    const others = report => report.deckComposition.types.filter(t => t.name !== '直達情報');
+    assert.deepEqual(others(deck), others(old));
+    const line = render({ version, ...deck, ...summarize([]) }).split('\n').find(row => row.includes('直達情報'));
+    assert.ok(line.includes(counts.join('／') + '（' + counts.reduce((sum, n) => sum + n) + ' 張）'));
+});
+
 test('v107 reports the live deck, elapsed time and ETA based on completed games', () => {
     const deck = describeDeck(D.cardsForVersion(107));
     assert.deepEqual(deck.deckComposition.totals, [21, 27, 21]);

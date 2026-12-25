@@ -485,7 +485,12 @@
     };
     function skillSummary(name, rulesVersion) {
         const version = D.classicSkillVersion(rulesVersion);
-        if (rulesVersion >= 130 && name === '不屈') return '收到黑情報後存活，摸三張牌。';
+        if (rulesVersion >= 138 && name === '不屈') return '收黑後存活，摸兩張牌。';
+        if (rulesVersion >= 136 && name === '鬼手') return '每局一次，可將一張手牌放入他人情報區。';
+        if (rulesVersion >= 136 && name === '英雄本色') return '收黑可給另一人一黑，第三黑也可反擊。';
+        if (D.zhenweiBlocksCounter(rulesVersion) && name === '英雄本色') return '收黑可給另一人一張黑情報，陣亡也可反擊。【真偽莫辨】分到的黑除外。摸牌前自動燒黑。';
+        if (rulesVersion >= 130 && rulesVersion < 136 && name === '不屈') return '收到黑情報後存活，' + D.unyieldingDrawText(rulesVersion) +
+            (rulesVersion >= 133 ? '。【真偽莫辨】也算。' : '。');
         if (rulesVersion >= 129 && name === '速譯') return '私下看牌，每回合前兩次查看各隨機抽他人一張手牌，可抽走最後一張。主動收下後被他人【調包】，可改為拒收。';
         if (rulesVersion >= 129 && name === '愛情') return '佈局限一次，可燒一張黑情報，或交給他人四張手牌後自己摸四張。';
         if (rulesVersion >= 127 && name === '血染玫瑰') return '摸牌前可將一張黑色手牌轉為進階黑交給一人。每回合一次，不補摸。';
@@ -526,7 +531,7 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([138, 136, 133, 130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -1037,7 +1042,8 @@
                 $('advancedAutoBurnRule').hidden = skillsOnFile;
                 $('scentBurnRule').hidden = version < 97 || skillsOnFile;
                 $('scentBurnRule').textContent = version >= 116 ? '【餘香】也不能燒毀進階黑。' : '致命香水陣亡時也可用【餘香】燒毀一張。';
-                $('protectedReceiptRule').textContent = version >= 110 ?
+                $('protectedReceiptRule').textContent = D.zhenweiBlocksCounter(version) ?
+                    '三人收到普通或進階黑情報時，可各自發動【英雄】、【英雄本色】或【陽謀】。【真偽莫辨】分到的黑情報不能用【英雄本色】反擊' : version >= 110 ?
                     '三人收到普通或進階黑情報時，可各自發動【英雄】、【英雄本色】或【陽謀】' :
                     '三人每次收到普通黑情報，仍可各自發動【英雄】、【英雄本色】或【陽謀】。' +
                     (advanced ? D.advancedBlack : '【擊殺】與【血染玫瑰】置入的黑情報') + '略過這三個收黑效果';
@@ -1062,7 +1068,8 @@
                     '。每當有人陣亡，包括禮服蒙面人自己，都會發動【悼亡】，由禮服蒙面人指定一名存活角色將手牌補至八張。禮服蒙面人仍存活時可選自己。' :
                     '，因它陣亡時也一樣。';
                 $('blackPlacementRules').hidden = version < 59 || skillsOnFile;
-                $('heroicDrawRule').textContent = version >= 102 ? '小馬哥【英雄本色】' + this.skillDescriptions.英雄本色 + '【不屈】' + this.skillDescriptions.不屈 +
+                $('heroicDrawRule').textContent = version >= 102 ? '小馬哥【英雄本色】' + this.skillDescriptions.英雄本色 +
+                    (this.skillDescriptions.不屈 ? '【不屈】' + this.skillDescriptions.不屈 : '') +
                     (skillVersion >= 123 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，並可讓另一人摸六張牌。' :
                         version >= 110 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，或讓另一人摸六張牌。' :
                         '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。') :
@@ -1205,15 +1212,18 @@
                 if (version >= 98 && !skillsOnFile) $('deathRules').textContent += '職業殺手【擊殺】' + this.skillDescriptions.擊殺;
                 const deck = D.cardsForVersion(version);
                 if (version >= 107 && !skillsOnFile) $('deathRules').textContent += '六姐【搜取】' + this.skillDescriptions.搜取;
-                if (version >= 116) $('deathRules').textContent += '【真偽莫辨】分出的情報照常觸發收件和陣亡技能。分到黑情報並存活時，職業殺手也可發動【擊殺】。';
+                if (D.zhenweiBlocksCounter(version)) $('deathRules').textContent += '【真偽莫辨】分到的黑情報不觸發【英雄本色】反擊，即使是第三黑也一樣。其他收件和陣亡技能照常結算。收黑後仍存活時，【不屈】照常摸牌，職業殺手也可發動【擊殺】。';
+                else if (version >= 116) $('deathRules').textContent += '【真偽莫辨】分出的情報照常觸發收件和陣亡技能。分到黑情報並存活時，職業殺手也可發動【擊殺】。';
                 else if (version >= 110) $('deathRules').textContent += '【真偽莫辨】分牌時只觸發【狙擊】和【不屈】，陣亡仍會解鎖【搜取】。';
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
                 const deliveries = ['密電', '直達', '文本'].map((d) => d + ' ' + count('delivery', d)).join('、');
                 const colors = cards => ['紅', '藍', '黑'].map(color => color + ' ' + cards.filter(c => c.color === color).length).join('、');
                 const swaps = deck.filter(c => c.name === '調包');
+                const directs = deck.filter(c => c.name === '直達情報');
                 $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors(deck) +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
                     (version >= 73 ? '【調包】共 ' + swaps.length + ' 張（' + colors(swaps) + '）。' : '') +
+                    (version >= 134 ? '【直達情報】共 ' + directs.length + ' 張（' + colors(directs) + '）。' : '') +
                     (version >= 94 ? (version >= 107 ? '【真偽莫辨】共 1 張，黑色。' :
                         version >= 101 ? '【真偽莫辨】共 2 張，紅、藍各 1 張。' : '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。') +
                         D.actionDescriptionsForVersion(version).真偽莫辨 : '') +

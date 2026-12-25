@@ -59,7 +59,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 131;
+    const currentRulesVersion = 138;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -247,7 +247,7 @@
             this.endTurnHandLimit = rulesVersion >= 118 ? D.endTurnHandLimit : this.handLimit;
             // Older 英雄本色 pays on placement. 不屈 pays on receipt, independently of that choice.
             this.heroicDrawCount = rulesVersion >= 101 ? 0 : rulesVersion >= 95 ? 2 : rulesVersion >= 88 ? 0 : rulesVersion >= 83 ? 1 : rulesVersion >= 63 ? 3 : rulesVersion >= 61 ? 2 : rulesVersion >= 59 ? 1 : 0;
-            this.unyieldingDrawCount = rulesVersion >= 130 || (rulesVersion >= 103 && rulesVersion < 110) ? 3 : 2;
+            this.unyieldingDrawCount = D.unyieldingDrawForVersion(rulesVersion);
             this.heroDrawCount = rulesVersion >= 110 ? 3 : rulesVersion >= 88 ? 4 : rulesVersion >= 16 ? 3 : 2;
             this.heroOtherDrawCount = rulesVersion >= 110 ? 6 : this.heroDrawCount;
             this.refillBonusCount = rulesVersion === 95 ? 0 : rulesVersion >= 83 ? 3 : rulesVersion >= 72 ? 2 : 0;
@@ -265,7 +265,6 @@
             const numbers = this.skillNumbers = D.skillNumbersForVersion(rulesVersion);
             this.sniperLimit = numbers?.狙擊.game ?? (skillVersion >= 42 ? 2 : 3);
             if (numbers) {
-                this.unyieldingDrawCount = 0; // 不屈 burns a black instead.
                 this.heroDrawCount = numbers.英雄.self;
                 this.heroOtherDrawCount = numbers.英雄.other;
                 this.refillDrawCount = numbers.棄卒保帥.other;
@@ -2681,7 +2680,7 @@
         deliverySetupValue(viewer, target, color, sender, givenRole) {
             const blade = this.bladeSetupValue(viewer, target, color, givenRole);
             const role = viewer.role;
-            if (this.skillVersion < 117 || !sender || color === '黑' || role === soyRole ||
+            if (this.rulesVersion < 117 || this.canPlaceOnSelf('鬼手') || !sender || color === '黑' || role === soyRole ||
                 (givenRole && givenRole !== role) || !this.advancesFaction(target, role, color)) return blade;
             const count = this.winningProgress(target, role);
             if (count >= this.victoryThreshold(target) - 1) return blade;
@@ -4638,6 +4637,18 @@
             }
         }
 
+        // The sender cannot intercept, even after a change of hands. The rate
+        // already excludes his cards. A proven blocker is more likely to keep
+        // an intercept than a random card. Price each other seat separately.
+        bladeStopChance(p, target, model, { black = false, read = 1, other = 0 }) {
+            return this.hostileContestChance(p, p, true, q => {
+                if (q === target || (black && !this.benefitsFromBlack(q))) return read * other;
+                const rate = model.intercept;
+                const held = this.publicClues[q.i].interceptedTrue ? 1 - (1 - rate) ** 2 : rate;
+                return Math.min(1, read * (held + other));
+            });
+        }
+
         sendScore(p, cardId, route, cache, delivery = this.cards[cardId].delivery, colorIsPublic = false,
             color = this.cards[cardId].color, { interceptOnly = false, protectedFromSwap = interceptOnly } = {}) {
             const considerContest = this.rulesVersion >= 10 && !this.isBlocker(p);
@@ -4701,19 +4712,39 @@
                         const address = route[0];
                         const receipt = outcomes.at(-1);
                         values[2] += this.blackDirectSupport(p, address, model.intercept, blackReach);
+                        const blade = this.rulesVersion >= 138 && p.role !== soyRole && this.hasSkill(p, '密令');
+                        if (blade) {
+                            // An ordinary interceptor spends a defense and takes black.
+                            // A rival with a live receipt skill can profit instead.
+                            const through = 1 - this.bladeStopChance(p, address, contest, { black: true });
+                            blackReach *= through;
+                            if (values[2] > 0) values[2] *= through;
+                            const side = campRoles.indexOf(p.role);
+                            if (values[side] > 0 && !this.atMatchPoint(address, p.role)) {
+                                const read = colorIsPublic ? 1 : blindInterceptChance;
+                                values[side] *= 1 - receipt.chance[side] * this.bladeStopChance(p, address, contest, { read });
+                            }
+                        }
                         // Compare feeding a skill with a real finish. An ordinary direct still has
                         // to be accepted and survive interception, a lure, or a wrong-color swap.
                         if ((!interceptOnly || this.rulesVersion >= 69) && this.atMatchPoint(address, p.role) && this.credibleWinningAlly(p, address)) {
                             const wins = colors.map(col => this.oneFromWin(address, p.role, col));
                             const swap = contest.swap.reduce((sum, rate, i) => sum + (wins[i] ? 0 : rate), 0);
                             const lure = this.lockedSeats.has(address.i) ? 0 : contest.lure;
-                            const stopped = this.hostileContestChance(p, p, true, q => (q.i === address.i ? 0 : contest.intercept) + lure + swap);
-                            // Compare both orders against the same unseen deck and
-                            // the same chance of defenders recognizing a winning feed.
-                            const read = colorIsPublic ? 1 : 0.8 * (0.25 + 0.75 * contest.publicRoles[address.i][p.role]);
-                            const finish = this.allyProb(p, address) * (1 - read * stopped) * (factionWinValue - 48);
+                            // All opponents and independents can deny a winning third.
+                            // A sealed order to a known collector is readable even face down.
+                            const read = colorIsPublic ? 1 : (blade ? 1 : 0.8) * (0.25 + 0.75 * contest.publicRoles[address.i][p.role]);
+                            const stopped = blade ? this.bladeStopChance(p, address, contest, { read, other: lure + swap }) :
+                                read * this.hostileContestChance(p, p, true, q => (q.i === address.i ? 0 : contest.intercept) + lure + swap);
+                            const ally = this.allyProb(p, address);
+                            const finish = ally * (1 - stopped) * (factionWinValue - 48);
                             for (const [i, col] of colors.entries()) {
-                                if (wins[i] && !this.specialScoringColor(address, col)) values[i] += receipt.chance[i] * finish;
+                                if (!wins[i] || this.specialScoringColor(address, col)) continue;
+                                // The win already includes the last-round score. An intercepted
+                                // third cannot also count towards the collector's round total.
+                                const extra = blade && this.endgameWeight(p) ?
+                                    this.recipientOutcomeValue(p, address, col, p) - ally * campProgressValue(true, 2) : 0;
+                                values[i] += receipt.chance[i] * (finish - extra);
                             }
                         }
                     }
@@ -5017,10 +5048,11 @@
             if (!intercept && tr.delivery === '直達' && sender === p && tr.intercepted &&
                 hostile && known === colors[1 - side] && (!open || !hazard))
                 planned = Math.max(planned, campProgressValue(true, 2));
-            // A rival has spent the only swap on a likely second true intel.
-            // With no further swap possible the reader can deny the pair, and
-            // interferenceDrawValue separately prices the actual 速譯 theft.
-            if (intercept && !open && hostile && !hazard && prior[1 - side] >= 0.65 &&
+            // Deny a likely second true intel after the one swap is spent.
+            // With a spare intercept Blade can also contest the original.
+            const spareIntercept = this.rulesVersion >= 138 && intercept && this.hasSkill(p, '密令') &&
+                p.hand.filter(id => this.cards[id].name === '截獲').length > 1;
+            if (intercept && (!open || spareIntercept) && hostile && !hazard && prior[1 - side] >= 0.65 &&
                 this.winningProgress(holder, campRoles[1 - side]) === 1) {
                 const denial = prior[1 - side] * campProgressValue(true, 2) -
                     prior[2] * this.blackIntelHarm(this.intelCount(p, '黑'), this.winningProgress(p, p.role));
@@ -5029,7 +5061,11 @@
             if (toAlly && !friendly && ourCard && !block && !hazard && (intercept || next === sender)) {
                 // If the original finisher can be restored, prefer that over starting a new collection.
                 const recover = tr.swappedBy === p.i || tr.intercepted || p === sender;
-                if (recover || this.hasSkill(p, '速譯')) planned = Math.max(planned, campProgressValue(true, 2));
+                // With a spare, turn a safe second into another winning seat.
+                // Preserve the last defense and never poach a partner's claim.
+                const setup = spareIntercept && this.winningProgress(p, p.role) === 1 && prior[2] < 0.2 &&
+                    this.allyProb(p, holder) < 0.35;
+                if (recover || setup || this.hasSkill(p, '速譯')) planned = Math.max(planned, campProgressValue(true, 2));
             }
             return planned;
         }
@@ -5428,8 +5464,9 @@
                 this.skillNumbers ? this.skillNumbers[skill]?.burn : blackReceiptSkills.has(skill));
         }
 
-        // Only v124 excludes 小馬哥's own returning black.
-        answersBlack(p, sender) {
+        // v133–135 excluded the random deal, never the card sent as a text.
+        answersBlack(p, sender, dealtRandomly = false) {
+            if (dealtRandomly && D.zhenweiBlocksCounter(this.rulesVersion)) return false;
             return this.skillNumbers?.英雄本色.own !== false || sender?.i !== p.i;
         }
 
@@ -5505,7 +5542,7 @@
 
         // 鬼手 and 搜取 share the placement flow, but only 鬼手 lost self-targeting.
         canPlaceOnSelf(skill) {
-            return skill !== '鬼手' || (this.skillVersion >= 16 && this.skillVersion < 117);
+            return skill !== '鬼手' || (this.rulesVersion < 136 && this.skillVersion >= 16 && this.skillVersion < 117);
         }
 
         placementProgress(viewer, actor, role) {
@@ -7760,11 +7797,12 @@
             const sentIntel = !!resolved || (this.rulesVersion >= 14 && dealtRandomly);
             const fromAnotherPlayer = sender && sender.i !== recipient.i;
             const fromOtherSend = fromAnotherPlayer && (this.rulesVersion < 12 || sentIntel);
-            const ownBlack = c.color === '黑' && this.hasSkill(recipient, '英雄本色') && !this.answersBlack(recipient, sender);
+            const noCounter = c.color === '黑' && this.hasSkill(recipient, '英雄本色') && !this.answersBlack(recipient, sender, dealtRandomly);
             const text = this.rulesVersion >= 7 ? recipient.hero + (c.sniperOnly ? '面前追加一張普通黑情報' :
                 '收下' + (c.advanced ? c.name : intelNature(c.color) + '【' + c.name + '】')) + '。' +
                 intelCountChange(recipient.hero, this.receiptCount(recipient, c.color, null, true, cardId)) + '。' +
-                (ownBlack ? '這是自己傳出的黑情報，【英雄本色】不發動。' : '') : recipient.hero +
+                (noCounter ? (dealtRandomly && D.zhenweiBlocksCounter(this.rulesVersion) ? '【真偽莫辨】分到的黑情報不能用【英雄本色】反擊。' :
+                    '這是自己傳出的黑情報，【英雄本色】不發動。') : '') : recipient.hero +
                     '獲得了' +
                     (sender && sender !== recipient ? sender.hero + '傳出的' : '') +
                     '【' +
@@ -7846,7 +7884,7 @@
             const receivedBlackSend = this.rulesVersion >= 12 && c.color === '黑' && sentIntel &&
                 (this.rulesVersion >= 13 || fromAnotherPlayer);
             const heroicBlack = (this.rulesVersion >= 20 ? c.color === '黑' : receivedBlackSend) && this.canUseReceiptSkill(recipient, '英雄本色') &&
-                !ownBlack;
+                !noCounter;
             if (heroicBlack && this.rulesVersion < 17) {
                 this.event('skill', recipient, recipient.hero + '發動【英雄本色】', { skill: '英雄本色' });
                 yield* this.drawCards(recipient, 1);
@@ -10435,7 +10473,13 @@
             // Isolate the skills' value without charging the risk of a third black twice.
             if (this.rulesVersion >= 116) for (const q of blocker ? others : [p, ...others]) {
                 if (!this.turnBurnSkill(q)) continue;
-                score += this.blackRate * (this.blackReceiptValue(p, q, null) -
+                const projectHeroic = this.answersBlack(q, null, true);
+                if (blocker && !projectHeroic && this.hasSkill(q, '不屈')) {
+                    // Only the surviving recipient's refill matters to an independent observer.
+                    if (this.intelCount(q, '黑') < 2) score -= this.blackRate * this.maDraws(q, false);
+                    continue;
+                }
+                score += this.blackRate * (this.blackReceiptValue(p, q, null, undefined, false, { projectHeroic }) -
                     this.blackReceiptValue(p, q, null, undefined, false, { sniperOnly: true }));
             }
             return score;
