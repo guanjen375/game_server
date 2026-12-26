@@ -264,7 +264,7 @@
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
         ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion })),
         v123DraftProfile, v124DraftProfile, v125DraftProfile,
-        ...[126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
+        ...[126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138, 139].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [

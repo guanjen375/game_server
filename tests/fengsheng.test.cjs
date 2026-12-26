@@ -22050,3 +22050,143 @@ test('v131 老鬼 can spend his last red to block a rival win or directly set up
     assert.equal(rival.alive, false);
     assert.deepEqual(ma.intel, []);
 });
+
+test('v139 刀鋒 orders his own color to a known teammate again, but leaves a stranger free to refuse', () => {
+    for (const [version, held, order] of [[131, 0, true], [138, 0, false], [138, 1, false], [139, 0, true], [139, 1, true]]) {
+        const g = supportTable(version, '刀鋒', '老鬼', '六姐', '禮服蒙面人', '貝雷帽', '大美女', '老槍', '老金');
+        const [blade, mate] = g.players;
+        blade.ai = true;
+        g.roundNo = 3;
+        blade.hand = [0];
+        mate.intel = [1].slice(0, held);
+        const stock = deckIds(c => ![0, 1].includes(c.id), version);
+        for (const q of g.players.slice(1)) q.hand = stock.splice(0, 5);
+        g.pile = stock;
+        const { open, sealed } = g.directSendScores(blade, mate, 0, new Map());
+        assert.equal(sealed > open, order, 'v' + version + ' with ' + held);
+        beginEffect(g, g.transmitIntel(blade, 0, mate.i));
+        assert.equal(g.bot().key, order ? 'seal' : 'unlocked');
+    }
+    const g = supportTable(139, '刀鋒', '老鬼', '六姐', '禮服蒙面人', '貝雷帽', '大美女', '老槍', '老金');
+    for (const c of g.publicClues) c.confirmed = null;
+    g.policyRevision++;
+    const [blade, stranger] = g.players;
+    blade.hand = [0];
+    assert.equal(g.ally(blade, stranger), false);
+    const { open, sealed } = g.directSendScores(blade, stranger, 0, new Map());
+    assert.ok(open > sealed);
+});
+
+function heldTheftTable(version, held) {
+    const g = supportTable(version, '老槍', '老鬼', '六姐', '禮服蒙面人', '貝雷帽', '大美女', '閃靈', '老金');
+    const gun = g.players[0];
+    gun.ai = true;
+    const stock = deckIds(c => c.name !== '試探', version);
+    for (const q of g.players) q.hand = stock.splice(0, q === gun ? held : 3);
+    g.pile = stock;
+    g.phase = '佈局';
+    return g;
+}
+
+test('v139 老槍 spends every 合謀 on an opponent even with more cards than he can keep', () => {
+    for (const [version, held, steals] of [[138, 7, true], [138, 8, false], [139, 0, true], [139, 8, true], [139, 12, true], [139, 21, true]]) {
+        const g = heldTheftTable(version, held), gun = g.players[0];
+        const pick = () => { g.prompt = { seat: gun.i, options: g.buildPlayOptions(gun) }; return g.bot().key; };
+        assert.equal(pick() === 'skill/合謀', steals, 'v' + version + ' with ' + held);
+        if (!steals || version < 139) continue;
+        beginEffect(g, g.playSpecialSkill(gun, '合謀'));
+        for (let i = 0; i < 3; i++) {
+            const { key } = g.bot();
+            assert.notEqual(g.players[Number(key)]?.role, gun.role);
+            assert.ok(g.players[Number(key)], key);
+            choose(g, gun, key);
+        }
+        assert.equal(gun.hand.length, held + 3);
+        assert.equal(g.canCollude(gun), false);
+    }
+    // Nobody but teammates holds a card, or the hand is at the real limit.
+    const friends = heldTheftTable(139, 8);
+    for (const q of friends.players) if (q.role !== friends.players[0].role) q.hand = [];
+    assert.ok(friends.collusionOption(friends.players[0]).score < 0);
+    assert.equal(heldTheftTable(139, 24).collusionOption(heldTheftTable(139, 24).players[0]), null);
+});
+
+test('v139 老槍 steals before drawing unless an empty hand earns the extra card', () => {
+    for (const [version, held, now] of [[138, 8, false], [139, 8, true], [139, 1, true], [139, 0, false]]) {
+        const g = heldTheftTable(version, held), gun = g.players[0];
+        g.phase = '摸牌';
+        assert.equal(g.collusionOption(gun, '摸牌').score > 0, now, 'v' + version + ' with ' + held);
+    }
+    // An independent draws a fixed number, so there is nothing to wait for. He still cannot rob a camp.
+    const g = heldTheftTable(139, 8), gun = g.players.find(p => p.role === '打醬油');
+    g.setActiveHero(g.players[0], '老鬼');
+    g.setActiveHero(gun, '老槍');
+    g.turn = gun.i;
+    gun.hand = [];
+    assert.deepEqual(g.handTheftOptions(gun, 1, '合謀').map(o => g.players[o.target].role), ['打醬油']);
+    assert.ok(g.collusionOption(gun, '摸牌').score > 0);
+});
+
+test('v139 reads a swap by whom it was meant for, including holders who profit from black', () => {
+    for (const hero of ['老鬼', '小馬哥', '怪盜九九', '禮服蒙面人']) for (const version of [138, 139]) {
+        const table = hostile => {
+            const t = hiddenSwapTable({ version, ready: true, hostile });
+            t.g.setActiveHero(t.holder, hero);
+            t.g.policyRevision++;
+            return t;
+        };
+        const attack = table(true), feed = table(false);
+        const [, own, black] = attack.weights();
+        if (version === 139) {
+            assert.ok(black >= 0.8 && own < 0.01, hero + ' ' + attack.weights());
+            assert.equal(attack.g.canBlockWinningIntel(attack.me, attack.tr), false);
+            assert.ok(attack.moves().every(o => o.score < 0), hero);
+        } else if (hero !== '老鬼') {
+            assert.deepEqual(attack.weights(), feed.weights(), 'v138 read an enemy’s swap on ' + hero + ' like a teammate’s');
+            assert.ok(attack.moves().every(o => o.score > 0));
+        }
+        // A teammate’s swap still has to be stopped, whatever the card really is.
+        assert.ok(feed.weights()[1] > (version === 139 ? 0.85 : 0));
+        const scores = feed.moves();
+        assert.ok(scores.every(o => o.score > 0), hero);
+        for (const id of [46, 51, 56]) {
+            feed.tr.cardId = id;
+            assert.deepEqual(feed.moves(), scores, 'the hidden face must not matter');
+        }
+    }
+});
+
+test('v139 the original color a swapper had seen is remembered after the card moves', () => {
+    const { g, holder, swapper, tr } = hiddenSwapTable({ version: 139, ready: true });
+    delete tr.swappedBy;
+    delete tr.swapTarget;
+    tr.cardId = 5;
+    swapper.hand = [56];
+    passOptionalSkills(g.swapIntel(swapper, 56, tr));
+    assert.equal(tr.swapSeen, '藍');
+    delete tr.previousColor;
+    const seen = g.swapLikelihood(tr, g.factions.indexOf(swapper.role), g.factions.indexOf(holder.role));
+    tr.swapSeen = null;
+    const blind = g.swapLikelihood(tr, g.factions.indexOf(swapper.role), g.factions.indexOf(holder.role));
+    assert.ok(seen.reduce((a, b) => a + b) > blind.reduce((a, b) => a + b));
+});
+
+test('v139 an independent takes a swapped black only when it would wipe out a camp', () => {
+    for (const [version, fallen, takes] of [[138, 1, true], [139, 1, false], [139, 2, true]]) {
+        const g = supportTable(version, '六姐', '小馬哥', '老鬼', '情報處長', '刀鋒', '大美女', '譯電員', '閃靈');
+        const soy = g.players.find(p => p.role === '打醬油'), ma = g.players[1];
+        const rivals = g.players.filter(p => p.role !== ma.role && p.role !== '打醬油');
+        for (const q of rivals.slice(0, fallen)) { q.alive = false; q.hand = []; q.intel = [6, 7, 8]; }
+        rivals.at(-1).intel = [9, 10];
+        ma.intel = ma.role === '潛伏戰線' ? [0, 1] : [3, 4];
+        soy.ai = true;
+        soy.hand = [26];
+        g.turn = rivals.at(-1).i;
+        g.phase = '爭奪';
+        g.policyRevision++;
+        const tr = g.transit = { sender: g.turn, holder: ma.i, intended: ma.i, directTarget: ma.i, cardId: 51, delivery: '直達', dir: 1,
+            knownTo: [g.turn], visited: new Set(), faceUp: false, swappedBy: g.turn, swapTarget: ma.i, previousColor: '紅' };
+        const [take] = g.responseOptions(soy, [{ actor: ma, label: '收件' }], tr);
+        assert.equal(take.score > 0, takes, 'v' + version + ' with ' + fallen + ' fallen: ' + take.score);
+    }
+});
