@@ -485,6 +485,8 @@
     };
     function skillSummary(name, rulesVersion) {
         const version = D.classicSkillVersion(rulesVersion);
+        if (rulesVersion >= 140 && name === '擊殺') return '有人收黑時，若因此陣亡，你摸兩張。若仍存活，可對他追加一黑。';
+        if (rulesVersion >= 140 && name === '英雄') return '收黑後存活，可選一人摸六張，你再摸三張。選自己共摸九張。';
         if (rulesVersion >= 138 && name === '不屈') return '收黑後存活，摸兩張牌。';
         if (rulesVersion >= 136 && name === '鬼手') return '每局一次，可將一張手牌放入他人情報區。';
         if (rulesVersion >= 136 && name === '英雄本色') return '收黑可給另一人一黑，第三黑也可反擊。';
@@ -531,7 +533,7 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([138, 136, 133, 130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([140, 138, 136, 133, 130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -1070,7 +1072,8 @@
                 $('blackPlacementRules').hidden = version < 59 || skillsOnFile;
                 $('heroicDrawRule').textContent = version >= 102 ? '小馬哥【英雄本色】' + this.skillDescriptions.英雄本色 +
                     (this.skillDescriptions.不屈 ? '【不屈】' + this.skillDescriptions.不屈 : '') +
-                    (skillVersion >= 123 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，並可讓另一人摸六張牌。' :
+                    (version >= 140 ? '禮服蒙面人【英雄】' + skillSummary('英雄', version) :
+                        skillVersion >= 123 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，並可讓另一人摸六張牌。' :
                         version >= 110 ? '禮服蒙面人收黑後若仍存活，可用【英雄】自己摸三張牌，或讓另一人摸六張牌。' :
                         '禮服蒙面人收到普通黑情報後若仍存活，可用【英雄】讓自己或他人摸四張牌。') :
                     version === 101 ? '小馬哥收到普通黑情報時，可用【英雄本色】在他人情報區新增一張黑情報，即使因此陣亡也可發動。自己的佈局階段可用一次【義氣】，指定一人摸兩張牌（可選自己）。' +
@@ -1213,6 +1216,7 @@
                 const deck = D.cardsForVersion(version);
                 if (version >= 107 && !skillsOnFile) $('deathRules').textContent += '六姐【搜取】' + this.skillDescriptions.搜取;
                 if (D.zhenweiBlocksCounter(version)) $('deathRules').textContent += '【真偽莫辨】分到的黑情報不觸發【英雄本色】反擊，即使是第三黑也一樣。其他收件和陣亡技能照常結算。收黑後仍存活時，【不屈】照常摸牌，職業殺手也可發動【擊殺】。';
+                else if (version >= 140) $('deathRules').textContent += '【真偽莫辨】分出的情報照常觸發收件和陣亡技能，包含【擊殺】。';
                 else if (version >= 116) $('deathRules').textContent += '【真偽莫辨】分出的情報照常觸發收件和陣亡技能。分到黑情報並存活時，職業殺手也可發動【擊殺】。';
                 else if (version >= 110) $('deathRules').textContent += '【真偽莫辨】分牌時只觸發【狙擊】和【不屈】，陣亡仍會解鎖【搜取】。';
                 const count = (field, value) => deck.filter((c) => c[field] === value).length;
@@ -1220,10 +1224,12 @@
                 const colors = cards => ['紅', '藍', '黑'].map(color => color + ' ' + cards.filter(c => c.color === color).length).join('、');
                 const swaps = deck.filter(c => c.name === '調包');
                 const directs = deck.filter(c => c.name === '直達情報');
+                const lures = deck.filter(c => c.name === '調虎離山');
                 $('deckRules').textContent = '全副 ' + deck.length + ' 張（' + deliveries + '，' + colors(deck) +
                     '），其中有 ' + count('name', '試探') + ' 張【試探】。' +
                     (version >= 73 ? '【調包】共 ' + swaps.length + ' 張（' + colors(swaps) + '）。' : '') +
                     (version >= 134 ? '【直達情報】共 ' + directs.length + ' 張（' + colors(directs) + '）。' : '') +
+                    (version >= 140 ? '【調虎離山】共 ' + lures.length + ' 張（' + colors(lures) + '）。' : '') +
                     (version >= 94 ? (version >= 107 ? '【真偽莫辨】共 1 張，黑色。' :
                         version >= 101 ? '【真偽莫辨】共 2 張，紅、藍各 1 張。' : '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。') +
                         D.actionDescriptionsForVersion(version).真偽莫辨 : '') +

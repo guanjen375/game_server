@@ -264,7 +264,7 @@
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
         ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion })),
         v123DraftProfile, v124DraftProfile, v125DraftProfile,
-        ...[126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138, 139].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
+        ...[126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138, 139, 140].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -529,7 +529,7 @@
             version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards :
             version < 80 ? v74Cards : version < 83 ? v80Cards : version < 94 ? v83Cards : version < 100 ? v94Cards :
             version === 100 ? v100Cards : version < 107 ? v101Cards :
-            version >= 138 ? v138Cards : version >= 136 ? v136Cards : version >= 135 ? v135Cards : version >= 134 ? v134Cards : version >= 133 ? v133Cards :
+            version >= 140 ? v140Cards : version >= 138 ? v138Cards : version >= 136 ? v136Cards : version >= 135 ? v135Cards : version >= 134 ? v134Cards : version >= 133 ? v133Cards :
             version >= 132 ? v132Cards : version >= 128 ? v128Cards :
             version >= 124 && version < 126 ? v124Cards : v107Cards;
     }
@@ -737,6 +737,20 @@
     const v136Faces = v134Faces.map(c => c.name === '真偽莫辨' && c.printedId == null ? v132Faces[c.id] : c);
     const v136Cards = v135Cards.map(c => v136Faces[c.id]);
     const v138Cards = deckWithCounts(expandedDeck, '直達情報', { 紅: 5, 黑: 3, 藍: 5 }).map(c => v136Faces[c.id]);
+
+    // A third 調虎離山 of each color. Keep all old IDs, including the original rose faces.
+    const v140Faces = v136Faces.slice();
+    const v140Cards = v138Cards.slice();
+    for (const color of ['紅', '藍', '黑']) {
+        const source = v138Cards.find(c => c.name === '調虎離山' && c.color === color);
+        const card = { ...source, id: v140Faces.length };
+        v140Cards.push(card);
+        v140Faces.push(card);
+        if (source.roseId != null) {
+            card.roseId = v140Faces.length;
+            v140Faces.push({ ...v136Faces[source.roseId], id: card.roseId, printedId: card.id });
+        }
+    }
 
     // A copy has its own printed ID. Its 亮劍 and 血染玫瑰 faces all revert to that one card.
     function appendIntelCopy(faces, originalId) {
@@ -1517,6 +1531,11 @@
     };
     delete v136Skills.不屈;
     const v138Skills = { ...v136Skills, 不屈: '收到黑情報後若仍存活，自動摸兩張牌。' };
+    const v140Skills = {
+        ...v138Skills,
+        擊殺: '有人收到普通或進階黑情報時，若因第三張黑情報陣亡，你改摸兩張牌。若收件人仍存活，包括被【狙擊】救下，你可在他面前追加一張普通黑情報。' + killAdditionRule,
+        英雄: '收到普通或進階黑情報後若仍存活，可指定一名存活角色摸六張牌，你再摸三張牌。選自己共摸九張牌。' + advancedAutoBurn
+    };
     // The two placed blacks say what still removes them under the v124 limits.
     const v124Faces = v116Faces.map(c => c.advanced ? { ...c, shortRule: '收黑與陣亡技能照常發動。可用一次【愛情】' +
         (skillNumbers.狙擊.game >= 2 ? '或兩次【狙擊】' : '') + '燒毀，【偷天】和【不屈】不能燒毀。' } :
@@ -1594,7 +1613,7 @@
         probeKinds,
         cards: cardsForVersion(),
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 136 ? v136Faces : version >= 134 ? v134Faces : version >= 133 ? v133Faces :
+        facesForVersion: (version = Infinity) => version >= 140 ? v140Faces : version >= 136 ? v136Faces : version >= 134 ? v134Faces : version >= 133 ? v133Faces :
             version >= 132 ? v132Faces : version >= 128 ? v128Faces : classicSkillVersion(version) >= 124 ? v124Faces :
             version >= 116 ? v116Faces : version >= 110 ? v110Faces : version >= 107 ? v107Faces : version >= 102 ? v102Faces : version >= 101 ? v101Faces : version >= 100 ? v100Faces : version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
@@ -1614,8 +1633,8 @@
             version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes :
             version < 59 ? v58Heroes : version < 61 ? v60Heroes : version < 88 ? v61Heroes : version < 95 ? v88Heroes : version < 97 ? v95Heroes :
             version < 101 ? v97Heroes : version === 101 ? v101Heroes : version < 107 ? v102Heroes : version < 110 ? v107Heroes : version < 124 ? v110Heroes : v124Heroes),
-        skills: v138Skills,
-        skillsForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 138 ? v138Skills : rulesVersion >= 136 ? v136Skills : rulesVersion >= 133 ? v133Skills :
+        skills: v140Skills,
+        skillsForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 140 ? v140Skills : rulesVersion >= 138 ? v138Skills : rulesVersion >= 136 ? v136Skills : rulesVersion >= 133 ? v133Skills :
             rulesVersion >= 130 ? v130Skills : rulesVersion >= 129 ? v129Skills : rulesVersion >= 127 ? v127Skills :
             version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :
             version === 12 ? v12Skills : version === 13 ? v13Skills : version < 16 ? v14Skills : version === 16 ? v16Skills :
