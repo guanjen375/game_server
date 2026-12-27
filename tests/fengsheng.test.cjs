@@ -22172,7 +22172,7 @@ test('v139 the original color a swapper had seen is remembered after the card mo
 });
 
 test('v139 an independent takes a swapped black only when it would wipe out a camp', () => {
-    for (const [version, fallen, takes] of [[138, 1, true], [139, 1, false], [139, 2, true]]) {
+    for (const [version, fallen, takes] of [[138, 1, true], [139, 1, false], [139, 2, true], [141, 1, false], [141, 2, true]]) {
         const g = supportTable(version, '六姐', '小馬哥', '老鬼', '情報處長', '刀鋒', '大美女', '譯電員', '閃靈');
         const soy = g.players.find(p => p.role === '打醬油'), ma = g.players[1];
         const rivals = g.players.filter(p => p.role !== ma.role && p.role !== '打醬油');
@@ -22367,4 +22367,130 @@ test('v140 六姐 prefers two cards after the probe even at seven in hand, then 
         assert.equal(six.hand.length, 8);
         assert.ok(g.prompt.options.some(o => o.key === 'pass'));
     }
+});
+
+function independentTable(version = 141) {
+    const g = supportTable(version, '老槍', '六姐', '老金', '刀鋒', '貝雷帽', '大美女', '老鬼', '譯電員');
+    g.turn = 4;
+    g.firstSeat = 0;
+    g.turnNo = 6;
+    g.roundNo = 2;
+    g.players[5].alive = false; // Two red survivors, three blue.
+    g.policyRevision++;
+    return g;
+}
+
+test('v141 打醬油 switches supplies and black pressure when the smaller camp reaches match point', () => {
+    const g = independentTable(), [red, collector, blue, , soy] = g.players;
+    soy.hand = [63, 65, 0, 3, 6];
+    const play = () => {
+        g.prompt = { seat: soy.i, options: g.buildPlayOptions(soy) };
+        return g.bot().key;
+    };
+    const black = q => g.directSendTargetScore(soy, q, 6);
+    const supplies = (q, spec) => g.probeTargetScore(soy, q, spec);
+    assert.equal(play(), 'use/試探/63');
+    assert.ok(black(blue) > black(red));
+    assert.ok(g.recipientOutcomeValue(soy, red, '紅', soy) > 0);
+    assert.ok(supplies(blue, D.probeKinds.blueDiscard) <= 0, 'no card to discard');
+    blue.hand = [25];
+    assert.ok(supplies(blue, D.probeKinds.blueDiscard) > 0);
+    assert.equal(g.ally(soy, red), false);
+    assert.equal(g.canTargetWithSkill(soy, red, '妙手'), false);
+    for (const id of [1, 2]) beginEffect(g, g.receiveIntel(collector, id, red));
+    assert.equal(play(), 'use/試探/65');
+    assert.ok(black(red) > black(blue));
+    assert.ok(g.recipientOutcomeValue(soy, red, '紅', soy) < 0);
+    assert.ok(supplies(blue, D.probeKinds.blueDiscard) < 0);
+    assert.ok(g.recipientOutcomeValue(soy, collector, '紅', soy) < -900);
+    assert.equal(g.campSurvivors(red.role), 2);
+    assert.equal(g.campSurvivors(blue.role), 3);
+});
+
+test('v141 打醬油 can divert black away from the trailing side, then let the same attack through', () => {
+    for (const ready of [false, true]) {
+        const g = independentTable(), [red, collector, , sender, soy] = g.players;
+        red.intel = [7];
+        if (ready) collector.intel = [1, 2];
+        soy.hand = [12, 13, 26, 27, 28, 46, 51];
+        g.turn = sender.i;
+        const tr = g.transit = { sender: sender.i, holder: red.i, intended: red.i, directTarget: red.i,
+            cardId: 6, delivery: '直達', dir: 1, knownTo: [sender.i], faceUp: true, forced: true, visited: new Set() };
+        beginEffect(g, g.contestIntel(tr));
+        assert.equal(g.prompt.seat, soy.i);
+        assert.match(g.bot().key, ready ? /^pass$/ : /^lure\//);
+    }
+});
+
+test('v141 打醬油 blocks the winning intel of a trailing camp and protects the last survivor of either color', () => {
+    for (const red of [true, false]) for (const lethal of [true, false]) {
+        const g = independentTable(), soy = g.players[4];
+        const [holder, friend, fallen, sender, rival] = (red ? [0, 1, 5, 3, 2] : [2, 3, 6, 5, 1]).map(i => g.players[i]);
+        sender.alive = true;
+        fallen.alive = friend.alive = false;
+        holder.intel = lethal ? [7, 8] : red ? [1, 2] : [4, 5];
+        if (!lethal) rival.intel = red ? [3, 4] : [0, 1];
+        soy.hand = [26];
+        g.turn = sender.i;
+        const tr = g.transit = { sender: sender.i, holder: holder.i, intended: holder.i, directTarget: holder.i,
+            cardId: lethal ? 6 : red ? 0 : 3, delivery: '直達', dir: 1, knownTo: [sender.i],
+            faceUp: true, forced: true, visited: new Set() };
+        assert.ok(g.independentLead(soy, holder.role) < 0);
+        assert.equal(g.zhenweiScore(soy, g.alivePlayers().filter(p => p !== soy), 0, 0), -Infinity);
+        beginEffect(g, g.contestIntel(tr));
+        assert.equal(g.prompt.seat, soy.i);
+        assert.equal(g.bot().key, 'intercept/26');
+    }
+});
+
+test('v141 打醬油 weighs fallen intel for the round limit, and keeps first and second intel distinct', () => {
+    for (const round of [2, 9]) {
+        const g = independentTable(), [red, , blue, , soy, dead] = g.players;
+        dead.intel = [0, 1];
+        g.roundNo = round;
+        const trailing = round === 9 ? blue : red;
+        const color = D.campColors[trailing.role];
+        assert.ok(g.independentLead(soy, trailing.role) < 0);
+        assert.ok(g.blockerIntelValue(soy, trailing, color) > 0);
+        trailing.intel = [trailing === red ? 2 : 3];
+        assert.ok(g.blockerIntelValue(soy, trailing, color) < 0);
+    }
+});
+
+test('v141 打醬油 covers the last red survivor before an opposing 擊殺 can turn a second black into elimination', () => {
+    for (const active of [false, true]) {
+        const g = independentTable(), [red, friend, , sender, soy, , blue] = g.players;
+        if (active) g.setActiveHero(blue, '職業殺手');
+        friend.alive = false;
+        red.intel = [7];
+        soy.hand = [26];
+        g.turn = sender.i;
+        assert.equal(g.zhenweiScore(soy, g.alivePlayers().filter(q => q !== soy), 0, 0) === -Infinity, active);
+        const tr = g.transit = { sender: sender.i, holder: red.i, intended: red.i, directTarget: red.i,
+            cardId: 6, delivery: '直達', dir: 1, knownTo: [sender.i], faceUp: true, forced: true, visited: new Set() };
+        beginEffect(g, g.contestIntel(tr));
+        assert.equal(g.prompt.seat, soy.i);
+        assert.equal(g.bot().key, active ? 'intercept/26' : 'pass');
+    }
+});
+
+test('v141 打醬油 re-evaluates a possible collector after a private probe without reading other hands or roles', () => {
+    const g = independentTable(), [red, collector, , , soy] = g.players;
+    const role = red.role;
+    collector.intel = [1, 2];
+    for (const p of g.alivePlayers()) {
+        if (p === soy) continue;
+        g.publicClues[p.i].confirmed = null;
+        for (const field of ['role', 'camp', 'probeResults'])
+            Object.defineProperty(p, field, { get() { assert.fail('read hidden ' + field); } });
+        p.hand = new Proxy([13], { get(cards, key) {
+            assert.equal(key, 'length');
+            return cards.length;
+        } });
+    }
+    assert.equal(g.independentLead(soy, role), 0, 'a possible collector alone leaves the position close');
+    soy.probeResults.set(collector.i, { role });
+    assert.ok(g.independentLead(soy, role) > 0);
+    assert.ok(g.probeTargetScore(soy, collector, D.probeKinds.redDraw) < 0);
+    assert.equal(g.publicClues[collector.i].confirmed, null);
 });
