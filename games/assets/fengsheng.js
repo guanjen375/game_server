@@ -74,7 +74,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 142;
+    const currentRulesVersion = 143;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -5146,6 +5146,14 @@
             return this.rulesVersion >= 131 ? this.teamRedirectValue(actor, tr, actionLabel, planned, value) : planned;
         }
 
+        // A blind acceptance is voluntary too. An intercept commits its owner,
+        // but a swap at this seat needs a fresh acceptance from the reader.
+        voluntaryClaim(tr) {
+            if (tr.informedClaim === tr.holder) return true;
+            if (tr.previousColor != null) return false;
+            return tr.intercepted || (!tr.forced && tr.holder !== tr.sender && !this.lockedSeats.has(tr.holder));
+        }
+
         // Compare a pending claim with the actual destination after a move. A
         // lure on a direct goes back to the sender, never to the player we choose.
         teamRedirectValue(p, tr, action, planned, alone) {
@@ -5174,6 +5182,13 @@
             if (intercept && this.hasWinningPlacement(p) && !(known && win && !open) &&
                 (!block || this.rivalFinishChance(p, holder, known) < 0.5)) return -Infinity;
             if (friendly && close && (ourCard || (!known && !rescue))) return -Infinity;
+            if (this.rulesVersion >= 143 && friendly && this.voluntaryClaim(tr)) {
+                // Respect the claim even with spare cards or a draw trigger.
+                // A guessed color alone cannot justify a rescue or a winning catch.
+                const save = known === '黑' && rescue;
+                const swapWin = finishSwap && !close && (intercept || next === sender || this.lockedSeats.has(next.i));
+                if (!save && !swapWin && !this.decisiveRedirect(p, tr, holder, next, known)) return -Infinity;
+            }
             if (friendly && ourCard && !rescue && !win && !finishSwap &&
                 this.winningProgress(holder, p.role) >= this.winningProgress(next, p.role)) return -Infinity;
 
@@ -6873,6 +6888,16 @@
                 !p.hand.some(other => other !== id && this.cards[other].name === name);
         }
 
+        decisiveRedirect(p, tr, holder, dest, color) {
+            if (!color || p.role === soyRole || this.oneFromWin(holder, p.role, color)) return false;
+            if (this.credibleWinningAlly(p, dest) && (this.oneFromWin(dest, p.role, color) ||
+                (color === '黑' && this.answersBlack(dest, this.players[tr.sender]) &&
+                    this.heroicFinishChance(p, dest, p.role) > 0.5))) return true;
+            // Regrouping a known color can decide the individual maximum.
+            return this.endgameWeight(p) && this.roundScoreChange(p, dest, color) -
+                this.roundScoreChange(p, holder, color) > roundContestThreshold;
+        }
+
         // An intercept commits its owner. Don't reopen a teammate's claim for a
         // speculative personal third. A swap at this seat invalidates that claim.
         alliedInterceptCost(p, tr, action, impact, color) {
@@ -6880,16 +6905,7 @@
             const holder = this.players[tr.holder];
             const ally = this.allyProb(p, holder);
             if (!ally || this.rivalFinishChance(p, holder, color) > ally) return 0;
-            if (color && p.role !== soyRole && !this.oneFromWin(holder, p.role, color)) {
-                const dest = this.interferenceRecipient(p, tr, action);
-                if (this.credibleWinningAlly(p, dest) && (this.oneFromWin(dest, p.role, color) ||
-                    (color === '黑' && this.answersBlack(dest, this.players[tr.sender]) &&
-                        this.heroicFinishChance(p, dest, p.role) > 0.5))) return 0;
-                // A teammate may have intercepted before the color was revealed.
-                // Regrouping the same intel can decide the individual maximum.
-                if (this.endgameWeight(p) && this.roundScoreChange(p, dest, color) -
-                    this.roundScoreChange(p, holder, color) > roundContestThreshold) return 0;
-            }
+            if (this.decisiveRedirect(p, tr, holder, this.interferenceRecipient(p, tr, action), color)) return 0;
             return Math.min(1, 2 * ally) * (Math.max(0, impact) + campProgressValue(true, 2));
         }
 

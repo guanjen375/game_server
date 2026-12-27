@@ -12717,9 +12717,98 @@ test('v79 leaves an ally’s blind intercept alone even at match point, without 
     }
 });
 
-test('v79 can take over a teammate’s intercept for a visible win or a lethal black', () => {
+function beretClaim(version, id, hand, allyIntel = [], actorIntel = [], manual = false) {
+    const g = supportTable(version, '貝雷帽', '大美女', '情報處長', '老金', '譯電員', '刀鋒', '職業殺手', '小馬哥');
+    const [ally, actor, , , , , , sender] = g.players;
+    g.turn = sender.i;
+    g.roundNo = 2;
+    ally.intel = allyIntel;
+    actor.intel = actorIntel;
+    actor.ai = !manual;
+    actor.hand = hand;
+    sender.hand = [id];
+    beginEffect(g, g.transmitIntel(sender, id));
+    choose(g, ally, 'accept');
+    assert.equal(g.prompt.seat, actor.i);
+    return g;
+}
+
+test('v143 respects 貝雷帽 accepting a safe black text and keeps both redirects legal for players', () => {
+    for (const version of [142, 143]) {
+        const g = beretClaim(version, 16, [17, 13, 28, 29], [1, 2], [4]);
+        const [ally, actor] = g.players;
+        const legal = g.prompt.options.map(o => o.key);
+        assert.ok(legal.includes('lure/17/0') && legal.includes('intercept/28'));
+        assert.equal(g.bot().key, version === 142 ? 'lure/17/0' : 'pass');
+        if (version === 143) {
+            choose(g, actor, 'pass');
+            assert.deepEqual(ally.intel, [1, 2, 16]);
+            assert.deepEqual(actor.hand, [17, 13, 28, 29]);
+        }
+    }
+    const manual = beretClaim(143, 16, [17, 28], [], [], true);
+    const keys = manual.view(1).options.map(o => o.key);
+    assert.ok(keys.includes('lure/17/0') && keys.includes('intercept/28'));
+    choose(manual, manual.players[1], 'intercept/28');
+    assert.ok(manual.players[1].intel.includes(16));
+});
+
+test('v143 leaves a claimed direct alone even with spare cards and a possible third blue', () => {
+    for (const version of [142, 143]) for (const id of [0, 3, 6]) {
+        const g = supportTable(version, '老金', '六姐', '大美女', '譯電員', '貝雷帽', '情報處長', '老槍', '刀鋒');
+        const [sender, , actor, reader] = g.players;
+        g.turn = sender.i;
+        g.roundNo = 2;
+        sender.hand = [id];
+        actor.hand = [28, 29, 12, 13, 18, 19, 20, 21, 22];
+        actor.intel = [4, 5];
+        beginEffect(g, g.transmitIntel(sender, id, reader.i));
+        choose(g, reader, 'accept');
+        assert.equal(g.transit.informedClaim, reader.i);
+        assert.equal(g.transitColor(g.transit, actor.i), null);
+        assert.equal(g.bot().key, version === 142 ? 'intercept/28' : 'pass');
+        const claimed = contestedReceipt(version, id, { claim: true, ready: true });
+        assert.equal(claimed.bot().key, version === 142 ? 'intercept/28' : 'pass');
+    }
+});
+
+test('v143 respects blind acceptance but still helps when the same recipient is locked', () => {
+    for (const version of [142, 143]) for (const locked of [false, true]) {
+        const g = supportTable(version, '大美女', '刀鋒', '黑玫瑰', '六姐', '小馬哥', '情報處長', '老金', '致命香水');
+        const [ally, actor, , , , sender] = g.players;
+        for (const i of [2, 3, 4, 5, 7]) g.publicClues[i].confirmed = null;
+        g.turn = sender.i;
+        ally.intel = [1, 7, 8];
+        actor.intel = [9];
+        actor.hand = [29, 28, 12];
+        sender.hand = [0, 3, 4];
+        if (locked) g.lockedSeats.add(ally.i);
+        beginEffect(g, g.transmitIntel(sender, 0, ally.i));
+        if (!locked) choose(g, ally, 'accept');
+        assert.equal(g.transit.informedClaim, undefined);
+        assert.equal(g.bot().key, locked ? 'intercept/29' : version === 142 ? 'lure/12/0' : 'pass');
+    }
+});
+
+test('v143 can protect a claimant from 擊殺 and avoids competing with a winning ally', () => {
+    assert.equal(beretClaim(143, 16, [17, 28], [7]).bot().key, 'lure/17/0');
+    assert.equal(beretClaim(143, 12, [17, 28], [0, 1], [2, 46]).bot().key, 'pass');
+    assert.equal(beretClaim(143, 12, [28], [], [2, 46]).bot().key, 'intercept/28');
+});
+
+test('v143 can win with an intercept and a winning swap already in hand', () => {
+    const g = beretClaim(143, 14, [28, 46], [], [1, 2]);
+    const actor = g.players[1];
+    assert.equal(g.bot().key, 'intercept/28');
+    choose(g, actor, g.bot().key);
+    assert.equal(g.bot().key, 'swap/46');
+    choose(g, actor, g.bot().key);
+    assert.equal(g.winner, actor.role);
+});
+
+for (const version of [79, 143]) test('v' + version + ' can take over a teammate’s intercept for a visible win or a lethal black', () => {
     for (const id of [12, 16]) {
-        const g = contestedReceipt(79, id, { claim: true, ready: id === 12, danger: id === 16 });
+        const g = contestedReceipt(version, id, { claim: true, ready: id === 12, danger: id === 16 });
         const [ally, actor] = g.players;
         assert.equal(g.bot().key, 'intercept/28');
         choose(g, actor, g.bot().key);
@@ -12729,8 +12818,8 @@ test('v79 can take over a teammate’s intercept for a visible win or a lethal b
     }
 });
 
-test('v79 can lure an intercepted 亮劍 back to a winning sender', () => {
-    const g = supportTable(79, '老鬼', '大美女', '情報處長', '老槍', '譯電員', '刀鋒', '禮服蒙面人', '老金');
+for (const version of [79, 143]) test('v' + version + ' can lure an intercepted 亮劍 back to a winning sender', () => {
+    const g = supportTable(version, '老鬼', '大美女', '情報處長', '老槍', '譯電員', '刀鋒', '禮服蒙面人', '老金');
     const [ally, actor, , target, , sender] = g.players;
     g.turn = sender.i;
     sender.intel = [0, 1];
@@ -20174,8 +20263,8 @@ test('v121 uses swaps, intercepts and lures for a score swing and leaves an alre
 });
 
 test('v121 can concentrate a known color after an allied intercept only if that changes the comparison', () => {
-    for (const v of [120, 121]) {
-        const g = endgameTable(v), [p, , b, other] = g.players;
+    for (const v of [120, 121, 143]) {
+        const g = endgameTable(v, '情報處長', v === 143 ? 9 : 6), [p, , b, other] = g.players;
         p.intel = [0];
         b.intel = [3];
         other.intel = [4, 12, 13];
@@ -20183,7 +20272,7 @@ test('v121 can concentrate a known color after an allied intercept only if that 
         endgameDirect(g, 3, 1, 1);
         g.transit.intercepted = true;
         g.transit.interferenceSeats = [1];
-        assert.equal(responsePick(g, p), v === 121 ? 'intercept/26' : 'pass');
+        assert.equal(responsePick(g, p), v >= 121 ? 'intercept/26' : 'pass');
     }
 });
 
