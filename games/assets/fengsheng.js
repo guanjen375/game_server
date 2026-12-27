@@ -74,7 +74,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 141;
+    const currentRulesVersion = 142;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -8228,19 +8228,27 @@
             return left === Infinity || p.originalHero === '千面人' ? 0 : value * 2 / (1 + left) * (1 - this.endgameWeight(p));
         }
 
+        killFollowUpScore(actor, recipient) {
+            if (actor === recipient) return -1;
+            if (this.rulesVersion >= 119 && actor.ai && actor.role !== soyRole) {
+                const odds = this.roleProbs(actor)[recipient.i];
+                const opponent = this.blackOpponentChance(actor.role, odds) + odds[soyRole];
+                if (opponent < 0.8 - 1e-12) return -1;
+                // This free follow-up cannot trigger another receipt skill. Use
+                // the same opponent estimate for the choice as for the gate.
+                // 偽造師 scores black as true intel, so keep its special valuation.
+                if (this.rulesVersion >= 142 && recipient.hero !== '偽造師') return opponent;
+            }
+            return this.blackReceiptValue(actor, recipient, actor, undefined, false, { sniperOnly: true });
+        }
+
         *offerKill(recipient) {
             for (const actor of this.orderFrom(recipient.i)) {
                 if (this.winner || !recipient.alive) return;
                 if (!this.hasSkill(actor, '擊殺') || !this.canTargetWithSkill(actor, recipient, '擊殺')) continue;
                 const id = D.killMarkers[recipient.i].find(card => !recipient.intel.includes(card));
                 if (id == null) return;
-                // Enemy and independent together must reach 80%. Allow for
-                // rounding when summing the weights of possible lineups.
-                const odds = this.rulesVersion >= 119 && actor.ai && actor.role !== soyRole ?
-                    this.roleProbs(actor)[recipient.i] : null;
-                const uncertain = odds && this.blackOpponentChance(actor.role, odds) + odds[soyRole] < 0.8 - 1e-12;
-                const score = actor === recipient || uncertain ? -1 :
-                    this.blackReceiptValue(actor, recipient, actor, undefined, false, { sniperOnly: true });
+                const score = this.killFollowUpScore(actor, recipient);
                 const who = actor === recipient ? '你' : recipient.hero;
                 const usesLeft = this.skillUsesLeft(actor, '擊殺');
                 const key = yield* this.ask(actor, '【擊殺】' + who + '剛收到黑情報。要再追加一張普通黑情報嗎？' +

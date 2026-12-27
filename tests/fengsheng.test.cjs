@@ -19868,6 +19868,53 @@ test('v119 faction BOTs require 80% enemy plus independent for both the second a
     }
 });
 
+test('v142 red and blue 職業殺手 count a likely 打醬油 as an opponent for either follow-up', () => {
+    for (const red of [true, false]) for (const lethal of [false, true]) {
+        for (const [ally, enemy, use] of [[0, 0, true], [0.1, 0.05, true], [0.2, 0, true],
+            [0.2001, 0, false], [0.2, 0.55, true], [0, 1, true], [1, 0, false]]) {
+            const pair = red ? ['職業殺手', '六姐'] : ['六姐', '職業殺手'];
+            const g = balanceTable(142, '老鬼', ...pair, '老槍');
+            const killer = g.players[red ? 1 : 2], target = g.players[3];
+            uncertainSeat(g, killer, target, red ? ally : enemy, red ? enemy : ally);
+            if (lethal) target.intel = [7];
+            beginEffect(g, g.receiveIntel(target, 6));
+            assert.equal(g.prompt.seat, killer.i);
+            assert.equal(g.bot().key, use ? 'skill/擊殺' : 'pass', JSON.stringify({ red, lethal, ally, enemy }));
+        }
+    }
+});
+
+test('v142 擊殺 follows 真偽莫辨 against a confirmed independent, with no extra draw or chained kill', () => {
+    for (const version of [141, 142]) for (const lethal of [false, true]) {
+        const g = supportTable(version, '老鬼', '職業殺手', '六姐', '刀鋒', '譯電員', '大美女', '老金', '老槍');
+        const killer = g.players[1], target = g.players[4];
+        if (lethal) target.intel = [7];
+        dealZhenwei(g, [0, 1, 2, 3, 6, 4, 5, 12]);
+        assert.equal(g.prompt.seat, killer.i);
+        assert.equal(g.prompt.options[0].placeAt, target.i);
+        assert.equal(g.bot().key, version === 141 ? 'pass' : 'skill/擊殺');
+        choose(g, killer, g.bot().key);
+        assert.equal(g.intelCount(target, '黑'), 1 + Number(lethal) + Number(version === 142));
+        assert.equal(target.alive, !(version === 142 && lethal));
+        assert.equal(g.prompt, null);
+        assert.equal(g.events.filter(e => e.skill === '擊殺').length, Number(version === 142));
+        assert.deepEqual(killer.hand, []);
+        assert.equal(g.winner, null);
+    }
+});
+
+test('v142 職業殺手 does not give a rival 偽造師 a winning black or mistake a teammate for an independent', () => {
+    const g = supportTable(142, '老鬼', '職業殺手', '偽造師', '老金', '六姐', '刀鋒', '大美女', '老槍');
+    const [ally, killer, forger] = g.players;
+    for (const [target, id] of [[ally, 6], [killer, 7], [forger, 8]]) {
+        if (target === forger) target.intel = [16];
+        beginEffect(g, g.receiveIntel(target, id));
+        assert.equal(g.prompt.seat, killer.i);
+        assert.equal(g.bot().key, 'pass');
+        choose(g, killer, 'pass');
+    }
+});
+
 test('v119 skips five blind BOT placements after 真偽莫辨, v118 retains its choices', () => {
     for (const version of [118, 119]) {
         const g = supportTable(version, '老鬼', '職業殺手', '六姐', '刀鋒', '譯電員', '大美女', '致命香水', '老槍');
@@ -19883,13 +19930,13 @@ test('v119 skips five blind BOT placements after 真偽莫辨, v118 retains its 
     }
 });
 
-test('v119 keeps manual 擊殺 legal and still restricts an independent killer to confirmed independents', () => {
-    const g = balanceTable(119, '職業殺手', '老槍');
+for (const version of [119, 142]) test('v' + version + ' keeps manual 擊殺 legal and still restricts an independent killer to confirmed independents', () => {
+    const g = balanceTable(version, '職業殺手', '老槍');
     const [human, ally] = g.players;
     beginEffect(g, g.receiveIntel(ally, 6));
     choose(g, human, 'skill/擊殺');
     assert.equal(g.intelCount(ally, '黑'), 2);
-    const h = balanceTable(119, '老槍', '六姐', '刀鋒', '老金', '職業殺手', '情報處長', '譯電員', '貝雷帽');
+    const h = balanceTable(version, '老槍', '六姐', '刀鋒', '老金', '職業殺手', '情報處長', '譯電員', '貝雷帽');
     beginEffect(h, h.receiveIntel(h.players[2], 6));
     assert.equal(h.prompt, null);
     beginEffect(h, h.receiveIntel(h.players[7], 7));
