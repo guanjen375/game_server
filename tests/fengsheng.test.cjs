@@ -17235,6 +17235,197 @@ test('鬼手 BOT can finish on self in v116, v125 and v135, only through an ally
     }
 });
 
+function placementTeam(version = 144) {
+    const g = supportTable(version, '老鬼', '六姐', '老金', '大美女', '老槍', '刀鋒', '閃靈', '貝雷帽');
+    const [ghost, six, rival, , fallen, , flash] = g.players;
+    ghost.ai = true;
+    g.firstSeat = 0;
+    g.roundNo = 3;
+    g.turnNo = 17;
+    ghost.hand = [0, 6];
+    six.intel = [2];
+    six.hand = [1, 16, 17];
+    rival.intel = [7, 8];
+    fallen.alive = false;
+    flash.sniperUsesLeft = 0;
+    return g;
+}
+
+test('v144 鬼手 can set up 搜取 on 六姐 or a third teammate instead of taking a routine kill', () => {
+    for (const version of [143, 144]) for (const seat of [1, 5]) {
+        const g = placementTeam(version);
+        const [ghost, six, rival] = g.players, collector = g.players[seat];
+        six.intel = [];
+        collector.intel = [2];
+        g.prompt = { seat: ghost.i, options: g.buildPlayOptions(ghost) };
+        assert.equal(g.bot().key, 'skill/鬼手');
+        beginEffect(g, g.playGhostHand(ghost));
+        assert.equal(g.bot().key, String(version === 143 ? rival.i : seat));
+        if (version === 143) continue;
+        choose(g, ghost, g.bot().key);
+        assert.equal(g.bot().key, '0');
+        choose(g, ghost, g.bot().key);
+        assert.equal(g.winner, null);
+        assert.equal(g.placementProgress(six, six, six.role), 2);
+        g.turn = six.i;
+        g.phase = '佈局';
+        g.prompt = { seat: six.i, options: g.buildPlayOptions(six) };
+        assert.equal(g.bot().key, 'skill/搜取');
+        beginEffect(g, g.playGhostHand(six));
+        assert.equal(g.bot().key, String(seat));
+        choose(g, six, g.bot().key);
+        choose(g, six, g.bot().key);
+        assert.equal(g.winner, ghost.role);
+        assert.equal(g.intelCount(collector, '紅'), 3);
+    }
+});
+
+test('v144 a second placement needs a live, eligible partner, a first true intel and a turn left', () => {
+    for (const reason of ['no death', 'spent', 'dead', 'no red', 'last turn', 'enemy sniper']) {
+        const g = placementTeam();
+        const [ghost, six, rival, , fallen, , flash] = g.players;
+        if (reason === 'no death') fallen.alive = true;
+        if (reason === 'spent') six.usedOnce.搜取 = true;
+        if (reason === 'dead') six.alive = false;
+        if (reason === 'no red') six.intel = [4, 24];
+        if (reason === 'last turn') { g.firstSeat = 1; g.roundNo = g.roundLimit; }
+        if (reason === 'enemy sniper') flash.sniperUsesLeft = 2;
+        assert.equal(g.placementSetupChance(ghost, six, { spending: true }), 0, reason);
+        if (reason === 'last turn' || reason === 'enemy sniper') continue;
+        beginEffect(g, g.playGhostHand(ghost));
+        assert.equal(g.bot().key, String(rival.i), reason);
+    }
+});
+
+test('v144 the partner estimates a hand by size, while 六姐 keeps and uses only a real winning card', () => {
+    const g = placementTeam(), [ghost, six] = g.players;
+    const estimate = () => g.ghostCardValue(ghost, six, 0);
+    const initial = estimate();
+    six.hand = [3, 4, 5];
+    assert.equal(estimate(), initial);
+    six.hand.push(14, 15);
+    assert.ok(estimate() > initial);
+    six.intel.push(12);
+    assert.equal(g.hasWinningPlacement(six), false);
+    six.hand.push(26);
+    assert.equal(g.hasWinningPlacement(six), true);
+    assert.equal(g.lastPlacementCard(six, 26), true);
+    six.hand.push(46);
+    assert.equal(g.lastPlacementCard(six, 26), false);
+    six.usedOnce.搜取 = true;
+    assert.equal(g.hasWinningPlacement(six), false);
+    ghost.intel = [18, 19];
+    six.intel = [];
+    assert.equal(g.lastPlacementCard(ghost, 0), false, '鬼手 cannot finish on self');
+});
+
+test('v144 a placement plan follows the acting seat’s evidence about 六姐, never her hidden role', () => {
+    const g = placementTeam(), [ghost, six, , other] = g.players;
+    g.publicClues[six.i].confirmed = g.publicClues[other.i].confirmed = null;
+    const score = () => g.ghostCardValue(ghost, six, 0);
+    const uncertain = score();
+    [six.role, other.role] = [other.role, six.role];
+    g._inferCacheKey = '';
+    assert.equal(score(), uncertain);
+    [six.role, other.role] = [other.role, six.role];
+    g.rememberProbeClue(ghost, six, ghost.role);
+    assert.ok(score() > uncertain);
+});
+
+test('v144 鬼手 checks which side can finish with 搜取 after the first death', () => {
+    const score = (allied, spent) => {
+        const g = placementTeam(), [ghost, six, rival, other, fallen] = g.players;
+        fallen.alive = true;
+        ghost.hand = [6];
+        if (!allied) {
+            [six.role, other.role] = [other.role, six.role];
+            for (const p of [six, other]) {
+                p.camp = D.camps[p.role];
+                g.publicClues[p.i].confirmed = p.role;
+            }
+        }
+        six.intel = allied ? [12, 13] : [3, 4];
+        six.usedOnce.搜取 = spent;
+        assert.equal(g.placementSkill(six), null, 'nobody has died yet');
+        return g.ghostCardValue(ghost, rival, 6);
+    };
+    assert.ok(score(true, false) > score(true, true));
+    assert.ok(score(false, true) > 0);
+    assert.ok(score(false, false) < 0);
+});
+
+test('v144 an immediate win or saving the collector can justify spending the only red 鬼手 card', () => {
+    const g = placementTeam(), [ghost, six, rival] = g.players;
+    ghost.hand = [26];
+    ghost.intel = [12, 13];
+    six.intel = [1, 2];
+    rival.intel = [];
+    assert.equal(g.lastPlacementCard(ghost, 26), true);
+    endgameDirect(g, rival.i, six.i, 6);
+    assert.equal(responsePick(g, ghost), 'pass');
+    six.intel.push(7, 8);
+    assert.equal(responsePick(g, ghost), 'intercept/26');
+    endgameDirect(g, rival.i, 3, 0);
+    assert.equal(responsePick(g, ghost), 'intercept/26');
+});
+
+test('v144 an allied 閃靈 covers the earlier enemy 鬼手, and losing her exposes the team', () => {
+    const g = supportTable(144, '老槍', '閃靈', '老鬼', '老金', '大美女', '六姐', '譯電員', '貝雷帽');
+    const [gun, flash, ghost, rival, fallen, six] = g.players;
+    fallen.alive = false;
+    ghost.hand = [10, 18, 19];
+    rival.intel = [3, 4];
+    six.intel = [2];
+    six.hand = [0, 5, 6];
+    gun.hand = [1, 9];
+    const forecast = () => [g.deliverySetupValue(gun, six, '紅', gun), g.playerWinDanger(gun, ghost),
+        g.lineupLoss(gun, flash, gun.role), g.handTheftTargetValue(gun, ghost)];
+    const covered = forecast();
+    flash.sniperUsesLeft = 1;
+    const last = forecast();
+    flash.sniperUsesLeft = 0;
+    const exposed = forecast();
+    for (const i of [0, 2]) assert.ok(covered[i] > last[i] && last[i] > exposed[i]);
+    for (const i of [1, 3]) assert.ok(covered[i] < last[i] && last[i] < exposed[i]);
+    ghost.usedOnce.鬼手 = true;
+    assert.equal(forecast()[0], covered[0]);
+    ghost.usedOnce.鬼手 = false;
+    rival.intel = [];
+    ghost.intel = [3, 4];
+    assert.equal(forecast()[0], covered[0], 'the enemy cannot use 鬼手 on himself');
+    ghost.intel = [];
+    six.intel.push(7, 8);
+    const blackThreat = g.playerWinDanger(gun, ghost);
+    flash.sniperUsesLeft = 2;
+    assert.ok(g.playerWinDanger(gun, ghost) < blackThreat, '狙擊 can also save a teammate from a lethal 鬼手');
+});
+
+test('v144 the last opposing 狙擊 can be traded for a second finish but two shots stop both', () => {
+    const g = placementTeam(), [ghost, six, , , , , flash] = g.players;
+    six.intel.push(12);
+    ghost.hand = [0];
+    const pick = () => {
+        g.prompt = { seat: ghost.i, options: g.buildPlayOptions(ghost) };
+        return g.bot().key;
+    };
+    flash.sniperUsesLeft = 2;
+    assert.notEqual(pick(), 'skill/鬼手');
+    flash.sniperUsesLeft = 1;
+    six.usedOnce.搜取 = true;
+    assert.notEqual(pick(), 'skill/鬼手');
+    six.usedOnce.搜取 = false;
+    assert.equal(pick(), 'skill/鬼手');
+    beginEffect(g, g.playGhostHand(ghost));
+    while (g.prompt) choose(g, g.players[g.prompt.seat], g.bot().key);
+    assert.equal(flash.sniperUsesLeft, 0);
+    assert.equal(g.intelCount(six, '紅'), 2);
+    g.turn = six.i;
+    g.phase = '佈局';
+    beginEffect(g, g.playGhostHand(six));
+    while (g.prompt) choose(g, g.players[g.prompt.seat], g.bot().key);
+    assert.equal(g.winner, ghost.role);
+});
+
 test('v117 allies build a second intel for another collector and still send a winning third to 老鬼', () => {
     for (const count of [1, 2]) {
         const g = supportTable(117, '六姐', '老鬼', '譯電員', '老金', '貝雷帽', '情報處長', '大美女', '老槍');

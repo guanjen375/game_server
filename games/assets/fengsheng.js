@@ -74,7 +74,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 143;
+    const currentRulesVersion = 144;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -1354,6 +1354,10 @@
             if (pr.打醬油 > 0) {
                 danger += pr.打醬油 * this.bystanderDangerScore(q);
             }
+            if (this.rulesVersion >= 144 && this.finishingPlacement(this.players[q.i])) {
+                const rival = campRoles.find(role => role !== viewer.role);
+                danger = Math.max(danger, 16 * this.placementThreat(viewer, this.players[q.i], rival));
+            }
             return danger;
         }
 
@@ -1913,6 +1917,20 @@
             if (left <= 0) return skillValue; // The existing elimination score already prices the whole game.
             const { probs, weighted } = this.inferRoles(viewer);
             if (!probs[target.i][role]) return skillValue;
+            if (this.rulesVersion >= 144) {
+                const seat = this.players[target.i];
+                if (this.hasSkill(seat, '狙擊') && seat.sniperUsesLeft) {
+                    // Losing the sniper removes every remaining response. Count
+                    // the opposing finish that her death would leave uncovered.
+                    const rival = campRoles.find(r => r !== role);
+                    const exposed = Math.max(0, ...this.players.map(p =>
+                        this.placementChance(viewer, p, rival, { casualty: seat })));
+                    skillValue = Math.max(skillValue, campProgressValue(true, 2) * seat.sniperUsesLeft +
+                        exposed * this.blackIntelHarm(2, 2));
+                } else if (this.finishingPlacement(seat)) {
+                    skillValue = Math.max(skillValue, this.placementChance(viewer, seat, role) * this.blackIntelHarm(2, 2));
+                }
+            }
             const support = this.players.map(p => {
                 if (!p.alive || p.i === target.i || !probs[p.i][role]) return 0;
                 const exposed = p.hero !== '偽造師' && this.intelCount(p, '黑') >= 2;
@@ -2140,7 +2158,9 @@
                 // An interceptor can endanger our win without collecting their own color.
                 if (!pursuing && hostile <= 2 * odds[actor.role] &&
                     (this.rulesVersion < 93 || !this.interceptorEliminationValue(actor, q, odds))) score = 0;
-                else if (this.rulesVersion >= 90 && !kill && actor.hero === '小馬哥' && hostile > 0.5 &&
+                else if (this.rulesVersion >= 144 && !kill && hostile > 0.5 && this.finishingPlacement(q)) {
+                    score += this.placementThreat(actor, this.players[q.i], rival) * campProgressValue(true, 2);
+                } else if (this.rulesVersion >= 90 && !kill && actor.hero === '小馬哥' && hostile > 0.5 &&
                     this.finishingPlacement(q)) {
                     // Each black is one of three needed to deny a likely rival a direct placement.
                     score += hostile * campProgressValue(true, this.placementProgress(actor, q, rival)) / 3;
@@ -2761,7 +2781,7 @@
             return (givenRole ? 1 : ally) * confidence * (remaining === 2 ? 9 : 6.75);
         }
 
-        // Only a transmission can set up a later 鬼手. A placement spends the skill itself.
+        // A transmission can prepare a collector without spending a placement.
         deliverySetupValue(viewer, target, color, sender, givenRole) {
             const blade = this.bladeSetupValue(viewer, target, color, givenRole);
             const role = viewer.role;
@@ -2769,6 +2789,10 @@
                 (givenRole && givenRole !== role) || !this.advancesFaction(target, role, color)) return blade;
             const count = this.winningProgress(target, role);
             if (count >= this.victoryThreshold(target) - 1) return blade;
+            if (this.rulesVersion >= 144) {
+                const chance = this.placementSetupChance(viewer, target);
+                return Math.max(blade, campProgressValue(true, 2) * chance);
+            }
             let support = 0;
             for (const ghost of this.players) {
                 if (ghost.i === target.i || !this.hasSkill(ghost, '鬼手') || ghost.usedOnce.鬼手 || !this.finishingPlacement(ghost)) continue;
@@ -5723,9 +5747,10 @@
         }
 
         placementProgress(viewer, actor, role) {
-            if (this.canPlaceOnSelf(this.placementSkill(actor))) return this.winningProgress(actor, role);
+            const self = this.canPlaceOnSelf(this.placementSkill(actor));
+            if (self && this.rulesVersion < 144) return this.winningProgress(actor, role);
             const odds = this.roleProbs(viewer);
-            return Math.max(0, ...this.players.filter(p => p.alive && p.i !== actor.i && odds[p.i][role] >= 0.65)
+            return Math.max(0, ...this.players.filter(p => p.alive && (p.i === actor.i ? self : odds[p.i][role] >= 0.65))
                 .map(p => this.winningProgress(p, role)));
         }
 
@@ -5753,7 +5778,104 @@
             return skill === '鬼手' && this.skillNumbers?.鬼手.third === false ? null : skill;
         }
 
+        // Count live turns to the next layout, crossing the original first
+        // seat even if it is vacant. A receipt after layout must wait a lap.
+        placementDelay(p, afterLayout = false) {
+            if (!p.alive) return Infinity;
+            if (!afterLayout && p.i === this.turn && !this.transit && (this.phase === '佈局' || this.phase === '摸牌')) return 0;
+            const first = this.firstSeat ?? this.opening?.firstSeat ?? 0;
+            let wait = 0;
+            for (let step = 1; step <= this.players.length; step++) {
+                const i = (this.turn + step) % this.players.length;
+                if (i === first && this.roundNo >= this.roundLimit) break;
+                if (this.players[i].alive) wait++;
+                if (i === p.i) return wait;
+            }
+            return Infinity;
+        }
+
+        // The same one-use skill can complete a set or place a lethal black.
+        // Only losing the last survivor is as urgent as an opposing third.
+        placementThreat(viewer, source, role) {
+            const win = this.placementChance(viewer, source, role);
+            const loss = this.campSurvivors(viewer.role) === 1 ? 1 : 0.5;
+            if (win >= loss || !this.players.some(q => this.lethalRoundBlack(q))) return win;
+            return Math.max(win, loss * this.placementChance(viewer, source, role, { lethal: true }));
+        }
+
+        // A future collector may be one card short of a pair until this
+        // play resolves. Only active skills and public hand sizes are known.
+        placementChance(viewer, source, role, { setup, casualty, afterShot = false, lethal = false, before = Infinity } = {}) {
+            let skill = this.finishingPlacement(source);
+            if (!skill && casualty && this.hasSkill(source, '搜取') && !source.usedOnce.搜取) skill = '搜取';
+            if (!skill || role === soyRole || source === casualty) return 0;
+            const wait = this.placementDelay(source, !!setup);
+            if (wait >= before) return 0;
+            const odds = this.roleProbs(viewer);
+            const trusted = q => role === viewer.role ? this.credibleWinningAlly(viewer, q) : odds[q.i][role] >= 0.5;
+            if (!trusted(source)) return 0;
+            const rival = campRoles.find(r => r !== role);
+            const targetRole = lethal ? rival : role;
+            const targets = (setup ? [setup] : this.players).filter(q => {
+                if (!q.alive || q === casualty || (q.i === source.i && !this.canPlaceOnSelf(skill))) return false;
+                if (!lethal) return trusted(q) &&
+                    this.winningProgress(q, role) === this.victoryThreshold(q) - (setup && !afterShot ? 2 : 1);
+                if (q.hero === '偽造師' || !this.lethalRoundBlack(q) || odds[q.i][targetRole] < 0.5) return false;
+                const burns = this.turnBurnSkill(q) && (this.burnableIntel(q, '黑').length || q.roseBurnPending);
+                return !burns || this.placementDelay(q, true) >= wait;
+            });
+            if (!targets.length) return 0;
+            const size = source.hand.length;
+            const draws = wait ? Math.min(this.handSpace(source), this.publicDrawCount(source, size)) : 0;
+            const own = viewer.i === source.i && viewer.hand;
+            // When comparing sends, the matching card may be the one about
+            // to leave this hand. Do not also count it as a future placement.
+            const sending = !!setup && source.i === this.turn && !this.transit;
+            const color = lethal ? '黑' : campColors[role];
+            const held = own && own.filter(id => this.cards[id].color === color).length > Number(sending);
+            const unseen = draws + (own ? 0 : Math.max(0, size - Number(sending)));
+            const rate = lethal ? this.blackRate : (1 - this.blackRate) / 2;
+            const supply = held ? 1 : 1 - (1 - rate) ** unseen;
+            if (!supply) return 0;
+            const defenders = this.players.filter(p => p !== casualty && this.hasSkill(p, '狙擊') &&
+                p.sniperUsesLeft && this.answersReceipt(p, targets[0]));
+            let chance = 0;
+            for (const { roles, weight } of this.inferRoles(viewer).weighted) {
+                if (roles[source.i] !== role || !targets.some(q => roles[q.i] === targetRole)) continue;
+                // A last shot may have to be spent before the placement.
+                let shots = 0;
+                for (const p of defenders) if (roles[p.i] === rival) shots += p.sniperUsesLeft;
+                if (afterShot && shots) shots--;
+                chance += weight * (shots >= 2 ? 0 : shots ? 0.2 : 1);
+            }
+            return chance * supply / (1 + Math.max(0, wait - 1) / this.players.length);
+        }
+
+        // Only the best follow-up counts. Two abilities racing for the same
+        // third cannot both win, and the one just spent cannot be used again.
+        placementSetupChance(viewer, target, { spending = false, afterShot = false } = {}) {
+            const role = viewer.role;
+            if (role === soyRole || this.winningProgress(target, role) !== this.victoryThreshold(target) - (afterShot ? 1 : 2)) return 0;
+            const rival = campRoles.find(r => r !== role);
+            let best = 0;
+            for (const source of this.players) {
+                if ((spending || afterShot) && source.i === viewer.i) continue;
+                const chance = this.placementChance(viewer, source, role, { setup: target, afterShot });
+                if (chance <= best) continue;
+                const before = this.placementDelay(source, true);
+                const danger = Math.max(0, ...this.players.map(p => this.placementChance(viewer, p, rival, { before })));
+                best = Math.max(best, chance * (1 - danger));
+            }
+            return best;
+        }
+
         readyToPlace(p) {
+            if (this.rulesVersion >= 144) {
+                // These callers are deciding whether to pass a receipt in
+                // order to win on self next turn. 鬼手 can only help others.
+                return !!p.hand && p.role !== soyRole && this.finishingPlacement(p) === '搜取' &&
+                    this.atMatchPoint(p, p.role) && Number.isFinite(this.placementDelay(p));
+            }
             if (!p.hand || p.role === soyRole || !this.hasSkill(p, '鬼手') || !this.atMatchPoint(p, p.role)) return false;
             if (this.roundNo === this.roundLimit) {
                 const n = this.players.length, first = this.firstSeat ?? 0;
@@ -5765,10 +5887,20 @@
         }
 
         hasWinningPlacement(p) {
-            return this.readyToPlace(p) && p.hand.some(id => this.oneFromWin(p, p.role, this.cards[id].color));
+            return this.readyToPlace(p) && p.hand.some(id => this.oneFromWin(p, p.role, this.cards[id].color)) &&
+                (this.rulesVersion < 144 || this.placementChance(p, p, p.role) >= 0.5);
         }
 
         lastPlacementCard(p, id) {
+            if (this.rulesVersion >= 144) {
+                if (!p.hand || p.role === soyRole) return false;
+                const skill = this.finishingPlacement(p);
+                if (!skill || !Number.isFinite(this.placementDelay(p))) return false;
+                const color = this.cards[id].color;
+                if (p.hand.some(other => other !== id && this.cards[other].color === color)) return false;
+                return this.players.some(q => q.alive && (q.i !== p.i || this.canPlaceOnSelf(skill)) &&
+                    this.oneFromWin(q, p.role, color) && this.credibleWinningAlly(p, q));
+            }
             return this.readyToPlace(p) && this.oneFromWin(p, p.role, this.cards[id].color) &&
                 !p.hand.some(other => other !== id && this.oneFromWin(p, p.role, this.cards[other].color));
         }
@@ -6976,7 +7108,18 @@
         interferenceCardCost(p, id, impact) {
             let cost = this.handKeepValue(p, id, true);
             if (this.rulesVersion >= 131 && this.transit && this.lastPlacementCard(p, id) &&
-                !this.canBlockWinningIntel(p, this.transit)) return Infinity;
+                !this.canBlockWinningIntel(p, this.transit)) {
+                const tr = this.transit, action = this.cards[id].name;
+                if (this.rulesVersion < 144 || !changesRecipient(action)) return Infinity;
+                const holder = this.players[tr.holder], color = this.transitColor(tr, p.i);
+                const next = this.interferenceRecipient(p, tr, action);
+                // Saving a future winning card is pointless if its collector
+                // dies now, or the very same response can win immediately.
+                const save = color === '黑' && this.ally(p, holder) && this.blackDeathRisk(p, holder) >= 0.5 &&
+                    this.oneFromWin(holder, p.role, this.cards[id].color);
+                if (!save && !this.decisiveRedirect(p, tr, holder, next, color)) return Infinity;
+                cost -= this.blackIntelHarm(2, 2);
+            }
             if (this.rulesVersion >= 131 && impact > 0 && p.hand.length > this.endTurnHandLimit &&
                 !this.readyToPlace(p)) cost /= 1 + (p.hand.length - this.endTurnHandLimit);
             if (this.rulesVersion >= 70 && this.rulesVersion < 118 && impact > 0 && this.handSpace(p) < 3) {
@@ -9317,11 +9460,13 @@
             }
             if (!blocked) return value;
 
-            // Trading for the last shot can open a winning direct this turn.
+            // Trading for the last shot can open a winning direct this turn
+            // or leave the same pair ready for the other placement skill.
             // Keep the actual follow-up card in hand when choosing the placement.
             let trade = 0;
             if (lastShot && actor.role !== soyRole) {
-                const followUp = actor.hand.some(cid => cid !== id && this.winningDirect(actor, this.cards[cid]));
+                const followUp = actor.hand.some(cid => cid !== id && this.winningDirect(actor, this.cards[cid])) ||
+                    (this.rulesVersion >= 144 && win && this.placementSetupChance(actor, target, { afterShot: true }) >= 0.5);
                 const danger = this.intelCount(actor, '黑') >= 2 || this.alivePlayers().some(q => this.rivalFinishChance(actor, q) >= 0.65);
                 if (followUp || danger) trade = lastShot;
             }
@@ -9336,6 +9481,24 @@
         ghostPlacementValue(actor, target, id) {
             const color = this.cards[id].color;
             let value = this.settledIntelValue(actor, target, color);
+            if (this.rulesVersion >= 144 && actor.role !== soyRole) {
+                // A possible win on another seat's turn is worth more than an
+                // ordinary kill but never as much as finishing immediately.
+                const setup = factionWinValue / 5;
+                if (this.advancesFaction(target, actor.role, color)) {
+                    value += setup * this.placementSetupChance(actor, target, { spending: true });
+                } else if (color === '黑' && value > 0 && this.intelCount(target, '黑') === 2 &&
+                    this.players.every(p => p.alive) && !this.canSnipeOwnBlack(target)) {
+                    // First blood can unlock 搜取 for either side, unless it
+                    // is 六姐 who dies. The killer has already spent 鬼手.
+                    const rival = campRoles.find(role => role !== actor.role);
+                    for (const q of this.players) if (this.hasSkill(q, '搜取')) {
+                        const after = { casualty: target };
+                        value += setup * (this.placementChance(actor, q, actor.role, after) -
+                            this.placementChance(actor, q, rival, after));
+                    }
+                }
+            }
             if (this.rulesVersion >= 90 && actor.role !== soyRole && color === '黑' && value > 0 &&
                 target.hero !== '偽造師' && !this.ally(actor, target)) {
                 // A partial attack cannot stop a winning receipt. Discount it by the hits still needed.
@@ -9347,7 +9510,8 @@
 
         ghostCardValue(actor, target, id, fromHand = true) {
             const color = this.cards[id].color;
-            if (this.rulesVersion >= 131 && this.hasSkill(actor, '鬼手')) {
+            if (this.rulesVersion >= 131 && (this.hasSkill(actor, '鬼手') ||
+                (this.rulesVersion >= 144 && actor.role !== soyRole && this.hasSkill(actor, '搜取')))) {
                 if (actor.role === soyRole) {
                     // A first true intel reveals an independent's plan for little gain.
                     const progress = this.intelCount(actor, '紅') + this.intelCount(actor, '藍');
