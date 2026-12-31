@@ -486,6 +486,7 @@
     function skillSummary(name, rulesVersion) {
         const version = D.classicSkillVersion(rulesVersion);
         if (rulesVersion >= 140 && name === '擊殺') return '有人收黑時，若因此陣亡，你摸兩張。若仍存活，可對他追加一黑。';
+        if (rulesVersion >= 145 && name === '英雄') return '收黑後存活，可指定另一人摸六張，你再摸三張。';
         if (rulesVersion >= 140 && name === '英雄') return '收黑後存活，可選一人摸六張，你再摸三張。選自己共摸九張。';
         if (rulesVersion >= 138 && name === '不屈') return '收黑後存活，摸兩張牌。';
         if (rulesVersion >= 136 && name === '鬼手') return '每局一次，可將一張手牌放入他人情報區。';
@@ -533,7 +534,7 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([140, 138, 136, 133, 130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([145, 140, 138, 136, 133, 130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;

@@ -22588,11 +22588,11 @@ test('v140 a fatal advanced black resolves 悼亡 and the surviving killer’s d
     assert.deepEqual(g.events.filter(e => e.kind === 'skill').map(e => e.skill), ['悼亡', '擊殺']);
 });
 
-test('v140 room 英雄 names one seat, draws six plus three and replays the private hands', t => {
+for (const version of [140, 144, 145]) test('v' + version + ' room 英雄 names one seat, draws six plus three and replays the private hands', t => {
     useOrdinaryRoomDeal(t, 29);
-    for (const key of ['1', '2', 'pass']) {
+    for (const key of version >= 145 ? ['2', 'pass'] : ['1', '2', 'pass']) {
         const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
-        const room = currentRulesVersion === 140 ? startTable('fengsheng', seats) : startOldTable(140, 'fengsheng', seats);
+        const room = currentRulesVersion === version ? startTable('fengsheng', seats) : startOldTable(version, 'fengsheng', seats);
         let state = room.start();
         const move = (seat, move) => {
             state = room.command({ action: 'move', seat, decision: state.views[seat].decision, move });
@@ -22602,7 +22602,12 @@ test('v140 room 英雄 names one seat, draws six plus three and replays the priv
         move(0, { key: '1' });
         const [, mask, killer] = state.views;
         assert.deepEqual(killer.options, []);
-        assert.deepEqual(mask.options.filter(o => [1, 2].includes(o.target)).map(o => o.targetHint), ['可摸 9 張', '可摸 6 張']);
+        assert.deepEqual(mask.options.filter(o => [1, 2].includes(o.target)).map(o => o.targetHint),
+            version >= 145 ? ['可摸 6 張'] : ['可摸 9 張', '可摸 6 張']);
+        if (version >= 145) {
+            assert.match(mask.prompt, /【英雄】指定另一人摸六張，你再摸三張/);
+            assert.throws(() => move(1, { key: '1' }));
+        }
         move(1, { key });
         const [observer, after, next] = state.views;
         assert.match(next.prompt, /【擊殺】/);
@@ -22615,6 +22620,66 @@ test('v140 room 英雄 names one seat, draws six plus three and replays the priv
             assert.deepEqual(Match.replay(state.record).view(i).players, state.views[i].players);
         }
     }
+});
+
+test('v145 英雄 requires another survivor and allows the same gift again before the next round', () => {
+    assert.deepEqual(D.skillsForVersion(145), { ...D.skillsForVersion(144), 英雄: D.skills.英雄 });
+    assert.match(D.skillsForVersion(144).英雄, /選自己共摸九張/);
+    assert.match(D.skillsForVersion(145).英雄, /其他存活角色摸六張牌，你再摸三張牌/);
+    const g = supportTable(145, '禮服蒙面人', '老鬼', '六姐', '老金', '譯電員', '刀鋒', '大美女', '怪盜九九');
+    const [mask, ally, dead, full] = g.players;
+    g.pile = deckIds(c => c.id !== 6 && c.id !== 7, 145);
+    dead.alive = false;
+    full.hand = g.pile.splice(0, 24);
+    mask.hand = g.pile.splice(0, 23);
+    assert.equal(g.canTargetWithSkill(mask, mask, '英雄'), false);
+    assert.equal(g.canTargetWithSkill(mask, mask, '悼亡'), true);
+    for (const id of [6, 7]) {
+        const before = ally.hand.length, cards = g.pile.slice(-6).reverse();
+        beginEffect(g, g.receiveIntel(mask, id));
+        for (const q of [mask, dead, full]) {
+            assert.ok(!g.prompt.options.some(o => o.target === q.i));
+            assert.equal(g.move(mask.i, { key: String(q.i) }), false);
+        }
+        choose(g, mask, ally.i);
+        assert.deepEqual(ally.hand.slice(before), cards);
+        assert.equal(mask.hand.length, 24);
+    }
+    assert.deepEqual(g.events.filter(e => e.skill === '英雄').map(e => e.target), [ally.i, ally.i]);
+});
+
+test('v145 英雄 BOT passes without a trusted ally and can still choose a short-handed teammate', () => {
+    const g = supportTable(145, '禮服蒙面人', '老鬼', '六姐', '老金', '譯電員', '刀鋒', '大美女', '怪盜九九');
+    const [mask, ally, rival, , , second] = g.players;
+    mask.ai = true;
+    g.pile = deckIds(c => c.id !== 6 && c.id !== 7, 145);
+    ally.hand = g.pile.splice(0, 24);
+    second.alive = false;
+    assert.equal(g.blackSkillBenefit(mask, mask, mask.role), 0);
+    beginEffect(g, g.receiveIntel(mask, 6));
+    assert.ok(g.prompt.options.some(o => o.target === rival.i));
+    assert.equal(g.bot().key, 'pass');
+    choose(g, mask, 'pass');
+    assert.equal(mask.hand.length, 0);
+    assert.ok(!g.events.some(e => e.skill === '英雄'));
+    g.pile.push(...ally.hand.splice(0));
+    assert.equal(g.blackSkillBenefit(mask, mask, mask.role), 2 * (6 + 3));
+    beginEffect(g, g.receiveIntel(mask, 7));
+    assert.equal(g.bot().key, String(ally.i));
+    choose(g, mask, ally.i);
+    assert.deepEqual([ally.hand.length, mask.hand.length], [6, 3]);
+});
+
+test('v145 independent 英雄 has no solo draw if the other independent cannot be named', () => {
+    const g = missionTable('禮服蒙面人', 145), mask = g.players[4], other = g.players[7];
+    other.alive = false;
+    const before = mask.hand.length;
+    assert.deepEqual(g.skillTargets(mask, '英雄'), []);
+    assert.ok(g.independentReceiptValue(mask, '黑') <= 0);
+    beginEffect(g, g.receiveIntel(mask, 6));
+    assert.equal(g.prompt, null);
+    assert.equal(mask.hand.length, before);
+    assert.ok(!g.events.some(e => e.skill === '英雄'));
 });
 
 test('v140 英雄 still respects the hand limit and BOTs distinguish a six-card gift from drawing nine', () => {

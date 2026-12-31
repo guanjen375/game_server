@@ -2441,6 +2441,15 @@ async function checkHeroDraw(page) {
         await page.waitForFunction(() => !game.showingEvent && !game.match.prompt);
         assert.deepEqual(await page.evaluate(() => game.view.players.slice(0, 2).map(p => p.handCount)), self ? [11, 2] : [5, 8]);
     }
+    for (const skip of [false, true]) {
+        await receive(145);
+        assert.match(await page.$eval('#decision', el => el.textContent), /英雄.*指定另一人摸六張.*再摸三張/);
+        assert.equal(await page.$('#self .seat.target'), null);
+        assert.match(await page.$eval('#rivals .seat.target[data-seat="1"]', el => el.textContent), /可摸 6 張/);
+        await page.click(skip ? '#actions [data-choice="pass"]' : '#rivals .seat.target[data-seat="1"]');
+        await page.waitForFunction(() => !game.showingEvent && !game.match.prompt);
+        assert.deepEqual(await page.evaluate(() => game.view.players.slice(0, 2).map(p => p.handCount)), skip ? [2, 2] : [5, 8]);
+    }
 }
 
 async function checkLingeringScent(page) {
@@ -3473,7 +3482,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.match(await b.$eval('#privateProbeRules:not([hidden])', el => el.textContent), /潛伏補給、盤查潛伏.*軍情補給、盤查軍情.*自選棄一張.*沒有反應.*【拷問】【隔牆有耳】.*照常結算.*重鑄.*不限次數.*不觸發任何技能/);
         assert.match(await b.$eval('#privateProbeRules', el => el.textContent), /共 20 張，全部為密電.*各 5 張（紅 2、藍 2、黑 1）/);
         assert.doesNotMatch(await b.$eval('#privateProbeRules', el => el.textContent), /城府/);
-        assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】.*真偽莫辨.*第三黑陣亡也可反擊.*【不屈】.*存活.*摸兩張牌.*【英雄】.*選一人摸六張.*再摸三張.*自己共摸九張/);
+        assert.match(await b.$eval('#heroicDrawRule', el => el.textContent), /【英雄本色】.*真偽莫辨.*第三黑陣亡也可反擊.*【不屈】.*存活.*摸兩張牌.*【英雄】.*指定另一人摸六張.*再摸三張/);
         assert.match(await b.$eval('#turnBurnRules:not([hidden])', el => el.innerText), /禮服蒙面人、小馬哥與怪盜九九.*自己回合摸牌前.*自動燒毀.*最早收到的一張普通黑情報/);
         assert.match(await b.$eval('#turnSkillRules:not([hidden])', el => el.textContent), /妙手.*偷天.*不能燒毀黑情報（進階）.*合謀.*三次.*刀鋒.*黑玫瑰.*精明.*多摸一張.*空手.*四張/);
         assert.match(await b.$eval('#advancedBlackRules:not([hidden])', el => el.textContent),
@@ -3587,7 +3596,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['小馬哥', /英雄本色.*真偽莫辨.*第三黑陣亡也可反擊/], ['閃靈', /狙擊.*收下情報時.*每局兩次.*黑情報（進階）需消耗兩次/],
             ['黑玫瑰', /血染玫瑰.*摸牌前.*黑色手牌.*黑情報（進階）.*每回合限一次.*不額外摸牌.*精明.*一般摸三張.*空手時摸四張/], ['怪盜九九', /陰謀.*傳出情報.*至多兩張.*可重複選同一人.*陽謀.*收到普通或進階黑情報/],
             ['老鬼', /鬼手.*每局一次.*另一名存活角色/],
-            ['禮服蒙面人', /英雄.*普通或進階黑情報.*存活角色摸六張牌.*再摸三張牌.*選自己共摸九張牌.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
+            ['禮服蒙面人', /英雄.*普通或進階黑情報.*其他存活角色摸六張牌.*再摸三張牌.*悼亡.*有人陣亡.*含自己.*補至八張.*可選自己/],
             ['老金', /棄卒保帥.*每次受他人干擾時，可指定一名其他存活角色摸六張牌，然後自己摸三張牌。每人每輪限指定一次/],
             ['致命香水', /攻守兼備.*第一次摸 4 張.*第二次摸 3 張.*調香.*摸 3 張.*摸 4 張.*餘香.*陣亡時.*存活角色.*一張情報.*黑情報（進階）/],
             ['六姐', /搜取.*每局限一次.*有人陣亡後.*佈局.*一張手牌.*自己或其他存活角色.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌。每回合對每人限一次/],

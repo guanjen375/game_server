@@ -74,7 +74,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 144;
+    const currentRulesVersion = 145;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -291,9 +291,9 @@
                 this.dispatchLimit = numbers.調度.turn;
                 this.perfumeDraws = { ...this.perfumeDraws, interference: numbers.攻守兼備.draws };
             }
-            // 英雄 pays the bonus even when naming someone else. From v140 the same seat can receive both draws.
+            // Only v140–144 let 英雄 name its owner for both draws.
             this.heroBonusDrawCount = rulesVersion >= 140 || skillVersion >= 123 ? this.heroDrawCount : 0;
-            if (rulesVersion >= 140) this.heroDrawCount += this.heroOtherDrawCount;
+            if (rulesVersion >= 140 && rulesVersion < 145) this.heroDrawCount += this.heroOtherDrawCount;
             this.rng = this.seed || 1;
             let dealtRoles;
             if (rulesVersion >= 15) {
@@ -2032,7 +2032,8 @@
                         return (pursuing ? 10 : 0) + 2 * this.maDraws(p);
                     }
                     if (p.hero === '怪盜九九') return this.botHandSpace(p) ? 5 : -2;
-                    if (p.hero === '禮服蒙面人') return 2 * (this.rulesVersion >= 130 ?
+                    if (p.hero === '禮服蒙面人' && (this.rulesVersion < 145 || this.skillTargets(p, '英雄')
+                        .some(q => this.drawableCount(q, this.heroOtherDrawCount)))) return 2 * (this.rulesVersion >= 130 ?
                         this.drawGain(p, this.heroDrawCount) : this.drawableCount(p, this.heroDrawCount)) - 2;
                 }
                 const draw = black < 2 ? 2 * this.maDraws(p, false) : 0;
@@ -2259,7 +2260,10 @@
                 const odds = this.roleProbs(viewer);
                 // Four points a card made allies feed him blacks they should have kept away.
                 const worth = this.heroBonusDrawCount ? 2 : 4, own = lethal ? 0 : worth * ownDraw;
-                const named = Math.max(0, ...this.alivePlayers().filter(q => q.i !== player.i)
+                const others = this.alivePlayers().filter(q => q.i !== player.i);
+                if (this.rulesVersion >= 145 && !lethal && !others.some(q => this.drawableCount(q, this.heroOtherDrawCount) &&
+                    (viewer.i === player.i ? this.credibleWinningAlly(viewer, q) : odds[q.i][role] > 0))) return 0;
+                const named = Math.max(0, ...others
                     .map(q => (2 * odds[q.i][role] - 1) * worth * (lethal && this.rulesVersion >= 77 ?
                         this.mournCount(q) : this.drawGain(q, this.heroOtherDrawCount))));
                 const bonus = !lethal && this.heroBonusDrawCount ? worth * this.drawGain(player, this.heroBonusDrawCount) : 0;
@@ -5743,6 +5747,7 @@
 
         // 鬼手 and 搜取 share the placement flow, but only 鬼手 lost self-targeting.
         canPlaceOnSelf(skill) {
+            if (skill === '英雄') return this.rulesVersion >= 88 && this.rulesVersion < 145;
             return skill !== '鬼手' || (this.rulesVersion < 136 && this.skillVersion >= 16 && this.skillVersion < 117);
         }
 
@@ -7448,7 +7453,8 @@
             const trusted = this.credibleWinningAlly(actor, q);
             // 英雄 may decline. 悼亡 must choose, even if only strangers or
             // adversaries remain. Don't let a full enemy hand tie an ally.
-            if (!trusted && !mandatory) return -1;
+            // The three-card bonus must not turn a rejected gift into a reason to help a rival.
+            if (!trusted && !mandatory) return this.rulesVersion >= 145 ? -Infinity : -1;
             if (!trusted) {
                 const rival = campRoles.find(role => role !== actor.role);
                 const threat = this.roleProbs(actor)[q.i][rival] * this.winningProgress(q, rival);
@@ -7730,7 +7736,7 @@
             }
             if (actor.usedRoundSkill === skill) return;
             const hero = this.rulesVersion >= 88 && skill === '英雄';
-            const allowSelf = hero || (this.rulesVersion >= 16 && skill === '合謀');
+            const allowSelf = hero ? this.canPlaceOnSelf(skill) : this.rulesVersion >= 16 && skill === '合謀';
             const extraForOthers = this.rulesVersion >= 26 && skill === '合謀';
             const otherCount = skill === '英雄' ? this.heroOtherDrawCount : extraForOthers ? (this.rulesVersion >= 45 ? 4 : 3) : 2;
             const countFor = q => q.i !== actor.i ? otherCount : hero ? this.heroDrawCount : extraForOthers ? otherCount - 1 : otherCount;
@@ -7745,7 +7751,8 @@
                     this.conspireDrawValue(actor, q, q.hand.length, countFor(q))) + (q === actor ? 0 : ownValue), { target: q.i,
                     ...(hero ? { targetHint: '可摸 ' + this.drawableCount(q, countFor(q)) + ' 張' } : {}) }));
             if (onDeath || hero) options.push(choice('pass', '略過', this.rulesVersion >= 130 ? 0.5 : 0));
-            const prompt = hero && this.rulesVersion >= 140 ? '【英雄】選一人摸六張，你再摸三張。選自己共摸九張。' :
+            const prompt = hero && this.rulesVersion >= 145 ? '【英雄】指定另一人摸六張，你再摸三張。' :
+                hero && this.rulesVersion >= 140 ? '【英雄】選一人摸六張，你再摸三張。選自己共摸九張。' :
                 bonus ? '【英雄】自己摸' + countText(bonus) + '張牌，並可指定一名其他存活角色摸' + countText(otherCount) + '張牌。只要自己摸就選自己。' :
                 hero && this.rulesVersion >= 110 ? '【英雄】自己摸三張牌，或指定一名其他存活角色摸六張牌。' :
                 hero ? '【英雄】收到普通黑情報，可指定一名存活角色摸四張牌（可選自己）。' :
