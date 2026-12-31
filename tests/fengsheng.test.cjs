@@ -22577,6 +22577,140 @@ function lureTable(version = 146, sender = '大美女', holder = '老鬼', attac
     return g;
 }
 
+test('v147 a BOT does not counter a teammate’s lure or add a lure against a teammate’s counter', () => {
+    for (const version of [146, 147]) for (const counter of [false, true]) {
+        const g = lureTable(version), [sender, holder, blue, helper, , red] = g.players;
+        sender.hand = [12];
+        holder.intel = [0, 1];
+        red.hand = [14];
+        const bot = counter ? holder : helper;
+        bot.ai = true;
+        bot.hand = [15];
+        if (!counter) blue.hand = [13];
+        beginEffect(g, g.transmitIntel(sender, 12));
+        choose(g, holder, 'accept');
+        if (!counter) choose(g, blue, 'pass');
+        choose(g, red, 'lure/14/1');
+        if (!counter) choose(g, blue, 'counterLure/13/1');
+        const oppose = counter ? 'counterLure/15/1' : 'lure/15/1';
+        assert.equal(g.prompt.seat, bot.i);
+        assert.equal(g.bot().key, version === 147 ? 'pass' : oppose);
+        assert.ok(g.prompt.options.some(o => o.key === oppose));
+        choose(g, bot, g.bot().key);
+        assert.equal(bot.hand.includes(15), version === 147);
+    }
+});
+
+test('v147 the first allied lure still counts when a rival adds the latest one, and humans can disagree', () => {
+    const g = lureTable(147), [sender, holder, blue, other, , red] = g.players;
+    sender.hand = [12, 13];
+    holder.intel = [0, 1];
+    blue.hand = [14];
+    other.hand = [15];
+    red.hand = [250];
+    beginEffect(g, g.transmitIntel(sender, 12));
+    choose(g, holder, 'accept');
+    for (const player of [blue, other]) choose(g, player, 'pass');
+    choose(g, red, 'lure/250/1');
+    choose(g, sender, 'pass');
+    choose(g, blue, 'counterLure/14/1');
+    choose(g, other, 'lure/15/1');
+    assert.equal(g.prompt.seat, sender.i);
+    assert.equal(g.bot().key, 'pass');
+    choose(g, sender, 'counterLure/13/1');
+    assert.equal(g.winner, holder.role);
+});
+
+test('v147 the first allied play sets the direction even when a later teammate takes the opposite side', () => {
+    for (const defend of [false, true]) {
+        const g = lureTable(147), [sender, holder, blue, other, , red, beret] = g.players;
+        const bot = defend ? beret : sender;
+        bot.ai = true;
+        sender.hand = [12];
+        bot.hand.push(13);
+        holder.intel = [0, 1];
+        red.hand = [250];
+        if (defend) {
+            blue.hand = [14];
+            other.hand = [15];
+        } else holder.hand = [14];
+        beginEffect(g, g.transmitIntel(sender, 12));
+        choose(g, holder, 'accept');
+        if (defend) for (const player of [blue, other]) choose(g, player, 'pass');
+        choose(g, red, 'lure/250/1');
+        choose(g, defend ? blue : holder, 'counterLure/14/1');
+        if (defend) choose(g, other, 'lure/15/1');
+        assert.equal(g.prompt.seat, bot.i);
+        assert.equal(g.bot().key, defend ? 'counterLure/13/1' : 'lure/13/1');
+        choose(g, bot, g.bot().key);
+        assert.equal(g.winner, defend ? holder.role : null);
+    }
+});
+
+function blindInterceptTable(version, cardId = 24, prior = [0.419, 0.118, 0.463]) {
+    const g = supportTable(version, '小馬哥', '刀鋒', '大美女', '職業殺手', '貝雷帽', '閃靈', '老槍', '情報處長');
+    const [ma, blade, beauty, killer, beret, flash, gun] = g.players;
+    g.phase = '爭奪';
+    g.roundNo = 4;
+    blade.intel = [0, 6, 7];
+    blade.hand = [51, 63, 28];
+    beauty.intel = [3, 4, 8];
+    beauty.hand = [46, 56, 29];
+    killer.hand = [47, 48, 57, 58, 59];
+    flash.sniperUsesLeft = 2;
+    gun.alive = false;
+    g.transit = { sender: ma.i, holder: beret.i, intended: blade.i, cardId, delivery: '密電', dir: 1,
+        visited: new Set(), knownTo: [ma.i], faceUp: false, blackCipherPreference: 0,
+        sendModel: Array(6).fill(prior) };
+    return g;
+}
+
+test('v147 大美女 does not gamble on an unseen blue swap and 刀鋒 avoids spending both 狙擊 on a blind re-intercept', () => {
+    for (const version of [146, 147]) for (const id of [18, 21, 24]) {
+        const g = blindInterceptTable(version, id), [, blade, beauty, killer] = g.players;
+        if (id === 21) killer.hand[0] = 52;
+        assert.equal(responsePick(g, beauty), version === 146 ? 'intercept/29' : 'pass');
+        // Even if a human makes the first catch, Blade must judge the card himself.
+        beauty.hand.pop();
+        Object.assign(g.transit, { holder: beauty.i, intercepted: true, forced: true, interferenceSeats: [beauty.i] });
+        assert.equal(responsePick(g, blade), version === 146 ? 'intercept/28' : 'pass');
+        if (id === 21) {
+            g.transit.knownTo.push(blade.i);
+            assert.equal(responsePick(g, blade), 'intercept/28');
+        }
+    }
+});
+
+test('v147 the extra 擊殺 matters even with only one black, and credible wins can still be contested', () => {
+    for (const [prior, pick] of [[[0.419, 0.118, 0.463], 'pass'], [[0.05, 0.55, 0.4], 'intercept/28']]) {
+        const g = blindInterceptTable(147, 24, prior), [, blade, beauty] = g.players;
+        blade.intel.pop();
+        g.transit.holder = beauty.i;
+        assert.equal(responsePick(g, blade), pick);
+    }
+    const g = beretClaim(147, 16, [28, 46], [], [1, 2, 7, 8]), actor = g.players[1];
+    assert.equal(g.bot().key, 'intercept/28');
+    choose(g, actor, g.bot().key);
+    assert.equal(g.bot().key, 'swap/46');
+    choose(g, actor, g.bot().key);
+    assert.equal(g.winner, actor.role);
+});
+
+test('v147 貝雷帽 with two blacks only risks a lethal 密令 to prevent elimination, not to balance head counts', () => {
+    for (const last of [false, true]) {
+        const g = independentTable(147), [red, friend, , blade, soy] = g.players;
+        friend.alive = !last;
+        red.intel = [7, 8];
+        soy.intel = [16, 17];
+        soy.hand = [26];
+        g.turn = blade.i;
+        g.transit = { sender: blade.i, holder: red.i, intended: red.i, directTarget: red.i, cardId: 6,
+            delivery: '直達', knownTo: [blade.i], dir: 1, visited: new Set(), lockedAtSend: true,
+            forced: true, interceptOnly: true, sendModel: Array(6).fill([0.01, 0.12, 0.87]) };
+        assert.equal(responsePick(g, soy), last ? 'intercept/26' : 'pass');
+    }
+});
+
 test('v146 room seats can change sides on successive plays, replaying private 密電 and public tallies', t => {
     useOrdinaryRoomDeal(t, 824);
     const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
