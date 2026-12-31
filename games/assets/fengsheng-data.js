@@ -264,7 +264,7 @@
         v94DraftProfile, v95DraftProfile, v96DraftProfile, v97DraftProfile,
         ...[98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122].map(rulesVersion => ({ ...v97DraftProfile, rulesVersion })),
         v123DraftProfile, v124DraftProfile, v125DraftProfile,
-        ...[126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138, 139, 140, 141, 142, 143, 144, 145].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
+        ...[126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 138, 139, 140, 141, 142, 143, 144, 145, 146].map(rulesVersion => ({ ...v125DraftProfile, rulesVersion }))];
     // Add one row per matchup. "until" is the first version in which the penalty no longer applies.
     // Add the positive cost once, in win-rate points, if either team matches.
     const draftRules = [
@@ -390,6 +390,11 @@
     const actionDescriptions = {
         ...v94Descriptions,
         真偽莫辨: '按存活人數翻牌洗勻，從你起逆時針每人收一張情報。'
+    };
+    const v146Descriptions = {
+        ...actionDescriptions,
+        調虎離山: '跳過收件人。全桌可反調虎或追加，平手不跳過。',
+        退回: '讓密電或文本反向傳遞。'
     };
     const probeKinds = {
         redDraw: {
@@ -529,7 +534,7 @@
             version < 43 ? v32Cards : version < 49 ? v43Cards : version < 73 ? v49Cards : version === 73 ? v73Cards :
             version < 80 ? v74Cards : version < 83 ? v80Cards : version < 94 ? v83Cards : version < 100 ? v94Cards :
             version === 100 ? v100Cards : version < 107 ? v101Cards :
-            version >= 140 ? v140Cards : version >= 138 ? v138Cards : version >= 136 ? v136Cards : version >= 135 ? v135Cards : version >= 134 ? v134Cards : version >= 133 ? v133Cards :
+            version >= 146 ? v146Cards : version >= 140 ? v140Cards : version >= 138 ? v138Cards : version >= 136 ? v136Cards : version >= 135 ? v135Cards : version >= 134 ? v134Cards : version >= 133 ? v133Cards :
             version >= 132 ? v132Cards : version >= 128 ? v128Cards :
             version >= 124 && version < 126 ? v124Cards : v107Cards;
     }
@@ -749,6 +754,22 @@
         if (source.roseId != null) {
             card.roseId = v140Faces.length;
             v140Faces.push({ ...v136Faces[source.roseId], id: card.roseId, printedId: card.id });
+        }
+    }
+
+    const v146Faces = v140Faces.map(c => {
+        if (c.printedId != null) return c;
+        if (c.name === '退回') return { ...c, delivery: '密電', deliveryShort: deliveryMeta.密電.short, shortRule: v146Descriptions.退回 };
+        if (c.name === '調虎離山') return { ...c, shortRule: v146Descriptions.調虎離山 };
+        return c;
+    });
+    const v146Cards = v140Cards.map(c => v146Faces[c.id]);
+    for (const color of ['紅', '藍']) {
+        const source = v146Cards.find(c => c.name === '調虎離山' && c.color === color);
+        for (let n = 0; n < 3; n++) {
+            const card = { ...source, id: v146Faces.length };
+            v146Cards.push(card);
+            v146Faces.push(card);
         }
     }
 
@@ -1540,6 +1561,11 @@
         ...v140Skills,
         英雄: '收到普通或進階黑情報後若仍存活，可指定一名其他存活角色摸六張牌，你再摸三張牌。' + advancedAutoBurn
     };
+    const v146Skills = {
+        ...v145Skills,
+        妙手: '摸牌前，可隨機抽取他人一張手牌。可抽走最後一張。',
+        偷天: '摸牌前，可拿他人一張真情報當手牌，或燒毀自己一張普通黑情報。每輪都可選同一人。'
+    };
     // The two placed blacks say what still removes them under the v124 limits.
     const v124Faces = v116Faces.map(c => c.advanced ? { ...c, shortRule: '收黑與陣亡技能照常發動。可用一次【愛情】' +
         (skillNumbers.狙擊.game >= 2 ? '或兩次【狙擊】' : '') + '燒毀，【偷天】和【不屈】不能燒毀。' } :
@@ -1608,8 +1634,9 @@
         roles,
         sixSeatRoles,
         phases,
-        actionDescriptions,
-        actionDescriptionsForVersion: version => version < 80 ? v32Descriptions : version < 83 ? v80Descriptions : version < 94 ? v83Descriptions :
+        actionDescriptions: v146Descriptions,
+        actionDescriptionsForVersion: (version = Infinity) => version >= 146 ? v146Descriptions :
+            version < 80 ? v32Descriptions : version < 83 ? v80Descriptions : version < 94 ? v83Descriptions :
             version < 101 ? v94Descriptions : zhenweiBlocksCounter(version) ? v133Descriptions : actionDescriptions,
         probeDistribution,
         actionTimings,
@@ -1617,7 +1644,7 @@
         probeKinds,
         cards: cardsForVersion(),
         cardsForVersion,
-        facesForVersion: (version = Infinity) => version >= 140 ? v140Faces : version >= 136 ? v136Faces : version >= 134 ? v134Faces : version >= 133 ? v133Faces :
+        facesForVersion: (version = Infinity) => version >= 146 ? v146Faces : version >= 140 ? v140Faces : version >= 136 ? v136Faces : version >= 134 ? v134Faces : version >= 133 ? v133Faces :
             version >= 132 ? v132Faces : version >= 128 ? v128Faces : classicSkillVersion(version) >= 124 ? v124Faces :
             version >= 116 ? v116Faces : version >= 110 ? v110Faces : version >= 107 ? v107Faces : version >= 102 ? v102Faces : version >= 101 ? v101Faces : version >= 100 ? v100Faces : version >= 99 ? v99Faces : version >= 98 ? v98Faces : version >= 97 ? v97Faces : version >= 95 ? v95Faces : version >= 94 ? v94Faces : version >= 89 ? v89Faces : version >= 83 ? v83Faces : version >= 80 ? v80Faces : version >= 77 ? v77Faces : version >= 59 ? v59Faces : version >= 53 ? v53Faces : version >= 49 ? v49Faces : version >= 32 ? v32Faces : version >= 31 ? v31Faces : version >= 27 ? v27Faces : version >= 16 ? intelFaces : version === 15 ? v15IntelFaces :
             version === 14 ? sixSeatFaces : version >= 12 ? v13IntelFaces : cardsForVersion(version),
@@ -1637,8 +1664,9 @@
             version < 26 ? v16Heroes : version < 27 ? v26Heroes : version < 33 ? v32Heroes : version < 38 ? v37Heroes : version < 56 ? v55Heroes :
             version < 59 ? v58Heroes : version < 61 ? v60Heroes : version < 88 ? v61Heroes : version < 95 ? v88Heroes : version < 97 ? v95Heroes :
             version < 101 ? v97Heroes : version === 101 ? v101Heroes : version < 107 ? v102Heroes : version < 110 ? v107Heroes : version < 124 ? v110Heroes : v124Heroes),
-        skills: v145Skills,
-        skillsForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 145 ? v145Skills : rulesVersion >= 140 ? v140Skills :
+        skills: v146Skills,
+        skillsForVersion: bySkillVersion((version, rulesVersion) => rulesVersion >= 146 ? v146Skills :
+            rulesVersion >= 145 ? v145Skills : rulesVersion >= 140 ? v140Skills :
             rulesVersion >= 138 ? v138Skills : rulesVersion >= 136 ? v136Skills : rulesVersion >= 133 ? v133Skills :
             rulesVersion >= 130 ? v130Skills : rulesVersion >= 129 ? v129Skills : rulesVersion >= 127 ? v127Skills :
             version < 5 ? previousSkills : version < 7 ? lockedSkills : version < 12 ? v11Skills :

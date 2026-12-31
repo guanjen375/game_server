@@ -3763,7 +3763,7 @@ test('v21 independent 閃靈 reserves charges for collectors and pays for reveal
     g.turn = sniper.i;
     g.publicClues[red.i].confirmed = red.role;
     g.publicClues[blue.i].confirmed = blue.role;
-    const ids = (color) => D.cards.filter((c) => c.color === color && c.delivery === '文本').map((c) => c.id);
+    const ids = (color) => D.cardsForVersion(21).filter((c) => c.color === color && c.delivery === '文本').map((c) => c.id);
     const reds = ids('紅'), blues = ids('藍');
     red.intel = [reds[0]];
     blue.intel = [blues[0]];
@@ -22539,6 +22539,319 @@ test('v140 adds one printed 調虎離山 of each color to the first and every fr
             assert.equal(g.cards[card.roseId].sniperCost, 2);
         }
     }
+});
+
+test('v146 each deck has 15 text lures and all eight 退回 travel as 密電, including after 亮劍', () => {
+    const g = new Match([{ ai: false, name: '玩家' }, ...botSeats(7)], 118, 146, null);
+    assert.deepEqual([g.blackRate, g.lureRate, g.contestCardRate], [28 / 80, 15 / 80, 23 / 80]);
+    assert.equal(D.cardsForVersion(145).length, 74);
+    assert.ok(D.cardsForVersion(145).filter(c => c.name === '退回').every(c => c.delivery === '文本'));
+    assert.doesNotMatch(D.actionDescriptionsForVersion(145).調虎離山, /反調虎/);
+    assert.match(D.actionDescriptionsForVersion(146).調虎離山, /反調虎/);
+    for (const fresh of [false, true]) {
+        if (fresh) g.openFreshDeck();
+        const deck = g.pile.map(id => g.cards[id]);
+        assert.equal(new Set(g.pile).size, 80);
+        assert.deepEqual(['密電', '直達', '文本'].map(d => deck.filter(c => c.delivery === d).length), [36, 28, 16]);
+        const lures = deck.filter(c => c.name === '調虎離山'), returns = deck.filter(c => c.name === '退回');
+        assert.deepEqual(['紅', '黑', '藍'].map(color => lures.filter(c => c.color === color).length), [6, 3, 6]);
+        assert.ok(lures.every(c => c.delivery === '文本' && c.shortRule.includes('反調虎')));
+        assert.equal(returns.length, 8);
+        for (const card of returns) {
+            assert.equal(card.delivery, '密電');
+            assert.equal(card.deliveryShort, D.deliveryMeta.密電.short);
+            for (const role of ['潛伏戰線', '軍情處']) {
+                const transformed = g.sendFace({ role }, card.id, '亮劍');
+                assert.equal(transformed.delivery, '直達');
+                assert.equal(transformed.color, D.campColors[role]);
+                assert.equal(transformed.printedId, card.id);
+            }
+        }
+    }
+});
+
+function lureTable(version = 146, sender = '大美女', holder = '老鬼', attacker = '六姐') {
+    const g = supportTable(version, sender, holder, attacker, '黑玫瑰', '情報處長', '老槍', '貝雷帽', '禮服蒙面人');
+    g.players.forEach(p => { p.ai = false; p.hand = []; });
+    g.pile = directIds(version);
+    return g;
+}
+
+test('v146 room seats can change sides on successive plays, replaying private 密電 and public tallies', t => {
+    useOrdinaryRoomDeal(t, 824);
+    const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
+    const room = currentRulesVersion === 146 ? startTable('fengsheng', seats) : startOldTable(146, 'fengsheng', seats);
+    let state = room.start();
+    const move = (seat, move) => {
+        state = room.command({ action: 'move', seat, decision: state.views[seat].decision, move });
+    };
+    ['大美女', '老鬼', '六姐'].forEach((hero, seat) => move(seat, { hero }));
+    move(0, { key: 'send/22' });
+    assert.equal(state.views[1].transit.delivery, '密電');
+    move(1, { key: 'accept' });
+    move(1, { key: 'pass' });
+    move(2, { key: 'lure/256/1' });
+    assert.deepEqual(state.views[0].options.map(o => o.key), ['counterLure/252/1', 'pass']);
+    move(0, { key: 'pass' });
+    assert.deepEqual(state.views[1].options.map(o => o.key), ['counterLure/12/1', 'pass']);
+    assert.throws(() => move(1, { key: 'swap/57' }));
+    assert.throws(() => move(2, { key: 'counterLure/12/1' }));
+    move(1, { key: 'counterLure/12/1' });
+    const pending = Match.replay(state.record);
+    for (const seat of [0, 1, 2]) {
+        const view = state.views[seat];
+        assert.equal(view.transit.holder, 1);
+        assert.equal(view.transit.cardId, seat === 0 ? 22 : null);
+        assert.deepEqual(view.transit.lureContest, { lures: 1, counters: 1 });
+        assert.deepEqual(pending.view(seat).transit, view.transit);
+        assert.deepEqual(pending.view(seat).options, view.options);
+        assert.deepEqual(view.intelHistory.slice(-2).map(step => step.transit.lureContest),
+            [{ lures: 1, counters: 0 }, { lures: 1, counters: 1 }]);
+        assert.ok(view.events.filter(e => e.kind === 'card').every(e => e.nextRecipient == null));
+        assert.ok(!view.events.some(e => e.card === 22));
+    }
+    assert.equal(state.views[0].options[0].preview.holder, 2);
+    move(0, { key: 'lure/252/1' });
+    const replay = Match.replay(state.record);
+    assert.deepEqual(replay.events.filter(e => e.kind === 'lure').map(e => [e.seat, e.nextRecipient, e.lureContest]),
+        [[0, 2, { lures: 2, counters: 1 }]]);
+    assert.deepEqual(replay.discard, [256, 12, 252]);
+    assert.deepEqual([...replay.luredSeats], [1]);
+    assert.deepEqual(replay.view(2).transit, state.views[2].transit);
+    assert.equal(state.views[2].transit.cardId, null);
+    assert.equal(state.views[2].transit.lureContest, undefined);
+});
+
+test('v146 a 2–2 tie keeps the claim, spends four cards, and reopens 截獲 without another accept', () => {
+    const g = lureTable(), [sender, holder, attack, protect, helper, , intercept] = g.players;
+    sender.hand = [18];
+    holder.hand = [13];
+    attack.hand = [12];
+    protect.hand = [14];
+    helper.hand = [15];
+    intercept.hand = [32];
+    beginEffect(g, g.transmitIntel(sender, 18));
+    choose(g, holder, 'accept');
+    choose(g, attack, 'lure/12/1');
+    choose(g, protect, 'counterLure/14/1');
+    choose(g, helper, 'lure/15/1');
+    choose(g, holder, 'counterLure/13/1');
+    assert.equal(g.transit.holder, holder.i);
+    assert.deepEqual(g.discard, [12, 14, 15, 13]);
+    assert.ok([holder, attack, protect, helper].every(p => !p.hand.length));
+    assert.deepEqual(g.events.at(-1).lureContest, { lures: 2, counters: 2 });
+    assert.equal(g.events.at(-1).kind, 'lureBlocked');
+    assert.equal(g.luredSeats.size, 0);
+    assert.equal(g.transit.interferenceSeats, undefined);
+    assert.equal(g.events.filter(e => e.kind === 'acceptIntent').length, 1);
+    choose(g, intercept, 'intercept/32');
+    assert.deepEqual(intercept.intel, [18]);
+    assert.deepEqual(holder.intel, []);
+});
+
+test('v146 a swap after a tie allows a new lure, and 退回 skips only the seat actually lured', () => {
+    const g = lureTable(), [sender, holder, attacker, swapper] = g.players;
+    sender.hand = [18];
+    holder.hand = [13];
+    attacker.hand = [12, 14, 19];
+    swapper.hand = [51];
+    beginEffect(g, g.transmitIntel(sender, 18));
+    choose(g, holder, 'accept');
+    choose(g, attacker, 'lure/12/1');
+    choose(g, holder, 'counterLure/13/1');
+    choose(g, attacker, 'pass');
+    assert.equal(g.luredSeats.size, 0);
+    choose(g, swapper, 'swap/51');
+    assert.equal(g.transit.holder, 1);
+    assert.equal(g.view(0).transit.cardId, null);
+    choose(g, attacker, 'lure/14/1');
+    assert.deepEqual(g.events.at(-1).lureContest, { lures: 1, counters: 0 });
+    assert.deepEqual([...g.luredSeats], [1]);
+    choose(g, attacker, 'tuihui/19');
+    assert.deepEqual(sender.intel, [51]);
+    assert.equal(g.events.filter(e => e.kind === 'acceptIntent').length, 1);
+});
+
+test('v146 only the final unanswered lure returns a direct and triggers interference skills once', () => {
+    for (const reinforce of [false, true]) {
+        const g = lureTable(146, '老金', '老鬼', '致命香水'), [jin, holder, perfume] = g.players;
+        jin.hand = [0];
+        holder.hand = [13];
+        perfume.hand = reinforce ? [12, 14] : [12];
+        beginEffect(g, g.transmitIntel(jin, 0, 1));
+        choose(g, holder, 'accept');
+        choose(g, perfume, 'lure/12/1');
+        assert.equal(perfume.perfumeInterferences, 0);
+        assert.deepEqual(holder.intel, []);
+        assert.equal(g.transit.holder, 1);
+        choose(g, holder, 'counterLure/13/1');
+        if (!reinforce) {
+            assert.deepEqual(holder.intel, [0]);
+            assert.equal(perfume.perfumeInterferences, 0);
+            assert.equal(g.prompt, null);
+            assert.ok(!g.events.some(e => e.kind === 'lure' || e.skill === '棄卒保帥'));
+            continue;
+        }
+        choose(g, perfume, 'lure/14/1');
+        assert.equal(perfume.perfumeInterferences, 1);
+        assert.equal(g.events.filter(e => e.kind === 'lure').length, 1);
+        assert.deepEqual(g.transit.interferenceSeats, [2]);
+        assert.equal(g.transit.nextRecipient, 0);
+        assert.equal(g.prompt.seat, jin.i);
+        assert.match(g.prompt.text, /棄卒保帥/);
+    }
+});
+
+test('v145 skips immediately, v146 allows the recipient to counter, and 退回 still reverses both routes', () => {
+    for (const version of [145, 146]) {
+        const g = lureTable(version), [sender, holder, attacker] = g.players;
+        sender.hand = [18];
+        holder.hand = [13];
+        attacker.hand = [12];
+        beginEffect(g, g.transmitIntel(sender, 18));
+        assert.equal(g.transit.faceUp, version === 145);
+        choose(g, holder, 'accept');
+        choose(g, attacker, 'lure/12/1');
+        if (version === 146) choose(g, holder, 'pass');
+        assert.equal(g.transit.holder, 2);
+        assert.deepEqual(holder.hand, [13]);
+        assert.equal(g.events.filter(e => e.kind === 'lure').length, 1);
+    }
+    for (const id of [12, 18]) {
+        const g = lureTable(), [sender, holder] = g.players;
+        sender.hand = [id];
+        holder.hand = [19];
+        beginEffect(g, g.transmitIntel(sender, id));
+        choose(g, holder, 'tuihui/19');
+        assert.deepEqual(sender.intel, [id]);
+        assert.deepEqual(g.discard, [19]);
+    }
+});
+
+test('v146 BOTs protect a winning claim, oppose it again and do not counter a rescue from lethal black', () => {
+    for (const defender of [1, 5]) {
+        const g = lureTable(), [sender, holder, attacker] = g.players, helper = g.players[defender];
+        sender.hand = [12];
+        holder.intel = [0, 1];
+        attacker.ai = helper.ai = true;
+        attacker.hand = [14, 257];
+        helper.hand = [15];
+        beginEffect(g, g.transmitIntel(sender, 12));
+        choose(g, holder, 'accept');
+        for (const [player, action] of [[attacker, 'lure'], [helper, 'counterLure'], [attacker, 'lure']]) {
+            assert.equal(g.prompt.seat, player.i);
+            assert.equal(g.botContestPending, true);
+            assert.deepEqual(g.view(0).turn, []);
+            const key = g.bot().key;
+            assert.equal(key.split('/')[0], action);
+            choose(g, player, key);
+        }
+        assert.equal(g.transit.holder, 2);
+        assert.deepEqual(g.transit.interferenceSeats, [2]);
+    }
+    const defend = (id, intel, hero = '老鬼') => {
+        const g = lureTable(146, '大美女', hero), [sender, holder, attacker] = g.players;
+        holder.ai = true;
+        holder.intel = intel;
+        sender.hand = [id];
+        holder.hand = [15];
+        attacker.hand = [14];
+        beginEffect(g, g.transmitIntel(sender, id));
+        choose(g, holder, 'accept');
+        choose(g, attacker, 'lure/14/1');
+        return [g.bot().key, g.prompt.options[0].score];
+    };
+    assert.equal(defend(16, [6, 7])[0], 'pass');
+    assert.equal(defend(16, [], '小馬哥')[0], 'counterLure/15/1');
+    assert.deepEqual(defend(18, [0, 1]), defend(24, [0, 1]), 'the hidden color must not inform a counter');
+});
+
+test('v146 an intercepted direct can be defended without another receipt choice, but 密令 cannot be lured', () => {
+    for (const sealed of [false, true]) {
+        const g = lureTable(146, '刀鋒'), [blade, holder, attacker, courier] = g.players;
+        blade.hand = [0];
+        courier.hand = [26, 14];
+        attacker.hand = [12];
+        beginEffect(g, g.transmitIntel(blade, 0, holder.i));
+        choose(g, blade, sealed ? 'seal' : 'unlocked');
+        if (!sealed) {
+            choose(g, holder, 'accept');
+            choose(g, attacker, 'pass');
+        }
+        choose(g, courier, 'intercept/26');
+        if (!sealed) {
+            choose(g, attacker, 'lure/12/3');
+            assert.equal(g.transit.intercepted, true);
+            choose(g, courier, 'counterLure/14/3');
+        }
+        assert.deepEqual(courier.intel, [0]);
+        assert.deepEqual(attacker.hand, sealed ? [12] : []);
+        assert.deepEqual(courier.hand, sealed ? [14] : []);
+        assert.equal(g.events.filter(e => e.kind === 'MustAccept' && e.seat === courier.i).length, 1);
+    }
+});
+
+test('v146 貝雷帽 may take the last hand card and take true intel from the same seat every round', () => {
+    for (const version of [145, 146]) {
+        const g = balanceTable(version, '貝雷帽', '小馬哥', '六姐');
+        const [beret, , rival] = g.players;
+        const skills = D.skillsForVersion(version);
+        assert.equal(skills.妙手.includes('至少兩張'), version === 145);
+        assert.equal(skills.偷天.includes('不能連續'), version === 145);
+        assert.equal(g.sleightTheftCount, 1);
+        g.roundNo = 2;
+        rival.intel = [3, 4];
+        beginEffect(g, g.takeTableIntel(beret));
+        choose(g, beret, rival.i);
+        choose(g, beret, 3);
+        for (const round of [3, 4]) {
+            g.roundNo = round;
+            rival.hand = [round === 3 ? 21 : 22];
+            rival.intel.push(round === 3 ? 5 : 51);
+            const handCard = rival.hand[0], remaining = rival.intel.slice(1);
+            if (version === 145) {
+                assert.deepEqual(g.handTheftOptions(beret, 1, '妙手'), []);
+                assert.deepEqual(g.transferableTrueIntel(rival, beret), []);
+                beginEffect(g, g.takeTableIntel(beret));
+                assert.equal(g.prompt, null);
+                break;
+            }
+            assert.ok(g.bestIntelTheft(beret, round) > 0);
+            beginEffect(g, g.runTurn(beret));
+            assert.match(g.prompt.text, /【妙手】/);
+            assert.equal(g.bot().key, String(rival.i));
+            assert.ok(g.prompt.options.some(o => o.key === 'pass'));
+            choose(g, beret, rival.i);
+            assert.deepEqual(rival.hand, []);
+            assert.equal(beret.hand.at(-1), handCard);
+            assert.match(g.prompt.text, /【偷天】/);
+            assert.doesNotMatch(g.prompt.text, /不能再拿/);
+            assert.equal(g.bot().key, String(rival.i));
+            assert.ok(g.prompt.options.some(o => o.key === 'pass'));
+            choose(g, beret, rival.i);
+            choose(g, beret, rival.intel[0]);
+            assert.deepEqual(rival.intel, remaining);
+        }
+    }
+});
+
+test('v146 妙手 still takes one card and skipping it keeps 偷天 available', () => {
+    const g = balanceTable(146, '貝雷帽', '六姐', '大美女');
+    const [beret, , rival] = g.players;
+    rival.hand = [18, 19];
+    rival.intel = [51];
+    beginEffect(g, g.runTurn(beret));
+    choose(g, beret, rival.i);
+    assert.equal(beret.hand.length, 1);
+    assert.equal(rival.hand.length, 1);
+    choose(g, beret, 'pass');
+    g.roundNo++;
+    beginEffect(g, g.runTurn(beret));
+    choose(g, beret, 'pass');
+    choose(g, beret, rival.i);
+    assert.equal(rival.hand.length, 1);
+    assert.deepEqual(rival.intel, []);
+    assert.ok(beret.hand.includes(51));
 });
 
 test('v140 擊殺 draws twice only when the original black is fatal after 狙擊', () => {

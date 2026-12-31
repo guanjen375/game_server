@@ -1913,6 +1913,8 @@ button.prediction-status {
     .eight-seats .hero-tile { aspect-ratio: 1.15; }
     .generals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .decision-bar:has(#actions:not(:empty)) .decision-line { order: 1; }
+    /* Leave a complete row above the pager when all eight hand slots are occupied. */
+    .field.tight-table .decision-bar:has(.is-paged), .decision-bar .page-nav { padding-block: 0; }
     .seat-main { padding-inline: 2px; }
     .seat-title strong { font-size: 13px; }
     .seat-top .identity { font-size: 10px; padding-inline: 2px; }

@@ -65,6 +65,15 @@ test('v' + version + ' changes only 直達情報 to ' + counts.join('/'), () => 
     assert.ok(line.includes(counts.join('／') + '（' + counts.reduce((sum, n) => sum + n) + ' 張）'));
 });
 
+test('v146 reports 80 cards with six red, three black and six blue 調虎離山', () => {
+    const deck = describeDeck(D.cardsForVersion(146));
+    assert.equal(deck.deckSize, 80);
+    assert.deepEqual(deck.deckComposition.totals, [26, 28, 26]);
+    const others = report => report.deckComposition.types.filter(t => t.name !== '調虎離山');
+    assert.deepEqual(others(deck), others(describeDeck(D.cardsForVersion(145))));
+    assert.match(render({ version: 146, ...deck, ...summarize([]) }), /調虎離山\s+6／3／6（15 張）/);
+});
+
 test('v107 reports the live deck, elapsed time and ETA based on completed games', () => {
     const deck = describeDeck(D.cardsForVersion(107));
     assert.deepEqual(deck.deckComposition.totals, [21, 27, 21]);

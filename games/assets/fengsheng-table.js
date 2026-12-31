@@ -10,7 +10,7 @@
         );
     const majorActionSeconds = [4, 5];
     const briefEvents = new Set(['turn', 'draw', 'discard', 'recast', 'MustAccept', 'acceptIntent', 'deal', 'shuffle', 'receiptResult', 'skillProgress']);
-    const resultEvents = new Set(['reject', 'probe', 'lure', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
+    const resultEvents = new Set(['reject', 'probe', 'lure', 'lureBlocked', 'lock', 'intercept', 'decrypt', 'zhenwei', 'counterResult', 'cardMiss', 'redirect']);
     const laneEvents = new Set(['card', 'response', 'transmit', 'swap', 'intel', 'burn']);
     const useEvents = new Set(['card', 'response', 'transmit', 'swap']);
     const draftPacks = ['所有角色'];
@@ -84,8 +84,12 @@
             // 攻守兼備 can defer this automatic notice until the next room update.
             // The resolved card keeps the same report row and playback ID across both updates.
             if (e.kind === 'MustAccept' && play?.nextRecipient != null && play.nextRecipient === e.seat && play.useId === e.useId) continue;
-            if (play?.kind === 'card' && play.useId === e.useId && immediateResults[play.as] === e.kind) {
-                rows[rows.length - 1] = { ...play, id: e.id, phase: e.phase };
+            if (play?.kind === 'card' && play.useId === e.useId &&
+                (immediateResults[play.as] === e.kind || (play.counterLure && e.kind === 'lureBlocked'))) {
+                // Like 截獲, show the play and its result together. Only a resolved lure moves the route.
+                rows[rows.length - 1] = { ...play, id: e.id, phase: e.phase,
+                    ...(play.lureContest ? { text: play.text + '，' + e.effect, effect: e.effect } : {}),
+                    ...(e.nextRecipient != null ? { nextRecipient: e.nextRecipient } : {}) };
             } else {
                 // Workers started before this UI update can still send the old repeated intel caption.
                 const source = (e.reportSource ?? e.text).replace('【封鎖】', '【密令】');
@@ -153,6 +157,7 @@
         if (v.options.some((o) => o.key === 'cancel')) return '點選可改選手牌';
         const tr = v.transit;
         if (v.rulesVersion >= 7) {
+            if (tr?.lureContest && card.name !== '調虎離山') return '此時只能用【調虎離山】回應或略過';
             const blocked = tr && D.contestRestriction(card.name, tr, seat, v.lockedSeats?.includes(tr.holder));
             if (blocked) return blocked;
             switch (card.name) {
@@ -485,6 +490,8 @@
     };
     function skillSummary(name, rulesVersion) {
         const version = D.classicSkillVersion(rulesVersion);
+        if (rulesVersion >= 146 && name === '妙手') return '摸牌前，可隨機抽他人一張手牌。';
+        if (rulesVersion >= 146 && name === '偷天') return '摸牌前，可拿他人一張真情報或燒自己一張普通黑。';
         if (rulesVersion >= 140 && name === '擊殺') return '有人收黑時，若因此陣亡，你摸兩張。若仍存活，可對他追加一黑。';
         if (rulesVersion >= 145 && name === '英雄') return '收黑後存活，可指定另一人摸六張，你再摸三張。';
         if (rulesVersion >= 140 && name === '英雄') return '收黑後存活，可選一人摸六張，你再摸三張。選自己共摸九張。';
@@ -534,7 +541,7 @@
     function skillList(names, { skillDescriptions, rulesVersion, expandedSkills }, mission = '', highlightMission = false, player = {}) {
         if (mission && rulesVersion >= 114) mission += independentSkillRule;
         else if (mission && rulesVersion === 113 && names.includes('血染玫瑰')) mission += independentRoseRule;
-        const summaryRules = D.skillsForVersion([145, 140, 138, 136, 133, 130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
+        const summaryRules = D.skillsForVersion([146, 145, 140, 138, 136, 133, 130, 129, 127, 125, 124, 123, 117, 116, 110, 109, 108, 107, 103, 102, 101, 99, 98, 97, 96, 95, 94, 89, 88, 83, 81, 80].find(v => rulesVersion >= v) ?? 78);
         return (
             names.map((name) => {
                 const k = name === '封鎖' ? '密令' : name;
@@ -955,6 +962,7 @@
             if (view.rulesVersion >= 7 && view.transit) {
                 const tr = view.transit, cards = tableFaces(view);
                 const options = view.options.map((o) => {
+                    if (view.rulesVersion >= 146 && cards[o.card]?.name === '調虎離山') return o;
                     const effect = view.rulesVersion < 96 && o.key.startsWith('swap/') ?
                         D.swapEffect(cards[tr.cardId], tr.publicColor, cards[o.card].color, view.players[tr.holder].hero) : o.effect;
                     return effect ? { ...o, label: '【' + cards[o.card].name + '】' + effect, effect } : o;
@@ -1062,7 +1070,9 @@
                 $('loveDrawRule').textContent = skillsOnFile ? '' : version >= 110 ? '大美女【愛情】' + this.skillDescriptions.愛情 :
                     version >= 107 ? '大美女的【愛情】可讓一人摸三張牌。' :
                     '大美女的【愛情】可讓一人摸一張牌，手牌不足兩張的人改摸兩張。';
-                $('beretRules').textContent = version >= 94 ?
+                $('beretRules').textContent = version >= 146 ?
+                    '貝雷帽摸牌前先用【妙手】，再用【偷天】。可抽走最後一張手牌，也可每輪拿同一人的真情報。' :
+                    version >= 94 ?
                     '貝雷帽摸牌前可用【妙手】從手牌至少兩張的其他角色手中隨機抽' + (skillVersion >= 123 ? '兩' : '一') + '張，再用【偷天】拿走他人一張真情報或燒毀自己一張普通黑情報。不能連續兩輪拿同一人的情報。' :
                     '貝雷帽摸牌前可用【妙手】隨機抽取他人一張手牌，再用【偷天】將他人的一張真情報收入手牌，或燒毀自己的一張普通黑情報。';
                 $('collusionRule').textContent = '老槍的【合謀】在自己的回合最多可發動' + (skillVersion >= 123 ? '四' : '三') +
@@ -1120,6 +1130,9 @@
                 $('receiptSteps').hidden = version < 7;
                 $('contestOrderRule').textContent = version >= 87 ?
                     '從待收人起，真人依逆時針順序出牌或略過。真人都略過後由 BOT 回應。' : '從待收人起逆時針輪流出牌或略過。';
+                $('contestEffectRule').textContent = version >= 146 ?
+                    '【調虎離山】可跳過收件人。全桌都能用同牌反制，收件人也可以。抵平後可追加調虎，直到無人跟牌。平手不動，調虎多一張才跳過一次，直達則回到發報者。' :
+                    '出牌立即生效。【調虎離山】把收件人改為下一人，直達則改回發報者。';
                 $('sealedDirectRule').hidden = version < 38;
                 $('intelVisibilityRules').hidden = version < 7;
                 $('inspectIntelRule').textContent = version >= 129 ? '譯電員會自動發動【速譯】私下查看這張情報。每回合前兩次查看時，各從一名有手牌的其他存活角色手中隨機抽一張。可以抽走最後一張。' :
@@ -1231,6 +1244,7 @@
                     (version >= 73 ? '【調包】共 ' + swaps.length + ' 張（' + colors(swaps) + '）。' : '') +
                     (version >= 134 ? '【直達情報】共 ' + directs.length + ' 張（' + colors(directs) + '）。' : '') +
                     (version >= 140 ? '【調虎離山】共 ' + lures.length + ' 張（' + colors(lures) + '）。' : '') +
+                    (version >= 146 ? '【退回】共 ' + count('name', '退回') + ' 張，當情報傳出時為密電。' : '') +
                     (version >= 94 ? (version >= 107 ? '【真偽莫辨】共 1 張，黑色。' :
                         version >= 101 ? '【真偽莫辨】共 2 張，紅、藍各 1 張。' : '【真偽莫辨】共 3 張，紅、藍、黑各 1 張。') +
                         D.actionDescriptionsForVersion(version).真偽莫辨 : '') +

@@ -902,6 +902,32 @@ async function checkCollusion(page) {
 }
 
 async function checkBeret(page) {
+    await page.evaluate(() => {
+        window.startSoloFixture(146, 118);
+        const g = game.match;
+        g.move(0, { hero: '貝雷帽' });
+        const [beret, , target] = g.players;
+        target.hand = target.hand.slice(0, 1);
+        target.intel = g.pile.splice(g.pile.findIndex(id => g.cards[id].color !== '黑'), 1);
+        beret.lastTheftRound = g.roundNo - 1;
+        beret.lastTheftTarget = target.i;
+        g.driver = g.runTurn(beret);
+        g.resume();
+        game.refresh(g.view(0), true);
+    });
+    const sameSeat = '#rivals .seat.target[data-seat="2"]';
+    for (const skill of ['妙手', '偷天']) {
+        const prompt = await page.$eval('#decision', el => el.textContent);
+        assert.ok(prompt.startsWith('【' + skill + '】'));
+        assert.doesNotMatch(prompt, /至少兩張|不能再拿/);
+        await page.$eval(sameSeat, seat => {
+            seat.click();
+            game.clearPlayback();
+            game.refresh(game.match.view(0), true);
+        });
+    }
+    assert.deepEqual(await page.evaluate(() => [game.view.players[2].handCount, game.view.players[2].intel]), [0, []]);
+
     // Ordinary deal after the pool has been unloaded. The only true intel is
     // blue, on a teammate. Seat 2 has hand cards but no intel.
     await page.evaluate(() => {
@@ -1450,6 +1476,51 @@ async function checkBladeSeal(page) {
         assert.match(await page.$eval(handCard(id) + '.inactive', el => el.textContent), /密令/);
     }
     assert.ok(await page.$('#actions [data-choice="intercept/' + intercept + '"]'));
+}
+
+async function checkLureContest(page) {
+    await page.evaluate(() => {
+        window.startSoloFixture(146, 118);
+        const g = game.match;
+        g.move(0, { hero: '老鬼' });
+        const [holder, attacker, helper] = g.players, sender = g.players[7];
+        for (const p of g.players) p.hand = [];
+        attacker.ai = helper.ai = false;
+        sender.hand = [18];
+        holder.hand = [13];
+        attacker.hand = [12];
+        helper.hand = [254];
+        g.turn = sender.i;
+        g.driver = g.transmitIntel(sender, 18);
+        g.resume();
+        if (!g.move(0, { key: 'accept' }) || !g.move(1, { key: 'lure/12/0' }) || !g.move(2, { key: 'pass' })) throw Error('未進入反調虎');
+        game.refresh(g.view(0), true);
+    });
+    assert.equal(await page.$('#transitPanel [data-field="lureContest"]'), null);
+    assert.match(await page.$eval('#transitPanel', el => el.innerText), /密電.*暗牌/);
+    const defend = '#actions [data-choice="counterLure/13/0"]';
+    assert.match(await page.$eval(defend, el => el.textContent), /反調虎.*老鬼/);
+    await page.$eval(defend, button => {
+        button.click();
+        game.clearPlayback();
+        game.seat = 2;
+        game.refresh(game.match.view(2), true);
+        clearTimeout(game.botTimer);
+    });
+    assert.equal(await page.$('#transitPanel [data-field="lureContest"]'), null);
+    const attack = '#actions [data-choice="lure/254/0"]';
+    assert.match(await page.$eval(attack, el => el.textContent), /追加調虎/);
+    await page.$eval(attack, button => {
+        if (!game.match.move(2, { key: button.dataset.choice })) throw Error('未能追加調虎');
+        game.clearPlayback();
+        game.refresh(game.match.view(2), true);
+        clearTimeout(game.botTimer);
+    });
+    const plays = await page.evaluate(() => game.view.events.filter(e => e.lureContest));
+    assert.deepEqual(plays.map(e => e.kind), ['card', 'card', 'card']);
+    assert.deepEqual(plays.filter(e => e.nextRecipient != null).map(e => e.nextRecipient), [1]);
+    assert.match(plays.at(-1).text, /【追加調虎】，收件人從老鬼改為/);
+    for (const play of plays) assert.doesNotMatch(play.text, /\d+\s*比\s*\d+|調虎\s*\d+\s*張/);
 }
 
 async function checkRecipientPreview(page) {
@@ -2127,16 +2198,16 @@ async function checkRoseUses(page) {
 
     // 精明 draws the first black after the placement window has closed.
     await page.evaluate(() => {
-        window.startSoloFixture(undefined, 18);
+        window.startSoloFixture(undefined, 371);
         game.choose({ hero: '黑玫瑰' });
         game.clearPlayback();
         game.refresh(game.match.view(0), true);
     });
-    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [4, 13, 1, 248, 73, 63]);
+    assert.deepEqual(await page.evaluate(() => game.view.players[0].hand), [218, 2, 0, 71, 259, 7]);
     assert.equal(await page.evaluate(() => game.view.phase), '佈局');
     assert.equal(await page.$('#actions [data-choice="skill/血染玫瑰"]'), null);
-    await page.click('#hand [data-card="73"]');
-    assert.ok(await page.$('#actions [data-choice="use/試探/73"]'));
+    await page.click('#hand [data-card="71"]');
+    assert.ok(await page.$('#actions [data-choice="use/試探/71"]'));
     assert.equal(await page.$('.seat.target'), null);
 }
 
@@ -3411,7 +3482,7 @@ async function checkCardFaces(frame, regularColumns) {
                     p = await ctx.newPage();
                 // Keep the human in the first seat with the current deck and ordinary dealer.
                 await p.evaluateOnNewDocument(() => {
-                    window.startSoloFixture = (version, seed = !version || version >= 140 ? 313 : version >= 138 ? 7 : version >= 128 && version < 135 ? 96 : version < 83 ? 619 : version < 94 ? 3104 : version === 100 ? 22 : 464) => {
+                    window.startSoloFixture = (version, seed = !version || version >= 146 ? 118 : version >= 140 ? 313 : version >= 138 ? 7 : version >= 128 && version < 135 ? 96 : version < 83 ? 619 : version < 94 ? 3104 : version === 100 ? 22 : 464) => {
                         if (!version) return game.start(seed);
                         game.reset();
                         game.seat = 0;
@@ -3464,11 +3535,13 @@ async function checkCardFaces(frame, regularColumns) {
         await b.evaluate(() => localStorage.setItem('fengsheng-action-gap', '0.5'));
         await b.reload();
         await b.click('#rulesBtn');
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 74 張（密電 28、直達 28、文本 18，紅 23、藍 23、黑 28）.*20 張【試探】/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /全副 80 張（密電 36、直達 28、文本 16，紅 26、藍 26、黑 28）.*20 張【試探】/);
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【直達情報】共 13 張（紅 5、藍 5、黑 3）/);
         assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調包】共 15 張（紅 3、藍 3、黑 9）/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調虎離山】共 9 張（紅 3、藍 3、黑 3）/);
-        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【真偽莫辨】共 1 張，黑色。.*一副洗好的 74 張新牌/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【調虎離山】共 15 張（紅 6、藍 6、黑 3）。【退回】共 8 張，當情報傳出時為密電/);
+        assert.match(await b.$eval('#contestEffectRule', el => el.textContent), /全桌.*收件人也可以.*追加調虎.*平手.*多一張才跳過一次/);
+        assert.match(await b.$eval('#beretRules', el => el.textContent), /抽走最後一張手牌.*每輪拿同一人/);
+        assert.match(await b.$eval('#deckRules', (el) => el.textContent), /【真偽莫辨】共 1 張，黑色。.*一副洗好的 80 張新牌/);
         assert.doesNotMatch(await b.$eval('#deckRules', el => el.textContent), /狙擊/);
         assert.match(await b.$eval('#deathRules', el => el.textContent), /閃靈.*【狙擊】.*仍有三張黑情報.*直接陣亡.*【真偽莫辨】.*照常觸發.*【擊殺】/);
         assert.doesNotMatch(await b.$eval('#rulesDialog', el => el.innerText), /不能用【英雄本色】|不觸發【英雄本色】|undefined/);
@@ -3507,6 +3580,7 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(await b.$eval('#majorActionSeconds', (e) => e.value), '5');
         await checkDurations(b, 5);
         await b.click('#rulesDialog [data-close]');
+        await checkLureContest(b);
         await checkFastForward(b);
         await checkPrivateContest(b);
         await b.click('#rulesBtn');
@@ -3602,7 +3676,7 @@ async function checkCardFaces(frame, regularColumns) {
             ['六姐', /搜取.*每局限一次.*有人陣亡後.*佈局.*一張手牌.*自己或其他存活角色.*拷問.*試探.*結算後.*隨機抽取對方至多兩張手牌。每回合對每人限一次/],
             ['職業殺手', /擊殺.*普通或進階黑情報.*第三張黑情報陣亡.*改摸兩張牌.*【狙擊】救下.*追加一張普通黑情報.*追加不算收黑.*【狙擊】燒毀.*陣亡技能照常發動/],
             ['老槍', /自己的回合.*一張手牌.*最多三次.*重複選同一人/], ['大美女', /愛情.*每回合.*自己或他人.*燒毀.*選四張手牌交給.*自己摸四張牌/],
-            ['貝雷帽', /妙手.*至少兩張.*隨機抽取.*一張手牌.*偷天.*一張真情報.*燒毀自己.*不能連續兩輪.*不能燒毀黑情報（進階）/],
+            ['貝雷帽', /妙手.*隨機抽取他人一張手牌.*抽走最後一張.*偷天.*一張真情報.*燒毀自己一張普通黑.*每輪都可選同一人/],
             ['刀鋒', /亮劍.*無法被【調包】.*密令.*精明.*多摸一張.*空手.*四張/], ['情報處長', /每當場上有【試探】結算.*摸一張牌/]
         ]) {
             await b.$eval('#generals [data-hero="' + hero + '"]:enabled', button => button.click());
@@ -3640,7 +3714,7 @@ async function checkCardFaces(frame, regularColumns) {
         }));
         await checkFlashProbe(b);
         // Ordinary deal with Perfume and a BOT 職業殺手.
-        await b.evaluate(() => window.startSoloFixture(undefined, 580));
+        await b.evaluate(() => window.startSoloFixture(undefined, 118));
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '缺開局池');
         await b.select('#difficulty', '55');
         assert.equal(await b.$eval('#openingMode', el => el.textContent), '偏易估配');

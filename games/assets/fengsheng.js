@@ -74,7 +74,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 145;
+    const currentRulesVersion = 146;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -271,6 +271,7 @@
             this.perfumeDraws = D.perfumeDrawsForVersion(rulesVersion);
             this.collusionLimit = skillVersion >= 123 ? 4 : 3;
             this.sleightTheftCount = skillVersion >= 123 ? 2 : 1;
+            this.restrictBeretTargets = rulesVersion >= 94 && rulesVersion < 146;
             this.interrogationTheftCount = skillVersion >= 123 ? 3 : 2;
             this.quickTheftLimit = rulesVersion >= 129 || skillVersion >= 123 ? 2 : 1;
             this.loveGiftCount = rulesVersion >= 129 ? 4 : 3;
@@ -738,11 +739,11 @@
                 p.usedRoundSkill = detail.skill;
             if (this.rulesVersion >= 25 && p?.ai && kind === 'card') {
                 if (detail.as === '燒毀' && detail.target != null) this.observeSupport(p, this.players[detail.target], '燒毀');
-                if (this.transit && (detail.as === '截獲' || detail.as === '調虎離山')) this.observeTransitMove(p, detail.as);
+                if (this.transit && !detail.counterLure && changesRecipient(detail.as)) this.observeTransitMove(p, detail.as);
             }
             const id = ++this.sequence;
             if (kind === 'card' || kind === 'transmit') this.currentUseId = id;
-            const intelUpdate = transitEvents.has(kind) || (kind === 'skill' && detail.skill === '速譯') ||
+            const intelUpdate = transitEvents.has(kind) || !!detail.lureContest || (kind === 'skill' && detail.skill === '速譯') ||
                 (this.transit && (kind === 'burn' || detail.nextRecipient != null || detail.skill === '復寫' || detail.skill === '易容'));
             if (this.rulesVersion >= 7 && kind === 'transmit' && this.transit) {
                 const tr = this.transit;
@@ -949,6 +950,7 @@
                 sender: tr.sender, holder: holder.i, dir, delivery: tr.delivery, faceUp, forced,
                 intercepted: moved ? action === '截獲' : tr.intercepted, cardId,
                 ...(tr.interceptOnly ? { interceptOnly: true } : {}),
+                ...(!moved && tr.lureContest ? { lureContest: tr.lureContest } : {}),
                 ...(tr.protectedFromSwap ? { protectedFromSwap: true } : {}),
                 ...(publicColor ? { publicColor } : {}),
                 ...(canReject ? { nextOnReject: this.routeAfter(this.players[tr.sender], holder, tr.delivery, dir, action === '退回' ? undefined : tr.visited)[0].i } : {}),
@@ -1584,7 +1586,7 @@
                     const canSend = futureTurn || this.phase === '佈局';
                     const limit = this.rulesVersion >= 88 ? (futureTurn ? this.collusionLimit : this.collusionLeft(q)) : 2;
                     take = Math.min(limit, afterDraw + Number(this.rulesVersion >= 74 && canSend));
-                } else if (futureTurn && this.hasSkill(q, '妙手') && room && (this.rulesVersion < 94 || size > 1)) {
+                } else if (futureTurn && this.hasSkill(q, '妙手') && room && size >= this.theftMinimum('妙手')) {
                     take = this.sleightTheftCount;
                 } else if (futureTurn && this.rulesVersion < 94 && this.hasSkill(q, '偷天') && room) {
                     needsIntel = !this.canStealHandInstead(q);
@@ -5728,7 +5730,7 @@
 
         transferableTrueIntel(p, taker, round = this.roundNo) {
             if (this.rulesVersion >= 51 && (!p.alive || p.i === taker?.i)) return [];
-            if (this.rulesVersion >= 94 && taker && this.players[taker.i].lastTheftRound === round - 1 &&
+            if (this.restrictBeretTargets && taker && this.players[taker.i].lastTheftRound === round - 1 &&
                 this.players[taker.i].lastTheftTarget === p.i) return [];
             return p.intel.filter(id => !this.cards[id].marker && this.canRemoveIntel(id) && (p.hero === '偽造師' || this.cards[id].color !== '黑'));
         }
@@ -7163,7 +7165,18 @@
             return cost;
         }
 
-        responseOptions(p, chain, transit) {
+        counterLureValue(p, tr) {
+            // Price the receipt we keep against the actual route a successful lure would take.
+            // Defending never earns the rewards for moving the intel.
+            const color = this.transitColor(tr, p.i);
+            const changes = this.transitActionChanges(p, p, '調虎離山', !!color);
+            const holder = this.players[tr.holder];
+            if (color === '黑' && this.ally(p, holder) && this.blackDeathRisk(p, holder) >= 0.5 &&
+                !this.oneFromWin(holder, p.role, color)) return -Infinity;
+            return -(color ? changes[colors.indexOf(color)] : meanValue(this.contestColors(p, tr), changes));
+        }
+
+        responseOptions(p, chain, transit, skipLure = false) {
             const last = chain.at(-1);
             let base = chain.length - 1;
             while (chain[base].label === '識破') base--;
@@ -7171,6 +7184,9 @@
             const countered = (chain.length - 1 - base) % 2 === 1;
             const receiving = transit && ['收件', '截獲', '調虎離山'].includes(last.label);
             const holder = receiving && this.players[transit.holder];
+            const duel = transit?.lureContest;
+            const defending = duel && duel.lures > duel.counters;
+            let defenseValue;
             const options = [];
             const copies = {};
             for (const id of p.hand) {
@@ -7179,6 +7195,16 @@
             }
             for (const id of p.hand) {
                 const label = this.cards[id].name;
+                if ((duel && label !== '調虎離山') || (skipLure && label === '調虎離山')) continue;
+                if (defending) {
+                    // Keeping the current recipient is legal even for the recipient.
+                    defenseValue ??= this.counterLureValue(p, transit);
+                    const effect = '仍由' + holder.hero + '待收';
+                    options.push(choice('counterLure/' + id + '/' + holder.i, '【反調虎】' + effect,
+                        defenseValue - this.handKeepValue(p, id, true) - 2,
+                        { card: id, target: holder.i, counterLure: true, effect }));
+                    continue;
+                }
                 if (receiving && D.contestRestriction(label, transit, p.i, this.lockedSeats.has(holder.i))) continue;
                 if (label === '識破' && last.cardId != null) {
                     const value = this.counterScore(p, prior.actor, prior.cardId, prior.label, prior.target, id, countered);
@@ -7197,8 +7223,15 @@
                             { card: id, ...(this.rulesVersion >= 7 ? { nextRecipient: p.i } : {}) }, recipientChange(holder, p, sender)));
                     } else {
                         const next = this.routeAfter(sender, holder, transit.delivery, transit.dir, transit.visited)[0];
-                        options.push(this.cardEffectChoice('lure/' + id + '/' + holder.i, '調虎離山，跳過' + holder.hero, value - 4.5,
-                            { card: id, target: holder.i, ...(this.rulesVersion >= 7 ? { nextRecipient: next.i } : {}) }, recipientChange(holder, next, sender)));
+                        const key = 'lure/' + id + '/' + holder.i;
+                        if (this.rulesVersion >= 146) {
+                            const effect = recipientChange(holder, next, sender);
+                            options.push(choice(key, (duel ? '【追加調虎】' : '【調虎離山】') + effect, value - 4.5,
+                                { card: id, target: holder.i, nextRecipient: next.i, effect }));
+                        } else {
+                            options.push(this.cardEffectChoice(key, '調虎離山，跳過' + holder.hero, value - 4.5,
+                                { card: id, target: holder.i, ...(this.rulesVersion >= 7 ? { nextRecipient: next.i } : {}) }, recipientChange(holder, next, sender)));
+                        }
                     }
                 } else if (label === '燒毀') {
                     for (const q of this.alivePlayers()) {
@@ -7294,6 +7327,7 @@
                 const text = this.rulesVersion >= 7 ? '【調虎離山】' + play.effect : root.actor.hero + '被【調虎離山】，情報繼續傳遞';
                 if (this.rulesVersion >= 7) transit.nextRecipient = play.nextRecipient;
                 this.event('lure', play.actor, text, { target: root.actor.i,
+                    ...(play.lureContest ? { as: play.label, effect: play.effect, lureContest: play.lureContest } : {}),
                     ...(this.rulesVersion >= 7 ? { nextRecipient: play.nextRecipient } : {}) });
                 yield* this.afterInterference(play.actor, transit, play.label);
             }
@@ -7788,8 +7822,8 @@
         }
 
         theftMinimum(skill) {
-            if (this.rulesVersion >= 129 && skill === '速譯') return 1;
-            return this.rulesVersion >= 94 && (skill === '速譯' || skill === '妙手') ? 2 : 1;
+            if (skill === '妙手') return this.restrictBeretTargets ? 2 : 1;
+            return skill === '速譯' && this.rulesVersion >= 94 && this.rulesVersion < 129 ? 2 : 1;
         }
 
         theftValue(actor, target, count, score = this.handTheftTargetValue(actor, target)) {
@@ -7879,7 +7913,8 @@
                 }
                 opts.push(choice('pass', '不發動', pass));
             }
-            const prompt = this.theftMinimum(skillName) === 2 ? '【' + skillName + '】選擇手牌至少兩張的其他角色，隨機抽取' + countText(count) + '張手牌。' :
+            const prompt = this.rulesVersion >= 146 && skillName === '妙手' ? '【妙手】選一人，隨機抽一張手牌。' :
+                this.theftMinimum(skillName) === 2 ? '【' + skillName + '】選擇手牌至少兩張的其他角色，隨機抽取' + countText(count) + '張手牌。' :
                 repeatable ? '【合謀】選一人隨機抽一張手牌，可重複選同一人。本回合剩 ' + this.collusionLeft(actor) + ' 次。' :
                 mandatory || active ? '【' + skillName + '】選一名其他存活角色，隨機抽取他的' +
                 (count === 2 ? '兩張手牌。' : '一張手牌。') : '是否發動【' + skillName + '】抽取一名其他角色的一張手牌？';
@@ -8699,7 +8734,7 @@
             }
             sources.push(choice('pass', '略過【偷天】', (this.rulesVersion >= 21 ? 3.5 : 1) +
                 (this.skillNumbers ? this.limitedUseReserve(actor, '偷天', 10) : 0)));
-            const previous = this.rulesVersion >= 94 && actor.lastTheftRound === this.roundNo - 1 ?
+            const previous = this.restrictBeretTargets && actor.lastTheftRound === this.roundNo - 1 ?
                 this.players[actor.lastTheftTarget] : null;
             const prompt = this.rulesVersion >= 88 ? '【偷天】' + [
                 canTake ? '選他人取一張真情報收入手牌' : '',
@@ -8754,7 +8789,7 @@
                 this.observeTableIntel(actor, source, dest, id);
             if (!this.moveToHand(dest, source.intel, id)) return;
             this.noteSkillUse(actor, '偷天');
-            if (this.rulesVersion >= 94) {
+            if (this.restrictBeretTargets) {
                 actor.lastTheftRound = this.roundNo;
                 actor.lastTheftTarget = source.i;
             }
@@ -10213,15 +10248,55 @@
             return seats.sort((a, b) => priority(a) - priority(b));
         }
 
+        *contestLure(tr, receipt, actor, opt) {
+            const holder = receipt.actor;
+            let lures = 0, counters = 0;
+            while (true) {
+                if (opt.counterLure) counters++;
+                else lures++;
+                // Each declaration has its own immutable public tally for playback.
+                tr.lureContest = { lures, counters };
+                const action = opt.counterLure ? '反調虎' : lures > 1 ? '追加調虎' : '調虎離山';
+                this.discardHandCard(actor, opt.card);
+                this.event('card', actor, actor.hero + '打出【' + action + '】', {
+                    as: '調虎離山', card: opt.card, target: holder.i, effect: action + ' · ' + holder.hero,
+                    counterLure: !!opt.counterLure, lureContest: tr.lureContest
+                });
+                const first = this.nextSeat(actor.i, 1)?.i ?? holder.i;
+                const prompt = holder.hero + '待收。' + (lures > counters ? '要反調虎嗎？' : '要追加調虎嗎？');
+                const last = actor;
+                for (const p of this.contestOrder(first)) {
+                    if (p === last) continue;
+                    const opts = this.responseOptions(p, [receipt], tr);
+                    if (!opts.length) continue;
+                    const key = yield* this.ask(p, prompt, [...opts, choice('pass', '略過', 0)]);
+                    if (!key || key === 'pass') continue;
+                    actor = p;
+                    opt = opts.find(o => o.key === key);
+                    break;
+                }
+                if (actor !== last) continue;
+                const lureContest = tr.lureContest;
+                delete tr.lureContest;
+                if (lures === counters) {
+                    this.event('lureBlocked', actor, '【反調虎】' + opt.effect, { target: holder.i, effect: opt.effect, lureContest });
+                } else {
+                    yield* this.settleResponse({ actor, label: '調虎離山', effect: opt.effect, nextRecipient: opt.nextRecipient, lureContest }, [receipt], tr);
+                }
+                return first;
+            }
+        }
+
         *contestIntel(tr) {
             this.phase = '爭奪';
             const holder = this.players[tr.holder];
             const receipt = { actor: holder, label: '收件' };
             let first = holder.i;
+            let skipLure = false;
             while (this.transit === tr && !this.winner) {
                 let played = false;
                 for (const p of this.contestOrder(first)) {
-                    const opts = this.responseOptions(p, [receipt], tr);
+                    const opts = this.responseOptions(p, [receipt], tr, skipLure);
                     if (this.rulesVersion >= 12 && p.i === this.turn) {
                         const snipe = this.sniperOption(p);
                         if (snipe) opts.push(snipe);
@@ -10250,10 +10325,18 @@
                     if (!key || key === 'pass') continue;
                     const opt = opts.find((o) => o.key === key);
                     const label = this.cards[opt.card]?.name;
+                    skipLure = false;
                     if (key === 'suyi') {
                         yield* this.quickDecrypt(p, tr);
                     } else if (label === '調包') {
                         if ((yield* this.swapIntel(p, opt.card, tr)) === 'rejected') return 'rejected';
+                    } else if (this.rulesVersion >= 146 && label === '調虎離山') {
+                        first = yield* this.contestLure(tr, receipt, p, opt);
+                        if (receipt.receipt) return receipt.receipt;
+                        // Everyone has already declined another lure. Reopen it after the next play.
+                        skipLure = true;
+                        played = true;
+                        break;
                     } else if (opt.card != null) {
                         const target = this.players[opt.target];
                         const play = { actor: p, cardId: opt.card, label, target, blackId: opt.blackId, effect: opt.effect, nextRecipient: opt.nextRecipient };
