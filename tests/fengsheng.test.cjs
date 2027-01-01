@@ -592,8 +592,8 @@ test('the optional opening pool must meet admission criteria or fall back to the
     }
     assert.equal(pool.rulesVersion, currentRulesVersion);
     assert.equal(pool.sourceHash, openingSourceHash(), 'Run node tests/fengsheng-opening-pool.cjs --ensure');
-    assert.equal(pool.openings.length, 1500);
-    assert.equal(pool.perBand, 500);
+    assert.equal(pool.openings.length, 600);
+    assert.equal(pool.perBand, 200);
     for (const band of [50, 55, 60]) assert.equal(pool.openings.filter(r => openingBand(r) === band).length, pool.perBand);
     assert.equal(new Set(pool.openings.map(row => row.seed)).size, pool.openings.length);
     assert.ok(pool.screenGames >= 100 && pool.gamesPerOpening >= 200);

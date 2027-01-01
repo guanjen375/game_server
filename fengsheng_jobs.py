@@ -11,7 +11,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 POOL_BANDS = ("50", "55", "60")
-OPENINGS_PER_BAND = 500
+OPENINGS_PER_BAND = 200
 POOL_GOAL = len(POOL_BANDS) * OPENINGS_PER_BAND
 
 
@@ -46,6 +46,7 @@ class FengshengJobs:
         self.failed = set()
         self.closed = False
         self.pool_folder = None
+        self.previous_pool = None
 
     def _reap(self):
         for job, worker in list(self.workers.items()):
@@ -145,9 +146,18 @@ class FengshengJobs:
 
     def _pool_status(self, version, source):
         # Never mix a partial simulation with the pool used to deal a game.
+        folder = self.root / "reports/fengsheng/opening-pool" / f"v{version}-{source}"
+        if self.pool_folder and self.pool_folder != folder:
+            old = read_report(self.pool_folder / "progress.json")
+            if old and old.get("state") != "complete":
+                self.previous_pool = dict(version=old["version"], completed=old["completed"])
+            self.failed.discard("pool")
+            if "pool" in self.workers:
+                # Older generators also honor this marker. Never attribute
+                # their counts to the current version while they drain.
+                (self.pool_folder / "pause").touch(exist_ok=True)
         if "pool" not in self.workers:
-            self.pool_folder = self.root / "reports/fengsheng/opening-pool" / f"v{version}-{source}"
-        folder = self.pool_folder
+            self.pool_folder = folder
         progress = read_report(folder / "progress.json")
         pool = self.assets / f"fengsheng-openings-v{version}.js"
         try:
@@ -164,7 +174,7 @@ class FengshengJobs:
                 progress = dict(goal=int(counts[1]), tested=int(counts[2]),
                                 updatedAt=datetime.fromtimestamp(pool.stat().st_mtime, timezone.utc).isoformat())
         elif "pool" in self.workers:
-            state = "pausing" if (folder / "pause").exists() else "running"
+            state = "pausing" if (self.pool_folder / "pause").exists() else "running"
         elif existing := self._legacy_pool():
             return existing
         elif "pool" in self.failed:
@@ -173,17 +183,25 @@ class FengshengJobs:
             # A previous process stopped before publication. Wait for a manual resume.
             state = "paused"
         else:
-            state = "stale" if header else "idle"
+            state = "stale" if header or self.previous_pool else "idle"
             progress = {}
         goal = progress.get("goal", POOL_GOAL if version >= 115 else 1000)
+        completed = goal if published else progress.get("completed", 0)
         tiers = {}
         if version >= 115:
             per_band = progress.get("perBand", goal // len(POOL_BANDS))
             bands = progress.get("bands", {})
+            if state in ("paused", "failed") and per_band > OPENINGS_PER_BAND:
+                # The generator keeps the earliest qualifying seeds in each band when shrinking.
+                goal, per_band = POOL_GOAL, OPENINGS_PER_BAND
+                bands = {rate: min(n, per_band) for rate, n in bands.items()}
+                completed = sum(bands.values())
             tiers = dict(perBand=per_band, bands={
                 rate: per_band if published else bands.get(rate, 0) for rate in POOL_BANDS
             })
-        return dict(state=state, goal=goal, completed=goal if published else progress.get("completed", 0),
+        if self.previous_pool and not published:
+            tiers["previous"] = self.previous_pool
+        return dict(state=state, goal=goal, completed=completed,
                     tested=progress.get("tested"), elapsedMs=progress.get("elapsedMs", 0),
                     updatedAt=progress.get("updatedAt"), interval=progress.get("interval", 1),
                     workers=progress.get("workers", 0) if state == "running" else 0, **tiers)
@@ -225,6 +243,8 @@ class FengshengJobs:
                 self.pool_folder.mkdir(parents=True, exist_ok=True)
                 (self.pool_folder / "pause").unlink(missing_ok=True)
                 env = dict(os.environ, FENGSHENG_POOL_DIR=str(self.pool_folder))
+                self.previous_pool = None
+                current.pop("previous", None)
             args = ["--continue", str(current["goal"])] if job == "benchmark" and state == "paused" else ["--ensure"]
             self.workers[job] = subprocess.Popen(["node", str(self.scripts[job]), *args], cwd=self.root,
                                                  stdin=subprocess.DEVNULL, env=env)

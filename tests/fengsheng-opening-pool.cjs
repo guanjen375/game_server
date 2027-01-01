@@ -15,6 +15,7 @@ const { roles, splitsMaRose, hasMaRosePair } = require('../games/assets/fengshen
 
 const seats = roles.map((_, i) => ({ name: 'BOT ' + (i + 1), ai: true }));
 const poolFile = version => path.join(__dirname, '../games/assets/fengsheng-openings-v' + version + '.js');
+const sourceCheckMs = 5000;
 
 // Averages across both camps would conceal a roster that strands only one side.
 // Count each affected side or seat once per trial, including unfinished trials.
@@ -206,12 +207,12 @@ async function main() {
     version ??= currentRulesVersion;
     poolVersion ??= version;
     const tiered = !verify && version >= 115;
-    if (ensure || check) count ??= tiered ? 500 : 1000;
+    if (ensure || check) count ??= tiered ? 200 : 1000;
     tolerance ??= tiered ? openingTolerance : 5;
     const perBand = tiered ? count : null;
     if (tiered) count *= openingBands.length;
     const cpus = os.availableParallelism?.() ?? os.cpus().length;
-    workers ??= ensure ? Math.max(1, Math.floor(cpus / 2)) : cpus;
+    workers ??= ensure ? Math.max(1, Math.floor(cpus * 3 / 4)) : cpus;
     if (args.length > (verify ? 4 : 6) || !Number.isSafeInteger(version) || version < 15 || version > currentRulesVersion ||
         !Number.isSafeInteger(poolVersion) || poolVersion < 15 || poolVersion > currentRulesVersion ||
         !Number.isSafeInteger(workers) || workers < 1 || (tiered && (!Number.isSafeInteger(perBand) || tolerance !== openingTolerance)) ||
@@ -256,19 +257,31 @@ async function main() {
     // Dashboard runs checkpoint a contiguous prefix of seeds. A faster worker
     // can finish first, but it must never make a slower candidate disappear.
     const folder = ensure && process.env.FENGSHENG_POOL_DIR;
+    if (folder && /^v\d+-[a-f0-9]{64}$/.test(path.basename(folder)) &&
+        path.basename(folder) !== 'v' + version + '-' + sourceHash) {
+        throw Error('開局池啟動前版本已變更，請重新讀取目前版本');
+    }
     const checkpoint = folder && path.join(folder, 'progress.json');
     const pause = folder && path.join(folder, 'pause');
     const settings = { version, sourceHash, goal: count, games, tolerance, firstSeed, ...(tiered ? { perBand } : {}) };
     let previous;
     if (checkpoint && fs.existsSync(checkpoint)) {
         previous = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
-        if (previous.state === 'complete') previous = null;
-        else if (!Object.entries(settings).every(([key, value]) => previous[key] === value) ||
+        // A smaller quota selects a prefix of each band. A different engine,
+        // seed sequence or trial count cannot reuse these measurements.
+        const shrinking = tiered && previous.perBand > perBand && previous.goal === previous.perBand * openingBands.length;
+        if (!Object.entries(settings).every(([key, value]) => previous[key] === value ||
+                (shrinking && (key === 'goal' || key === 'perBand'))) ||
             !Number.isSafeInteger(previous.tested) || previous.tested < 0 ||
             !Array.isArray(previous.rows) || previous.rows.length !== previous.completed ||
             previous.rows.some((row, i) => !qualifies(row, version, trials, tolerance) ||
                 !Number.isInteger(row.seed) || row.seed < firstSeed || row.seed >= firstSeed + previous.tested ||
                 (i && row.seed <= previous.rows[i - 1].seed))) throw Error('無法核對開局池進度');
+        if (shrinking) {
+            const kept = countBands([]);
+            previous.rows = previous.rows.filter(row => ++kept[openingBand(row)] <= perBand);
+            if (previous.rows.length === count) previous.tested = previous.rows.at(-1).seed - firstSeed + 1;
+        }
     }
     const results = previous?.rows ?? [];
     const bands = tiered ? countBands(results) : undefined;
@@ -276,7 +289,18 @@ async function main() {
     let next = previous?.tested ?? 0, tested = next;
     const finished = new Map();
     const start = performance.now();
-    const concurrency = Math.min(workers, count);
+    const concurrency = results.length === count ? 0 : Math.min(workers, count);
+    let changed = false, failure, nextCheck = start + sourceCheckMs;
+    function shouldStop() {
+        if (failure || changed || (pause && fs.existsSync(pause))) return true;
+        // Check once in the coordinator. Finish only already dispatched seeds
+        // so the saved prefix remains resumable under the original rules.
+        if (!verify && performance.now() >= nextCheck) {
+            nextCheck = performance.now() + sourceCheckMs;
+            changed = openingSourceHash() !== sourceHash;
+        }
+        return changed;
+    }
     let lastWrite = -Infinity;
     function save(state) {
         if (!checkpoint) return;
@@ -293,10 +317,11 @@ async function main() {
     save('running');
     console.log('v' + version + '，每個陣容 ' + (tiered ? games + ' 局初篩，再驗證 ' : '') + games + ' 局，' + concurrency + ' workers');
     async function runWorker() {
-        const worker = new Worker(__filename, { workerData: { games, version, verify, tolerance } });
+        let worker;
         try {
+            worker = new Worker(__filename, { workerData: { games, version, verify, tolerance } });
             while (verify ? next < count : results.length < count) {
-                if (pause && fs.existsSync(pause)) break;
+                if (shouldStop()) break;
                 const original = pool?.openings[next];
                 const seed = verify ? original.seed : firstSeed + next;
                 if (seed >= 2 ** 32) break;
@@ -329,11 +354,28 @@ async function main() {
                 }
                 save('running');
             }
+        } catch (error) {
+            // A failed seed leaves a gap. Stop the other workers instead of
+            // filling the out-of-order buffer forever behind that gap.
+            failure ??= error;
         } finally {
-            await worker.terminate();
+            await worker?.terminate();
         }
     }
     await Promise.all(Array.from({ length: concurrency }, runWorker));
+    if (failure) {
+        save('failed');
+        throw failure;
+    }
+    function stopIfOutdated(temporary) {
+        if (!changed && openingSourceHash() === sourceHash) return false;
+        if (temporary) fs.unlinkSync(temporary);
+        save('outdated');
+        if (!checkpoint) throw Error('模擬期間規則或 BOT 有變動，保留原池');
+        console.log('規則或 BOT 有變動，已停止並保留 v' + version + ' 的 ' + results.length + ' 組開局，未發布');
+        return true;
+    }
+    if (!verify && stopIfOutdated()) return;
     if (results.length < count && pause && fs.existsSync(pause)) {
         save('paused');
         console.log('開局池已暫停，入選 ' + results.length + ' / ' + count + ' 組');
@@ -350,7 +392,6 @@ async function main() {
         const rate = count + '/' + attempts + ' (' + (100 * count / attempts).toFixed(2) + '%)';
         const cmd = [perBand ?? count, games, tolerance, firstSeed, version, workers].join(' ');
         const metadata = tiered ? ' perBand: ' + perBand + ', screenGames: ' + games + ',' : '';
-        if (openingSourceHash() !== sourceHash) throw Error('模擬期間規則或 BOT 有變動，保留原池');
         const temporary = file + '.' + process.pid + '.tmp';
         fs.writeFileSync(temporary, `// Generated by node tests/fengsheng-opening-pool.cjs ${cmd}. Accepted: ${rate}
 (() => {
@@ -363,6 +404,7 @@ async function main() {
     else window.FengshengOpeningsV${version} = pool;
 })();
 `);
+        if (stopIfOutdated(temporary)) return;
         fs.renameSync(temporary, file);
         save('complete');
         console.log('通過率 ' + rate + '，已寫入 ' + file);

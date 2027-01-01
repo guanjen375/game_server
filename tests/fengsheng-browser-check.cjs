@@ -3519,9 +3519,9 @@ async function checkCardFaces(frame, regularColumns) {
         assert.equal(await a.$eval('#poolFile', el => el.textContent), 'games/assets/' + poolFile);
         await a.reload();
         await a.waitForSelector('#pool[data-state] button');
-        assert.equal(await a.$eval('#pool progress', el => el.max), 1500);
-        assert.match(await a.$eval('#pool', el => el.textContent), /三池，各 500 組/);
-        assert.ok(await a.$$eval('#poolBands b', counts => counts.every(el => el.textContent.endsWith(' / 500'))));
+        assert.equal(await a.$eval('#pool progress', el => el.max), 600);
+        assert.match(await a.$eval('#pool', el => el.textContent), /三池，各 200 組/);
+        assert.ok(await a.$$eval('#poolBands b', counts => counts.every(el => el.textContent.endsWith(' / 200'))));
         assert.deepEqual(await a.$$eval('#poolBands p', rows => rows.map(row => row.firstChild.textContent)),
             ['50% 池', '55% 池', '60% 池']);
         assert.deepEqual(starts, []);

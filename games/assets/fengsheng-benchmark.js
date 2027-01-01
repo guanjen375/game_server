@@ -15,13 +15,13 @@
     const poolQuota = document.getElementById('poolQuota');
 
     function renderPool(pool, key) {
-        const { state, completed = 0, tested, workers, updatedAt, interval, bands } = pool;
+        const { state, completed = 0, tested, workers, updatedAt, interval, bands, previous } = pool;
         const panel = document.getElementById('pool');
         const button = panel.querySelector('button'), bar = panel.querySelector('progress');
         // A running server can still serve the old page until its next restart.
         // The generator uses the new default immediately. Saved jobs supply their own quotas.
-        const oldDefault = !poolQuota && bands && !updatedAt && !completed;
-        const perBand = oldDefault ? 500 : pool.perBand;
+        const oldDefault = bands && !updatedAt && !completed && pool.perBand > 200;
+        const perBand = oldDefault ? 200 : pool.perBand;
         const goal = oldDefault ? perBand * Object.keys(bands).length : pool.goal;
         if (poolQuota && perBand) poolQuota.textContent = format(perBand);
         else if (perBand) {
@@ -46,13 +46,18 @@
             return row;
         }));
         const detail = [];
+        if (previous) {
+            const saved = 'v' + previous.version + ' 的 ' + format(previous.completed) + ' 組';
+            detail.push(pausing ? '規則或 BOT 已更新，正在儲存' + saved + '並停止舊作業。' :
+                '規則或 BOT 已更新。已保留' + saved + '，新版須另建開局池。');
+        }
         if (tested) detail.push('已測 ' + format(tested) + ' 組', '通過率 ' + (100 * completed / tested).toFixed(1) + '%');
         if (running && workers) detail.push(workers + ' 條執行緒');
         if (running && !detail.length) detail.push('正在準備模擬…');
-        if (pausing) detail.push('正在保存進度，完成後停止運算。');
+        if (pausing && !previous) detail.push('正在保存進度，完成後停止運算。');
         if (paused) detail.push(pool.inMemory ? '本批進度保留在記憶體，重開機會遺失。' : '進度已儲存，按「繼續」即可接著篩選。');
         if (done && !detail.length) detail.push('已完成篩選，可供新對局使用。');
-        if (state === 'failed') detail.push('建立失敗，請查看伺服器紀錄後再試。');
+        if (state === 'failed') detail.push(tested ? '建立中斷，重試會從已儲存的進度繼續。' : '建立失敗，請查看伺服器紀錄後再試。');
         if (!detail.length) detail.push('可選擇不建立。建立時較耗 CPU，隨時可暫停。');
         panel.querySelector('.detail').textContent = detail.join(' · ');
         const time = document.getElementById('poolTime');
