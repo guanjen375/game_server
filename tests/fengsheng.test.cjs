@@ -23007,6 +23007,128 @@ test('v149 an allied direct can be intercepted on its return to the sender', () 
     assert.equal(pass(), contested);
 });
 
+function jinCooperation(version = 150) {
+    const g = supportTable(version, '老金', '老槍', '情報處長', '老鬼', '大美女', '六姐', '貝雷帽', '閃靈');
+    const [jin, gun, , , , six] = g.players;
+    jin.ai = true;
+    g.roundNo = 3;
+    gun.hand = [63];
+    six.hand = [28];
+    return { g, jin, gun, six };
+}
+
+test('v150 one intercept can trade a teammate’s second red for six draws plus three, never their third', () => {
+    for (const version of [149, 150]) for (const winning of [false, true]) {
+        const { g, jin, gun, six } = jinCooperation(version);
+        jin.hand = [12];
+        gun.intel = winning ? [0, 1] : [0];
+        g.pile = [2, 3, 4, 5, 6, 7, 8, 246, 247, 248, 249];
+        beginEffect(g, g.transmitIntel(jin, 12));
+        choose(g, gun, 'accept');
+        assert.equal(g.prompt.seat, six.i);
+        assert.ok(g.prompt.options.some(o => o.key === 'intercept/28'));
+        const help = version === 150 && !winning;
+        assert.equal(g.bot().key, help ? 'intercept/28' : 'pass');
+        choose(g, six, g.bot().key);
+        if (help) {
+            assert.equal(g.prompt.seat, jin.i);
+            assert.equal(g.bot().key, String(six.i));
+            choose(g, jin, g.bot().key);
+            assert.deepEqual([six.hand.length, jin.hand.length], [6, 3]);
+            assert.deepEqual(six.intel, [12]);
+            assert.equal(g.events.filter(e => e.kind === 'skill' && e.skill === '棄卒保帥').length, 1);
+        } else {
+            assert.ok(gun.intel.includes(12));
+            assert.equal(g.winner, winning ? jin.role : null);
+        }
+    }
+});
+
+test('v150 Jin cooperation respects blind winning claims, spent targets, eight-card hands and dangerous redirects', () => {
+    const pick = (id, change, hand = [28]) => {
+        const { g, jin, gun, six } = jinCooperation();
+        six.hand = hand;
+        g.phase = '爭奪';
+        const tr = g.transit = { sender: jin.i, holder: gun.i, intended: gun.i, directTarget: gun.i, delivery: '直達',
+            cardId: id, dir: 1, visited: new Set(), knownTo: [jin.i] };
+        change?.(g, jin, gun, six, tr);
+        return responsePick(g, six);
+    };
+    for (const id of [2, 3, 6]) {
+        assert.equal(pick(id), 'intercept/28');
+        assert.equal(pick(id, (g, jin, gun) => { gun.intel = [0, 1]; }), 'pass');
+    }
+    assert.equal(pick(3, (g, jin) => {
+        jin.lastQizuTurn = g.turnNo;
+        jin.refilledSeats = [1, 5];
+    }), 'pass');
+    assert.equal(pick(3, (g, jin, gun, six) => {
+        jin.hand = [18, 19, 20, 21, 22, 23, 24, 25];
+        gun.hand = [63, 64, 65, 66, 67, 68, 69, 70];
+        six.hand.push(0, 1, 2, 4, 5, 6, 7);
+    }), 'pass');
+    assert.equal(pick(3, (g, jin, gun, six) => { six.intel = [7, 8]; }), 'pass');
+    assert.equal(pick(3, (g, jin, gun, six, tr) => { tr.intercepted = true; }), 'pass');
+    assert.equal(pick(3, (g, jin, gun, six, tr) => { tr.declined = new Set([six.i]); }), 'pass');
+    assert.equal(pick(3, null, [13]), 'lure/13/1');
+    assert.equal(pick(3, (g, jin) => { jin.intel = [7, 8]; }, [13]), 'pass');
+    assert.equal(pick(3, (g) => { g.players[2].hand = [17, 26, 27, 29]; }, [13, 28]), 'intercept/28');
+});
+
+function jinDirectTable(version) {
+    const state = jinCooperation(version);
+    const { g, gun, six } = state;
+    gun.hand = [28, 63];
+    six.hand = [13, 29, 30, 27];
+    g.players[2].hand = [47, 48, 23, 65];
+    g.players[3].hand = [24, 59, 62, 51];
+    g.players[4].hand = [33, 12, 15];
+    g.players[6].hand = [67, 68, 69];
+    g.players[7].hand = [71, 73, 74, 14];
+    return state;
+}
+
+test('v150 Jin can bluff a third with either off-color or black direct, but avoids lethal swaps', () => {
+    for (const id of [3, 6]) for (const version of [149, 150]) {
+        const { g, jin, six } = jinDirectTable(version);
+        jin.hand = [id, 21, 22];
+        six.intel = [0, 1];
+        const scores = g.scoreHandSends(jin).rawSendById;
+        assert.equal(scores.get(id) > scores.get(21), version === 150);
+        if (version < 150) continue;
+        const score = q => g.directSendTargetScore(jin, q, id, new Map());
+        assert.equal(score(six), scores.get(id));
+        g.players[2].hand = [26, 31, 32, 56];
+        assert.equal(score(six), scores.get(id), 'opposing hand faces stay private');
+        six.intel.push(7, 8);
+        assert.ok(score(six) < Math.max(...g.players.slice(1).filter(q => q !== six).map(score)));
+    }
+});
+
+test('v150 a safe hidden return to Jin at match point can draw a response, a refusal by itself cannot', () => {
+    for (const version of [149, 150]) {
+        const { g, jin, gun } = jinDirectTable(version);
+        jin.hand = [3, 21, 22];
+        jin.intel = [0, 1];
+        const scores = g.scoreHandSends(jin).rawSendById;
+        assert.equal(scores.get(3) > scores.get(21), version === 150);
+        if (version < 150) continue;
+        const score = () => g.directSendTargetScore(jin, gun, 3, new Map());
+        const safe = score();
+        jin.lastQizuTurn = g.turnNo;
+        jin.refilledSeats = [1, 5];
+        assert.ok(score() < safe);
+        jin.refilledSeats = [];
+        jin.intel.push(7, 8);
+        assert.ok(score() < safe);
+        jin.intel = [0, 1];
+        for (const q of g.players) if (q.role !== jin.role) q.hand = [];
+        const empty = score();
+        jin.refilledSeats = [1, 5];
+        assert.equal(score(), empty);
+    }
+});
+
 test('v146 room seats can change sides on successive plays, replaying private 密電 and public tallies', t => {
     useOrdinaryRoomDeal(t, 824);
     const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];

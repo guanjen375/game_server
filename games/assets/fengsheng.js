@@ -69,6 +69,9 @@
     // A small improvement in margin alone cannot justify breaking a contest reserve.
     const roundContestThreshold = 24;
     const blindInterceptChance = 0.65;
+    // Hidden directs sent by a faction Jin in 225 v149 games. The public
+    // threat is the claimant's third, regardless of the actual card color.
+    const jinContestRate = { addressed: 102 / 104, returned: 29 / 32 };
     // A printed probe answers one yes/no question, even if a full or empty
     // hand hides the effect. An already excluded color cannot narrow it further.
     const informativeProbe = hit => hit > 0.1 && hit < 0.9;
@@ -76,7 +79,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 149;
+    const currentRulesVersion = 150;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -4671,7 +4674,7 @@
             return { swapRisk, moveRisk: moveRisk * read };
         }
 
-        priceRefillOnSend(sender, outcomes, model, visible, winningSwap, values) {
+        priceRefillOnSend(sender, outcomes, model, visible, winningSwap, values, delivery) {
             // The send frees one of Jin's own slots before anyone can interfere.
             const space = Math.min(this.handLimit, this.handSpace(sender) + 1);
             let draws = space;
@@ -4696,6 +4699,10 @@
                 // On a return the sender cannot be lured. A winning replacement
                 // goes down first and can only be intercepted.
                 const replace = player === sender && winningSwap;
+                const bait = this.rulesVersion >= 150 && ready && delivery === '直達' && !visible && !replace;
+                // A third black, including a killer's follow-up, can cost us the
+                // collector. Keep the ordinary win evaluation, without a lure bonus.
+                if (bait && this.blackDeathRisk(sender, player) >= 0.5 && this.lethalSwapExposure(sender, player, model)) continue;
                 const lure = player === sender || this.lockedSeats.has(player.i) ? 0 : model.lure;
                 const swap = replace ? 0 : model.swap.reduce((sum, rate, i) =>
                     sum + (this.advancesFaction(player, sender.role, colors[i]) ? 0 : rate), 0);
@@ -4707,7 +4714,8 @@
                 const inspected = !replace && this.hasSkill(reader, '速譯');
                 const blind = inspected ? this.hostileContestChance(sender, sender, true,
                     q => q.i === reader.i ? 0 : stop(q)) : answer;
-                const read = (0.25 + 0.75 * model.publicRoles[player.i][sender.role]) * (ready ? 0.8 : 0.2);
+                const read = bait ? (player === sender ? jinContestRate.returned : jinContestRate.addressed) :
+                    (0.25 + 0.75 * model.publicRoles[player.i][sender.role]) * (ready ? 0.8 : 0.2);
                 const reward = 4 * draws * this.allyProb(sender, player);
                 for (const [i, color] of colors.entries()) {
                     const threat = this.advancesFaction(player, sender.role, color);
@@ -4718,6 +4726,21 @@
                     const reach = !threat && !replace ? Math.min(chance[i], chance[campRoles.indexOf(sender.role)]) : chance[i];
                     if (i === 2 && !replace && this.intelCount(player, '黑') >= 2) continue;
                     values[i] += reach * response * reward;
+                    if (!bait || threat || !response) continue;
+                    const contested = reach * response * this.allyProb(sender, player);
+                    if (color !== '黑') {
+                        // The off-color direct has served a purpose. Cancel only
+                        // the wasted ally delivery in teamSendValues, keeping the
+                        // risk that an opponent intercepts their own color.
+                        if (!winningSwap && !this.advancesFaction(reader, sender.role, color))
+                            values[i] += contested * this.allyProb(sender, reader) * campProgressValue(true, 1);
+                    } else if (!this.benefitsFromBlack(player) && !this.blackDeathRisk(sender, player)) {
+                        // An intercept takes the black off our side. A lure can
+                        // still return it to Jin, and a swap can also be black.
+                        const diverted = (model.intercept + swap - model.swap[2]) / (model.intercept + lure + swap);
+                        const harm = this.blackIntelHarm(this.intelCount(player, '黑'), this.winningProgress(player, sender.role));
+                        values[i] += contested * diverted * harm;
+                    }
                 }
             }
         }
@@ -4730,7 +4753,7 @@
             const next = this.nextSeat(sender.i);
             const revised = values.slice();
             if (this.rulesVersion >= 92 && sender.role !== soyRole && this.canRefillOnInterference(sender))
-                this.priceRefillOnSend(sender, outcomes, model, delivery === '文本' || colorIsPublic, winningSwap, revised);
+                this.priceRefillOnSend(sender, outcomes, model, delivery === '文本' || colorIsPublic, winningSwap, revised, delivery);
             for (const { player, chance } of outcomes) {
                 if (winningSwap && player === sender) {
                     // The sender can swap first on a return. Opponents can still intercept
@@ -5312,6 +5335,26 @@
             return tr.intercepted || (!tr.forced && tr.holder !== tr.sender && !this.lockedSeats.has(tr.holder));
         }
 
+        // Only move a teammate's ordinary claim to another safe seat on our
+        // side. Do not start a chain of partners buying the same card back.
+        canTradeForRefill(p, tr, next) {
+            const jin = this.players[tr.sender];
+            if (this.rulesVersion < 150 || p.role === soyRole || p.i === jin.i || !this.hasSkill(jin, '棄卒保帥') ||
+                !this.ally(p, jin) || !this.ally(p, next) || !this.canRefillOnInterference(jin)) return false;
+            const holder = this.players[tr.holder];
+            if (this.ally(p, holder)) {
+                if (tr.intercepted) return false;
+                if (this.atMatchPoint(holder, p.role)) {
+                    const color = this.transitColor(tr, p.i);
+                    if (!color || this.oneFromWin(holder, p.role, color)) return false;
+                }
+            } else if (this.transitColor(tr, p.i) === '黑' || this.likelyBlackAttack(p, tr, holder)) return false;
+            if (this.blackDeathRisk(p, next) >= 0.5 && (!D.contestRestriction('調包', tr, p.i) ||
+                this.contestColors(p, tr)[2] > 0)) return false;
+            return this.refillCandidates(jin, q => q.hand.length - Number(q.i === p.i)).some(q => this.ally(p, q) &&
+                (this.refillSpace(jin) || this.refillSpace(q) || (q.i === p.i && q.hand.length === this.endTurnHandLimit)));
+        }
+
         // Compare a pending claim with the actual destination after a move. A
         // lure on a direct goes back to the sender, never to the player we choose.
         teamRedirectValue(p, tr, action, planned, alone) {
@@ -5340,15 +5383,22 @@
             if (intercept && this.hasWinningPlacement(p) && !(known && win && !open) &&
                 (!block || this.rivalFinishChance(p, holder, known) < 0.5)) return -Infinity;
             if (friendly && close && (ourCard || (!known && !rescue))) return -Infinity;
-            if (this.rulesVersion >= 143 && friendly && this.voluntaryClaim(tr)) {
-                // Respect the claim even with spare cards or a draw trigger.
+            if (friendly) {
                 // A guessed color alone cannot justify a rescue or a winning catch.
                 const save = known === '黑' && rescue;
                 const swapWin = finishSwap && !close && (intercept || next === sender || this.lockedSeats.has(next.i));
-                if (!save && !swapWin && !this.decisiveRedirect(p, tr, holder, next, known)) return -Infinity;
+                const respect = this.rulesVersion >= 143 && this.voluntaryClaim(tr) && !save && !swapWin &&
+                    !this.decisiveRedirect(p, tr, holder, next, known);
+                const preserve = ourCard && !rescue && !win && !finishSwap &&
+                    this.winningProgress(holder, p.role) >= this.winningProgress(next, p.role);
+                if (respect || preserve) {
+                    if (!this.canTradeForRefill(p, tr, next)) return -Infinity;
+                    // Price the single move against leaving the claim in place.
+                    // Neither seat has secured it yet. Do not budget a second
+                    // card or credit a speculative win to justify the refill.
+                    planned = Math.min(0, alone);
+                }
             }
-            if (friendly && ourCard && !rescue && !win && !finishSwap &&
-                this.winningProgress(holder, p.role) >= this.winningProgress(next, p.role)) return -Infinity;
 
             // Don't fish for a third when black is more likely than our winning
             // color. Still allow a real rescue, a block or a useful black skill.
@@ -6823,7 +6873,7 @@
             return support * benefit - risk + (bonus ?? this.refillBonusValue(jin));
         }
 
-        refillInterferenceValue(actor, sender, perfumeGain, tr, impact) {
+        refillInterferenceValue(actor, sender, perfumeGain, tr, impact, trade = false) {
             const beliefs = this.roleProbs(actor);
             // Project the card spent on interference and the perfume draw, both resolved before the refill.
             const actorSpace = Math.min(this.handLimit, Math.max(0, this.handSpace(this.players[actor.i]) + 1 - perfumeGain));
@@ -6839,7 +6889,8 @@
                 const jin = this.assumedPlayer(sender, role);
                 const bonus = this.refillBonusValue(jin, tr, handSize);
                 // From v95 Jin may decline when only rivals are left to name.
-                let best = this.refillDrawCount ? 0 : -Infinity, pick = this.refillDrawCount ? -1 : 0, gain = 0;
+                let best = this.rulesVersion >= 150 ? 0.5 : this.refillDrawCount ? 0 : -Infinity;
+                let pick = this.refillDrawCount ? -1 : 0, gain = 0;
                 for (const [i, q] of candidates.entries()) {
                     if (!this.canTargetWithSkill(jin, q, '棄卒保帥')) continue;
                     const benefit = this.refillBenefit(jin, q, spaces[i], tr, handSize, this.refillCount(spaces[i]));
@@ -6858,9 +6909,9 @@
                 value += chance * (support * gain + (target.i === sender.i ? 0 : utility(role, sender) * bonus));
             }
             if (this.rulesVersion >= 68 && value > 0) {
-                // A cheap intervention can deliberately enable an allied Jin. Don't
-                // trade away a useful delivery or bet on an unconfirmed sender.
-                if (!this.ally(actor, sender) || impact < -3) return 0;
+                // A safe redirect can pay for lost progress out of the actual
+                // draw. Other interventions still have to stand on their own.
+                if (!this.ally(actor, sender) || (!trade && impact < -3)) return 0;
                 return 4 * value;
             }
             return 3 * value;
@@ -6891,7 +6942,15 @@
             const dest = this.rulesVersion >= 45 ? this.interferenceRecipient(actor, tr, action) : null;
             if (helpsSender && this.rulesVersion >= 49) {
                 const after = action === '調包' ? { ...tr, swappedBy: actor.i } : { ...tr, holder: dest?.i };
-                value += this.refillInterferenceValue(actor, sender, gain, after, impact);
+                const trade = changesRecipient(action) && this.canTradeForRefill(actor, tr, dest);
+                let refill = this.refillInterferenceValue(actor, sender, gain, after, impact, trade);
+                if (trade && refill > 0 && action === '調虎離山') {
+                    // Only the final unanswered lure triggers the draw. A direct
+                    // intercept pays immediately, even if someone takes it next.
+                    const counter = this.hostileContestChance(actor, sender, true, () => this.lureRate);
+                    refill *= 1 - counter * 0.5;
+                }
+                value += refill;
             } else if (helpsSender) {
                 const refill = Math.min(this.handSpace(sender), available - gain);
                 const exchange = this.rulesVersion >= 46 && sender.hand.length ? 1 : 0;
