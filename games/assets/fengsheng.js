@@ -76,7 +76,7 @@
     // and burn the opposing color with 狙擊. Humans can make either choice.
     const favoredColorChance = 0.95;
     const colorLogOdds = Math.log(favoredColorChance / (1 - favoredColorChance));
-    const currentRulesVersion = 147;
+    const currentRulesVersion = 148;
     const openingDifficulties = [
         { rate: 60, label: '簡單' }, { rate: 55, label: '偏易' }, { rate: 50, label: '平衡' },
         { rate: 45, label: '偏難' }, { rate: 40, label: '困難' }
@@ -5335,6 +5335,67 @@
             return 1 - miss;
         }
 
+        // After our swap a single opposing intercept can take both cards' payoff.
+        // Track only as many replies as we can recover from with our own hand.
+        interceptPayoff(p, tr, model, winning) {
+            const claiming = tr.holder !== p.i;
+            const spares = p.hand.filter(id => this.cards[id].name === '截獲')
+                .map(id => this.handKeepValue(p, id, true) + 4.5).sort((a, b) => a - b);
+            if (claiming) spares.shift(); // The first intercept is paid by responseOptions.
+            const pending = { ...tr, holder: p.i };
+            const locked = this.lockedSeats.has(p.i), odds = this.roleProbs(p);
+            const read = winning ? 1 : blindInterceptChance;
+            const replies = [1, ...spares.map(() => 0)];
+            for (const q of this.alivePlayers()) {
+                if (q.i === p.i || !q.hand.length) continue;
+                const intercept = D.contestRestriction('截獲', pending, q.i) ? 0 : model.intercept;
+                const lure = D.contestRestriction('調虎離山', pending, q.i, locked) ? 0 : model.lure;
+                const rate = (intercept + lure) * read * (1 - odds[q.i][p.role]);
+                if (!rate) continue;
+                // One unseen card can answer in at most one way. Excess replies lose the claim.
+                for (let n = 0; n < q.hand.length; n++) {
+                    for (let k = spares.length; k > 0; k--)
+                        replies[k] += rate * (replies[k - 1] - replies[k]);
+                    replies[0] *= 1 - rate;
+                }
+            }
+            // A spare is an option. Only pay for it if a reply actually arrives
+            // and the extra chance to keep the intel is worth buying.
+            return value => {
+                let keep = replies[0], cost = 0, best = value * keep;
+                for (let i = 0; i < spares.length; i++) {
+                    cost += (1 - keep) * spares[i];
+                    keep += replies[i + 1];
+                    best = Math.max(best, value * keep - cost);
+                }
+                return best;
+            };
+        }
+
+        // Value the two possible receipts at our seat, before or after paying 截獲.
+        // Losing the claim does not undo a rescue or a denial at the original seat.
+        interceptSwapPlan(p, tr, prior, color, id) {
+            const sender = this.players[tr.sender], winning = this.oneFromWin(p, p.role, color);
+            const model = this.sendContestModel(p);
+            const payoff = this.interceptPayoff(p, tr, model, winning);
+            // A safe win now beats waiting. In a contest, count only the extra
+            // chance of winning on top of a finish already available next turn.
+            const alternative = winning && payoff(factionWinValue) < factionWinValue ? this.bestPlacementChance(p) : 0;
+            const values = colors.map(c => this.settledIntelValue(p, p, c, sender));
+            // Without our swap the table can replace even a winning original.
+            const swapRisk = winning ? this.selfContestRisks(p, model, false).swapRisk : 0;
+            const received = payoff(values[colors.indexOf(color)] * (1 - alternative));
+            // Decide whether to reclaim a hidden original from its distribution.
+            const expected = meanValue(prior, values.map((v, i) =>
+                this.oneFromWin(p, p.role, colors[i]) ? v * (1 - swapRisk) * (1 - alternative) : v));
+            const single = expected > 0 ? payoff(expected) : expected;
+            // A teammate's possible swap has a cost too, but its face is unknown.
+            const held = p.hand.length - Number(tr.holder !== p.i);
+            const price = id == null ? campProgressValue(true, 0) :
+                this.handKeepValue(p, id, true) / (1 + Math.max(0, held - this.endTurnHandLimit));
+            return { single, paired: received - price - 2 };
+        }
+
         redirectValue(p, tr, action, alone) {
             const intercept = action === '截獲', holder = this.players[tr.holder];
             const next = this.interferenceRecipient(p, tr, action);
@@ -5367,6 +5428,13 @@
             // Compare the two final recipients. A failed follow-up still leaves
             // the original card on the new seat, including its risk of death.
             const before = meanValue(prior, colors.map(c => this.settledIntelValue(p, holder, c, sender, undefined, true)));
+            if (this.rulesVersion >= 148 && intercept) {
+                const { single, paired } = this.interceptSwapPlan(p, tr, prior, color, ready?.id);
+                // Keep the original route's safety checks. Only the gain at our
+                // own seat is exposed to a new contest, not the value of blocking.
+                const claim = Math.min(alone, single - before);
+                return claim + chance * Math.max(0, paired - before - claim);
+            }
             const after = this.settledIntelValue(p, next, color, sender);
             const paired = after - before - 4;
             return alone + chance * Math.max(0, paired - alone);
@@ -5856,7 +5924,7 @@
 
         // A future collector may be one card short of a pair until this
         // play resolves. Only active skills and public hand sizes are known.
-        placementChance(viewer, source, role, { setup, casualty, afterShot = false, lethal = false, before = Infinity } = {}) {
+        placementChance(viewer, source, role, { setup, casualty, afterShot = false, lethal = false, before = Infinity, stolen = 0 } = {}) {
             let skill = this.finishingPlacement(source);
             if (!skill && casualty && this.hasSkill(source, '搜取') && !source.usedOnce.搜取) skill = '搜取';
             if (!skill || role === soyRole || source === casualty) return 0;
@@ -5876,8 +5944,9 @@
                 return !burns || this.placementDelay(q, true) >= wait;
             });
             if (!targets.length) return 0;
-            const size = source.hand.length;
-            const draws = wait ? Math.min(this.handSpace(source), this.publicDrawCount(source, size)) : 0;
+            // Emptying a hand before its turn also grants the extra draw.
+            const size = source.hand.length - stolen;
+            const draws = wait ? Math.min(this.handSpace(source) + stolen, this.publicDrawCount(source, size)) : 0;
             const own = viewer.i === source.i && viewer.hand;
             // When comparing sends, the matching card may be the one about
             // to leave this hand. Do not also count it as a future placement.
@@ -5907,13 +5976,18 @@
         placementSetupChance(viewer, target, { spending = false, afterShot = false } = {}) {
             const role = viewer.role;
             if (role === soyRole || this.winningProgress(target, role) !== this.victoryThreshold(target) - (afterShot ? 1 : 2)) return 0;
+            return this.bestPlacementChance(viewer, { setup: target, afterShot }, spending || afterShot);
+        }
+
+        bestPlacementChance(viewer, options = {}, skipSelf = false) {
+            const role = viewer.role;
             const rival = campRoles.find(r => r !== role);
             let best = 0;
             for (const source of this.players) {
-                if ((spending || afterShot) && source.i === viewer.i) continue;
-                const chance = this.placementChance(viewer, source, role, { setup: target, afterShot });
+                if (skipSelf && source.i === viewer.i) continue;
+                const chance = this.placementChance(viewer, source, role, options);
                 if (chance <= best) continue;
-                const before = this.placementDelay(source, true);
+                const before = this.placementDelay(source, !!options.setup);
                 const danger = Math.max(0, ...this.players.map(p => this.placementChance(viewer, p, rival, { before })));
                 best = Math.max(best, chance * (1 - danger));
             }
@@ -6004,7 +6078,7 @@
         collusionOption(p, phase = this.phase) {
             if (!this.canCollude(p)) return null;
             const repeatable = this.rulesVersion >= 88;
-            const targets = this.handTheftOptions(p, repeatable ? 1 : 2);
+            const targets = this.handTheftOptions(p, repeatable ? 1 : 2, '合謀');
             if (!targets.length) return null;
             // Keep room for the normal draw. Before v88, both thefts had to fit at once.
             const room = this.botHandSpace(p);
@@ -6848,7 +6922,15 @@
                 if (!win && !this.canBlockWinningIntel(p, tr)) return -1;
             }
             const value = this.partnerSwapValue(p, tr, id);
-            return this.rulesVersion < 123 ? value : Math.max(value, this.ownSwapValue(p, tr, id));
+            const best = this.rulesVersion < 123 ? value : Math.max(value, this.ownSwapValue(p, tr, id));
+            if (this.rulesVersion < 148 || best <= 0 || !tr.intercepted || tr.holder !== p.i) return best;
+            const color = this.cards[id].color;
+            if (!this.countsTowardWin(p, color) || this.blackDeathRisk(p, p) >= 0.5) return best;
+            // The intercept is sunk. New information (e.g. 速譯) can now make
+            // keeping the original better than following through with the swap.
+            const { single, paired } = this.interceptSwapPlan(p, tr, this.contestColors(p, tr), color, id);
+            const gain = paired - single;
+            return gain + this.interferenceDrawValue(p, tr, '調包', gain);
         }
 
         partnerSwapValue(p, tr, id) {
@@ -7230,7 +7312,7 @@
             const holder = receiving && this.players[transit.holder];
             const duel = transit?.lureContest;
             const defending = duel && duel.lures > duel.counters;
-            let defenseValue;
+            let defenseValue, interceptImpact;
             const options = [];
             const copies = {};
             for (const id of p.hand) {
@@ -7259,7 +7341,9 @@
                         this.canReconsiderSwap(holder, p, transit));
                     options.push(this.cardEffectChoice('swap/' + id, '調包，換入' + colorLabel(color), this.swapValue(p, transit, id), { card: id }, effect));
                 } else if (changesRecipient(label) && receiving) {
-                    const impact = this.transitActionValue(p, p, label);
+                    // Copies share the same public contest. Price each actual hand card below.
+                    const impact = label === '截獲' ? (interceptImpact ??= this.transitActionValue(p, p, label)) :
+                        this.transitActionValue(p, p, label);
                     const value = impact - this.interferenceCardCost(p, id, impact) + this.interferenceDrawValue(p, transit, label, impact);
                     const sender = this.players[transit.sender];
                     if (label === '截獲') {
@@ -7882,12 +7966,22 @@
         handTheftOptions(actor, count, skill) {
             const candidates = this.skillTargets(actor, skill).filter(q => q.i !== actor.i && q.hand.length >= this.theftMinimum(skill));
             return candidates.map((q) => {
-                const s = this.handTheftTargetValue(actor, q);
                 const take = Math.min(count, q.hand.length, this.handSpace(actor));
+                let score = this.theftValue(actor, q, take);
+                if (this.rulesVersion >= 148 && skill === '合謀' && actor.role !== soyRole && this.finishingPlacement(q)) {
+                    // Robbing the collector does not stop a third placed by another seat.
+                    // Re-evaluate the next random theft after every draw, using hand sizes only.
+                    const rival = campRoles.find(role => role !== actor.role);
+                    const before = this.placementChance(actor, q, rival);
+                    if (before) {
+                        const after = this.placementChance(actor, q, rival, { stolen: take });
+                        score += factionWinValue * (before - after) / Math.max(1, this.placementDelay(q));
+                    }
+                }
                 return choice(
                     String(q.i),
                     q.hero + '（手牌 ' + q.hand.length + (count > 1 ? '，可抽 ' + take + ' 張' : '') + '）',
-                    this.theftValue(actor, q, take, s),
+                    score,
                     { target: q.i, ...(this.skillVersion >= 123 && count > 1 ? { targetHint: '隨機抽 ' + take + ' 張' } : {}) }
                 );
             });

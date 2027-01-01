@@ -22711,6 +22711,136 @@ test('v147 貝雷帽 with two blacks only risks a lethal 密令 to prevent elimi
     }
 });
 
+function chiefContest(version, hidden = 248) {
+    const g = supportTable(version, '小馬哥', '情報處長', '致命香水', '老槍', '刀鋒', '老鬼', '六姐', '怪盜九九');
+    const [ma, chief, sender, gun, blade, ghost, six, thief] = g.players;
+    g.phase = '爭奪';
+    g.roundNo = 2;
+    g.turn = sender.i;
+    chief.intel = [254, 47];
+    chief.hand = [240, 23, 31, 46, 252, 255, 26, 17, 18];
+    ghost.hand = [247, 53, 249, 213, 236];
+    gun.intel = [5];
+    ma.hand = [16, 251, 250, 19, 20];
+    sender.hand = [1, 57, 67, 68];
+    gun.hand = [258, 59, 218];
+    blade.hand = [259, 28, 21, 22];
+    six.hand = [6, 72, 24];
+    thief.hand = [30, 25];
+    g.transit = { sender: sender.i, holder: sender.i, intended: gun.i, directTarget: gun.i,
+        cardId: hidden, delivery: '直達', dir: 1, knownTo: [sender.i], forced: true, visited: new Set(),
+        luredBy: ghost.i, previousHolder: gun.i, interferenceSeats: [ghost.i],
+        sendModel: Array(6).fill([0.275, 0.655, 0.07]) };
+    return g;
+}
+
+test('v148 a contested third can cost more than one black swap while 鬼手 can still finish', () => {
+    const old = chiefContest(147);
+    assert.match(responsePick(old, old.players[1]), /^intercept\//);
+    let scores;
+    for (const id of [0, 248, 8]) {
+        const g = chiefContest(148, id), [, chief, , , blade, ghost] = g.players;
+        if (id !== 248) { blade.hand[1] = 69; ghost.hand[0] = 70; }
+        assert.equal(responsePick(g, chief), 'swap/240');
+        const values = g.prompt.options.map(o => [o.key, o.score]);
+        if (scores) assert.deepEqual(values, scores, 'only hand sizes and visible intel are known');
+        scores = values;
+        // Same skill, but nobody can take the third away from the interceptor.
+        for (const q of g.players) if (q.role !== chief.role) q.hand = [];
+        assert.match(responsePick(g, chief), /^intercept\//);
+    }
+});
+
+test('v148 one opposing intercept can undo the pair, a spare can recover it at a cost', () => {
+    const g = chiefContest(148), [, p, sender, gun] = g.players;
+    for (const q of g.players) q.hand = [];
+    p.hand = [31, 46];
+    sender.hand = [32];
+    // Only intercepts can move the claim from a locked seat. Its sender cannot intercept.
+    g.lockedSeats.add(p.i);
+    const payoff = () => g.interceptPayoff(p, g.transit, g.sendContestModel(p), true);
+    assert.equal(payoff()(100), 100);
+    gun.hand = [28];
+    const uncovered = payoff()(100);
+    assert.ok(uncovered < 100);
+    p.hand.push(26);
+    const covered = payoff();
+    assert.ok(covered(100) > uncovered && covered(100) < 100);
+    assert.ok(covered(1) > 0 && covered(1) < 1, 'do not commit the spare to a low-value claim');
+});
+
+test('v148 reconsiders the second card and still takes a winning 截獲 plus 調包', () => {
+    const g = chiefContest(148), [, chief, , gun] = g.players;
+    chief.intel = [];
+    chief.hand = [31, 46];
+    Object.assign(g.transit, { holder: gun.i, knownTo: [chief.i], forced: false });
+    assert.equal(responsePick(g, chief), 'intercept/31', 'deny a second blue');
+    chief.hand.shift();
+    Object.assign(g.transit, { holder: chief.i, intercepted: true, forced: true });
+    assert.equal(responsePick(g, chief), 'pass', 'the denial is already paid for');
+    const win = beretClaim(148, 16, [28, 46], [], [1, 2]), actor = win.players[1];
+    for (const key of ['intercept/28', 'swap/46']) {
+        assert.equal(win.bot().key, key);
+        choose(win, actor, key);
+    }
+    assert.equal(win.winner, actor.role);
+});
+
+function imminentPlacement(version, hero = '老鬼') {
+    const g = supportTable(version, '閃靈', '老槍', hero, '情報處長', '怪盜九九', '小馬哥', '致命香水', '刀鋒');
+    const [flash, gun, source, chief] = g.players;
+    g.turn = gun.i;
+    g.turnNo = 9;
+    g.phase = '摸牌';
+    flash.sniperUsesLeft = 0;
+    gun.hand = [59, 218];
+    source.hand = [248, 46, 247, 215, 236];
+    chief.hand = [0, 12, 18, 25];
+    chief.intel = [3, 4];
+    return g;
+}
+
+test('v148 合謀 targets the hand supplying the third, recalculating after each random theft', () => {
+    for (const version of [147, 148]) {
+        const g = imminentPlacement(version), [, gun, ghost, chief] = g.players;
+        beginEffect(g, g.playSpecialSkill(gun, '合謀'));
+        if (version === 147) {
+            assert.equal(g.bot().key, String(chief.i));
+            continue;
+        }
+        for (let i = 0; i < 3; i++) {
+            assert.equal(g.bot().key, String(ghost.i));
+            choose(g, gun, g.bot().key);
+        }
+        assert.equal(ghost.hand.length, 2);
+        assert.equal(chief.hand.length, 4);
+    }
+});
+
+test('v148 合謀 checks public skill availability, cover and extra draws, never hand faces', () => {
+    for (const hero of ['老鬼', '六姐']) {
+        const g = imminentPlacement(148, hero), [flash, gun, source, chief, soy] = g.players;
+        const score = () => g.handTheftOptions(gun, 1, '合謀').find(o => o.target === source.i).score;
+        const collector = g.theftValue(gun, chief, 1);
+        if (hero === '六姐') {
+            assert.ok(score() < collector);
+            soy.alive = false;
+        }
+        const urgent = score();
+        assert.ok(urgent > collector);
+        source.hand = [67, 68, 69, 70, 217];
+        assert.equal(score(), urgent);
+        flash.sniperUsesLeft = 2;
+        assert.ok(score() < collector);
+        flash.sniperUsesLeft = 0;
+        source.hand = [67];
+        assert.equal(score(), g.theftValue(gun, source, 1), 'empty hand draws a third card');
+        source.hand = [67, 68, 69];
+        source.usedOnce[hero === '老鬼' ? '鬼手' : '搜取'] = true;
+        assert.ok(score() < collector);
+    }
+});
+
 test('v146 room seats can change sides on successive plays, replaying private 密電 and public tallies', t => {
     useOrdinaryRoomDeal(t, 824);
     const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
