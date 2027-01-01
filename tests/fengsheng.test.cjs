@@ -22841,6 +22841,172 @@ test('v148 合謀 checks public skill availability, cover and extra draws, never
     }
 });
 
+function vulnerableCollector(version) {
+    const g = supportTable(version, '老金', '閃靈', '禮服蒙面人', '老槍', '大美女', '小馬哥', '怪盜九九', '老鬼');
+    const [jin, flash, tux, gun, beauty, ma, thief, ghost] = g.players;
+    g.roundNo = 4;
+    jin.ai = true;
+    jin.hand = [12, 246, 51];
+    flash.intel = [0, 1, 6, 7];
+    flash.sniperUsesLeft = 0;
+    ma.intel = [2];
+    tux.hand = [56, 68, 69, 70];
+    gun.hand = [29, 30, 64];
+    beauty.hand = [15, 32, 57, 19];
+    thief.hand = [20, 21, 27, 67];
+    ghost.hand = [13, 18, 31];
+    return g;
+}
+
+test('v149 prices a lethal black swap separately from 棄卒保帥, preserving safe winning sends', () => {
+    for (const version of [148, 149]) {
+        const g = vulnerableCollector(version), [jin, flash, tux] = g.players;
+        const text = () => g.ringSendScore(jin, 12, new Map());
+        const direct = (protectedFromSwap = false) => g.sendScore(jin, 246, [flash, jin],
+            new Map(), '直達', true, '紅', { protectedFromSwap });
+        const exposed = [text(), direct(), direct(true)];
+        tux.hand[0] = 22;
+        assert.deepEqual([text(), direct(), direct(true)], exposed);
+        flash.sniperUsesLeft = 1;
+        const safe = [text(), direct(), direct(true)];
+        if (version === 148) assert.ok(exposed[0] > 0 && exposed[1] === safe[1]);
+        else {
+            assert.ok(exposed[0] < safe[0] - 36 && exposed[1] < safe[1] - 36);
+            assert.equal(exposed[2], safe[2], 'a protected send cannot turn black');
+            flash.sniperUsesLeft = 0;
+            for (const q of g.players) if (q.role !== jin.role) q.hand = [];
+            assert.ok(text() > 0, 'no hostile hand can supply the swap');
+        }
+    }
+});
+
+test('v149 a two-black 閃靈 saves both shots on a speculative direct and can still take a real third', () => {
+    const pick = (version, shots, id, prior, known = false) => {
+        const g = vulnerableCollector(version), [, flash, , , sender] = g.players;
+        flash.sniperUsesLeft = shots;
+        g.turn = sender.i;
+        g.transit = { sender: sender.i, holder: flash.i, intended: flash.i, directTarget: flash.i,
+            delivery: '直達', cardId: id, dir: 1, visited: new Set(), knownTo: known ? [sender.i, flash.i] : [sender.i],
+            sendModel: Array(6).fill(prior) };
+        beginEffect(g, g.holderDecide(flash, sender));
+        return { pick: g.bot().key, cost: -g.blackReceiptValue(flash, flash, sender), scores: g.prompt.options.map(o => o.score) };
+    };
+    const blind = [0.05, 0.73, 0.22];
+    const two = pick(149, 2, 8, blind), last = pick(149, 1, 8, blind);
+    assert.ok(two.cost > 44 && last.cost > two.cost);
+    assert.equal(two.pick, 'reject');
+    assert.equal(last.pick, 'reject');
+    assert.deepEqual(pick(149, 1, 247, blind), last);
+    assert.equal(pick(149, 1, 247, blind, true).pick, 'accept');
+    assert.equal(pick(149, 1, 247, [0.85, 0.1, 0.05]).pick, 'accept');
+});
+
+test('v149 independents can collect for free but do not fight a lure duel for personal progress', () => {
+    const g = vulnerableCollector(149), [, flash, , , sender, , , ghost] = g.players;
+    sender.intel = [3, 4, 5];
+    ghost.intel = [248, 249, 52];
+    sender.hand = [14, 15];
+    ghost.hand = [16, 17];
+    g.turn = sender.i;
+    g.phase = '爭奪';
+    const tr = g.transit = { sender: sender.i, holder: ghost.i, intended: ghost.i, directTarget: ghost.i,
+        delivery: '直達', cardId: 247, dir: 1, visited: new Set(), knownTo: [sender.i, ghost.i] };
+    assert.equal(responsePick(g, sender), 'pass');
+    tr.lureContest = { lures: 1, counters: 0 };
+    assert.equal(responsePick(g, ghost), 'pass');
+    tr.lureContest.counters++;
+    assert.equal(responsePick(g, sender), 'pass');
+    delete tr.lureContest;
+    tr.holder = flash.i;
+    assert.match(responsePick(g, sender), /^lure\//, 'deny a third red');
+});
+
+test('v149 independent readers weigh blind black risk and stop pursuing the fifth after completion', () => {
+    const { g, source, holder } = futureReceiptTable('老鬼', 149);
+    const outcomes = [{ player: source, chance: [1, 1, 1] }];
+    holder.intel = [0, 1, 3];
+    g.transit.delivery = '直達';
+    g.transit.directTarget = holder.i;
+    g.transit.sendModel = Array(6).fill([0.45, 0.35, 0.2]);
+    const choice = () => g.receiptPolicy(holder, source, '直達', outcomes);
+    const blind = choice();
+    assert.ok(blind.blindTake < blind.blindPass);
+    assert.ok(blind.take[0] > blind.pass[0]);
+    holder.intel.push(4);
+    assert.ok(choice().take[0] > blind.take[0]);
+    g.completedMissions.add(holder.i);
+    assert.ok(choice().take[0] < 0);
+});
+
+test('v149 a likely winning cipher is worth claiming for free (seed 900014, turn 46)', () => {
+    for (const id of [18, 23, 24]) {
+        const g = supportTable(149, '大美女', '老槍', '老鬼', '譯電員', '情報處長', '貝雷帽', '刀鋒', '致命香水');
+        const [sender, gun, other, reader] = g.players;
+        gun.intel = [0, 1, 6];
+        gun.hand = [28, 56, 57, 68];
+        other.hand = [67];
+        reader.hand = [30, 58, 51, 13];
+        g.transit = { sender: sender.i, holder: gun.i, intended: gun.i, delivery: '密電',
+            cardId: id, dir: 1, visited: new Set(), knownTo: [sender.i], blackCipherPreference: 0,
+            sendModel: Array(6).fill([0.846, 0.15, 0.004]) };
+        beginEffect(g, g.holderDecide(gun, sender));
+        assert.equal(g.bot().key, 'accept');
+        assert.ok(g.prompt.options.find(o => o.key === 'accept').score > 100);
+    }
+});
+
+test('v149 a refusal follows the same card through other claims, but a swap clears it', () => {
+    for (const delivery of ['直達', '密電']) for (const replace of [false, true]) {
+        const g = supportTable(149, '黑玫瑰', '老槍', '老鬼', '大美女', '怪盜九九', '六姐', '致命香水', '刀鋒');
+        const [sender, gun, reader, other] = g.players;
+        const id = delivery === '直達' ? 0 : 18;
+        sender.hand = [id];
+        gun.hand = [28];
+        gun.intel = [1, 2];
+        other.hand = replace ? [29, 46] : [29];
+        beginEffect(g, g.transmitIntel(sender, id, delivery === '直達' ? gun.i : null));
+        choose(g, gun, 'reject');
+        if (delivery === '密電') choose(g, reader, 'accept');
+        if (g.prompt.seat === gun.i) choose(g, gun, 'pass');
+        choose(g, other, 'intercept/29');
+        if (replace) choose(g, other, 'swap/46');
+        assert.equal(g.prompt.seat, gun.i);
+        const intercept = g.prompt.options.find(o => o.key === 'intercept/28');
+        assert.ok(intercept, 'a player may still intercept');
+        assert.equal(Number.isFinite(intercept.score), replace);
+        if (!replace) assert.equal(g.bot().key, 'pass');
+    }
+});
+
+test('v149 a change of recipient after refusal can still require a block or a rescue', () => {
+    for (const block of [false, true]) {
+        const g = supportTable(149, '老金', '老槍', '大美女', '老鬼', '怪盜九九', '六姐', '致命香水', '刀鋒');
+        const [ally, gun, enemy, sender] = g.players;
+        const holder = block ? enemy : ally;
+        holder.intel = block ? [3, 4] : [6, 7];
+        gun.hand = [28];
+        g.turn = sender.i;
+        g.phase = '爭奪';
+        g.transit = { sender: sender.i, holder: holder.i, intended: gun.i, delivery: '文本',
+            cardId: block ? 14 : 16, dir: 1, visited: new Set([gun.i]), knownTo: [sender.i],
+            faceUp: true, declined: new Set([gun.i]) };
+        assert.equal(responsePick(g, gun), 'intercept/28');
+    }
+});
+
+test('v149 an allied direct can be intercepted on its return to the sender', () => {
+    const g = vulnerableCollector(149), [jin, flash, tux] = g.players;
+    flash.intel = [];
+    for (const q of g.players) q.hand = [];
+    const pass = () => g.receiptPolicy(flash, jin, '直達', [{ player: jin, chance: [1, 1, 1] }]).pass[0];
+    const free = pass();
+    tux.hand = [28, 29, 30, 31];
+    const contested = pass();
+    assert.ok(contested < free);
+    tux.hand = [3, 4, 5, 8];
+    assert.equal(pass(), contested);
+});
+
 test('v146 room seats can change sides on successive plays, replaying private 密電 and public tallies', t => {
     useOrdinaryRoomDeal(t, 824);
     const seats = ['human', 'human', 'human', 'bot', 'bot', 'bot', 'bot', 'bot'];
